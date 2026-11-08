@@ -10,15 +10,32 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
-// View is the map drawn before any traffic: the lab's devices, and the
-// paths the policy's rules say exist. None of it is proven; the page
-// labels it unverified, and tests' results replace it path by path.
+// View is the map drawn before any traffic: the lab's devices, the
+// policy's rules, and the paths they say exist. None of it is proven;
+// the page labels it unverified, and tests' results replace it path by
+// path.
 type View struct {
 	Project string   `json:"project"`
 	Devices []Device `json:"devices"`
+	Rules   []Rule   `json:"rules,omitempty"`
 	Paths   []Path   `json:"paths"`
-	// Notes are rule entries the map can't draw, such as an IP set.
-	Notes []string `json:"notes,omitempty"`
+}
+
+// Rule is one accept rule of the policy, for the page to say in words.
+type Rule struct {
+	// ID is the rule's place, counted from 1: "grant 1", "acl 2".
+	ID string `json:"id"`
+	// Pointer is the same place as the results name it: /grants/0.
+	Pointer string `json:"pointer"`
+	// Comment is the author's own words, written above the rule.
+	Comment string   `json:"comment,omitempty"`
+	Src     []string `json:"src"`
+	Dst     []string `json:"dst"`
+	// Ports are a grant's; an ACL's are in its Dst, as host:port.
+	Ports []string `json:"ports,omitempty"`
+	// Missing says, per entry, why the map can't draw it, such as an IP
+	// set that names no lab device.
+	Missing []string `json:"missing,omitempty"`
 }
 
 // Device is one lab device.
@@ -35,6 +52,8 @@ type Path struct {
 	From  string   `json:"from"`
 	To    string   `json:"to"`
 	Ports []string `json:"ports"`
+	// Rules are the IDs of the rules that draw it.
+	Rules []string `json:"rules"`
 }
 
 // NewView draws the map from a project.
@@ -47,18 +66,25 @@ func NewView(p *project.Project) View {
 		return v
 	}
 	r := suite.NewResolver(p.Tailnet)
-	paths := map[suite.Pair][]string{}
-	resolve := func(rule, id string) (suite.Match, bool) {
+	paths := map[suite.Pair]*Path{}
+	newRule := func(id, ptr string, src, dst, ports []string) *Rule {
+		file, ok := p.Tailnet.Policy.FilePointer(ptr)
+		if !ok {
+			file = ptr
+		}
+		return &Rule{ID: id, Pointer: ptr, Comment: p.Tailnet.Policy.Comment(file), Src: src, Dst: dst, Ports: ports}
+	}
+	resolve := func(rule *Rule, id string) (suite.Match, bool) {
 		m, err := r.Resolve(id)
 		if err != nil || len(m.Devices) == 0 {
-			if note := fmt.Sprintf("%s: %s isn't drawn: it names no lab device", rule, id); !slices.Contains(v.Notes, note) {
-				v.Notes = append(v.Notes, note)
+			if why := id + " names no lab device"; !slices.Contains(rule.Missing, why) {
+				rule.Missing = append(rule.Missing, why)
 			}
 			return suite.Match{}, false
 		}
 		return m, true
 	}
-	add := func(rule string, srcs []string, dst string, ports []string) {
+	add := func(rule *Rule, srcs []string, dst string, ports []string) {
 		to, ok := resolve(rule, dst)
 		if !ok {
 			return
@@ -69,10 +95,18 @@ func NewView(p *project.Project) View {
 				continue
 			}
 			for _, pr := range r.Pairs(from, to) {
+				path := paths[pr]
+				if path == nil {
+					path = &Path{From: pr.From, To: pr.To}
+					paths[pr] = path
+				}
 				for _, port := range ports {
-					if !slices.Contains(paths[pr], port) {
-						paths[pr] = append(paths[pr], port)
+					if !slices.Contains(path.Ports, port) {
+						path.Ports = append(path.Ports, port)
 					}
+				}
+				if !slices.Contains(path.Rules, rule.ID) {
+					path.Rules = append(path.Rules, rule.ID)
 				}
 			}
 		}
@@ -83,27 +117,32 @@ func NewView(p *project.Project) View {
 		if len(g.App) > 0 && len(ports) == 0 {
 			ports = []string{"app"}
 		}
+		rule := newRule(fmt.Sprintf("grant %d", i+1), fmt.Sprintf("/grants/%d", i), g.Src, g.Dst, ports)
 		for _, d := range g.Dst {
-			add(fmt.Sprintf("grant %d", i+1), g.Src, d, ports)
+			add(rule, g.Src, d, ports)
 		}
+		v.Rules = append(v.Rules, *rule)
 	}
 	for i, a := range pol.ACLs {
 		if a.Action != "accept" {
 			continue
 		}
 		srcs := append(slices.Clone(a.Src), a.Users...)
-		for _, d := range append(slices.Clone(a.Dst), a.Ports...) {
+		dsts := append(slices.Clone(a.Dst), a.Ports...)
+		rule := newRule(fmt.Sprintf("acl %d", i+1), fmt.Sprintf("/acls/%d", i), srcs, dsts, nil)
+		for _, d := range dsts {
 			host, port, ok := cutPort(d)
 			if !ok {
-				v.Notes = append(v.Notes, fmt.Sprintf("acl %d: %s isn't drawn: no port", i+1, d))
+				rule.Missing = append(rule.Missing, d+" has no port")
 				continue
 			}
-			add(fmt.Sprintf("acl %d", i+1), srcs, host, []string{port})
+			add(rule, srcs, host, []string{port})
 		}
+		v.Rules = append(v.Rules, *rule)
 	}
-	for pr, ports := range paths {
-		slices.Sort(ports)
-		v.Paths = append(v.Paths, Path{From: pr.From, To: pr.To, Ports: ports})
+	for _, path := range paths {
+		slices.Sort(path.Ports)
+		v.Paths = append(v.Paths, *path)
 	}
 	slices.SortFunc(v.Paths, func(a, b Path) int {
 		if c := strings.Compare(a.From, b.From); c != 0 {

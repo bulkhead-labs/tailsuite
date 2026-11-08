@@ -37,7 +37,8 @@ table in the same PR.
 | [0028](0028-review-tiers.md) | Reviews are sized to the PR | Accepted 2026-10-26 |
 | [0029](0029-stacked-prs-need-reapproval.md) | A stacked pull request needs a fresh approval once the one below merges | Accepted 2026-10-26 |
 | [0030](0030-the-cli.md) | The CLI, and how its commands share a lab | Accepted 2026-10-26; amended by 0033 and 0032 |
-| [0031](0031-the-local-ui-built.md) | The local UI, as built | Accepted 2026-10-26 |
+| [0031](0031-the-local-ui-built.md) | The local UI, as built | Accepted 2026-10-26; amended by 0035 |
 | [0032](0032-the-opentofu-module.md) | The OpenTofu module, the allow-list, and the run directory | Accepted 2026-10-26 |
 | [0033](0033-up-start-and-stop-options.md) | How `up` starts and stops: detach, clean, and lab.yaml's defaults | Accepted 2026-10-26 |
 | [0034](0034-token-economy.md) | Lean agent sessions: one per issue, short prompts and replies | Accepted 2026-10-26 |
+| [0035](0035-map-lines-rules-and-lock.md) | The map: one line per direction, rules in words, locked by default | Accepted 2026-11-08 |

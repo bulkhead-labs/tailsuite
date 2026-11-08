@@ -281,6 +281,10 @@ func TestNeedsRefuseWhatTheLoweringChanged(t *testing.T) {
 	if len(n.Refused) != 1 || !strings.Contains(n.Refused[0], "leaves out") {
 		t.Errorf("%+v", n)
 	}
+	// The same reason as fields, for the UI.
+	if len(n.Refusals) != 1 || n.Refusals[0].Rule != low.Changes[0].Pointer || n.Refusals[0].Change != "leaves out" || n.Refusals[0].Engine != low.Engine {
+		t.Errorf("refusals = %+v", n.Refusals)
+	}
 	// A pair the removed rule can't touch still runs.
 	n = pl.Needs(Test{Name: "y", From: "server", To: "db", Port: 9000, Expect: Allow}, Pair{From: "server", To: "db"})
 	if len(n.Refused) != 0 {

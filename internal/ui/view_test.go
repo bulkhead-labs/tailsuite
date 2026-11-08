@@ -18,17 +18,24 @@ func TestTheViewDrawsThePolicysPaths(t *testing.T) {
 		t.Errorf("devices: %+v", v.Devices)
 	}
 	want := []Path{
-		{From: "bobs-laptop", To: "server", Ports: []string{"tcp:80"}},
-		{From: "laptop", To: "server", Ports: []string{"tcp:80"}},
-		{From: "server", To: "db", Ports: []string{"tcp:5432"}},
+		{From: "bobs-laptop", To: "server", Ports: []string{"tcp:80"}, Rules: []string{"grant 1"}},
+		{From: "laptop", To: "server", Ports: []string{"tcp:80"}, Rules: []string{"grant 1"}},
+		{From: "server", To: "db", Ports: []string{"tcp:5432"}, Rules: []string{"grant 2"}},
 	}
 	if !slices.EqualFunc(v.Paths, want, func(a, b Path) bool {
-		return a.From == b.From && a.To == b.To && slices.Equal(a.Ports, b.Ports)
+		return a.From == b.From && a.To == b.To && slices.Equal(a.Ports, b.Ports) && slices.Equal(a.Rules, b.Rules)
 	}) {
 		t.Errorf("paths = %+v, want %+v", v.Paths, want)
 	}
-	if len(v.Notes) != 1 || !strings.Contains(v.Notes[0], "ipset:office") {
-		t.Errorf("notes = %q, want the IP set the map can't draw", v.Notes)
+	if len(v.Rules) != 3 {
+		t.Fatalf("rules = %+v, want the startup policy's three grants", v.Rules)
+	}
+	// Each rule carries the comment its author wrote above it.
+	if g := v.Rules[0]; g.ID != "grant 1" || g.Pointer != "/grants/0" || g.Comment != "Engineers reach the web tier over HTTP." {
+		t.Errorf("grant 1 = %+v", g)
+	}
+	if g := v.Rules[2]; len(g.Missing) != 1 || !strings.Contains(g.Missing[0], "ipset:office") {
+		t.Errorf("grant 3's missing = %q, want the IP set the map can't draw", g.Missing)
 	}
 }
 

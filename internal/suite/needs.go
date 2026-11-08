@@ -19,6 +19,22 @@ type Needs struct {
 	// engine refuses, or a change in its copy of the policy that could
 	// touch the pair. Empty means the pair can run.
 	Refused []string
+	// Refusals are the same reasons, one each, as fields, for the UI to
+	// say in plain words.
+	Refusals []Refusal
+}
+
+// Refusal is one reason a pair is REFUSED.
+type Refusal struct {
+	Engine     string            `json:"engine"`
+	Capability engine.Capability `json:"capability"`
+	// Rule is the policy rule the reason comes from, as a pointer such as
+	// /grants/2, or "" when it's the test's own need.
+	Rule string `json:"rule,omitempty"`
+	// Change is how the engine's copy of the policy treats the rule,
+	// "leaves out" or "can't reproduce", or "" when the engine refuses
+	// the capability outright.
+	Change string `json:"change,omitempty"`
 }
 
 var (
@@ -43,27 +59,28 @@ func NewPlanner(t model.Tailnet, caps engine.Capabilities, low engine.Lowering) 
 // counts, ignoring ports and conditions, and a selector it can't resolve
 // matches every device.
 func (pl *Planner) Needs(t Test, p Pair) Needs {
-	need := map[engine.Capability]string{}
-	add := func(c engine.Capability, why string) {
+	type reason struct{ why, rule string }
+	need := map[engine.Capability]reason{}
+	add := func(c engine.Capability, why, rule string) {
 		if _, ok := need[c]; !ok {
-			need[c] = why
+			need[c] = reason{why, rule}
 		}
 	}
 	// The test's own.
 	if t.SSH != "" {
-		add(engine.SSH, "it's an SSH test")
+		add(engine.SSH, "it's an SSH test", "")
 		if t.Expect == Check {
-			add(engine.SSHCheck, "it expects an SSH check")
+			add(engine.SSHCheck, "it expects an SSH check", "")
 		}
 		if strings.HasPrefix(t.SSH, "localpart:") {
-			add(engine.SSHLocalpart, "its login is tied to the source's login")
+			add(engine.SSHLocalpart, "its login is tied to the source's login", "")
 		}
 	}
 	if pl.t.Policy != nil && len(pl.t.Policy.Policy.DefaultSrcPosture) > 0 {
-		add(engine.Posture, "the policy's defaultSrcPosture applies to every rule")
+		add(engine.Posture, "the policy's defaultSrcPosture applies to every rule", "")
 	}
 	if len(t.When) > 0 {
-		add(engine.Posture, "it pins a device condition (when)")
+		add(engine.Posture, "it pins a device condition (when)", "")
 	}
 
 	// Every rule that could match the pair.
@@ -75,7 +92,7 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 				continue
 			}
 			for c, why := range pl.ruleNeeds(r) {
-				add(c, why)
+				add(c, why, r.pointer())
 			}
 		}
 	}
@@ -87,7 +104,8 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 	slices.Sort(n.All)
 	for _, c := range n.All {
 		if pl.caps.Support(c) == engine.Refused {
-			n.Refused = append(n.Refused, fmt.Sprintf("%s refuses %s: %s", pl.low.Engine, c, need[c]))
+			n.Refused = append(n.Refused, fmt.Sprintf("%s refuses %s: %s", pl.low.Engine, c, need[c].why))
+			n.Refusals = append(n.Refusals, Refusal{Engine: pl.low.Engine, Capability: c, Rule: need[c].rule})
 		}
 	}
 	// The engine's copy of the policy: every change that could touch the
@@ -95,6 +113,7 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 	for _, c := range pl.low.Changes {
 		if pl.changeTouches(c, p) {
 			n.Refused = append(n.Refused, fmt.Sprintf("%s's copy of the policy %s %s (%s): %s", pl.low.Engine, verb(c.Kind), c.Pointer, c.Capability, c.Reason))
+			n.Refusals = append(n.Refusals, Refusal{Engine: pl.low.Engine, Capability: c.Capability, Rule: c.Pointer, Change: verb(c.Kind)})
 		}
 	}
 	return n
@@ -138,9 +157,12 @@ func (pl *Planner) rules(p *policy.Policy, ssh bool) []rule {
 	return out
 }
 
+// pointer is the rule's place in the policy: /grants/2.
+func (r rule) pointer() string { return fmt.Sprintf("/%s/%d", r.section, r.index) }
+
 // ruleNeeds is what a rule uses, by capability.
 func (pl *Planner) ruleNeeds(r rule) map[engine.Capability]string {
-	where := fmt.Sprintf("/%s/%d", r.section, r.index)
+	where := r.pointer()
 	out := map[engine.Capability]string{engine.GrantsACLs: "rule " + where}
 	if r.section == "ssh" {
 		out[engine.SSH] = "SSH rule " + where

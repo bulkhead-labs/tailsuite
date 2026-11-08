@@ -22,8 +22,13 @@ RUN = {
         {"name": "laptops can't reach the database", "source": "tests", "where": "t", "labels": [], "expect": "deny", "port": 5432,
          "result": "FAIL", "reason": "laptop reached db:5432", "pairs": [{"from": "laptop", "to": "db", "probe": "tcp", "result": "FAIL"}]},
         {"name": "the web tier's admin port is closed to engineers", "source": "tests", "where": "t", "labels": [], "expect": "deny", "port": 9000,
-         "result": "PASS", "pairs": [{"from": "laptop", "to": "server", "probe": "tcp", "result": "PASS",
-                                      "halves": [{"protocol": "tcp", "saw": "blocked", "control": {"from": "server", "alive": True}}]}]},
+         "result": "REFUSED", "reason": "bobs-laptop → server: headscale's copy of the policy leaves out /grants/2 (ip-sets)",
+         "pairs": [{"from": "bobs-laptop", "to": "server", "probe": "tcp", "result": "REFUSED",
+                    "reason": "headscale refuses ip-sets: rule /grants/2 names ipset:office; headscale's copy of the policy leaves out /grants/2 (ip-sets)",
+                    "refusals": [{"engine": "headscale", "capability": "ip-sets", "rule": "/grants/2"},
+                                 {"engine": "headscale", "capability": "ip-sets", "rule": "/grants/2", "change": "leaves out"}]},
+                   {"from": "laptop", "to": "server", "probe": "tcp", "result": "PASS",
+                    "halves": [{"protocol": "tcp", "saw": "blocked", "control": {"from": "server", "alive": True}}]}]},
         {"name": "the web tier reaches the database", "source": "tests", "where": "t", "labels": [], "expect": "allow", "port": 5432,
          "result": "UNKNOWN", "reason": "db's listener changed during the run",
          "pairs": [{"from": "server", "to": "db", "probe": "tcp", "result": "UNKNOWN", "reason": "db's listener changed during the run"}]},
@@ -35,7 +40,7 @@ RUN = {
         {"name": "ssh to the server", "source": "tests", "where": "t", "labels": ["slow"], "expect": "allow", "port": 22,
          "skipped": "left out by profile default"},
     ],
-    "summary": {"pass": 2, "fail": 1, "unknown": 1, "refused": 2, "skipped": 1}, "exit": 1,
+    "summary": {"pass": 1, "fail": 1, "unknown": 1, "refused": 3, "skipped": 1}, "exit": 1,
 }
 
 
@@ -98,46 +103,85 @@ with sync_playwright() as p:
         # An outcome says what it means on focus (#89).
         page.locator(".tests .outcome").nth(1).focus()
         expect(page.locator(".tests .outcome").nth(1).locator(".tip")).to_be_visible()
-        expect(page.locator(".tests .outcome").nth(1).locator(".tip")).to_contain_text("FAIL: The traffic didn't do what the test expected.")
+        expect(page.locator(".tests .outcome").nth(1).locator(".tip")).to_contain_text("Failed: the traffic didn't do what the test expects.")
         # So do UNKNOWN, REFUSED and skipped.
-        for i, want in ((3, "UNKNOWN: The lab can't reproduce"), (4, "REFUSED: The engine doesn't support"), (6, "skipped: A profile or flag left this test out")):
+        for i, want in ((3, "Unknown: the lab couldn't set up"), (4, "Not run: the lab's engine can't copy"), (6, "Skipped: a profile or flag left this test out")):
             page.locator(".tests .outcome").nth(i).focus()
             expect(page.locator(".tests .outcome").nth(i).locator(".tip")).to_contain_text(want)
-        # Lines carry the protocol the test asserts, and the port.
-        labels = page.evaluate("document.querySelector('.map')._cyreg.cy.edges().map(e => e.data('label'))")
-        check(sorted(labels) == sorted(["HTTP 80", "TCP 5432 ✕", "TCP 9000 ✕", "TCP 5432", "UDP 53 ✕", "TCP 5432", "TCP 80"]), "line labels are %s" % labels)
-        # Clicking a line says what it proves, and picks its tests.
+        # A refused test says why in plain words in the list.
+        expect(page.locator(".tests li").nth(2)).to_contain_text("bobs-laptop → server wasn't run: this lab runs on headscale, which can't copy grant 3 (it uses an IP set)")
+        # One line per direction, each port marked: ✓ allowed or ✕ blocked,
+        # then ? not proven or ! failed.
+        lines = page.evaluate("""Object.fromEntries(document.querySelector('.map')._cyreg.cy.edges()
+            .map(e => [e.data('from') + '>' + e.data('to'), e.data('label') + ' ' + e.classes().join(' ')]))""")
+        check(lines == {"bobs-laptop>server": "TCP 9000 ✕?\nTCP 80 ✓? unproven allows", "laptop>db": "TCP 5432 ✕!\nUDP 53 ✕? fail blocks",
+                        "laptop>server": "HTTP 80 ✓\nTCP 9000 ✕ proven allows", "server>db": "TCP 5432 ✓? unproven allows"}, "lines are %s" % lines)
+        # Clicking a line says what it means, and picks its tests.
         click_line(page, {"from": "laptop", "to": "db"})
         expect(page.locator(".proves h3")).to_have_text("laptop → db")
-        expect(page.locator(".proves")).to_contain_text("laptop reached db on TCP 5432, which the test says it mustn't.")
-        expect(page.locator(".proves")).to_contain_text("Not tested on UDP 53: db has no UDP listener on 53")
+        expect(page.locator(".proves")).to_contain_text("One way: what laptop can open on db.")
+        expect(page.locator(".proves")).to_contain_text("No rule on the map lets laptop reach db.")
+        expect(page.locator(".proves")).to_contain_text("Failed: the test expects laptop to be blocked from db on TCP 5432, but it got through.")
+        expect(page.locator(".proves")).to_contain_text("Not run on UDP 53: db has no UDP listener on 53")
         expect(page.locator(".tests li.sel")).to_have_count(2)
         expect(page.locator(".tests li.sel").first).to_contain_text("laptops can't reach the database")
-        click_line(page, {"test": "the web tier's admin port is closed to engineers"})
-        expect(page.locator(".proves")).to_contain_text("Proved laptop can't reach server on TCP 9000 (deny), and server is up: it answered itself (positive control).")
-        expect(page.locator(".tests li.sel")).to_have_count(2)
+        # A refused pair says, once, which rule the engine can't copy.
+        click_line(page, {"from": "bobs-laptop", "to": "server"})
+        expect(page.locator(".proves")).to_contain_text("this lab runs on headscale, which can't copy grant 3 (“Bob reaches the office LAN")
+        check(page.locator(".proves > ul").inner_text().count("can't copy grant 3") == 1, "the refusal is said twice")
+        expect(page.locator(".proves")).to_contain_text("The policy lets bobs-laptop reach server on TCP 80, but no test has sent traffic to prove it.")
+        expect(page.locator(".rules li.sel")).to_have_count(1)
         # An UNKNOWN proves nothing: the policy's port stays unverified.
         click_line(page, {"from": "server", "to": "db"})
         expect(page.locator(".proves")).to_contain_text("Not proven either way on TCP 5432: db's listener changed during the run")
-        expect(page.locator(".proves")).to_contain_text("server reach db on TCP 5432, but no test has proven it")
+        expect(page.locator(".proves")).to_contain_text("The policy lets server reach db on TCP 5432, but no test has sent traffic to prove it.")
         if shots:
             page.screenshot(path=shots + "/desktop-light.png", full_page=True)
-        # Picking a test picks its line.
-        page.get_by_role("button", name="engineers reach the web tier").click()
-        expect(page.locator(".proves h3")).to_have_text("engineers reach the web tier")
-        expect_lines(page, ["HTTP 80"], "picking a test")
+        # Picking a test picks its lines.
+        page.get_by_role("button", name="the web tier's admin port is closed to engineers").click()
+        expect(page.locator(".proves")).to_contain_text("Blocked, as expected: laptop couldn't connect to server on TCP 9000, and server was shown to be up (it answered itself), so the block is real.")
+        expect_lines(page, ["TCP 9000 ✕?\nTCP 80 ✓?", "HTTP 80 ✓\nTCP 9000 ✕"], "picking a test")
+        # Picking a rule says it in words, and picks the lines it draws.
+        page.get_by_role("button", name="grant 1 Engineers reach the web tier over HTTP.").click()
+        expect(page.locator(".proves h3")).to_have_text("grant 1")
+        expect(page.locator(".proves")).to_contain_text("group:eng can reach tag:prod on TCP 80.")
+        expect(page.locator(".proves")).to_contain_text("On the map, that's bobs-laptop → server, laptop → server.")
+        expect_lines(page, ["TCP 9000 ✕?\nTCP 80 ✓?", "HTTP 80 ✓\nTCP 9000 ✕"], "picking a rule")
+        page.get_by_role("button", name="grant 3 Bob reaches the office LAN").click()
+        expect(page.locator(".proves")).to_contain_text("Not on the map: ipset:office names no lab device.")
         # A REFUSED test with no pairs, and a skipped one, say why.
-        page.get_by_role("button", name="bob reaches the office").click()
+        page.get_by_role("button", name="bob reaches the office", exact=True).click()
         expect(page.locator(".proves")).to_contain_text("headscale can't take an IP set")
         page.get_by_role("button", name="ssh to the server").click()
         expect(page.locator(".proves")).to_contain_text("left out by profile default")
-        # By keyboard: the paths as a list.
+        # By keyboard: the lines as a list.
         page.locator(".paths summary").focus()
         page.keyboard.press("Enter")
         page.get_by_role("button", name="server → db").focus()
         page.keyboard.press("Enter")
         expect(page.locator(".proves h3")).to_have_text("server → db")
-        expect_lines(page, ["TCP 5432", "TCP 5432"], "the keyboard's path")
+        expect_lines(page, ["TCP 5432 ✓?"], "the keyboard's line")
+        # The map starts locked: the wheel scrolls the page, not the map.
+        expect(page.locator(".lock")).to_have_attribute("aria-pressed", "true")
+        zoom = "document.querySelector('.map')._cyreg.cy.zoom()"
+        z0 = page.evaluate(zoom)
+        box = page.locator(".map").bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.wheel(0, 200)
+        time.sleep(0.3)
+        check(page.evaluate(zoom) == z0, "a locked map zoomed")
+        page.locator(".lock").click()
+        expect(page.locator(".lock")).to_contain_text("Unlocked")
+        zooms = "document.querySelector('.map')._cyreg.cy.userZoomingEnabled()"
+        try:
+            page.wait_for_function("() => " + zooms, timeout=5000)
+        except Exception:
+            failures.append("an unlocked map can't zoom")
+        page.locator(".lock").click()
+        expect(page.locator(".lock")).to_have_attribute("aria-pressed", "true")
+        # Locking again centres it, after the page has drawn.
+        page.wait_for_function("() => !" + zooms, timeout=5000)
+        page.evaluate("scrollTo(0, 0)")
         # A reload keeps the session, without trading again.
         page.reload()
         expect(page.locator(".tests li")).to_have_count(7, timeout=10000)

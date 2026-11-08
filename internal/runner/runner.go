@@ -102,12 +102,14 @@ type TestResult struct {
 
 // PairResult is one device pair's result.
 type PairResult struct {
-	From   string       `json:"from"`
-	To     string       `json:"to"`
-	Probe  string       `json:"probe"`
-	Result Result       `json:"result"`
-	Reason string       `json:"reason,omitempty"`
-	Halves []HalfResult `json:"halves,omitempty"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Probe  string `json:"probe"`
+	Result Result `json:"result"`
+	Reason string `json:"reason,omitempty"`
+	// Refusals are a REFUSED pair's reasons as fields, for the UI.
+	Refusals []suite.Refusal `json:"refusals,omitempty"`
+	Halves   []HalfResult    `json:"halves,omitempty"`
 }
 
 // HalfResult is what one protocol of a pair saw.
@@ -344,7 +346,7 @@ func (r *runner) moved(ctx context.Context) map[string]string {
 func (r *runner) pair(ctx context.Context, pt suite.Planned, pp suite.PlannedPair) PairResult {
 	pr := PairResult{From: pp.From, To: pp.To, Probe: pp.Probe}
 	if len(pp.Needs.Refused) > 0 {
-		pr.Result, pr.Reason = Refused, strings.Join(pp.Needs.Refused, "; ")
+		pr.Result, pr.Reason, pr.Refusals = Refused, strings.Join(pp.Needs.Refused, "; "), pp.Needs.Refusals
 		return pr
 	}
 	for _, proto := range pt.Protocols {

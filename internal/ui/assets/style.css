@@ -45,7 +45,15 @@ main {
   font: 700 18px/1.2 var(--bh-font-head); letter-spacing: 0.04em; text-transform: uppercase;
   text-wrap: balance;
 }
+.mapbox { position: relative; flex: 1; display: flex; flex-direction: column; }
 .map { flex: 1; min-height: 360px; height: 60vh; }
+.lock {
+  position: absolute; top: 8px; right: 8px; z-index: 5;
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; cursor: pointer;
+  background: var(--bh-surface); color: var(--bh-text); border: 1px solid var(--bh-line); border-radius: 4px;
+  font: 12px/1.4 var(--bh-font-mono);
+}
+.lock[aria-pressed="false"] { border-color: var(--bh-accent); color: var(--bh-accent-ink); }
 .legend {
   display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 14px;
   border-top: 1px solid var(--bh-line); color: var(--bh-muted); font: 12px/1.4 var(--bh-font-mono);
@@ -54,7 +62,8 @@ main {
 .key i { display: inline-block; width: 22px; border-top: 3px solid currentColor; }
 .key.unverified i { border-top-style: dashed; color: var(--bh-muted); }
 .key.pass i { color: var(--ui-pass); }
-.key.blocked i { color: var(--ui-pass); border-top-style: dotted; }
+.key.blocked i { color: var(--bh-text); }
+.key.marks, .key.oneway { color: var(--bh-text); }
 .key.fail i { color: var(--ui-fail); }
 .key.unproven i { color: var(--ui-unproven); border-top-style: dotted; }
 .tests { list-style: none; margin: 0; padding: 0; }
@@ -98,6 +107,15 @@ main {
 .proves h3 { margin: 0; font: 700 15px/1.3 var(--bh-font-head); letter-spacing: 0.04em; text-transform: uppercase; overflow-wrap: anywhere; }
 .proves > ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .proves > ul li { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: 10px; }
+.rules h4 { margin: 4px 0 0; font: 700 13px/1.3 var(--bh-font-head); letter-spacing: 0.04em; text-transform: uppercase; }
+.rules ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; }
+.rules li { display: grid; gap: 2px; padding: 6px 8px; border-radius: 3px; }
+.rules li.sel { background: var(--ui-sel-wash); box-shadow: inset 4px 0 0 var(--bh-accent); }
+.rules .why, .proves .why { color: var(--bh-muted); font-size: 13px; overflow-wrap: anywhere; }
+.rule-id { font: 600 12px/1.6 var(--bh-font-mono); align-self: start; text-decoration: underline; }
+.detail { margin-top: 4px; font-size: 13px; color: var(--bh-muted); }
+.detail summary { cursor: pointer; }
+.detail code { display: block; margin-top: 4px; overflow-wrap: anywhere; }
 .paths summary { cursor: pointer; color: var(--bh-muted); font: 13px/1.5 var(--bh-font-mono); }
 .paths ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; font: 13px/1.5 var(--bh-font-mono); }
 .summary { padding: 10px 14px; font: 13px/1.5 var(--bh-font-mono); color: var(--bh-muted); border-bottom: 1px solid var(--bh-line); }
@@ -106,7 +124,6 @@ main {
   margin: var(--ui-gap); padding: 14px 16px; max-width: 70ch;
   background: var(--bh-surface); border: 1px solid var(--bh-line); border-left: 4px solid var(--bh-accent);
 }
-.notes { margin: 0; padding: 8px 14px 12px 30px; color: var(--bh-muted); font-size: 13px; }
 code { font-family: var(--bh-font-mono); font-size: 0.92em; }
 :focus-visible { outline: 2px solid var(--bh-accent); outline-offset: 2px; }
 /* Cytoscape's own rule, here because the CSP refuses the style element

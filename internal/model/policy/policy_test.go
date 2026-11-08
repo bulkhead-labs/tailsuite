@@ -392,3 +392,31 @@ func TestOverriddenWrongShape(t *testing.T) {
 		t.Error("a winner of the wrong shape was accepted")
 	}
 }
+
+func TestCommentIsTheBlockAboveAValue(t *testing.T) {
+	f, err := Parse([]byte(`{
+	"grants": [
+		// Not this: a blank line cuts it off.
+
+		// Engineers reach the web tier
+		// over HTTP.
+		{"src": ["group:eng"], "dst": ["tag:prod"], "ip": ["tcp:80"]},
+		/* The web tier reaches the database. */
+		{"src": ["tag:prod"], "dst": ["tag:db"], "ip": ["tcp:5432"]},
+		{"src": ["*"], "dst": ["*"], "ip": ["*"]},
+	],
+}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ptr, want := range map[string]string{
+		"/grants/0": "Engineers reach the web tier over HTTP.",
+		"/grants/1": "The web tier reaches the database.",
+		"/grants/2": "",
+		"/nothing":  "",
+	} {
+		if got := f.Comment(ptr); got != want {
+			t.Errorf("Comment(%s) = %q, want %q", ptr, got, want)
+		}
+	}
+}

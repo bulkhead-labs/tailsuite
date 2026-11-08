@@ -290,7 +290,8 @@ func (f *File) Span(pointer string) (start, end int, ok bool) {
 // Comment returns the comment written just above the value a pointer
 // names, in the file's own spelling, without its markers: the author's
 // own words for a rule, for the UI. Only the last block counts, so a
-// blank line cuts off what came before; "" if there's none.
+// blank line cuts off what came before, and so does a commented-out
+// value ({ or " after the marker); "" if there's none.
 func (f *File) Comment(pointer string) string {
 	v := f.tree.Find(pointer)
 	if v == nil {
@@ -309,7 +310,11 @@ func (f *File) Comment(pointer string) string {
 		case line == "":
 			block = nil
 		case strings.HasPrefix(line, "//"):
-			block = append(block, strings.TrimSpace(strings.TrimPrefix(line, "//")))
+			if text := strings.TrimSpace(strings.TrimPrefix(line, "//")); strings.HasPrefix(text, "{") || strings.HasPrefix(text, `"`) {
+				block = nil
+			} else {
+				block = append(block, text)
+			}
 		default:
 			// A /* */ comment, a line at a time.
 			line = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(line, "/*"), "*"), "*/"))

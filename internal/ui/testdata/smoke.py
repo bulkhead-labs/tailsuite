@@ -105,7 +105,7 @@ with sync_playwright() as p:
         expect(page.locator(".tests .outcome").nth(1).locator(".tip")).to_be_visible()
         expect(page.locator(".tests .outcome").nth(1).locator(".tip")).to_contain_text("Failed: the traffic didn't do what the test expects.")
         # So do UNKNOWN, REFUSED and skipped.
-        for i, want in ((3, "Unknown: the lab couldn't set up"), (4, "Not run: the lab's engine can't copy"), (6, "Skipped: a profile or flag left this test out")):
+        for i, want in ((3, "Unknown: the lab couldn't set up"), (4, "Not run: the lab's engine can't do something this test depends on"), (6, "Skipped: a profile or flag left this test out")):
             page.locator(".tests .outcome").nth(i).focus()
             expect(page.locator(".tests .outcome").nth(i).locator(".tip")).to_contain_text(want)
         # A refused test says why in plain words in the list.

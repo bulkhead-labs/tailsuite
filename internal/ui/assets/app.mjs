@@ -90,8 +90,8 @@ function token(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
-// cyStyle draws a line by what's on it: an arrow if anything on it is
-// allowed, a bar if all of it is blocked; solid once proven, dashed from
+// cyStyle draws a line by what's on it: an arrow if the policy or a test
+// expects anything on it allowed, a bar if every test expects a block; solid once proven, dashed from
 // the policy alone, dotted when a test couldn't prove it, red on a FAIL.
 function cyStyle() {
   const text = token("--bh-text"), muted = token("--bh-muted"), surface = token("--bh-surface"), mono = token("--bh-font-mono");
@@ -159,7 +159,7 @@ function LabMap({ devices, ls, sel, onSelect }) {
       classes: l.state + " " + (l.allows ? "allows" : "blocks"),
     })));
     if (fresh) c.layout({ name: c.nodes().length > 8 ? "cose" : "circle", padding: 40, animate: false }).run();
-    if (held.current) c.fit(undefined, 30);
+    if (fresh || held.current) c.fit(undefined, 30);
   }, [devices, ls]);
   useEffect(() => {
     const c = cy.current;
@@ -230,7 +230,8 @@ function Proves({ view, run, ls, sel, onSelect }) {
         const on = sel && sel.rule === r.id;
         return html`<li class=${ruleOn(r) ? "sel" : ""}><button type="button" class="pick" aria-pressed=${on ? "true" : "false"}
           onClick=${() => onSelect(on ? null : { rule: r.id, via: "list" })}><b>${r.id}</b> ${r.comment || ruleSays(r)}</button>
-          ${r.comment && html`<span class="why">${ruleSays(r)}</span>`}</li>`;
+          ${r.comment && html`<span class="why">${ruleSays(r)}</span>`}
+          ${(r.missing || []).length > 0 && html`<span class="why">Not all on the map: ${r.missing.join("; ")}.</span>`}</li>`;
       })}</ul></div>`}
     ${ls.length > 0 && html`<details class="paths"><summary>Lines as a list (${ls.length})</summary>
       <ul>${ls.map((p) => {
@@ -273,7 +274,7 @@ function Tests({ view, run, ls, sel, onSelect }) {
 function Legend() {
   return html`<div class="legend">
     <span class="key marks" tabindex="0">✓ allowed · ✕ blocked · ? not proven · ! failed<span class="tip" role="tooltip">Each port on a line has a mark: ✓ the policy or the test says it's allowed, ✕ a test says it must be blocked. A ? means nothing has proven it yet; a ! means the test failed.</span></span>
-    <span class="key oneway" tabindex="0">→ one way<span class="tip" role="tooltip">Lines are one way: the arrow points from the device that opens the connection. Replies come back on it; the other direction is its own line. A bar instead of an arrow means everything on the line is blocked.</span></span>
+    <span class="key oneway" tabindex="0">→ one way<span class="tip" role="tooltip">Lines are one way: the arrow points from the device that opens the connection. Replies come back on it; the other direction is its own line. A bar instead of an arrow means every test on the line expects a block; red shows where the traffic disagreed.</span></span>
     <span class="key pass" tabindex="0"><i></i>allowed, proven<span class="tip" role="tooltip">Every test on the line passed, and something on it is allowed: traffic got through as expected.</span></span>
     <span class="key blocked" tabindex="0"><i></i>blocked, proven<span class="tip" role="tooltip">Every test on the line passed, and all of them expect a block: traffic was stopped, and the target was shown to be up.</span></span>
     <span class="key unverified" tabindex="0"><i></i>unverified, policy only<span class="tip" role="tooltip">${MEANING.unverified}</span></span>

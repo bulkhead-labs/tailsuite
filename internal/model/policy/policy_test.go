@@ -403,6 +403,7 @@ func TestCommentIsTheBlockAboveAValue(t *testing.T) {
 		{"src": ["group:eng"], "dst": ["tag:prod"], "ip": ["tcp:80"]},
 		/* The web tier reaches the database. */
 		{"src": ["tag:prod"], "dst": ["tag:db"], "ip": ["tcp:5432"]},
+		// {"src": ["*"], "dst": ["*"], "ip": ["*"]},
 		{"src": ["*"], "dst": ["*"], "ip": ["*"]},
 	],
 }`))

@@ -30,8 +30,11 @@ template:
   lists each protocol and port, one per row: ✓ allowed or ✕ blocked,
   then ? not proven or ! failed. A port that a test tried is marked by
   the test, not again by the policy.
-- **Shape says allowed, style says proven.** It has an arrow if anything
-  on the line is allowed, and a bar if all of it is blocked. The line is
+- **Shape says what's expected, style says proven.** It has an arrow if
+  the policy or a test expects anything on the line allowed, and a bar if
+  every test on it expects a block. The shape doesn't follow the
+  traffic: an UNKNOWN result says nothing about it, so a FAIL is shown
+  by the color and the ! mark instead. The line is
   solid once every test on it passed and nothing is left unproven:
   green if something on it is allowed, the text color if all of it is
   blocked. It's dashed when the policy alone draws it, dotted when a test
@@ -42,7 +45,8 @@ template:
   ports, and the comment written above it in the policy. Each path names
   the rules that draw it. The page lists the rules, says each in a
   sentence, and selecting one lights its lines. Selecting a line names
-  its rules.
+  its rules. A rule with an entry the map can't draw, such as an IP set,
+  says so in the list, as 0031's notes did.
 - **REFUSED in words.** A refused pair carries its reasons as fields
   (`refusals` in `test --json`: engine, capability, rule pointer, and
   how the engine's copy treats the rule). The page says which rule the

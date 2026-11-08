@@ -5,7 +5,7 @@ export const MEANING = {
   PASS: "Passed: the traffic did what the test expects, whether that's getting through or being blocked.",
   FAIL: "Failed: the traffic didn't do what the test expects. The policy and the test disagree.",
   UNKNOWN: "Unknown: the lab couldn't set up something the test depends on, such as a device it names, so the result can't be trusted either way.",
-  REFUSED: "Not run: the lab's engine can't copy part of the policy this test depends on, so a result here could be wrong. It's neither a pass nor a fail.",
+  REFUSED: "Not run: the lab's engine can't do something this test depends on, such as copy a rule of the policy or run an SSH check, so a result here could be wrong. It's neither a pass nor a fail.",
   skipped: "Skipped: a profile or flag left this test out of the run. It's still counted, so nothing goes missing.",
   unverified: "From the policy only: its rules allow this, but no test has sent traffic to prove it.",
 };
@@ -73,21 +73,24 @@ export function ruleRef(r) {
 
 // ruleAt is the view's rule a results pointer, such as /grants/2, is in.
 function ruleAt(view, ptr) {
-  return ptr && (view.rules || []).find((r) => ptr === r.pointer || ptr.startsWith(r.pointer + "/"));
+  // The engine's copy names the file's spelling (/ACLs/0), the view the
+  // typed one (/acls/0).
+  const p = (ptr || "").toLowerCase();
+  return p && (view.rules || []).find((r) => p === r.pointer || p.startsWith(r.pointer + "/"));
 }
 
 // refused says why a pair didn't run, from its refusals' fields: one
-// sentence per rule or capability, since a rule the engine leaves out is
-// often refused for its capability too.
+// sentence per rule and capability, since a rule the engine leaves out
+// is often refused for its capability too.
 function refused(p, view) {
   const seen = new Set(), rs = (p.refusals || []).filter((r) => {
-    const k = r.rule || r.capability;
+    const k = (r.rule || "").toLowerCase() + " " + r.capability;
     return !seen.has(k) && seen.add(k);
   });
   if (rs.length === 0) return p.reason || MEANING.REFUSED;
   const why = rs.map((r) => {
     const what = CAPABILITY[r.capability] || r.capability;
-    const rule = ruleAt(view, r.rule), name = rule ? ruleRef(rule) : r.rule ? `the rule at ${r.rule}` : "";
+    const rule = ruleAt(view, r.rule), name = rule ? ruleRef(rule) : r.rule ? `the policy's ${r.rule.slice(1)}` : "";
     if (!name) return `this lab runs on ${r.engine}, which doesn't support ${what}, and the test needs it.`;
     const how = r.change === "can't reproduce" ? `can only copy ${name} approximately` : `can't copy ${name}`;
     return `this lab runs on ${r.engine}, which ${how}, because it uses ${what}. That rule could change what ${p.from} can reach on ${p.to}, so the lab's answer might not match your real tailnet.`;
@@ -165,8 +168,8 @@ export function untested(ports, seen) {
 
 // lines is the map's lines: one per direction, from → to, holding every
 // test result on it and the policy's ports nothing has proven. Each says
-// whether anything on it is allowed (an arrow) or all of it blocked (a
-// bar), how far it's proven, and a label with a mark per port:
+// what the policy and tests expect: something allowed (an arrow) or all
+// of it blocked (a bar), whatever the traffic did; how far it's proven, and a label with a mark per port:
 // ✓ allowed, ✕ blocked, then ? not proven or ! failed.
 export function lines(view, run) {
   const by = new Map();

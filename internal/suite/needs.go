@@ -28,8 +28,9 @@ type Needs struct {
 type Refusal struct {
 	Engine     string            `json:"engine"`
 	Capability engine.Capability `json:"capability"`
-	// Rule is the policy rule the reason comes from, as a pointer such as
-	// /grants/2, or "" when it's the test's own need.
+	// Rule is the place in the policy the reason comes from, as a pointer
+	// such as /grants/2 or /defaultSrcPosture, or "" when it's the test's
+	// own need.
 	Rule string `json:"rule,omitempty"`
 	// Change is how the engine's copy of the policy treats the rule,
 	// "leaves out" or "can't reproduce", or "" when the engine refuses
@@ -77,7 +78,7 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 		}
 	}
 	if pl.t.Policy != nil && len(pl.t.Policy.Policy.DefaultSrcPosture) > 0 {
-		add(engine.Posture, "the policy's defaultSrcPosture applies to every rule", "")
+		add(engine.Posture, "the policy's defaultSrcPosture applies to every rule", "/defaultSrcPosture")
 	}
 	if len(t.When) > 0 {
 		add(engine.Posture, "it pins a device condition (when)", "")

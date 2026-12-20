@@ -242,7 +242,7 @@ function App() {
   const gs = useMemo(() => buildGroups(list), [list]);
   const of = (v) => list.filter((r) => r.verdict === v);
   const state = error ? "Disconnected" : !view ? "Connecting…" : run
-    ? html`<b>results</b> from the last <code>tailsuite test</code>`
+    ? html`<b>results</b> from the last <code>tailsuite test</code> · ${run.version}, profile <b>${run.profile}</b>${run.strict ? ", strict" : ""}`
     : html`<b>lab up</b>, no run yet`;
   const failed = of("failed"), untested = of("untested"), held = of("held");
   return html`<div class="ui A A-side">

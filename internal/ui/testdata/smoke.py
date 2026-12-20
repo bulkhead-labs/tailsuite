@@ -304,6 +304,7 @@ with sync_playwright() as p:
         return {
             ports: p.map(x => x.port),
             oneLine: ls.length === 1 && ls[0].claims.length === 1,
+            tone: ls[0].tone,
             chips: ls[0].chips.map(c => [c.port, c.policy]),
             oldText: old[0] && old[0].why && old[0].why.text,
             oldFrom: old[0] && old[0].from,
@@ -314,6 +315,7 @@ with sync_playwright() as p:
           "a bare port left TCP covered only: %s" % model["ports"])
     check(model["oneLine"] and len(model["chips"]) == 4 and sum(1 for c in model["chips"] if c[1]) == 3,
           "policy chips didn't ride the allow line: %s" % model)
+    check(model["tone"] == "untested", "a policy-only chip let its line look held: %s" % model)
     check(model["oldFrom"] == "a" and model["oldText"] == "The lab lost its mind.",
           "an old result's free text fallback = %s" % model)
 

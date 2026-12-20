@@ -51,7 +51,7 @@ export function lines(view, rows, policy) {
       ? "idle"
       : l.claims.some((r) => r.state === "failed")
         ? "failed"
-        : l.claims.some((r) => r.state !== "held") ? "untested" : "held";
+        : l.claims.some((r) => r.state !== "held") || l.policies.length > 0 ? "untested" : "held";
     return {
       ...l,
       chips: [...chips.values()],

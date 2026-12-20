@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -11,14 +12,19 @@ import (
 )
 
 // View is the map drawn before any traffic: the lab's devices, the
-// policy's rules, and the paths they say exist. None of it is proven;
-// the page labels it unverified, and tests' results replace it path by
-// path.
+// policy's rules, the paths they say exist and the planned suite. None of
+// it is proven; the page labels it unverified, and tests' results replace
+// it path by path.
 type View struct {
-	Project string   `json:"project"`
-	Devices []Device `json:"devices"`
-	Rules   []Rule   `json:"rules,omitempty"`
-	Paths   []Path   `json:"paths"`
+	Project    string   `json:"project"`
+	PolicyFile string   `json:"policyFile,omitempty"`
+	Devices    []Device `json:"devices"`
+	Rules      []Rule   `json:"rules,omitempty"`
+	Paths      []Path   `json:"paths"`
+	// Tests is the suite as planned, before any traffic. Problems are why
+	// the suite couldn't be planned; the page stays up either way.
+	Tests    []suite.Planned `json:"tests,omitempty"`
+	Problems []string        `json:"problems,omitempty"`
 }
 
 // Rule is one accept rule of the policy, for the page to say in words.
@@ -56,9 +62,27 @@ type Path struct {
 	Rules []string `json:"rules"`
 }
 
+// WithSuite fills the planned tests, or the reasons they couldn't be
+// planned. It never stops the page: problems are shown beside the map.
+func (v *View) WithSuite(planned []suite.Planned, err error) *View {
+	if err != nil {
+		var le *suite.LoadError
+		if errors.As(err, &le) {
+			for _, p := range le.Problems {
+				v.Problems = append(v.Problems, p.Error())
+			}
+		} else {
+			v.Problems = append(v.Problems, err.Error())
+		}
+		return v
+	}
+	v.Tests = planned
+	return v
+}
+
 // NewView draws the map from a project.
 func NewView(p *project.Project) View {
-	v := View{Project: filepath.Base(p.Dir)}
+	v := View{Project: filepath.Base(p.Dir), PolicyFile: project.PolicyFile}
 	for _, d := range p.Tailnet.Devices {
 		v.Devices = append(v.Devices, Device{Name: d.Name, User: d.User, Tags: d.Tags, OS: d.OS})
 	}

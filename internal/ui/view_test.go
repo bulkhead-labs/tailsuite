@@ -1,11 +1,15 @@
 package ui
 
 import (
+	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
+	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
 func TestTheViewDrawsThePolicysPaths(t *testing.T) {
@@ -14,6 +18,9 @@ func TestTheViewDrawsThePolicysPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := NewView(p)
+	if v.PolicyFile != "policy.hujson" {
+		t.Errorf("policyFile = %q", v.PolicyFile)
+	}
 	if len(v.Devices) != 4 {
 		t.Errorf("devices: %+v", v.Devices)
 	}
@@ -36,6 +43,71 @@ func TestTheViewDrawsThePolicysPaths(t *testing.T) {
 	}
 	if g := v.Rules[2]; len(g.Missing) != 1 || !strings.Contains(g.Missing[0], "ipset:office") {
 		t.Errorf("grant 3's missing = %q, want the IP set the map can't draw", g.Missing)
+	}
+}
+
+func TestWithSuitePlansTestsOrRecordsProblems(t *testing.T) {
+	p, err := project.Load("../suite/testdata/startup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := headscale.New(headscale.Config{})
+	low, err := e.Lower(p.Tailnet)
+	if err != nil || low.Err() != nil {
+		t.Fatalf("%v %v", err, low.Err())
+	}
+	tests, err := suite.ReadDir(p.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests = append(tests, suite.PolicyTests(p.Tailnet.Policy)...)
+	planned, err := suite.Build(p, tests, e.Capabilities(), low)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned[0].Comment = "The author's note."
+	v := NewView(p)
+	if got := v.WithSuite(planned, nil); len(got.Tests) != len(planned) || len(got.Problems) != 0 {
+		t.Fatalf("tests %d problems %v", len(got.Tests), got.Problems)
+	}
+	// The planned suite serialises with its fields and planned pairs, and
+	// without the planner's needs.
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw struct {
+		PolicyFile string           `json:"policyFile"`
+		Tests      []map[string]any `json:"tests"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if raw.PolicyFile != "policy.hujson" || len(raw.Tests) != len(planned) {
+		t.Fatalf("view JSON: %s", b)
+	}
+	first := raw.Tests[0]
+	for _, k := range []string{"name", "from", "to", "port", "protocols", "expect", "where", "labels", "comment", "pairs"} {
+		if _, ok := first[k]; !ok {
+			t.Errorf("planned test JSON lacks %q: %v", k, first)
+		}
+	}
+	if p, ok := first["pairs"].([]any); !ok || len(p) == 0 {
+		t.Errorf("planned pairs = %v", first["pairs"])
+	} else if pair, ok := p[0].(map[string]any); !ok || pair["needs"] != nil {
+		t.Errorf("a planned pair serialised its needs: %v", p[0])
+	}
+	// Problems fill Problems instead, and LoadError's list isn't flattened
+	// into one line.
+	v = NewView(p)
+	got := v.WithSuite(nil, &suite.LoadError{Problems: []error{errors.New("bad test"), errors.New("another")}})
+	if len(got.Tests) != 0 || !slices.Equal(got.Problems, []string{"bad test", "another"}) {
+		t.Errorf("problems = %v tests = %d", got.Problems, len(got.Tests))
+	}
+	v = NewView(p)
+	got = v.WithSuite(nil, errors.New("could not lower"))
+	if len(got.Problems) != 1 || got.Problems[0] != "could not lower" {
+		t.Errorf("plain problem = %v", got.Problems)
 	}
 }
 

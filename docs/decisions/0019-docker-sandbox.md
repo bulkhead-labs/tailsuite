@@ -29,8 +29,18 @@ through the sandbox's exec channel, not over a separate network.
   process that made them exits. That suits tests, not a lab that `up`
   leaves running for `down` to remove. Without the reaper, it adds little
   over the client, and a second set of dependencies.
-- **It connects where `DOCKER_HOST` says, or to the default socket.**
-  Docker contexts (Colima, OrbStack, Rancher Desktop) are #49.
+- **It follows the current Docker context as the `docker` CLI does**
+  (#49, 2026-12-20): `DOCKER_HOST`, then `DOCKER_CONTEXT`, then
+  `currentContext` in `config.json` (`DOCKER_CONFIG`, else `~/.docker`),
+  then the default socket. A named context's `docker` endpoint host comes
+  from `contexts/meta/<sha256(name)>/meta.json`, so Colima, OrbStack and
+  Rancher Desktop work without setting `DOCKER_HOST`.
+  - **It refuses a context with TLS material, or an `ssh://` host,** with
+    an error naming the context. TLS material is `SkipTLSVerify` or files
+    under `contexts/tls/<sha256(name)>/docker/`. `DOCKER_HOST` keeps its
+    `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH` handling.
+  - **Its "can't reach the Docker Engine" error names the host and context
+    it tried.**
 - **It refuses a Docker Engine whose internal networks leak DNS:**
   anything before 26.0.0 except 25.0.5+ and 23.0.11+ (24.x was never
   fixed).
@@ -253,5 +263,7 @@ type Sandbox interface {
   tier.
 - **20 more Go modules**, most of them OpenTelemetry and OCI types that
   the Docker client needs.
-- **Docker contexts aren't followed yet** (#49). On Colima or Rancher
-  Desktop, users set `DOCKER_HOST` until then.
+- **Contexts with TLS material or an `ssh://` host are refused** (#49),
+  with an error naming the context. A TLS context can be used through
+  `DOCKER_HOST` with `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH`; SSH Docker
+  hosts aren't supported.

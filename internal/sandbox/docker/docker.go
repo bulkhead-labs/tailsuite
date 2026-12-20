@@ -42,8 +42,9 @@ type Sandbox struct {
 
 var _ sandbox.Sandbox = (*Sandbox)(nil)
 
-// New connects to the Docker Engine named by the environment (DOCKER_HOST,
-// or the default socket) and returns a sandbox for a new run.
+// New connects to the Docker Engine chosen the way the docker CLI does
+// (DOCKER_HOST, DOCKER_CONTEXT, the current context in the Docker config, or
+// the default socket) and returns a sandbox for a new run.
 func New(ctx context.Context) (*Sandbox, error) { return NewFor(ctx, "") }
 
 // NewFor is New for a project: everything the run creates also carries
@@ -143,22 +144,36 @@ func (s *Sandbox) Nodes() []sandbox.Node {
 	return out
 }
 
-// Connect returns a client for the Docker Engine named by the environment,
-// after checking that it answers, and that its internal networks keep DNS
-// inside the lab.
+// Connect returns a client for the Docker Engine chosen the way the docker
+// CLI does (see New), after checking that it answers, and that its internal
+// networks keep DNS inside the lab.
 func Connect(ctx context.Context) (*client.Client, error) {
 	cli, _, err := connect(ctx)
 	return cli, err
 }
 
 func connect(ctx context.Context) (*client.Client, client.ServerVersionResult, error) {
-	cli, err := client.New(client.FromEnv) // negotiates the API version by default
+	ep, err := resolveEndpoint()
 	if err != nil {
-		return nil, client.ServerVersionResult{}, fmt.Errorf("docker: %w", err)
+		return nil, client.ServerVersionResult{}, err
+	}
+	var opts []client.Opt
+	if ep.context != defaultDockerContext {
+		// A named context supplies its own host; ignore DOCKER_TLS_* env.
+		opts = []client.Opt{client.WithHost(ep.host), client.WithAPIVersionFromEnv()}
+	} else {
+		// The default context keeps the docker client's env handling for
+		// DOCKER_HOST TLS and API version.
+		opts = []client.Opt{client.WithTLSClientConfigFromEnv(), client.WithHost(ep.host), client.WithAPIVersionFromEnv()}
+	}
+	// New negotiates the API version by default.
+	cli, err := client.New(opts...)
+	if err != nil {
+		return nil, client.ServerVersionResult{}, fmt.Errorf("docker: connecting to the Docker Engine at %s (context %q): %w", ep.host, ep.context, err)
 	}
 	if _, err := cli.Ping(ctx, client.PingOptions{NegotiateAPIVersion: true}); err != nil {
 		_ = cli.Close()
-		return nil, client.ServerVersionResult{}, fmt.Errorf("docker: can't reach the Docker Engine at %s (is it running? DOCKER_HOST chooses another): %w", cli.DaemonHost(), err)
+		return nil, client.ServerVersionResult{}, unreachableError(cli.DaemonHost(), ep.context, err)
 	}
 	v, err := cli.ServerVersion(ctx, client.ServerVersionOptions{})
 	if err == nil {

@@ -1,0 +1,357 @@
+// The page's model (#93): every test is an intent, and every row is one
+// device pair on one port, from one test. A row and a chip on the map are
+// the same thing. Verdicts are held, failed or untested (UNKNOWN, REFUSED,
+// skipped, waiting); nothing unproven ever becomes held (0001).
+import {
+  CAUSE, MEANING, protocols, onWords, up, unique, andList, stop, capFirst,
+  ruleAt, portLabel, untested,
+} from "./words.mjs";
+
+const VERDICT = { PASS: "held", FAIL: "failed", UNKNOWN: "untested", REFUSED: "untested" };
+
+export const STATE_WORD = {
+  held: "held", failed: "failed", untested: "not tested",
+  skipped: "left out of this run", waiting: "not run yet",
+};
+
+export function verdictWords(row) {
+  const word = row.deny ? "block" : "allow";
+  switch (row.state) {
+    case "held": return `The ${word} held.`;
+    case "failed": return `The ${word} failed.`;
+    case "untested": return "Couldn't be tested here.";
+    case "skipped": return "Left out of this run.";
+    case "waiting": return "Not run yet.";
+    default: return "Couldn't be tested here.";
+  }
+}
+
+export function sentence(row) {
+  return `${row.from} should ${row.deny ? "not " : ""}connect to ${row.to} on ${row.on}`;
+}
+
+// ruleCoversTest says whether one of a rule's ports covers a test's port
+// and protocols.
+function ruleCoversTest(r, t) {
+  const ps = protocols(t);
+  for (const p of r.ports || []) {
+    if (p === "*") return true;
+    if (p === "app") continue;
+    const i = p.indexOf(":");
+    if (i < 0) {
+      if (p === String(t.port)) return true;
+    } else {
+      const proto = p.slice(0, i).toLowerCase(), n = p.slice(i + 1);
+      if ((n === "*" || n === String(t.port)) && ps.includes(proto)) return true;
+    }
+  }
+  return false;
+}
+
+// allowedBy is the rules that let from reach to on what t asserts.
+function allowedBy(view, from, to, t) {
+  const path = (view.paths || []).find((p) => p.from === from && p.to === to);
+  return ((path && path.rules) || [])
+    .map((id) => (view.rules || []).find((r) => r.id === id))
+    .filter((r) => r && ruleCoversTest(r, t));
+}
+
+function whereFor(t, view) {
+  const m = /^\/(tests|sshTests)\/(\d+)\//.exec(t.where || "");
+  if (t.source === "policy" && m) return `${view.policyFile || "policy.hujson"}, ${m[1]}[${m[2]}]`;
+  return t.where || "";
+}
+
+// saysText is what the traffic did, for a row that held or failed.
+function saysText(view, row, pair) {
+  if (!pair) return "";
+  const t = row.test, deny = t.expect === "deny";
+  const halves = pair.halves || [];
+  const first = halves[0] ? halves[0].protocol : protocols(t)[0];
+  const on = `${up(first)} ${t.port}`;
+  if (row.state === "held") {
+    if (!deny) {
+      const blind = halves.find((h) => h.saw === "unknown");
+      const also = blind ? ` ${up(blind.protocol)} wasn't probed${blind.reason ? ` (${stop(blind.reason)})` : ""}.` : "";
+      return `${row.from} connected to ${row.to}${pair.probe === "http" ? " over HTTP" : ""} on ${on}.` + also;
+    }
+    const ctl = halves.find((h) => h.control && h.control.alive);
+    if (ctl) {
+      const c = ctl.control;
+      return `${row.from} couldn't connect to ${row.to} on ${on}. ${row.to} was up (it answered ${c.from === row.to ? "itself" : c.from}), so the block is real.`;
+    }
+    return `${row.from} couldn't connect to ${row.to} on ${on}.`;
+  }
+  if (row.state === "failed") {
+    if (deny) {
+      const by = allowedBy(view, row.from, row.to, t);
+      const quote = by.map((r) => (r.comment ? `${r.id} (“${stop(r.comment)}”)` : r.id));
+      const why = quote.length
+        ? ` ${capFirst(andList(quote))} ${by.length > 1 ? "allow" : "allows"} it.`
+        : " No rule on the page explains it.";
+      return `${row.from} connected to ${row.to} on ${on}.` + why;
+    }
+    const reason = pair.reason || t.reason || "";
+    return `${row.from} couldn't connect to ${row.to} on ${on}.` + (reason ? ` ${capFirst(stop(reason))}.` : "");
+  }
+  return "";
+}
+
+function causeKey(row, code) {
+  if (code === "unresolved") {
+    const sel = row.side === "to" ? row.test.to : row.test.from;
+    return `unresolved:${row.identity || ""}:${row.side || ""}:${sel || ""}`;
+  }
+  if (code === "skipped") {
+    const b = row.test.skippedBy || {};
+    return `skipped:${b.flag || ""}:${b.value || ""}:${row.test.skipped || ""}`;
+  }
+  if (code === "engine") {
+    const r = row.refusal || {};
+    return `engine:${(r.rule || "").toLowerCase()}:${r.capability || ""}:${r.engine || ""}`;
+  }
+  if (code === "no-probe") return `no-probe:${row.half ? row.half.protocol : ""}:${row.half ? row.half.issue || "" : ""}`;
+  if (code === "unproved" || code === "moved") return `${code}:${row.detail || ""}`;
+  return code;
+}
+
+function whyFor(row) {
+  const code = row.causeCode, c = CAUSE[code];
+  if (!c) {
+    const detail = row.detail || "";
+    return {
+      code: "lab",
+      key: "lab:" + detail,
+      title: "The lab couldn't set this up",
+      text: detail ? capFirst(stop(detail)) + "." : MEANING.UNKNOWN,
+      prove: "",
+    };
+  }
+  return {
+    code,
+    key: causeKey(row, code),
+    title: typeof c.title === "function" ? c.title(row) : c.title,
+    text: c.text(row),
+    prove: c.prove ? c.prove(row) : "",
+  };
+}
+
+function refusalOf(pair, view) {
+  const seen = new Set();
+  const rs = (pair.refusals || []).filter((r) => {
+    const k = (r.rule || "").toLowerCase() + " " + r.capability;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  const refusal = rs.find((r) => r.rule) || rs[0] || null;
+  return { refusal, rule: refusal ? ruleAt(view, refusal.rule) || null : null };
+}
+
+function causeOf(row, view) {
+  let code = "", half = null, refusal = null, rule = null;
+  const pair = row.pair, t = row.test;
+  if (row.state === "waiting") code = "waiting";
+  else if (row.state === "skipped") code = "skipped";
+  else if (row.notInRun) code = "notrun";
+  else if (row.state === "untested") {
+    if (pair && pair.cause) {
+      switch (pair.cause) {
+        case "engine": {
+          const r = refusalOf(pair, view);
+          if (r.refusal) { code = "engine"; refusal = r.refusal; rule = r.rule; }
+          break;
+        }
+        case "moved": code = "moved"; break;
+        case "unproved": code = "unproved"; break;
+        case "needs-ssh": code = "needs-ssh"; break;
+        case "halves": {
+          const hs = pair.halves || [];
+          const bad = hs.find((h) => h.cause);
+          if (bad) { code = bad.cause; half = bad; }
+          break;
+        }
+        default: break; // an old or unknown cause: show the runner's text
+      }
+    } else if (t.cause) {
+      if (t.cause === "unresolved" || t.cause === "no-port" || t.cause === "same-device" ||
+          t.cause === "no-listener" || t.cause === "tofu" || t.cause === "unproved") {
+        code = t.cause;
+      }
+    } else if (pair && (pair.refusals || []).length) {
+      const r = refusalOf(pair, view);
+      if (r.refusal) { code = "engine"; refusal = r.refusal; rule = r.rule; }
+    } else if (pair && (pair.halves || []).some((h) => h.cause)) {
+      half = pair.halves.find((h) => h.cause);
+      code = half.cause;
+    }
+  }
+  row.causeCode = code;
+  row.half = half;
+  row.refusal = refusal;
+  row.rule = rule;
+}
+
+// Builds one row per test and device pair (or one loose row when the test
+// has no pair). Result pairs win when a run has them; otherwise the
+// planned pairs are used, as for a skipped test or before any run.
+export function rows(view, run) {
+  const out = [];
+  const got = new Map(((run && run.tests) || []).map((t) => [t.name, t]));
+  const seenTests = new Set();
+  let n = 0;
+
+  function addTest(plan, res, testOnlyInResult) {
+    const t = { ...(plan || {}), ...(res || {}) };
+    t.name = (plan && plan.name) || (res && res.name) || "";
+    t.from = (res && res.from) || (plan && plan.from) || "";
+    t.to = (res && res.to) || (plan && plan.to) || "";
+    t.comment = (res && res.comment) || (plan && plan.comment) || "";
+    t.cause = (res && res.cause) || (plan && plan.cause) || "";
+    t.identity = (res && res.identity) || (plan && plan.identity) || "";
+    t.side = (plan && plan.side) || (res && res.side) || "";
+    t.skipped = (res && res.skipped) || (plan && plan.skipped) || "";
+    t.skippedBy = (res && res.skippedBy) || (plan && plan.skippedBy) || null;
+    t.protocols = (res && res.protocols && res.protocols.length) ? res.protocols
+      : (plan && plan.protocols && plan.protocols.length ? plan.protocols : ["tcp"]);
+    t.port = (res && res.port) || (plan && plan.port) || 0;
+    t.expect = (res && res.expect) || (plan && plan.expect) || "allow";
+    t.where = (res && res.where) || (plan && plan.where) || "";
+    t.source = (res && res.source) || (plan && plan.source) || "tests";
+    t.labels = (res && res.labels) || (plan && plan.labels) || [];
+    t.unknown = (plan && plan.unknown) || "";
+    t.result = (res && res.result) || "";
+    t.reason = (res && res.reason) || "";
+    const notInRun = !!run && !res && !testOnlyInResult;
+    const plannedPairs = ((plan && plan.pairs) || []).filter(Boolean);
+    const resultPairs = res && Array.isArray(res.pairs) ? res.pairs : [];
+    const useResultPairs = resultPairs.length > 0;
+    const pairList = useResultPairs ? resultPairs : plannedPairs;
+    const testId = "t" + (n++);
+    const rowsForTest = [];
+
+    const makeRow = (from, to, pair, index, loose) => {
+      const hasResult = !!(pair && pair.result);
+      let state;
+      if (!run) state = "waiting";
+      else if (t.skipped && !hasResult) state = "skipped";
+      else if (loose) {
+        state = hasResult ? VERDICT[pair.result] : (t.result ? VERDICT[t.result] : "untested");
+        if (!state) state = "untested";
+      } else if (hasResult) state = VERDICT[pair.result];
+      else state = notInRun ? "untested" : "untested";
+      const verdict = state === "held" ? "held" : state === "failed" ? "failed" : "untested";
+      const row = {
+        id: `${testId}:${index}`,
+        testId,
+        test: t,
+        from, to, loose,
+        deny: t.expect === "deny",
+        word: t.expect === "deny" ? "block" : "allow",
+        on: onWords(t),
+        port: t.port,
+        protocols: protocols(t),
+        state, verdict,
+        notInRun,
+        testOnlyInResult,
+        cli: (pair && pair.result) || t.result || (t.skipped ? "skipped" : ""),
+        pair: pair || null,
+        identity: t.identity || "",
+        side: t.side || "",
+        detail: (pair && pair.reason) || t.reason || t.unknown || "",
+        profile: run ? run.profile : "",
+        where: whereFor(t, view),
+        wider: !loose && (t.from !== from || t.to !== to),
+        others: [],
+      };
+      row.verdictSays = verdictWords(row);
+      row.says = (state === "held" || state === "failed") ? saysText(view, row, pair) : "";
+      if (verdict === "untested") causeOf(row, view);
+      row.why = verdict === "untested" ? whyFor(row) : null;
+      return row;
+    };
+
+    if (pairList.length > 0) {
+      pairList.forEach((pair, i) => {
+        const p = useResultPairs ? pair : { ...pair, result: "" };
+        const row = makeRow(p.from, p.to, p, i, false);
+        rowsForTest.push(row);
+      });
+    } else {
+      const row = makeRow(t.from, t.to, null, 0, true);
+      rowsForTest.push(row);
+    }
+    for (const r of rowsForTest) {
+      r.others = rowsForTest.filter((x) => x !== r).map((x) => ({
+        from: x.from, to: x.to, state: x.state, verdict: x.verdict,
+      }));
+    }
+    out.push(...rowsForTest);
+  }
+
+  for (const plan of view.tests || []) {
+    seenTests.add(plan.name);
+    addTest(plan, got.get(plan.name), false);
+  }
+  for (const res of (run && run.tests) || []) {
+    if (seenTests.has(res.name)) continue;
+    addTest(null, res, true);
+  }
+  out.sort((a, b) =>
+    a.from.localeCompare(b.from) || a.to.localeCompare(b.to) ||
+    Number(a.port) - Number(b.port) || a.test.name.localeCompare(b.test.name));
+  return out;
+}
+
+// groups groups untested rows by the cause that stopped them.
+export function groups(list) {
+  const by = new Map();
+  for (const r of list) {
+    if (r.verdict !== "untested" || !r.why) continue;
+    const k = r.why.key;
+    if (!by.has(k)) by.set(k, { key: k, why: r.why, rows: [] });
+    by.get(k).rows.push(r);
+  }
+  return [...by.values()];
+}
+
+// counts is the headline and tally: intents by verdict, never folding
+// untested into held.
+export function counts(list) {
+  const n = (v) => list.filter((r) => r.verdict === v).length;
+  return {
+    failed: n("failed"),
+    untested: n("untested"),
+    held: n("held"),
+    total: list.length,
+    tests: unique(list.map((r) => r.test && r.test.name).filter(Boolean)).length,
+    waiting: list.length > 0 && list.every((r) => r.state === "waiting"),
+  };
+}
+
+// policyOnly lists the ports a policy path allows that no test on that
+// pair asks about, using real protocol coverage: a bare port covers
+// protocols, so proving TCP leaves UDP.
+export function policyOnly(view, list) {
+  const out = [];
+  for (const path of view.paths || []) {
+    const seen = new Set();
+    for (const r of list) {
+      if (r.loose || r.from !== path.from || r.to !== path.to) continue;
+      for (const proto of protocols(r.test)) seen.add(proto.toLowerCase() + ":" + r.test.port);
+    }
+    for (const p of untested(path.ports || [], seen)) {
+      const rules = (path.rules || []).map((id) => (view.rules || []).find((r) => r.id === id)).filter(Boolean);
+      out.push({
+        id: `policy:${path.from}>${path.to}:${p.port}:${(p.except || []).join("+")}`,
+        from: path.from, to: path.to,
+        port: p, rules,
+        sentence: `${path.from} can connect to ${path.to} on ${portLabel(p)}`,
+      });
+    }
+  }
+  out.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to) || a.port.port.localeCompare(b.port.port));
+  return out;
+}
+
+export { VERDICT };

@@ -1,10 +1,14 @@
-// The tailsuite lab UI (decision 0017). It trades the link's one-time
-// secret for a session, streams the map and the results, and draws them.
+// The tailsuite lab UI (decisions 0017, 0031, 0035, 0036). Verdict first:
+// what failed, what couldn't be tested here and why, what held, and what
+// the policy allows with no test. The map is on the side, and a row and a
+// line on the map are the same intent. It keeps the one-time link trade,
+// the session secret and the Server-Sent Events stream.
 import { h, render } from "./vendor/preact.mjs";
 import { useEffect, useMemo, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
-import cytoscape from "./vendor/cytoscape.mjs";
-import { MEANING, lines, provesLine, provesPair, provesRule, ruleSays, whyNot } from "./explain.mjs";
+import { portLabel, ruleRef } from "./words.mjs";
+import { rows as buildRows, groups as buildGroups, counts as countRows, policyOnly, STATE_WORD } from "./model.mjs";
+import { LabMap, matches, matchesPolicy, picked } from "./map.mjs";
 
 const html = htm.bind(h);
 const KEY = "tailsuite-session";
@@ -69,225 +73,139 @@ async function stream(sess, on, signal) {
   }
 }
 
-// onLine says whether a line is part of the selection: the selected
-// path, a line the selected test probed, or one the selected rule draws.
-function onLine(sel, l) {
-  if (!sel) return false;
-  if (sel.test) return l.tests.some(({ t }) => t.name === sel.test);
-  if (sel.rule) return l.rules.includes(sel.rule);
-  return l.from === sel.from && l.to === sel.to;
+const WORD = { held: "Held", failed: "Failed", untested: "Not tested", skipped: "Left out", waiting: "Not run yet", notest: "No test" };
+const PATH = { held: "M4 10.5l4 4 8-9", failed: "M5 5l10 10M15 5L5 15" };
+const GLYPH = { untested: "?", skipped: "–", waiting: "·", notest: "·" };
+
+// Mark is the verdict's square: filled when traffic proved something,
+// hollow and dashed when nothing did.
+function Mark({ v, small }) {
+  return html`<span class=${"mark mark-" + v + (small ? " mark-s" : "")} role="img" aria-label=${WORD[v] || v}>
+    ${PATH[v]
+      ? html`<svg viewBox="0 0 20 20" aria-hidden="true"><path d=${PATH[v]} fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="square" /></svg>`
+      : (GLYPH[v] || "·")}
+  </span>`;
 }
 
-// picked says whether a test is part of the selection: the test itself,
-// or one that probed a selected line.
-function picked(sel, t, ls) {
-  if (!sel) return false;
-  if (sel.test) return sel.test === t.name;
-  return !t.skipped && ls.some((l) => onLine(sel, l) && l.tests.some((x) => x.t === t));
+function Stamp({ v }) {
+  return html`<span class=${"stamp stamp-" + v}><${Mark} v=${v} small />${WORD[v]}</span>`;
 }
 
-function token(name) {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+// Cli is the word tailsuite test prints for the same result, kept as a
+// small grey tag.
+const Cli = ({ w }) => (w ? html`<span class="cli" title="What tailsuite test prints for this">${w}</span>` : null);
+
+// Say is the intent in a plain sentence. Allow or block is said in words,
+// never in color.
+function Say({ r }) {
+  return html`<span class="say"><code class="nm">${r.from}</code> should ${r.deny ? html`<b class="not">not</b> ` : ""}connect to <code class="nm">${r.to}</code> on ${r.on}</span>`;
 }
 
-// cyStyle draws a line by what's on it: an arrow if the policy or a test
-// expects anything on it allowed, a bar if every test expects a block; solid once proven, dashed from
-// the policy alone, dotted when a test couldn't prove it, red on a FAIL.
-function cyStyle() {
-  const text = token("--bh-text"), muted = token("--bh-muted"), surface = token("--bh-surface"), mono = token("--bh-font-mono");
-  const pass = token("--ui-pass"), fail = token("--ui-fail"), unproven = token("--ui-unproven");
-  return [
-    { selector: "node", style: {
-      "background-color": surface, "border-width": 2, "border-color": text, shape: "round-rectangle",
-      width: 120, height: 44, label: "data(label)", color: text, "text-valign": "center",
-      "font-family": mono, "font-size": 13 } },
-    { selector: "edge", style: {
-      "curve-style": "bezier", "control-point-step-size": 70, "target-arrow-shape": "triangle", "arrow-scale": 1.3,
-      width: 3, "line-color": muted, "target-arrow-color": muted, label: "data(label)", "text-events": "yes",
-      "font-family": mono, "font-size": 11, color: text, "text-wrap": "wrap",
-      "text-background-color": surface, "text-background-opacity": 1, "text-background-padding": 3 } },
-    { selector: "edge.blocks", style: { "target-arrow-shape": "tee" } },
-    { selector: "edge.proven.allows", style: { "line-color": pass, "target-arrow-color": pass } },
-    { selector: "edge.proven.blocks", style: { "line-color": text, "target-arrow-color": text } },
-    { selector: "edge.unverified", style: { "line-style": "dashed", width: 2 } },
-    { selector: "edge.unproven", style: { "line-style": "dotted", "line-color": unproven, "target-arrow-color": unproven } },
-    { selector: "edge.fail", style: { "line-color": fail, "target-arrow-color": fail, width: 4 } },
-    { selector: "edge.dim", style: { opacity: 0.25 } },
-    { selector: "edge.sel", style: { width: 5, "overlay-color": token("--bh-accent"), "overlay-opacity": 0.18, "overlay-padding": 6, "z-index": 10 } },
-  ];
-}
-
-const LOCKED = html`<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`;
-const UNLOCKED = html`<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.8"/></svg>`;
-
-// LabMap draws the devices and lines. Locked, as it starts, it stays
-// centered and still, so scrolling the page never zooms it; unlocked, it
-// zooms, pans, and devices can be dragged. Locking again centers it.
-function LabMap({ devices, ls, sel, onSelect }) {
-  const box = useRef(null), cy = useRef(null), pick = useRef(onSelect), held = useRef(true), laid = useRef("");
-  const [locked, setLocked] = useState(true);
-  pick.current = onSelect;
-  useEffect(() => {
-    const c = cytoscape({ container: box.current, style: cyStyle(), userZoomingEnabled: false, userPanningEnabled: false,
-      autoungrabify: true, boxSelectionEnabled: false, autounselectify: true });
-    cy.current = c;
-    // A tap on a line, or its label, selects it; a tap on the background clears it.
-    c.on("tap", "edge", (e) => pick.current({ from: e.target.data("from"), to: e.target.data("to"), via: "map" }));
-    c.on("tap", (e) => { if (e.target === c) pick.current(null); });
-    const mq = matchMedia("(prefers-color-scheme: dark)");
-    const restyle = () => cy.current && cy.current.style(cyStyle());
-    mq.addEventListener("change", restyle);
-    // Center again when the panel changes size, as on rotating a phone.
-    const ro = new ResizeObserver(() => { c.resize(); if (held.current) c.fit(undefined, 30); });
-    ro.observe(box.current);
-    return () => { ro.disconnect(); mq.removeEventListener("change", restyle); c.destroy(); };
-  }, []);
-  useEffect(() => {
-    // Devices are laid out again only when they change, so a new run
-    // never moves them.
-    const c = cy.current, key = devices.map((d) => d.name).join("\n");
-    c.edges().remove();
-    const fresh = key !== laid.current;
-    if (fresh) {
-      c.nodes().remove();
-      c.add(devices.map((d) => ({ data: { id: "n:" + d.name, label: d.name } })));
-      laid.current = key;
-    }
-    const names = new Set(devices.map((d) => d.name));
-    c.add(ls.filter((l) => names.has(l.from) && names.has(l.to)).map((l) => ({
-      data: { id: "l:" + l.from + ">" + l.to, source: "n:" + l.from, target: "n:" + l.to, from: l.from, to: l.to, label: l.label },
-      classes: l.state + " " + (l.allows ? "allows" : "blocks"),
-    })));
-    if (fresh) c.layout({ name: c.nodes().length > 8 ? "cose" : "circle", padding: 40, animate: false }).run();
-    if (fresh || held.current) c.fit(undefined, 30);
-  }, [devices, ls]);
-  useEffect(() => {
-    const c = cy.current;
-    held.current = locked;
-    c.userZoomingEnabled(!locked);
-    c.userPanningEnabled(!locked);
-    c.autoungrabify(locked);
-    if (locked) c.fit(undefined, 30);
-  }, [locked]);
-  useEffect(() => {
-    const c = cy.current;
-    c.edges().removeClass("sel dim");
-    if (!sel) return;
-    const on = c.edges().filter((e) => onLine(sel, ls.find((l) => l.from === e.data("from") && l.to === e.data("to"))));
-    on.addClass("sel");
-    c.edges().difference(on).addClass("dim");
-  }, [sel, ls]);
-  return html`<div class="mapbox">
-    <div class="map" ref=${box} role="img" aria-label="Map of the lab's devices and lines. The same lines are listed under it."></div>
-    <button type="button" class="lock" aria-pressed=${locked ? "true" : "false"} aria-label="Lock the map in place"
-      title=${locked ? "Locked: the map stays centered. Unlock it to zoom, pan and move devices." : "Unlocked: scroll to zoom, drag to pan or move devices. Lock it to center it again."}
-      onClick=${() => setLocked(!locked)}>${locked ? LOCKED : UNLOCKED}<span>${locked ? "Locked" : "Unlocked"}</span></button>
+// Why is the reason something wasn't tested, and what would prove it.
+function Why({ w, title }) {
+  return html`<div class="why">
+    ${title !== false && html`<b class="why-t">${w.title}</b>`}
+    <p>${w.text}</p>
+    ${w.prove && html`<p class="fix"><b>To prove it</b> ${w.prove}</p>`}
   </div>`;
 }
 
-// Outcome is a result's badge, which says what it means on hover or
-// focus (and to a screen reader, always).
-function Outcome({ kind }) {
-  return html`<span class="outcome" tabindex="0"><span class=${"result " + kind}>${kind}</span><span class="tip" role="tooltip">${MEANING[kind]}</span></span>`;
+const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+
+function Headline({ c }) {
+  if (c.total === 0) {
+    return html`<div class="A-head"><h1>No intents yet.</h1><p>Add tests to <code>tests/</code> or to the policy's own <code>tests</code>.</p></div>`;
+  }
+  if (c.waiting) {
+    return html`<div class="A-head"><h1>Nothing has run yet.</h1>
+      <p>${n(c.total, "intent is", "intents are")} waiting. Run <code>tailsuite test</code> in this folder.</p></div>`;
+  }
+  const rest = [
+    c.held && `${c.held} held`,
+    c.untested && `${c.untested} couldn't be tested here${c.failed ? "" : ", so " + (c.untested === 1 ? "it isn't" : "they aren't") + " proven"}`,
+  ].filter(Boolean).join(". ");
+  const top = c.failed
+    ? html`<h1 class="is-failed">${n(c.failed, "intent", "intents")} failed.</h1>`
+    : c.untested
+      ? html`<h1>Nothing failed.</h1>`
+      : html`<h1 class="is-held">All ${c.total} intents held.</h1>`;
+  return html`<div class="A-head">${top}${rest && html`<p>${rest}.</p>`}</div>`;
 }
 
-// Proves is what the selection means, in plain English.
-function Proves({ view, run, ls, sel, onSelect }) {
-  let title, items;
-  const t = sel && sel.test && ((run && run.tests) || []).find((x) => x.name === sel.test);
-  if (!sel) {
-    title = "What a line means";
-    items = [{ text: "Select a line on the map, a rule or a path below, or a test, to see what it means." }];
-  } else if (sel.test && !t) {
-    // A new run can drop the selected test.
-    title = sel.test;
-    items = [{ text: "This test isn't in the latest run." }];
-  } else if (t) {
-    title = t.name;
-    const kind = t.skipped ? "skipped" : t.result;
-    items = t.skipped || !(t.pairs || []).length
-      ? [{ result: kind, text: (t.skipped || t.reason || MEANING[kind]) }]
-      : t.pairs.map((p) => ({ result: p.result, text: provesPair(t, p, view), detail: p.result === "REFUSED" && p.refusals ? p.reason : "" }));
-  } else if (sel.rule) {
-    const r = (view.rules || []).find((x) => x.id === sel.rule);
-    title = sel.rule;
-    items = r ? provesRule(r, ls) : [{ text: "This rule isn't in the policy any more." }];
-  } else {
-    const l = ls.find((x) => x.from === sel.from && x.to === sel.to);
-    title = sel.from + " → " + sel.to;
-    items = l ? provesLine(l, view, ls) : [{ text: `Nothing on the map goes from ${sel.from} to ${sel.to}.` }];
-  }
-  const ruleOn = (r) => sel && (sel.rule === r.id || (!sel.rule && ls.some((l) => onLine(sel, l) && l.rules.includes(r.id))));
-  return html`<div class="proves">
-    <h3>${title}</h3>
-    <ul aria-live="polite">${items.map((l) => html`<li>
-      ${l.result ? html`<${Outcome} kind=${l.result} />` : l.rule
-        ? html`<button type="button" class="pick rule-id" onClick=${() => onSelect({ rule: l.rule.id, via: "list" })}>${l.rule.id}</button>`
-        : html`<span></span>`}
-      <span>${l.text}${l.test && html` <span class="why">(${l.test})</span>`}${l.detail && html`<details class="detail"><summary>Technical detail</summary><code>${l.detail}</code></details>`}</span></li>`)}</ul>
-    ${(view.rules || []).length > 0 && html`<div class="rules"><h4>The policy's rules</h4>
-      <ul>${view.rules.map((r) => {
-        const on = sel && sel.rule === r.id;
-        return html`<li class=${ruleOn(r) ? "sel" : ""}><button type="button" class="pick" aria-pressed=${on ? "true" : "false"}
-          onClick=${() => onSelect(on ? null : { rule: r.id, via: "list" })}><b>${r.id}</b> ${r.comment || ruleSays(r)}</button>
-          ${r.comment && html`<span class="why">${ruleSays(r)}</span>`}
-          ${(r.missing || []).length > 0 && html`<span class="why">Not all on the map: ${r.missing.join("; ")}.</span>`}</li>`;
-      })}</ul></div>`}
-    ${ls.length > 0 && html`<details class="paths"><summary>Lines as a list (${ls.length})</summary>
-      <ul>${ls.map((p) => {
-        const on = sel && !sel.test && !sel.rule && sel.from === p.from && sel.to === p.to;
-        return html`<li><button type="button" class="pick" aria-pressed=${on ? "true" : "false"}
-          onClick=${() => onSelect(on ? null : { from: p.from, to: p.to, via: "list" })}>${p.from} → ${p.to}</button></li>`;
-      })}</ul></details>`}
+function Tally({ c, tests }) {
+  const seg = (v, k, label) => k > 0 && html`<span class=${"seg seg-" + v} style=${{ flexGrow: k }}>
+    <span class="seg-bar"></span><span class="seg-n">${k}</span> <span class="seg-l">${label}</span></span>`;
+  return html`<div>
+    <div class="A-tally" role="img" aria-label=${`${c.failed} failed, ${c.untested} not tested, ${c.held} held`}>
+      ${seg("failed", c.failed, "failed")}${seg("untested", c.untested, "not tested")}${seg("held", c.held, "held")}
+    </div>
+    <p class="A-unit">${n(c.total, "intent", "intents")} from ${n(tests, "test", "tests")}. An intent is one device reaching one other on one port, so a test that covers two devices is two.</p>
   </div>`;
 }
 
-function Tests({ view, run, ls, sel, onSelect }) {
-  const list = useRef(null);
-  useEffect(() => {
-    // A line picked on the map brings its tests into view.
-    if (!sel || sel.via !== "map" || !list.current) return;
-    const first = list.current.querySelector("li.sel");
-    if (first) first.scrollIntoView({ block: "nearest" });
-  }, [sel]);
-  if (!run) {
-    return html`<p class="summary">Waiting for results. Run <code>tailsuite test</code>; they appear here as each run finishes.</p>`;
+// Row is one intent: its sentence, the verdict and what the traffic did,
+// then the test it came from in its author's words.
+function Row({ r, lead, onHot }) {
+  const t = r.test;
+  const more = r.others.length > 0 || t.comment || r.detail;
+  const hot = r.loose ? null : { from: r.from, to: r.to, deny: r.deny };
+  const enter = () => onHot(hot);
+  const leave = () => onHot(null);
+  const head = html`<${Mark} v=${r.state} />
+    <span class="row-b">
+      <span class="row-say"><${Say} r=${r} /></span>
+      <span class="row-v"><b class=${"vs vs-" + r.verdict}>${r.verdictSays}</b> ${lead !== false && r.says}</span>
+      <span class="src">
+        ${t.name && html`<span class="q">“${t.name}”</span> · `}
+        ${r.wider && html`${t.from} → ${t.to} · `}
+        ${r.where}
+        ${r.cli && html` · <${Cli} w=${r.cli} />`}
+        ${r.notInRun && html` · <span class="cli">not in the last run</span>`}
+      </span>
+    </span>`;
+  const cls = "row row-" + r.verdict;
+  if (!more) {
+    return html`<div class=${cls} data-from=${r.from} data-to=${r.to} data-state=${r.state} data-test=${t.name}
+      onMouseEnter=${enter} onMouseLeave=${leave} onFocusIn=${enter} onFocusOut=${leave}>
+      <div class="row-s">${head}</div></div>`;
   }
-  const s = run.summary || { pass: 0, fail: 0, unknown: 0, refused: 0, skipped: 0 };
-  const tests = run.tests || [];
-  return html`
-    <p class="summary"><b>${run.version}</b>, profile ${run.profile}${run.strict ? ", strict" : ""}<br/>
-      ${s.pass} passed, ${s.fail} failed, ${s.unknown} unknown, ${s.refused} refused, ${s.skipped} skipped</p>
-    <ul class="tests" ref=${list}>
-      ${tests.map((t) => {
-        const on = picked(sel, t, ls);
-        return html`<li class=${on ? "sel" : ""}>
-          <${Outcome} kind=${t.skipped ? "skipped" : t.result} />
-          <button type="button" class="pick" aria-pressed=${sel && sel.test === t.name ? "true" : "false"}
-            onClick=${() => onSelect(sel && sel.test === t.name ? null : { test: t.name, via: "list" })}>${t.name}</button>
-          ${(t.reason || t.skipped) && html`<span class="why">${whyNot(t, view)}</span>`}
-        </li>`;
-      })}
-    </ul>`;
+  return html`<details class=${cls} data-from=${r.from} data-to=${r.to} data-state=${r.state} data-test=${t.name}
+    onMouseEnter=${enter} onMouseLeave=${leave} onFocusIn=${enter} onFocusOut=${leave}>
+    <summary class="row-s">${head}</summary>
+    <div class="ev">
+      ${r.others.length > 0 && html`<div><p class="also">The same test also covers</p><ul class="claims">
+        ${r.others.map((o) => html`<li><${Mark} v=${o.state} small /><span><b class="pair">${o.from} → ${o.to}</b> ${STATE_WORD[o.state] || o.state}</span></li>`)}
+      </ul></div>`}
+      ${t.comment && html`<p class="note"><b>The author's note</b> ${t.comment}</p>`}
+      ${r.detail && html`<details class="tech"><summary>Technical detail</summary><pre>${r.detail}</pre></details>`}
+    </div>
+  </details>`;
 }
 
+function Section({ v, title, sub, count, children }) {
+  return html`<section class=${"A-sec A-sec-" + v}>
+    <h2><span class="A-h">${title}</span><span class="A-n">${count}</span><span class="A-sub">${sub}</span></h2>
+    ${children}
+  </section>`;
+}
+
+// Legend says what the three verdicts mean, and the words the terminal
+// uses for them.
 function Legend() {
-  return html`<div class="legend">
-    <span class="key marks" tabindex="0">✓ allowed · ✕ blocked · ? not proven · ! failed<span class="tip" role="tooltip">Each port on a line has a mark: ✓ the policy or the test says it's allowed, ✕ a test says it must be blocked. A ? means nothing has proven it yet; a ! means the test failed.</span></span>
-    <span class="key oneway" tabindex="0">→ one way<span class="tip" role="tooltip">Lines are one way: the arrow points from the device that opens the connection. Replies come back on it; the other direction is its own line. A bar instead of an arrow means every test on the line expects a block; red shows where the traffic disagreed.</span></span>
-    <span class="key pass" tabindex="0"><i></i>allowed, proven<span class="tip" role="tooltip">Every test on the line passed, and something on it is allowed: traffic got through as expected.</span></span>
-    <span class="key blocked" tabindex="0"><i></i>blocked, proven<span class="tip" role="tooltip">Every test on the line passed, and all of them expect a block: traffic was stopped, and the target was shown to be up.</span></span>
-    <span class="key unverified" tabindex="0"><i></i>unverified, policy only<span class="tip" role="tooltip">${MEANING.unverified}</span></span>
-    <span class="key unproven" tabindex="0"><i></i>not proven<span class="tip" role="tooltip">A test on the line came back unknown or wasn't run, so the line isn't proven either way.</span></span>
-    <span class="key fail" tabindex="0"><i></i>failed<span class="tip" role="tooltip">A test on the line failed. ${MEANING.FAIL}</span></span>
-  </div>`;
+  return html`<dl class="legend">
+    <div><dt><${Stamp} v="held" /></dt><dd>Real traffic did what the intent says. A block also needs proof the target was up. <${Cli} w="PASS" /></dd></div>
+    <div><dt><${Stamp} v="failed" /></dt><dd>Real traffic did the opposite. <${Cli} w="FAIL" /></dd></div>
+    <div><dt><${Stamp} v="untested" /></dt><dd>This lab couldn't prove it either way. It never counts as held. <${Cli} w="UNKNOWN" /> <${Cli} w="REFUSED" /> <${Cli} w="skipped" /></dd></div>
+  </dl>`;
 }
 
 function App() {
   const [view, setView] = useState(null);
   const [run, setRun] = useState(null);
   const [sel, setSel] = useState(null);
+  const [hot, setHot] = useState(null);
   const [error, setError] = useState("");
+  const bar = useRef(null);
   useEffect(() => {
     let abort = null;
     const connect = async () => {
@@ -312,20 +230,72 @@ function App() {
     connect();
     return () => { removeEventListener("hashchange", onHash); if (abort) abort.abort(); };
   }, []);
-  const ls = useMemo(() => (view ? lines(view, run) : []), [view, run]);
+  // Picking on the map brings what's picked into view.
+  useEffect(() => {
+    if (sel && bar.current) bar.current.scrollIntoView({ block: "nearest" });
+  }, [sel]);
+  const all = useMemo(() => (view ? buildRows(view, run) : []), [view, run]);
+  const policy = useMemo(() => (view ? policyOnly(view, all) : []), [view, all]);
+  const c = useMemo(() => countRows(all), [all]);
+  const list = useMemo(() => all.filter((r) => matches(sel, r)), [all, sel]);
+  const bare = useMemo(() => policy.filter((x) => matchesPolicy(sel, x)), [policy, sel]);
+  const gs = useMemo(() => buildGroups(list), [list]);
+  const of = (v) => list.filter((r) => r.verdict === v);
   const state = error ? "Disconnected" : !view ? "Connecting…" : run
-    ? html`<b>results</b> from the last <code>tailsuite test</code>` : html`<b>unverified</b>: drawn from the policy, before any traffic`;
-  return html`
-    <header class="bar"><span class="brand">tailsuite</span><span class="state">${state}</span></header>
+    ? html`<b>results</b> from the last <code>tailsuite test</code>`
+    : html`<b>lab up</b>, no run yet`;
+  const failed = of("failed"), untested = of("untested"), held = of("held");
+  return html`<div class="ui A A-side">
+    <header class="bar"><span class="brand">tailsuite</span>
+      <span class="state">${view && html`${view.project} · `}${state}</span></header>
     ${error && html`<p class="notice" role="alert">${error}</p>`}
-    ${view && html`<main>
-      <section class="panel" aria-labelledby="map-h"><h2 id="map-h">The lab</h2>
-        <${LabMap} devices=${view.devices || []} ls=${ls} sel=${sel} onSelect=${setSel} />
-        <${Legend} />
-        <${Proves} view=${view} run=${run} ls=${ls} sel=${sel} onSelect=${setSel} />
-      </section>
-      <section class="panel" aria-labelledby="tests-h"><h2 id="tests-h">Tests</h2><${Tests} view=${view} run=${run} ls=${ls} sel=${sel} onSelect=${setSel} /></section>
-    </main>`}`;
+    ${view && view.problems && view.problems.length > 0 && html`<section class="notice problems" role="alert">
+      <b>The suite couldn't be planned.</b><ul>${view.problems.map((p) => html`<li>${p}</li>`)}</ul></section>`}
+    ${view && html`
+      <div class="A-top"><${Headline} c=${c} />${!c.waiting && c.total > 0 && html`<${Tally} c=${c} tests=${c.tests} />`}</div>
+      <div class="A-cols">
+        <aside class="A-rail">
+          <section class="side A-map">
+            <h4>The lab</h4><span class="A-hint">Pick a line or a device to see its intents.</span>
+            <${LabMap} view=${view} rows=${all} policy=${policy} sel=${sel} hot=${hot} onPick=${setSel} />
+          </section>
+          <section class="side A-wide"><h4>Reading this page</h4><${Legend} /></section>
+        </aside>
+        <main>
+          ${sel && html`<p class="A-pick" role="status" ref=${bar}>
+            <span>Showing ${n(list.length + bare.length, "intent", "intents")}: <b>${picked(sel)}</b>.</span>
+            <button type="button" onClick=${() => setSel(null)}>Show all ${all.length}</button></p>`}
+          ${failed.length > 0 && html`<${Section} v="failed" title="Failed" count=${failed.length} sub="The traffic did the opposite of what these say.">
+            ${failed.map((r) => html`<${Row} key=${r.id} r=${r} onHot=${setHot} />`)}
+          <//>`}
+          ${untested.length > 0 && html`<${Section} v="untested"
+            title=${c.waiting ? "Waiting for a run" : "Couldn't be tested here"} count=${untested.length}
+            sub=${c.waiting ? "Listed from your tests and the policy's own." : "Neither held nor failed. Each group says what stopped it and what would prove it."}>
+            ${gs.map((g) => html`<div class="A-group" key=${g.key}>
+              <div class="A-why"><h3>${g.why.title}<span>${n(g.rows.length, "intent", "intents")}</span></h3>
+                <${Why} w=${g.why} title=${false} /></div>
+              ${g.rows.map((r) => html`<${Row} key=${r.id} r=${r} lead=${false} onHot=${setHot} />`)}
+            </div>`)}
+          <//>`}
+          ${held.length > 0 && html`<${Section} v="held" title="Held" count=${held.length} sub="Proven with real traffic.">
+            ${held.map((r) => html`<${Row} key=${r.id} r=${r} onHot=${setHot} />`)}
+          <//>`}
+          ${bare.length > 0 && html`<section class="A-sec A-sec-notest">
+            <h2><span class="A-h">In the policy, with no test</span><span class="A-n">${bare.length}</span>
+              <span class="A-sub">Rules say these connect. No test has asked.</span></h2>
+            <ul class="A-bare">${bare.map((x) => html`<li key=${x.id}>
+              <${Mark} v="notest" small />
+              <span><code class="nm">${x.from}</code> can connect to <code class="nm">${x.to}</code> on ${portLabel(x.port)}
+                ${x.rules.length > 0 && html`<span class="src"> · ${x.rules.map((r) => ruleRef(r)).join(", ")}</span>`}
+              </span></li>`)}</ul>
+          </section>`}
+          ${sel && list.length === 0 && bare.length === 0 && html`<p class="A-none">No test or rule names this.</p>`}
+          <section class="side A-legend A-narrow"><h4>Reading this page</h4><${Legend} /></section>
+        </main>
+      </div>`}
+  </div>`;
 }
 
-render(html`<${App} />`, document.getElementById("app"));
+const root = document.getElementById("app");
+root.textContent = "";
+render(html`<${App} />`, root);

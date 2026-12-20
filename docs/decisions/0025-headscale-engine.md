@@ -25,8 +25,9 @@ It also settles 0021's open point: the readiness marker's source is
   checks 0021 left to headscale.
 - **headscale rejects a whole policy** over any key or feature it lacks,
   one error at a time ([research 0005](../research/0005-tailnet-model-trial.md)).
-- **What headscale 0.29.5 offers** (its source at the `v0.29.5` tag,
-  checked 2026-10-26):
+- **What headscale 0.29.6 offers** (its source at the `v0.29.6` tag,
+  checked 2026-12-20; its policy schema and capabilities are the same as
+  0.29.5's, checked 2026-10-26 at the `v0.29.5` tag):
   - a policy schema that's a subset of Tailscale's: groups, hosts,
     `tagOwners`, `acls`, `grants` (with `app` and `via`), `nodeAttrs`,
     `autoApprovers` (routes and exit nodes), `ssh`, `tests`, `sshTests`
@@ -68,13 +69,18 @@ code:
 
 ### The lab
 
-- **headscale 0.29.5, pinned by digest**, one day short of the two-week
-  rule, because two of its fixes apply to a lab:
+- **headscale 0.29.6, pinned by digest** (2026-12-20; #68). It was
+  released 2026-10-24, so the two-week rule allowed it from 2026-11-07.
+  It's a security release: built with Go 1.27.3 to reject certificate
+  chains with the compromised eMudhra intermediates, container bases
+  whose CA bundles drop `emSign ECC Root CA - G3`, and updated
+  `golang.org/x/net`, `x/text` and gRPC. None of those fixes applies to
+  a lab, whose TLS chain is its own CA and whose networks are internal.
+  It keeps the two 0.29.5 fixes a lab relies on (0.29.5 was pinned a day
+  early, on 2026-10-26, for them):
   - "a rejected policy leaving its packet filter active";
   - "clients uploading logs to Tailscale Inc. while `logtail.enabled` is
     `false`" (CLAUDE.md rule 3).
-
-  It turns two weeks old on 2026-10-27. 0.29.6 is #68.
 - **One internal network.** The control plane is the node
   `tailsuite-headscale`, which no device may be named.
 - **TLS from the run's own CA** (0003):
@@ -175,7 +181,7 @@ common policy can't run on headscale without them: headscale rejects
 ### Pinned addresses: refused on headscale (amends 0016)
 
 0016 called pinned IPv4 "native (allocation, #5)" on headscale. headscale
-0.29.5 can't do it: no API sets an address, and an edit to its database
+0.29.6 can't do it: no API sets an address, and an edit to its database
 needs a restart. So:
 
 - **pinned IPv4 is refused on headscale**, and a device's `ip:` in
@@ -252,8 +258,15 @@ with its positive control (0001).
 - **Judging peers from the filters** works on both engines without a
   model of peer visibility of tailsuite's own.
 
-## Evidence (2026-10-26)
+## Evidence (2026-10-26, updated 2026-12-20)
 
+- **Pinned headscale 0.29.6 (2026-12-20, #68):** its multi-arch index
+  digest is
+  `sha256:cabe84f0699913dbca9320f0883dca7565dd08df3c5be29edfabbebeff763966`
+  (the `0.29.6` tag). Its policy schema and capabilities are unchanged
+  from 0.29.5. The integration tests (`go test -tags integration
+  ./internal/engine/headscale/`) all seven pass on it against Docker
+  26.1.5, and the unit tests pass.
 - **A spike** (docker CLI, headscale 0.29.5 and tailscale v1.102.5, a
   throwaway lab, torn down): TLS from a lab CA, the embedded DERP, a
   user's node and a tagged node joining, the policy set from stdin, the

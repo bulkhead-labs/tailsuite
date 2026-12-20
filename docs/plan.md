@@ -1,6 +1,6 @@
 # Plan
 
-**Last checked against the repo: 2026-10-26.** Current milestone: **M1, in
+**Last checked against the repo: 2026-12-20.** Current milestone: **M1, in
 progress.**
 
 This file is the plan of record. It changes in the same pull request as the
@@ -166,7 +166,7 @@ ready starts the heavy tiers. Any branch can run them by hand
      ([0022](decisions/0022-reading-a-project.md));
    - #5, headscale: done ([0025](decisions/0025-headscale-engine.md)).
      Pinned addresses on headscale are #67, on M2; headscale 0.29.6 is
-     #68, from 2026-11-07;
+     #68: done (pinned 2026-12-20, under the two-week rule);
    - #7, the node agent: done
      ([0020](decisions/0020-node-agent.md));
    - #52, the node agent inside the binary: done

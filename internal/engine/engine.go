@@ -22,7 +22,7 @@ type Engine interface {
 	// tailscale.
 	Name() string
 	// Version names the control plane and its version, such as
-	// "headscale 0.29.5". It's part of every result.
+	// "headscale 0.29.6". It's part of every result.
 	Version() string
 	// Capabilities is what the engine does natively, after a rewrite, or
 	// refuses. It's data, per engine version.

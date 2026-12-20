@@ -29,13 +29,15 @@ import (
 // Name is the engine's name in lab.yaml's profiles.
 const Name = "headscale"
 
-// The pinned images. headscale 0.29.5 was released 2026-10-13 and its
-// digest pushed then; it carries two fixes a lab relies on (a rejected
-// policy no longer leaves its filter active, and clients no longer upload
-// logs while logtail is off). 0.29.6 is #68.
+// The pinned images. headscale 0.29.6 was released 2026-10-24. Its
+// fixes are security fixes that don't apply to a lab (its TLS chain is a
+// per-run lab CA, and its networks are internal), so the two-week rule
+// applied: it was pinned from 2026-11-07. It keeps the two fixes a lab
+// relies on: a rejected policy no longer leaves its filter active, and
+// clients no longer upload logs while logtail is off.
 const (
-	HeadscaleVersion = "0.29.5"
-	HeadscaleImage   = "headscale/headscale:0.29.5@sha256:780ed2f9e85719a2211277433f2c8afb45105d0d25031949a6848a485f9e216d"
+	HeadscaleVersion = "0.29.6"
+	HeadscaleImage   = "headscale/headscale:0.29.6@sha256:cabe84f0699913dbca9320f0883dca7565dd08df3c5be29edfabbebeff763966"
 	TailscaleImage   = "tailscale/tailscale:v1.102.5@sha256:c507f3a2a6ab1cabd8d809b98edeb41edbd5c3fb6ad9632ffd098b4c7d0b4065"
 )
 

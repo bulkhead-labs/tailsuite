@@ -2,7 +2,10 @@
 
 Status: **accepted** (2026-11-08). Amends [0031](0031-the-local-ui-built.md)'s
 "Results replace the map path by path": the map draws one line per
-direction between two devices, not one per test result. For #89.
+direction between two devices, not one per test result. For #89. Amended
+in part by [0036](0036-intents-first-verdict-and-map.md): lines are keyed
+by direction and intent with chips per port and verdict, and the lock
+goes with zoom, pan and dragging (all dropped).
 
 ## Context
 

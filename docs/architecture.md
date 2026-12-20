@@ -19,8 +19,9 @@
   `capabilities` ([0030](decisions/0030-the-cli.md),
   [0033](decisions/0033-up-start-and-stop-options.md));
 - the local UI, `internal/ui`
-  ([0031](decisions/0031-the-local-ui-built.md)), which `tailsuite up`
-  serves while it holds the lab;
+  ([0031](decisions/0031-the-local-ui-built.md),
+  [0036](decisions/0036-intents-first-verdict-and-map.md)), which
+  `tailsuite up` serves while it holds the lab;
 - tailsuite's OpenTofu module, the allow-list over `tofu/`, the
   Tailscale engine's run directory, and editing the values,
   `internal/tofu` and `internal/project`
@@ -71,7 +72,7 @@ where they apply. Update it in the same pull request as any change to it.
 | **Sandbox** | `CreateNetwork`, `StartNode`, `Exec`, `Teardown`; `sandbox.Run` tears down however a run ends. Docker's `Attach` and `Nodes` reopen a running run | **Built:** Docker, through the official client (Podman through the same API). Every resource is named and labelled with its run's ID, so teardown works after a crash. Lab networks are internal unless an engine needs the internet: no route out, though a node can still reach the host through the network's gateway (#54). Docker Engines whose internal networks leak DNS (CVE-2024-29018) are refused; Podman isn't checked. Tailnet nodes get a kernel TUN device. Userspace mode is refused before start, and `CheckKernelTUN` catches it on a running node; engines call it on every tailnet node (the headscale engine does; #6). Later: a VM driver (Lima) and real macOS or Windows nodes for verify runs | [0003](decisions/0003-docker-one-container-per-node.md), [0009](decisions/0009-os-mimicry.md), [0019](decisions/0019-docker-sandbox.md) |
 | **Node agent** | Each tailsuite process opens its own sessions through the sandbox's exec channel (newline-delimited JSON), never over a network, so never the tailnet. `set_listeners` declares a node's whole set of listeners | **Built:** `tailsuite-agent`, a small stdlib-only binary and each node's entrypoint, running the node's own command under it. It owns the node's listeners, so they outlive sessions, and `up` and `test` share them. TCP and HTTP listeners name their node; TCP and HTTP probes have four outcomes that are never merged: success, refused, timeout (what a filter drop looks like), error | [0019](decisions/0019-docker-sandbox.md), [0020](decisions/0020-node-agent.md) |
 | **Tests** | YAML files in `tests/`, plus the policy's own `tests` and `sshTests` | **Built** (`internal/suite`, `internal/runner`, [0026](decisions/0026-test-runner.md)), run by `tailsuite test`. A test names devices or identities (every matching device), probes the real protocol, and expects allow, deny or, for SSH, check. The planner computes each test's needs, and turns a missing capability into REFUSED or UNKNOWN before anything runs. Every deny gets a positive control. Labels and profiles choose what runs where | [0015](decisions/0015-test-file-labels-profiles.md), [0016](decisions/0016-engine-interface-capabilities.md), [0026](decisions/0026-test-runner.md) |
-| **Outputs** | Reporters and writers | **Built:** text, JSON and JUnit (`internal/runner`), through `tailsuite test --json` and `--junit`. The local UI (`internal/ui`, [0031](decisions/0031-the-local-ui-built.md)): a map of the lab drawn from the policy, unverified, then each run's results over Server-Sent Events, the same JSON as `tailsuite test --json`. One line per direction between two devices: an arrow if the policy or a test expects anything on it allowed, a bar if every test expects a block, whatever the traffic did; solid once proven, dashed from the policy alone, dotted when a test couldn't prove it, red on a FAIL. Its label marks each protocol and port ✓ allowed or ✕ blocked, then ? not proven or ! failed. Selecting a line, a rule, a line in the list under the map or a test says in plain English what it means: the rules behind it, with the comment written above each in the policy, what each test found, and for a REFUSED pair which rule the engine can't copy (`refusals` in `test --json`); it selects the matching tests, rules or lines. The map starts locked, centered and still, so scrolling the page never zooms it; unlocking it allows zoom, pan and moving devices (#89). Later: a PR comment; a policy file, a checklist, OpenTofu | [0015](decisions/0015-test-file-labels-profiles.md), [0017](decisions/0017-local-ui.md) |
+| **Outputs** | Reporters and writers | **Built:** text, JSON and JUnit (`internal/runner`), through `tailsuite test --json` and `--junit`. The local UI (`internal/ui`, [0031](decisions/0031-the-local-ui-built.md), [0036](decisions/0036-intents-first-verdict-and-map.md)) leads with the verdict: the headline and tally of intents (one row per test and device pair on one port), Failed, "Couldn't be tested here" grouped by cause with what would prove each, Held, then "In the policy, with no test". Each row's plain sentence leads ("laptop should not connect to db on TCP 5432"); its verdict is "The block held / failed" or "The allow held / failed", with PASS, FAIL, UNKNOWN and REFUSED only as small grey tags. The view carries the planned suite and the policy's rules and paths; results merge by test name and arrive over Server-Sent Events, the same JSON as `tailsuite test --json`. The map sits beside the list (under the headline when narrow): arrows where devices should connect, walls where they should not in shape; color and stroke are only the verdict (solid green held, solid red failed, dashed amber not tested, dotted grey policy-only or before a run). Chips are one per port and verdict, with ×n when rows share one; policy-only ports ride as grey chips; picking a line or device filters the piles, and hovering a row lights its line. The map lays itself out deterministically with cycles broken for ranking only, and has no drag or zoom. Rules, refusals and test comments say what they mean in plain words; causes come from structured fields, never parsed prose. Later: a PR comment; a policy file, a checklist, OpenTofu | [0015](decisions/0015-test-file-labels-profiles.md), [0017](decisions/0017-local-ui.md), [0036](decisions/0036-intents-first-verdict-and-map.md) |
 
 ## Results
 
@@ -91,10 +92,28 @@ Every test ends in one of four results:
 
 UNKNOWN and REFUSED are never shown as a pass or a deny. A test that a
 profile or flag leaves out is counted as skipped, never dropped silently.
-A path the local UI draws from the policy before any traffic is
-**unverified**: its rules allow it, but no test has proven it yet. The UI
-explains each of these in the same words
-(`internal/ui/assets/explain.mjs`).
+The local UI says the same thing in its own words: a row is one device
+pair on one port, its plain sentence leads ("laptop should not connect to
+db on TCP 5432"), and its verdict is "The block held" or "The block
+failed", or "The allow held" or "The allow failed". PASS, FAIL, UNKNOWN
+and REFUSED stay as small grey tags. Nothing unproven ever looks held:
+UNKNOWN, REFUSED, skipped and not-run rows are dashed amber or dotted
+grey, never green, and a test's result never rounds a pair up. A
+protocol-allow that passed on one protocol while the other couldn't be
+probed stays held, with a note that the other protocol wasn't probed; a
+deny with the same halves stays UNKNOWN. A path the local UI draws from
+the policy before any traffic is **unverified**: its rules allow it, but
+no test has proven it yet.
+
+The UI's words live in one place, `internal/ui/assets/words.mjs`: what
+each result means, what each capability is called, the rule sentences and
+the cause table keyed by cause code. The view carries the planned suite
+and its problems; each run carries `from`, `to`, `comment`, `cause`,
+`identity` and `skippedBy` on tests, a `cause` on pairs, and a `cause`
+and `issue` on protocol halves, all additive to the JSON. The page
+explains a cause from those fields and only falls back to the runner's
+free text for an old or unknown one; it never parses `reason` with a
+regular expression.
 
 **In CI** ([0015](decisions/0015-test-file-labels-profiles.md)), a FAIL
 always fails the run. UNKNOWN and REFUSED are listed separately, with where

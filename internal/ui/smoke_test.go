@@ -3,12 +3,15 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 
+	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
+	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
 // playwrightImage runs the smoke test: Playwright 1.55.0's browsers,
@@ -25,11 +28,41 @@ func TestSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Plan the suite locally, with headscale's capabilities: no Docker.
+	e := headscale.New(headscale.Config{})
+	low, err := e.Lower(p.Tailnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := low.Err(); err != nil {
+		t.Fatal(err)
+	}
+	// The reverse test makes the map have a cycle (server → laptop beside
+	// laptop → server), so the layout has to handle one.
+	d := p.Lab.Devices["laptop"]
+	d.Listen = append(d.Listen, project.Listen{Proto: "tcp", Port: 443})
+	p.Lab.Devices["laptop"] = d
+	tests, err := suite.ReadDir(p.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests = append(tests, suite.Test{
+		Name: "the server can't reach the laptop on TCP 443", From: "server", To: "laptop",
+		Port: 443, Expect: suite.Deny, Source: suite.SourceTests, Where: "tests/startup.yaml:32",
+		Comment: "The laptop's admin port is for Alice only.", Protocols: []string{"tcp"},
+	})
+	tests = append(tests, suite.PolicyTests(p.Tailnet.Policy)...)
+	planned, err := suite.Build(p, tests, e.Capabilities(), low)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := NewView(p)
+	v.WithSuite(planned, nil)
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o777); err != nil { //nolint:gosec // G302: the browser container writes the results file as another user
 		t.Fatal(err)
 	}
-	s, err := Start(Options{View: NewView(p), Results: filepath.Join(dir, "results.json")})
+	s, err := Start(Options{View: v, Results: filepath.Join(dir, "results.json")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +92,7 @@ func TestSmoke(t *testing.T) {
 		}
 	}
 	args := []string{"run", "--rm", "--network", "host", "--memory", "1g", "--memory-swap", "1g",
-		"--name", "tailsuite-ui-smoke-" + filepath.Base(dir),
+		"--name", fmt.Sprintf("tailsuite-ui-smoke-%d-%s", os.Getpid(), filepath.Base(dir)),
 		"-v", filepath.Dir(script) + ":/smoke:ro", "-v", dir + ":/out"}
 	if shots != "" {
 		args = append(args, "-v", os.Getenv("TAILSUITE_SMOKE_SHOTS")+":/shots")

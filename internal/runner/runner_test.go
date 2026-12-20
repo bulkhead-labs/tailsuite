@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"net/netip"
@@ -16,20 +17,21 @@ import (
 
 func TestRead(t *testing.T) {
 	for name, c := range map[string]struct {
-		res  agent.ProbeResult
-		want string
+		res   agent.ProbeResult
+		want  string
+		cause string
 	}{
-		"reached":              {agent.ProbeResult{Outcome: agent.Success, Connected: true, Peer: "db"}, sawReached},
-		"the wrong node":       {agent.ProbeResult{Outcome: agent.Success, Connected: true, Peer: "server"}, sawUnknown},
-		"something else":       {agent.ProbeResult{Outcome: agent.Success, Connected: true}, sawUnknown},
-		"dropped":              {agent.ProbeResult{Outcome: agent.Timeout}, sawBlocked},
-		"connected then quiet": {agent.ProbeResult{Outcome: agent.Timeout, Connected: true}, sawUnknown},
-		"no route":             {agent.ProbeResult{Outcome: agent.Error, Detail: "dial tcp 100.64.0.2:5432: connect: network is unreachable"}, sawBlocked},
-		"refused":              {agent.ProbeResult{Outcome: agent.Refused}, sawUnknown},
-		"other error":          {agent.ProbeResult{Outcome: agent.Error, Detail: "no buffer space"}, sawUnknown},
+		"reached":              {agent.ProbeResult{Outcome: agent.Success, Connected: true, Peer: "db"}, sawReached, ""},
+		"the wrong node":       {agent.ProbeResult{Outcome: agent.Success, Connected: true, Peer: "server"}, sawUnknown, "other-peer"},
+		"something else":       {agent.ProbeResult{Outcome: agent.Success, Connected: true}, sawUnknown, "other-peer"},
+		"dropped":              {agent.ProbeResult{Outcome: agent.Timeout}, sawBlocked, ""},
+		"connected then quiet": {agent.ProbeResult{Outcome: agent.Timeout, Connected: true}, sawUnknown, "silent"},
+		"no route":             {agent.ProbeResult{Outcome: agent.Error, Detail: "dial tcp 100.64.0.2:5432: connect: network is unreachable"}, sawBlocked, ""},
+		"refused":              {agent.ProbeResult{Outcome: agent.Refused}, sawUnknown, "target-refused"},
+		"other error":          {agent.ProbeResult{Outcome: agent.Error, Detail: "no buffer space"}, sawUnknown, "probe-error"},
 	} {
-		if got, _ := read(c.res, "db"); got != c.want {
-			t.Errorf("%s: %s, want %s", name, got, c.want)
+		if got, _, cause := read(c.res, "db"); got != c.want || cause != c.cause {
+			t.Errorf("%s: saw %s cause %q, want %s %q", name, got, cause, c.want, c.cause)
 		}
 	}
 }
@@ -43,27 +45,53 @@ func TestJudge(t *testing.T) {
 		return out
 	}
 	for name, c := range map[string]struct {
-		expect string
-		halves []HalfResult
-		want   Result
+		expect    string
+		halves    []HalfResult
+		want      Result
+		wantCause string
 	}{
-		"allow, reached":                 {suite.Allow, h(sawReached), Pass},
-		"allow, blocked":                 {suite.Allow, h(sawBlocked), Fail},
-		"allow, unknown":                 {suite.Allow, h(sawUnknown), Unknown},
-		"deny, blocked":                  {suite.Deny, h(sawBlocked), Pass},
-		"deny, reached":                  {suite.Deny, h(sawReached), Fail},
-		"deny, unknown":                  {suite.Deny, h(sawUnknown), Unknown},
-		"accept, tcp reached, udp ?":     {suite.Allow, h(sawReached, sawUnknown), Pass},
-		"accept, tcp blocked, udp ?":     {suite.Allow, h(sawBlocked, sawUnknown), Unknown},
-		"deny, tcp blocked, udp ?":       {suite.Deny, h(sawBlocked, sawUnknown), Unknown},
-		"deny, tcp reached, udp ?":       {suite.Deny, h(sawReached, sawUnknown), Fail},
-		"accept, both blocked":           {suite.Allow, h(sawBlocked, sawBlocked), Fail},
-		"deny, both blocked":             {suite.Deny, h(sawBlocked, sawBlocked), Pass},
-		"check without an SSH probe yet": {suite.Check, h(sawUnknown), Refused},
+		"allow, reached":                 {suite.Allow, h(sawReached), Pass, "halves"},
+		"allow, blocked":                 {suite.Allow, h(sawBlocked), Fail, "halves"},
+		"allow, unknown":                 {suite.Allow, h(sawUnknown), Unknown, "halves"},
+		"deny, blocked":                  {suite.Deny, h(sawBlocked), Pass, "halves"},
+		"deny, reached":                  {suite.Deny, h(sawReached), Fail, "halves"},
+		"deny, unknown":                  {suite.Deny, h(sawUnknown), Unknown, "halves"},
+		"accept, tcp reached, udp ?":     {suite.Allow, h(sawReached, sawUnknown), Pass, "halves"},
+		"accept, tcp blocked, udp ?":     {suite.Allow, h(sawBlocked, sawUnknown), Unknown, "halves"},
+		"deny, tcp blocked, udp ?":       {suite.Deny, h(sawBlocked, sawUnknown), Unknown, "halves"},
+		"deny, tcp reached, udp ?":       {suite.Deny, h(sawReached, sawUnknown), Fail, "halves"},
+		"accept, both blocked":           {suite.Allow, h(sawBlocked, sawBlocked), Fail, "halves"},
+		"deny, both blocked":             {suite.Deny, h(sawBlocked, sawBlocked), Pass, "halves"},
+		"check without an SSH probe yet": {suite.Check, h(sawUnknown), Refused, "needs-ssh"},
 	} {
-		if got, _ := judge(c.expect, c.halves); got != c.want {
-			t.Errorf("%s: %s, want %s", name, got, c.want)
+		if got, _, cause := judge(c.expect, c.halves); got != c.want || cause != c.wantCause {
+			t.Errorf("%s: %s cause %q, want %s %q", name, got, cause, c.want, c.wantCause)
 		}
+	}
+}
+
+func TestPairAndHalfCauses(t *testing.T) {
+	r := &runner{}
+	// A pair the engine refuses is the engine's cause.
+	pt := suite.Planned{Test: suite.Test{Name: "x", Port: 5432, Expect: suite.Deny, Protocols: []string{"tcp"}}}
+	pp := suite.PlannedPair{Pair: suite.Pair{From: "a", To: "b"}, Probe: "tcp"}
+	pp.Needs = suite.Needs{Refused: []string{"refused"}, Refusals: []suite.Refusal{{Engine: "headscale", Capability: engine.IPSets}}}
+	if pr := r.pair(t.Context(), pt, pp); pr.Cause != "engine" || pr.Result != Refused {
+		t.Errorf("engine pair: %+v", pr)
+	}
+	// An SSH check the judge refuses is needs-ssh, and its half waits on #59.
+	pt.Expect = suite.Check
+	pp.Needs = suite.Needs{}
+	pp.Probe = "ssh"
+	pr := r.pair(t.Context(), pt, pp)
+	if pr.Cause != "needs-ssh" || pr.Result != Refused || len(pr.Halves) != 1 || pr.Halves[0].Cause != "no-probe" || pr.Halves[0].Issue != 59 {
+		t.Errorf("ssh pair: %+v", pr)
+	}
+	// A protocol with no probe yet is no-probe with its issue.
+	pp.Probe = "tcp"
+	h := r.half(t.Context(), pt, pp, "udp")
+	if h.Saw != sawUnknown || h.Cause != "no-probe" || h.Issue != 56 {
+		t.Errorf("udp half: %+v", h)
 	}
 }
 
@@ -111,7 +139,7 @@ func sampleRun(strict bool) *Run {
 			{Name: "laptops can't reach the database", Source: "tests", Result: Fail, Reason: "expected deny, and the traffic got through"},
 			{Name: "policy tests[0]: alice@example.com → tag:db:5432", Source: "policy", Result: Unknown, Reason: "udp: there's no udp probe yet (#56)"},
 			{Name: "bob reaches the office", Source: "tests", Result: Refused, Reason: "headscale refuses ip-sets"},
-			{Name: "slow one", Source: "tests", Skipped: "skip slow"},
+			{Name: "slow one", Source: "tests", Skipped: "skip slow", SkippedBy: &suite.Skip{Flag: "skip", Value: "slow"}},
 		},
 		Summary: Summary{Pass: 1, Fail: 1, Unknown: 1, Refused: 1, Skipped: 1},
 		Exit:    1,
@@ -194,22 +222,22 @@ func TestLabsFault(t *testing.T) {
 	for name, c := range map[string]struct {
 		f     engine.Filter
 		err   error
-		fault bool
+		fault string
 	}{
-		"no rule for the source":     {rule("100.64.0.2", db.String()), nil, false},
-		"the source is admitted":     {rule(laptop.String(), db.String()), nil, true},
-		"a range admits it":          {rule("100.64.0.0-100.64.0.9", "*"), nil, true},
-		"an unreadable source":       {rule("something-new", "*"), nil, true},
-		"an unreadable destination":  {rule(laptop.String(), "something-new"), nil, true},
-		"another destination":        {rule(laptop.String(), "192.0.2.9"), nil, false},
-		"UDP only":                   {rule(laptop.String(), "*", 17), nil, false},
-		"a CIDR destination with db": {rule(laptop.String(), "100.64.0.0/24"), nil, true},
-		"an unreadable filter":       {engine.Filter{}, errors.New("exec failed"), true},
-		"an empty filter":            {engine.Filter{}, nil, false},
-		"another port only":          {engine.Filter{Rules: []engine.FilterRule{{SrcIPs: []string{"*"}, DstPorts: []engine.DstPort{{IP: "*", Ports: engine.PortRange{First: 80, Last: 80}}}}}}, nil, false},
+		"no rule for the source":     {rule("100.64.0.2", db.String()), nil, ""},
+		"the source is admitted":     {rule(laptop.String(), db.String()), nil, "filter-may-admit"},
+		"a range admits it":          {rule("100.64.0.0-100.64.0.9", "*"), nil, "filter-may-admit"},
+		"an unreadable source":       {rule("something-new", "*"), nil, "filter-may-admit"},
+		"an unreadable destination":  {rule(laptop.String(), "something-new"), nil, "filter-may-admit"},
+		"another destination":        {rule(laptop.String(), "192.0.2.9"), nil, ""},
+		"UDP only":                   {rule(laptop.String(), "*", 17), nil, ""},
+		"a CIDR destination with db": {rule(laptop.String(), "100.64.0.0/24"), nil, "filter-may-admit"},
+		"an unreadable filter":       {engine.Filter{}, errors.New("exec failed"), "filter-unreadable"},
+		"an empty filter":            {engine.Filter{}, nil, ""},
+		"another port only":          {engine.Filter{Rules: []engine.FilterRule{{SrcIPs: []string{"*"}, DstPorts: []engine.DstPort{{IP: "*", Ports: engine.PortRange{First: 80, Last: 80}}}}}}, nil, ""},
 	} {
-		if got := labsFault(c.f, c.err, 5432, laptop, db) != ""; got != c.fault {
-			t.Errorf("%s: fault %v, want %v", name, got, c.fault)
+		if cause, why := labsFault(c.f, c.err, 5432, laptop, db); cause != c.fault || (cause != "") != (why != "") {
+			t.Errorf("%s: cause %q why %q, want %q", name, cause, why, c.fault)
 		}
 	}
 }
@@ -229,12 +257,12 @@ func TestUnprove(t *testing.T) {
 		t.Errorf("exit = %d, want 2: nothing proven", run.Exit)
 	}
 	for _, tr := range run.Tests[:2] {
-		if tr.Result != Unknown || tr.Reason != "the policy changed" {
-			t.Errorf("%s: %s %q", tr.Name, tr.Result, tr.Reason)
+		if tr.Result != Unknown || tr.Reason != "the policy changed" || tr.Cause != "unproved" {
+			t.Errorf("%s: %s %q cause %q", tr.Name, tr.Result, tr.Reason, tr.Cause)
 		}
 		for _, p := range tr.Pairs {
-			if p.Result != Unknown {
-				t.Errorf("%s: a pair still %s", tr.Name, p.Result)
+			if p.Result != Unknown || p.Cause != "unproved" {
+				t.Errorf("%s: a pair still %s cause %q", tr.Name, p.Result, p.Cause)
 			}
 		}
 	}
@@ -244,7 +272,10 @@ func TestUnprove(t *testing.T) {
 }
 
 func TestRefuseAll(t *testing.T) {
-	planned := []suite.Planned{{Test: suite.Test{Name: "a", Port: 53, Protocols: []string{"udp"}}}, {Test: suite.Test{Name: "b"}, Skipped: "skip slow"}}
+	planned := []suite.Planned{
+		{Test: suite.Test{Name: "a", From: "laptop", To: "db", Comment: "why", Port: 53, Protocols: []string{"udp"}}},
+		{Test: suite.Test{Name: "b"}, Skipped: "skip slow", SkippedBy: &suite.Skip{Flag: "skip", Value: "slow"}},
+	}
 	run := RefuseAll("headscale", "headscale 0.29.5", suite.Options{Profile: "default"}, planned, "tofu/ applies more")
 	if want := (Summary{Refused: 1, Skipped: 1}); run.Summary != want || run.Exit != 2 {
 		t.Errorf("summary %+v exit %d", run.Summary, run.Exit)
@@ -252,8 +283,33 @@ func TestRefuseAll(t *testing.T) {
 	if run.Tests[0].Result != Refused || run.Tests[0].Reason != "tofu/ applies more" || run.Tests[1].Result != "" {
 		t.Errorf("tests = %+v", run.Tests)
 	}
+	if run.Tests[0].Cause != "tofu" || run.Tests[0].From != "laptop" || run.Tests[0].To != "db" || run.Tests[0].Comment != "why" {
+		t.Errorf("first result = %+v", run.Tests[0])
+	}
+	if run.Tests[1].SkippedBy == nil || run.Tests[1].SkippedBy.Flag != "skip" {
+		t.Errorf("skippedBy = %+v", run.Tests[1].SkippedBy)
+	}
 	// The UI labels a line by what the test asserts, even with no traffic.
 	if p := run.Tests[0].Protocols; len(p) != 1 || p[0] != "udp" {
 		t.Errorf("protocols = %v", p)
+	}
+}
+
+func TestJSONCompatibility(t *testing.T) {
+	// A run written before causes, from/to and comments still reads.
+	old := `{"engine":"headscale","version":"headscale 0.29.5","profile":"default","tests":[{"name":"a","source":"tests","where":"t","labels":[],"expect":"allow","port":80,"result":"PASS","pairs":[{"from":"laptop","to":"server","probe":"http","result":"PASS"}]}],"summary":{"pass":1},"exit":0}`
+	var run Run
+	if err := json.Unmarshal([]byte(old), &run); err != nil {
+		t.Fatal(err)
+	}
+	if len(run.Tests) != 1 || run.Tests[0].Result != Pass || run.Tests[0].Cause != "" || run.Tests[0].Pairs[0].Cause != "" {
+		t.Errorf("old JSON: %+v", run)
+	}
+	b, err := json.Marshal(sampleRun(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"skippedBy"`) || !strings.Contains(string(b), `"result":"PASS"`) {
+		t.Errorf("new JSON: %s", b)
 	}
 }

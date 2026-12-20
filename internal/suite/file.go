@@ -55,6 +55,8 @@ type Test struct {
 	Source string `json:"source"`
 	// Where is the file and line, or the policy pointer, it came from.
 	Where string `json:"where"`
+	// Comment is the author's own words, written above the test.
+	Comment string `json:"comment,omitempty"`
 	// Protocols are the halves a policy test asserts ("tcp", "udp"); a
 	// test from tests/ is TCP only.
 	Protocols []string `json:"protocols,omitempty"`
@@ -66,16 +68,17 @@ type fileDoc struct {
 }
 
 type fileTest struct {
-	Name   string            `yaml:"name"`
-	Labels []string          `yaml:"labels"`
-	From   string            `yaml:"from"`
-	To     string            `yaml:"to"`
-	Port   int               `yaml:"port"`
-	Probe  string            `yaml:"probe"`
-	SSH    string            `yaml:"ssh"`
-	Expect string            `yaml:"expect"`
-	When   map[string]string `yaml:"when"`
-	line   int
+	Name    string            `yaml:"name"`
+	Labels  []string          `yaml:"labels"`
+	From    string            `yaml:"from"`
+	To      string            `yaml:"to"`
+	Port    int               `yaml:"port"`
+	Probe   string            `yaml:"probe"`
+	SSH     string            `yaml:"ssh"`
+	Expect  string            `yaml:"expect"`
+	When    map[string]string `yaml:"when"`
+	comment string
+	line    int
 }
 
 // testKeys are a test's keys. A node's Decode doesn't inherit the
@@ -100,7 +103,32 @@ func (t *fileTest) UnmarshalYAML(n *yaml.Node) error {
 	}
 	*t = fileTest(p)
 	t.line = n.Line
+	// yaml.v3 hangs a comment above a sequence entry on the mapping node,
+	// or, for the first entry under tests:, on its first key.
+	head := n.HeadComment
+	if head == "" && len(n.Content) > 0 {
+		head = n.Content[0].HeadComment
+	}
+	t.comment = commentBlock(head)
 	return nil
+}
+
+// commentBlock reads the last block of # comments, without its markers. A
+// blank line cuts off what came before, as in policy.File.Comment.
+func commentBlock(s string) string {
+	var block []string
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			block = nil
+			continue
+		}
+		line = strings.TrimSpace(strings.TrimLeft(line, "#"))
+		if line != "" {
+			block = append(block, line)
+		}
+	}
+	return strings.Join(block, " ")
 }
 
 // Probes a test may force. UDP and ICMP come after M1 (#56).
@@ -204,7 +232,7 @@ func ReadFile(b []byte, name string) ([]Test, error) {
 		out = append(out, Test{
 			Name: ft.Name, Labels: ft.Labels, From: ft.From, To: ft.To, Port: ft.Port,
 			Probe: ft.Probe, SSH: ft.SSH, Expect: ft.Expect, When: ft.When,
-			Source: SourceTests, Where: where, Protocols: []string{"tcp"},
+			Source: SourceTests, Where: where, Comment: ft.comment, Protocols: []string{"tcp"},
 		})
 	}
 	if err := errors.Join(errs...); err != nil {

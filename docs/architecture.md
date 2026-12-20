@@ -129,6 +129,12 @@ the project in the current folder, or `--dir`:
 | `tailsuite down [--run <id> \| --all]` | Tears down the project's lab (ending a detached `up`), a run by its ID, or every run |
 | `tailsuite upgrade tofu [--force]` | Writes this release's `tofu/tailsuite.tf`, leaving the values alone; an edited copy only with `--force` ([0032](decisions/0032-the-opentofu-module.md)) |
 
+Outside a project, `up` and `test` (and `down` when there's no lab state
+to tear down) say there is no tailsuite project in that folder, name it,
+and say to `cd` to the project, pass `--dir`, or run `tailsuite init`. A
+project missing `policy.hujson` or `lab.yaml` names the missing file.
+`down --run <id>` and `down --all` work anywhere.
+
 Planned:
 
 | Command | Does |

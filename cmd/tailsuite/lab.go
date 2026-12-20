@@ -209,8 +209,35 @@ func newSandbox(ctx context.Context, project string) (*docker.Sandbox, []byte, e
 	return sb, agent, nil
 }
 
+// projectProblem says why dir can't be a project folder before anything
+// reads it: a folder with neither project file is the usual wrong-folder
+// mistake, and one with only one of them names the file that's missing.
+// Both there means project.Load can read them.
+func projectProblem(dir string) error {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = dir
+	}
+	_, polErr := os.Stat(filepath.Join(dir, project.PolicyFile))
+	_, labErr := os.Stat(filepath.Join(dir, project.LabFile))
+	polMissing := errors.Is(polErr, fs.ErrNotExist)
+	labMissing := errors.Is(labErr, fs.ErrNotExist)
+	switch {
+	case polMissing && labMissing:
+		return fmt.Errorf("there's no tailsuite project in %s (no %s or %s): cd to the project, pass --dir, or run tailsuite init", abs, project.PolicyFile, project.LabFile)
+	case polMissing:
+		return fmt.Errorf("%s isn't a complete tailsuite project: %s is missing", abs, project.PolicyFile)
+	case labMissing:
+		return fmt.Errorf("%s isn't a complete tailsuite project: %s is missing", abs, project.LabFile)
+	}
+	return nil
+}
+
 // load reads the project and resolves the options, profile first.
 func load(dir string, flags suite.Options) (*project.Project, suite.Options, error) {
+	if err := projectProblem(dir); err != nil {
+		return nil, suite.Options{}, err
+	}
 	p, err := project.Load(dir)
 	if err != nil {
 		return nil, suite.Options{}, err
@@ -400,6 +427,9 @@ func cmdDown(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	target := *runID
 	if target == "" {
 		if !ok {
+			if err := projectProblem(*dir); err != nil {
+				return fail(stderr, err)
+			}
 			return downNothing(ctx, stdout, stderr)
 		}
 		if abs, err := projectDir(*dir); err != nil || abs != st.Dir {

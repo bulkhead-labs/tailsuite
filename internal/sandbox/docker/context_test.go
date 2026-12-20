@@ -2,6 +2,8 @@ package docker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -38,12 +40,17 @@ func writeTestJSON(t *testing.T, path string, v any) {
 	writeTestFile(t, path, string(b))
 }
 
+func testContextDigest(name string) string {
+	sum := sha256.Sum256([]byte(name))
+	return hex.EncodeToString(sum[:])
+}
+
 func contextMetaPath(configDir, name string) string {
-	return filepath.Join(configDir, "contexts", "meta", contextDigest(name), "meta.json")
+	return filepath.Join(configDir, "contexts", "meta", testContextDigest(name), "meta.json")
 }
 
 func contextTLSDir(configDir, name string) string {
-	return filepath.Join(configDir, "contexts", "tls", contextDigest(name), dockerEndpointName)
+	return filepath.Join(configDir, "contexts", "tls", testContextDigest(name), dockerEndpointName)
 }
 
 func writeTestConfig(t *testing.T, configDir, currentContext string) {
@@ -259,6 +266,64 @@ func TestResolveEndpoint(t *testing.T) {
 					got.host, got.context, tc.wantHost, tc.wantContext)
 			}
 		})
+	}
+}
+
+func TestContextDigestGolden(t *testing.T) {
+	// Docker CLI layout: `docker context create demo --docker host=...`
+	// stores the context under this bare hex SHA-256 of "demo".
+	const demoDigest = "2a97516c354b68848cdbd8f54a226a0a55b21ed138e207ad6c5cbb9c00aa5aea"
+	if got := contextDigest("demo"); got != demoDigest {
+		t.Fatalf("contextDigest(%q) = %q, want %q", "demo", got, demoDigest)
+	}
+
+	dir := t.TempDir()
+	meta := filepath.Join(dir, "contexts", "meta", demoDigest, "meta.json")
+	writeTestJSON(t, meta, map[string]any{
+		"Name": "demo",
+		"Endpoints": map[string]any{
+			"docker": map[string]any{"Host": "unix:///tmp/demo.sock", "SkipTLSVerify": false},
+		},
+	})
+	got, err := resolveEndpointFrom(func(k string) string {
+		if k == "DOCKER_CONTEXT" {
+			return "demo"
+		}
+		return ""
+	}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.host != "unix:///tmp/demo.sock" || got.context != "demo" {
+		t.Errorf("resolveEndpointFrom = %+v", got)
+	}
+
+	tlsDir := filepath.Join(dir, "contexts", "tls", demoDigest, "docker")
+	writeTestFile(t, filepath.Join(tlsDir, "ca.pem"), "synthetic ca")
+	_, err = resolveEndpointFrom(func(k string) string {
+		if k == "DOCKER_CONTEXT" {
+			return "demo"
+		}
+		return ""
+	}, dir)
+	if err == nil || !strings.Contains(err.Error(), "TLS material") {
+		t.Fatalf("resolveEndpointFrom with literal TLS path = %v, want TLS material error", err)
+	}
+}
+
+func TestDockerHostKeepsTLSEnv(t *testing.T) {
+	cleanDockerEnv(t)
+	t.Setenv("DOCKER_HOST", "tcp://192.0.2.10:2376")
+	t.Setenv("DOCKER_TLS_VERIFY", "1")
+	t.Setenv("DOCKER_CERT_PATH", filepath.Join(t.TempDir(), "missing-certs"))
+	_, _, err := connect(context.Background())
+	if err == nil {
+		t.Fatal("connect succeeded with missing DOCKER_CERT_PATH")
+	}
+	for _, want := range []string{"connecting to the Docker Engine", "tcp://192.0.2.10:2376", "DOCKER_CERT_PATH"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not contain %q", err, want)
+		}
 	}
 }
 

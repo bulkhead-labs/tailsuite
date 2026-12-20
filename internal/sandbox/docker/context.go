@@ -118,7 +118,7 @@ type contextEndpointMeta struct {
 }
 
 // dockerContextHost reads the docker endpoint host of a named Docker context.
-// The docker CLI stores each context under contexts/meta/<sha256(name)>/.
+// The docker CLI stores each context under contexts/meta/<bare-hex-sha256(name)>/.
 func dockerContextHost(configDir, name string) (string, error) {
 	if configDir == "" {
 		return "", fmt.Errorf("docker: Docker context %q not found: no Docker config directory", name)
@@ -149,7 +149,7 @@ func dockerContextHost(configDir, name string) (string, error) {
 }
 
 // rejectContextTLS refuses a context that uses TLS, naming the context. The
-// docker CLI keeps context TLS material in contexts/tls/<sha256(name)>/docker/
+// docker CLI keeps context TLS material in contexts/tls/<bare-hex-sha256(name)>/docker/
 // (ca.pem, cert.pem, key.pem), or sets SkipTLSVerify.
 func rejectContextTLS(configDir, name string, ep contextEndpointMeta) error {
 	if ep.SkipTLSVerify {
@@ -184,10 +184,10 @@ func checkSSH(host, context string, fromEnv bool) error {
 }
 
 // contextDigest is the directory name the docker CLI gives a context in its
-// store: "sha256:" followed by the hex SHA-256 of the context name.
+// store: the bare hex SHA-256 of the context name, with no "sha256:" prefix.
 func contextDigest(name string) string {
 	sum := sha256.Sum256([]byte(name))
-	return "sha256:" + hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:])
 }
 
 // unreachableError is the error when the Docker Engine doesn't answer at the

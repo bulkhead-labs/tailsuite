@@ -33,12 +33,15 @@ through the sandbox's exec channel, not over a separate network.
   (#49, 2026-12-20): `DOCKER_HOST`, then `DOCKER_CONTEXT`, then
   `currentContext` in `config.json` (`DOCKER_CONFIG`, else `~/.docker`),
   then the default socket. A named context's `docker` endpoint host comes
-  from `contexts/meta/<sha256(name)>/meta.json`, so Colima, OrbStack and
-  Rancher Desktop work without setting `DOCKER_HOST`.
+  from `contexts/meta/<name-digest>/meta.json`, so Colima, OrbStack and
+  Rancher Desktop work without setting `DOCKER_HOST`. The digest is the
+  bare hex SHA-256 of the context name (64 lowercase hex digits, no
+  `sha256:` prefix).
   - **It refuses a context with TLS material, or an `ssh://` host,** with
     an error naming the context. TLS material is `SkipTLSVerify` or files
-    under `contexts/tls/<sha256(name)>/docker/`. `DOCKER_HOST` keeps its
-    `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH` handling.
+    under `contexts/tls/<name-digest>/docker/`, the same bare hex digest.
+    `DOCKER_HOST` keeps its `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH`
+    handling.
   - **Its "can't reach the Docker Engine" error names the host and context
     it tried.**
 - **It refuses a Docker Engine whose internal networks leak DNS:**

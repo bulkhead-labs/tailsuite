@@ -41,7 +41,7 @@ export function lines(view, rows, policy) {
     const chips = new Map();
     for (const r of l.claims) {
       const k = `${r.test.port}:${r.state}`;
-      if (!chips.has(k)) chips.set(k, { port: String(r.test.port), v: r.state, count: 0, policy: false });
+      if (!chips.has(k)) chips.set(k, { port: r.test.port ? String(r.test.port) : "no port", v: r.state, count: 0, policy: false });
       chips.get(k).count++;
     }
     for (const p of l.policies) {
@@ -53,8 +53,10 @@ export function lines(view, rows, policy) {
         ? "failed"
         : l.claims.some((r) => r.state !== "held") || l.policies.length > 0 ? "untested" : "held";
     const ruleSet = new Set();
-    for (const r of l.claims) for (const id of r.rules || []) ruleSet.add(id);
-    for (const p of l.policies) for (const r of p.rules || []) if (r && r.id) ruleSet.add(r.id);
+    if (!l.deny) {
+      for (const r of l.claims) for (const id of r.rules || []) ruleSet.add(id);
+      for (const p of l.policies) for (const r of p.rules || []) if (r && r.id) ruleSet.add(r.id);
+    }
     return {
       ...l,
       chips: [...chips.values()],
@@ -283,7 +285,7 @@ export function picked(sel) {
 export function matches(sel, r) {
   if (!sel) return true;
   if (sel.intent) return !!r.loose && r.testId === sel.intent;
-  if (sel.rule) return !r.loose && (r.rules || []).includes(sel.rule);
+  if (sel.rule) return !r.loose && !r.deny && (r.rules || []).includes(sel.rule);
   if (r.loose) return false;
   if (sel.device) return r.from === sel.device || r.to === sel.device;
   return !sel.policy && r.deny === sel.deny && r.from === sel.from && r.to === sel.to;
@@ -296,6 +298,16 @@ export function matchesPolicy(sel, x) {
   if (sel.rule) return (x.rules || []).some((r) => r.id === sel.rule);
   if (sel.device) return x.from === sel.device || x.to === sel.device;
   return !sel.deny && x.from === sel.from && x.to === sel.to;
+}
+
+// matchesRule is the same for a rule the map can't draw: picking that
+// rule, or a device its entries name, keeps it; a line or test doesn't.
+export function matchesRule(sel, r) {
+  if (!sel) return true;
+  if (!r || sel.intent) return false;
+  if (sel.rule) return r.id === sel.rule;
+  if (sel.device) return (r.src || []).includes(sel.device) || (r.dst || []).includes(sel.device);
+  return false;
 }
 
 // LabMap draws the lab. sel is what's picked (a line, a device or a test
@@ -323,7 +335,7 @@ export function LabMap({ view, rows, policy, sel, hot, onPick }) {
   const vw = xs.length ? Math.max(...xs) + 8 - x0 : 300, vh = ys.length ? Math.max(...ys) + 8 - y0 : 100;
   const on = (l) => {
     if (sel && sel.line) return sel.line === l.key;
-    if (sel && sel.rule) return (l.rules || []).includes(sel.rule);
+    if (sel && sel.rule) return !l.deny && (l.rules || []).includes(sel.rule);
     if (sel && sel.device) return l.from === sel.device || l.to === sel.device;
     if (sel) return false;
     if (!hot) return null;

@@ -156,13 +156,27 @@ with sync_playwright() as p:
     notest_text = page.locator(".A-sec-notest").inner_text().lower()
     check("grant 3" in notest_text and "not in this lab: ipset:office names no lab device" in notest_text,
           "the no-test pile lacks an undrawn rule and its note")
-    # A rule in the list filters and lights its lines.
+    # A deny row never names an allow rule.
+    for deny_test in (B, D, F, H):
+        for src in page.locator('.row[data-test="%s"] .src' % deny_test).all_inner_texts():
+            check("grant 1" not in src and "grant 3" not in src,
+                  "a deny row names an allow rule: %r" % src)
+    # A rule in the list filters and lights its allow lines only: grant 1 is
+    # tcp:80 on group:eng -> tag:prod, so the 2 test-A rows and test E's row
+    # match, not the deny rows for port 9000. Undrawn rules follow the pick.
     page.locator('.rule-btn[data-rule="grant 1"]').click()
-    expect(page.locator(".A-pick")).to_contain_text("Showing 5 intents")
+    expect(page.locator(".A-pick")).to_contain_text("Showing 3 intents")
     expect(page.locator(".A-pick")).to_contain_text("grant 1")
+    expect(page.locator(".row")).to_have_count(3)
+    expect(page.locator('.row[data-test="%s"]' % D)).to_have_count(0)
     expect(page.locator('.line.on[data-from="laptop"][data-to="server"][data-deny="false"]')).to_have_count(1)
+    check(page.locator('.line.on[data-deny="true"]').count() == 0, "picking a rule lit a deny wall")
+    check(not page.locator('.line[data-line="laptop>server>not"]').evaluate("el => el.classList.contains('on')"),
+          "picking a rule lit the deny wall")
+    check(page.locator(".A-sec-notest").count() == 0, "picking a rule still showed the undrawn rule")
     page.locator(".A-pick button").click()
     expect(page.locator(".row")).to_have_count(10)
+    expect(page.locator(".A-sec-notest")).to_contain_text("grant 3")
     # Before any run every line is dotted grey, and every chip idle.
     check(page.locator(".line.tone-idle").count() >= 6, "before a run the lines aren't grey")
     check(page.locator(".line.tone-held, .line.tone-failed, .line.tone-untested").count() == 0,
@@ -404,7 +418,7 @@ with sync_playwright() as p:
         const { rows, groups, ruleCoversTest } = await import('/model.mjs');
         const { sentence } = await import('/model.mjs');
         const { sideSelector } = await import('/words.mjs');
-        const { picked } = await import('/map.mjs');
+        const { picked, lines } = await import('/map.mjs');
         const aclView = {
             devices: [{name: 'a'}, {name: 'b'}],
             rules: [
@@ -416,15 +430,17 @@ with sync_playwright() as p:
             ],
             tests: [],
         };
-        const aclRun = port => ({profile: 'default', tests: [{
-            name: 'acl deny', from: 'a', to: 'b', port, protocols: ['tcp'], expect: 'deny',
-            source: 'tests', where: 't', result: 'FAIL',
-            pairs: [{from: 'a', to: 'b', probe: 'tcp', result: 'FAIL', cause: 'halves',
-                     halves: [{protocol: 'tcp', saw: 'reached'}]}],
+        const aclRun = (port, expect = 'deny') => ({profile: 'default', tests: [{
+            name: 'acl ' + expect, from: 'a', to: 'b', port, protocols: ['tcp'], expect,
+            source: 'tests', where: 't', result: expect === 'deny' ? 'FAIL' : 'PASS',
+            pairs: [{from: 'a', to: 'b', probe: 'tcp', result: expect === 'deny' ? 'FAIL' : 'PASS',
+                     cause: 'halves', halves: [{protocol: 'tcp', saw: 'reached'}]}],
         }]});
         const rangeSay = rows(aclView, aclRun(8080))[0].says;
         const exactSay = rows(aclView, aclRun(80))[0].says;
-        const aclPaths = rows(aclView, aclRun(8080))[0].rules;
+        const aclDenyRules = rows(aclView, aclRun(8080))[0].rules;
+        const aclAllowRules = rows(aclView, aclRun(8080, 'allow'))[0].rules;
+        const aclAllow80Rules = rows(aclView, aclRun(80, 'allow'))[0].rules;
         const coversBare = ruleCoversTest({id: 'acl 2', dst: ['tag:b:80']}, {port: 80, protocols: ['udp']});
         const coversRange = ruleCoversTest({id: 'acl 1', dst: ['tag:b:8000-9000']}, {port: 8080, protocols: ['tcp']});
         const coversOutside = ruleCoversTest({id: 'acl 1', dst: ['tag:b:8000-9000']}, {port: 7999, protocols: ['tcp']});
@@ -438,6 +454,11 @@ with sync_playwright() as p:
             name: 'z', from: 'a', to: 'b', port: 0, protocols: ['tcp'], expect: 'allow',
             source: 'policy', where: '/tests/0/accept/0',
         }]}, null)[0];
+        const zeroMapView = {devices: [{name: 'a'}, {name: 'b'}], tests: [{
+            name: 'z', from: 'a', to: 'b', port: 0, protocols: ['tcp', 'udp'], expect: 'allow',
+            source: 'policy', where: '/tests/0/accept/0', pairs: [{from: 'a', to: 'b'}],
+        }]};
+        const zeroChip = lines(zeroMapView, rows(zeroMapView, null), []).flatMap(l => l.chips.map(c => c.port));
 
         const toPlan = {
             name: 'to-unresolved', from: 'laptop', to: 'tag:db', port: 80, protocols: ['tcp'],
@@ -471,10 +492,10 @@ with sync_playwright() as p:
         ]});
         const gs = groups(refRows);
         return {
-            rangeSay, exactSay, aclPaths,
+            rangeSay, exactSay, aclDenyRules, aclAllowRules, aclAllow80Rules,
             coversBare, coversRange, coversOutside, coversIdentity,
             zeroOn: zeroRows[0].on, zeroSentence: sentence(zeroRows[0]),
-            zeroTcpOn: zeroTcp.on,
+            zeroTcpOn: zeroTcp.on, zeroChip,
             toTitle: toRow.why.title, toText: toRow.why.text, toProve: toRow.why.prove,
             toWho: who, toPick: picked({intent: 't', who}),
             groupCount: gs.length,
@@ -487,13 +508,16 @@ with sync_playwright() as p:
           "an ACL range failed deny didn't name its rule: %s" % edges["rangeSay"])
     check("acl 2 allows it" in edges["exactSay"].lower(),
           "an ACL port failed deny didn't name its rule: %s" % edges["exactSay"])
-    check(edges["aclPaths"] == ["acl 1", "acl 2"], "row rules = %s" % edges["aclPaths"])
+    check(edges["aclDenyRules"] == [], "deny row rules = %s" % edges["aclDenyRules"])
+    check(edges["aclAllowRules"] == ["acl 1"], "allow range row rules = %s" % edges["aclAllowRules"])
+    check(edges["aclAllow80Rules"] == ["acl 2"], "allow port row rules = %s" % edges["aclAllow80Rules"])
     check(edges["coversBare"] and edges["coversRange"] and not edges["coversOutside"] and not edges["coversIdentity"],
           "ACL port coverage = %s" % edges)
     check("port 0" not in edges["zeroSentence"] and "TCP 0" not in edges["zeroSentence"]
           and "can't be probed" in edges["zeroSentence"], "port 0 sentence = %s" % edges["zeroSentence"])
     check("TCP 0" not in edges["zeroTcpOn"] and "port 0" not in edges["zeroTcpOn"],
           "port 0 onWords = %s" % edges["zeroTcpOn"])
+    check(edges["zeroChip"] == ["no port"], "port 0 map chip = %s" % edges["zeroChip"])
     check(edges["toWho"] == "tag:db" and edges["toTitle"] == "No device for tag:db in this lab"
           and "nowhere for this traffic to go" in edges["toText"]
           and "fix the test's to" in edges["toProve"]

@@ -81,6 +81,47 @@ export function ruleCoversTest(r, t) {
   return rulePorts(r).some((p) => portCovers(p, t));
 }
 
+// portSpecsOverlap says whether two port specs ("80", "8000-9000", "*")
+// share a port.
+function portSpecsOverlap(a, b) {
+  if (a === "*" || b === "*") return true;
+  const ra = /^(\d+)-(\d+)$/.exec(a);
+  const rb = /^(\d+)-(\d+)$/.exec(b);
+  if (!ra && !rb) return a === b;
+  const alo = ra ? Number(ra[1]) : Number(a), ahi = ra ? Number(ra[2]) : Number(a);
+  const blo = rb ? Number(rb[1]) : Number(b), bhi = rb ? Number(rb[2]) : Number(b);
+  return alo <= bhi && blo <= ahi;
+}
+
+// specCoversPolicy says whether one port spec of a rule covers a
+// policy-only port entry ({port, except}): the port range overlaps and
+// the protocol covers what remains of the policy port.
+function specCoversPolicy(spec, pp) {
+  const p = pp.port;
+  if (spec === "app" || p === "app") return spec === p;
+  if (spec === "*" || p === "*") return true;
+  let rp = "", rs = spec;
+  const ri = spec.indexOf(":");
+  if (ri >= 0) { rp = spec.slice(0, ri).toLowerCase(); rs = spec.slice(ri + 1); }
+  let pp0 = "", ps = p;
+  const pi = p.indexOf(":");
+  if (pi >= 0) { pp0 = p.slice(0, pi).toLowerCase(); ps = p.slice(pi + 1); }
+  if (rp && pp0 && rp !== pp0) return false;
+  if (!pp0) {
+    if (pp.except) {
+      if (rp && pp.except.includes(rp)) return false;
+    } else if (rp) {
+      return false;
+    }
+  }
+  return portSpecsOverlap(rs, ps);
+}
+
+// ruleCoversPolicyPort says whether a rule covers a policy-only port.
+function ruleCoversPolicyPort(r, pp) {
+  return rulePorts(r).some((spec) => specCoversPolicy(spec, pp));
+}
+
 // allowedBy is the rules that let from reach to on what t asserts.
 function allowedBy(view, from, to, t) {
   const path = (view.paths || []).find((p) => p.from === from && p.to === to);
@@ -89,8 +130,9 @@ function allowedBy(view, from, to, t) {
     .filter((r) => r && ruleCoversTest(r, t));
 }
 
-// rulesFor returns the policy rules that draw a pair.
-export function rulesFor(view, from, to) {
+// rulesFor returns the policy rules that draw a pair, optionally only
+// those whose ports cover t.
+export function rulesFor(view, from, to, t) {
   const ids = [];
   for (const p of view.paths || []) {
     if (p.from !== from || p.to !== to) continue;
@@ -98,7 +140,7 @@ export function rulesFor(view, from, to) {
   }
   return ids
     .map((id) => (view.rules || []).find((r) => r.id === id))
-    .filter(Boolean);
+    .filter((r) => r && (!t || ruleCoversTest(r, t)));
 }
 
 // undrawnRules are the policy rules the map cannot draw a path for, or
@@ -306,7 +348,7 @@ export function rows(view, run) {
       } else if (hasResult) state = VERDICT[pair.result];
       else state = notInRun ? "untested" : "untested";
       const verdict = state === "held" ? "held" : state === "failed" ? "failed" : "untested";
-      const ruleRefs = rulesFor(view, from, to);
+      const ruleRefs = t.expect === "deny" ? [] : rulesFor(view, from, to, t);
       const row = {
         id: `${testId}:${index}`,
         testId,
@@ -410,7 +452,9 @@ export function policyOnly(view, list) {
       for (const proto of protocols(r.test)) seen.add(proto.toLowerCase() + ":" + r.test.port);
     }
     for (const p of untested(path.ports || [], seen)) {
-      const rules = (path.rules || []).map((id) => (view.rules || []).find((r) => r.id === id)).filter(Boolean);
+      const rules = (path.rules || [])
+        .map((id) => (view.rules || []).find((r) => r.id === id))
+        .filter((r) => r && ruleCoversPolicyPort(r, p));
       out.push({
         id: `policy:${path.from}>${path.to}:${p.port}:${(p.except || []).join("+")}`,
         from: path.from, to: path.to,

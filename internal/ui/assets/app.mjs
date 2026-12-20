@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
 import { portLabel, ruleRef, ruleSays, MEANING } from "./words.mjs";
 import { rows as buildRows, groups as buildGroups, counts as countRows, policyOnly, undrawnRules, rulesFor, STATE_WORD } from "./model.mjs";
-import { LabMap, matches, matchesPolicy, picked } from "./map.mjs";
+import { LabMap, matches, matchesPolicy, matchesRule, picked } from "./map.mjs";
 
 const html = htm.bind(h);
 const KEY = "tailsuite-session";
@@ -262,8 +262,8 @@ function App() {
   }, [sel]);
   const all = useMemo(() => (view ? buildRows(view, run) : []), [view, run]);
   const policy = useMemo(() => (view ? policyOnly(view, all) : []), [view, all]);
-  const undrawn = useMemo(() => (view ? undrawnRules(view) : []), [view]);
-  const pickedRules = useMemo(() => (view && sel && sel.from && sel.to && !sel.rule
+  const undrawn = useMemo(() => (view ? undrawnRules(view).filter((r) => matchesRule(sel, r)) : []), [view, sel]);
+  const pickedRules = useMemo(() => (view && sel && sel.from && sel.to && !sel.rule && !sel.deny
     ? rulesFor(view, sel.from, sel.to) : []), [view, sel]);
   const c = useMemo(() => countRows(all), [all]);
   const list = useMemo(() => all.filter((r) => matches(sel, r)), [all, sel]);
@@ -329,7 +329,7 @@ function App() {
                 ${(r.missing || []).map((m) => html`<span class="rule-missing-i"><b>Not in this lab:</b> ${m}</span>`)}
               </span></li>`)}</ul>`}
           </section>`}
-          ${sel && list.length === 0 && bare.length === 0 && html`<p class="A-none">No test or rule names this.</p>`}
+          ${sel && list.length === 0 && bare.length === 0 && undrawn.length === 0 && html`<p class="A-none">No test or rule names this.</p>`}
           <section class="side A-legend A-narrow"><h4>Reading this page</h4><${Legend} /></section>
         </main>
       </div>`}

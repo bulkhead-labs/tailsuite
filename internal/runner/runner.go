@@ -97,6 +97,7 @@ type TestResult struct {
 	Comment   string      `json:"comment,omitempty"`
 	Cause     string      `json:"cause,omitempty"`
 	Identity  string      `json:"identity,omitempty"`
+	Side      string      `json:"side,omitempty"`
 	Skipped   string      `json:"skipped,omitempty"`
 	SkippedBy *suite.Skip `json:"skippedBy,omitempty"`
 	// Protocols are what the test asserts on the port, "tcp" and "udp".
@@ -193,11 +194,7 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	type job struct{ ti, pi int }
 	var jobs []job
 	for ti, pt := range planned {
-		results[ti] = TestResult{
-			Name: pt.Name, Source: pt.Source, Where: pt.Where, Labels: pt.AllLabels, Expect: pt.Expect, Port: pt.Port,
-			From: pt.From, To: pt.To, Comment: pt.Comment, Cause: pt.Cause, Identity: pt.Identity,
-			Skipped: pt.Skipped, SkippedBy: pt.SkippedBy, Protocols: pt.Protocols,
-		}
+		results[ti] = resultFor(pt)
 		if pt.Skipped != "" || pt.Unknown != "" {
 			continue
 		}
@@ -263,6 +260,17 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	return run, nil
 }
 
+// resultFor copies a planned test's fields onto its result, so Execute
+// and RefuseAll keep the page's cause, identity, side, comment and
+// skippedBy alongside the runner's own report.
+func resultFor(pt suite.Planned) TestResult {
+	return TestResult{
+		Name: pt.Name, Source: pt.Source, Where: pt.Where, Labels: pt.AllLabels, Expect: pt.Expect, Port: pt.Port,
+		From: pt.From, To: pt.To, Comment: pt.Comment, Cause: pt.Cause, Identity: pt.Identity, Side: pt.Side,
+		Skipped: pt.Skipped, SkippedBy: pt.SkippedBy, Protocols: pt.Protocols,
+	}
+}
+
 // RefuseAll is a run in which nothing could be proven at all: every test
 // the options select is REFUSED, with the reason, and no lab is touched.
 // It's for a project the lab can't stand in for, such as one whose tofu/
@@ -270,11 +278,7 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 func RefuseAll(engine, version string, o suite.Options, planned []suite.Planned, reason string) *Run {
 	run := &Run{Engine: engine, Version: version, Profile: o.Profile, Strict: o.Strict}
 	for _, pt := range planned {
-		tr := TestResult{
-			Name: pt.Name, Source: pt.Source, Where: pt.Where, Labels: pt.AllLabels, Expect: pt.Expect, Port: pt.Port,
-			From: pt.From, To: pt.To, Comment: pt.Comment, Cause: pt.Cause, Identity: pt.Identity,
-			Skipped: pt.Skipped, SkippedBy: pt.SkippedBy, Protocols: pt.Protocols,
-		}
+		tr := resultFor(pt)
 		if pt.Skipped == "" {
 			tr.Result, tr.Reason, tr.Cause = Refused, reason, "tofu"
 		}

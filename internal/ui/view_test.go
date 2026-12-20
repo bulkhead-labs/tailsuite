@@ -66,6 +66,7 @@ func TestWithSuitePlansTestsOrRecordsProblems(t *testing.T) {
 		t.Fatal(err)
 	}
 	planned[0].Comment = "The author's note."
+	planned[0].Side = "to"
 	v := NewView(p)
 	if got := v.WithSuite(planned, nil); len(got.Tests) != len(planned) || len(got.Problems) != 0 {
 		t.Fatalf("tests %d problems %v", len(got.Tests), got.Problems)
@@ -87,10 +88,13 @@ func TestWithSuitePlansTestsOrRecordsProblems(t *testing.T) {
 		t.Fatalf("view JSON: %s", b)
 	}
 	first := raw.Tests[0]
-	for _, k := range []string{"name", "from", "to", "port", "protocols", "expect", "where", "labels", "comment", "pairs"} {
+	for _, k := range []string{"name", "from", "to", "port", "protocols", "expect", "where", "labels", "comment", "side", "pairs"} {
 		if _, ok := first[k]; !ok {
 			t.Errorf("planned test JSON lacks %q: %v", k, first)
 		}
+	}
+	if first["side"] != "to" {
+		t.Errorf("planned side = %v, want to", first["side"])
 	}
 	if p, ok := first["pairs"].([]any); !ok || len(p) == 0 {
 		t.Errorf("planned pairs = %v", first["pairs"])

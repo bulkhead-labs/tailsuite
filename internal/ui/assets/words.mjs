@@ -38,9 +38,16 @@ export function protocols(t) {
 }
 
 // onWords is the port a test is about: "TCP 5432", or
-// "port 80 (TCP and UDP)".
+// "port 80 (TCP and UDP)". A policy test whose selector is "*" or a
+// range has no single port to probe (port 0), so say that instead of
+// printing "port 0".
 export function onWords(t) {
   const ps = protocols(t);
+  if (!t.port) {
+    return ps.length === 1
+      ? `a ${up(ps[0])} port that can't be probed`
+      : `a port that can't be probed (${ps.map(up).join(" and ")})`;
+  }
   return ps.length === 1 ? `${up(ps[0])} ${t.port}` : `port ${t.port} (${ps.map(up).join(" and ")})`;
 }
 
@@ -118,10 +125,22 @@ export function untested(ports, seen) {
   return out;
 }
 
-// causeTitle joins the side selector an unresolved identity names.
-function sideSelector(row) {
+// sideSelector is the selector of the side an unresolved identity names:
+// the test's `to` when the cause says the destination is unresolved, else
+// its `from`. The map's ghost and the cause text both use this helper.
+export function sideSelector(row) {
   const t = row.test || {};
-  return (row.side === "to" ? t.to : t.from) || (row.side === "to" ? row.to : row.from) || "";
+  const to = row.side === "to";
+  return (to ? t.to : t.from) || (to ? row.to : row.from) || "";
+}
+
+// refusalList is the pair's distinct refusal reasons, each with the
+// policy rule its pointer names. Two entries for one rule and capability
+// are one reason; two different rules or capabilities both show.
+function refusalList(row) {
+  if (row.refusals && row.refusals.length) return row.refusals;
+  if (row.refusal) return [{ refusal: row.refusal, rule: row.rule || null }];
+  return [];
 }
 
 // CAUSE says, for each cause code, the group's headline, why it stopped
@@ -160,8 +179,12 @@ export const CAUSE = {
       return `${id} names nobody in this lab`;
     },
     text: (row) => {
-      const id = sideSelector(row), kind = row.identity;
-      if (kind === "no-device") return `lab.yaml gives ${id} no device, so there's nothing to send this traffic from on that side.`;
+      const id = sideSelector(row), kind = row.identity, side = row.side || "from";
+      if (kind === "no-device") {
+        return side === "to"
+          ? `lab.yaml gives ${id} no device, so there's nowhere for this traffic to go on that side.`
+          : `lab.yaml gives ${id} no device, so there's nothing to send this traffic from on that side.`;
+      }
       if (kind === "not-a-group") return `The policy has no group named ${id}, so the test names nobody.`;
       if (kind === "unbuildable") return `${id} isn't something the lab builds, such as an IP set or autogroup:internet.`;
       if (kind === "conflict") return `${id} names a lab device and a policy host whose address isn't the device's, so it's ambiguous.`;
@@ -203,20 +226,49 @@ export const CAUSE = {
   },
   engine: {
     title: (row) => {
-      const r = row.refusal || {};
-      if (row.rule) return `${r.engine} can't copy ${row.rule.id}`;
-      return `${r.engine} doesn't support ${CAPABILITY[r.capability] || r.capability}`;
+      const es = refusalList(row), r = (es[0] && es[0].refusal) || row.refusal || {};
+      const rules = unique(es.map((e) => e.rule && e.rule.id).filter(Boolean));
+      const caps = unique(es.filter((e) => !e.rule)
+        .map((e) => CAPABILITY[e.refusal.capability] || e.refusal.capability).filter(Boolean));
+      const parts = [];
+      if (rules.length) parts.push(`can't copy ${andList(rules)}`);
+      if (caps.length) parts.push(`doesn't support ${andList(caps)}`);
+      if (!parts.length) return `${r.engine} refused this`;
+      return `${r.engine} ${parts.join(" and ")}`;
     },
     text: (row) => {
-      const r = row.refusal || {}, what = CAPABILITY[r.capability] || r.capability;
-      if (row.rule) {
-        const how = r.change === "can't reproduce" ? `can only copy ${ruleRef(row.rule)} approximately` : `can't copy ${ruleRef(row.rule)}`;
-        return `This lab runs on ${r.engine}, which ${how}, because it uses ${what}. That rule could change what ${row.from} can reach on ${row.to}, so the lab's answer might not match your real tailnet.`;
+      const es = refusalList(row), r = (es[0] && es[0].refusal) || row.refusal || {};
+      const phrases = es.map(({ refusal: x, rule }) => {
+        const what = CAPABILITY[x.capability] || x.capability;
+        if (rule) {
+          const how = x.change === "can't reproduce" ? `can only copy ${ruleRef(rule)} approximately` : `can't copy ${ruleRef(rule)}`;
+          return { rule: true, s: `${how}, because it uses ${what}` };
+        }
+        return { rule: false, s: `doesn't support ${what}` };
+      });
+      if (phrases.length <= 1) {
+        const p = phrases[0] || { rule: false, s: `doesn't support ${CAPABILITY[r.capability] || r.capability}` };
+        if (p.rule) {
+          const rule = es[0].rule, x = es[0].refusal;
+          const how = x.change === "can't reproduce" ? `can only copy ${ruleRef(rule)} approximately` : `can't copy ${ruleRef(rule)}`;
+          return `This lab runs on ${r.engine}, which ${how}, because it uses ${CAPABILITY[x.capability] || x.capability}. That rule could change what ${row.from} can reach on ${row.to}, so the lab's answer might not match your real tailnet.`;
+        }
+        return `This lab runs on ${r.engine}, which ${p.s}, and the test needs it.`;
       }
-      return `This lab runs on ${r.engine}, which doesn't support ${what}, and the test needs it.`;
+      const rulesCount = phrases.filter((p) => p.rule).length;
+      const saying = phrases.map((p, i) => (i === 0 ? p.s : `it also ${p.s}`)).join("; ");
+      let text = `This lab runs on ${r.engine}, which ${saying}.`;
+      if (rulesCount) {
+        text += ` ${rulesCount > 1 ? "Those rules" : "That rule"} could change what ${row.from} can reach on ${row.to}, so the lab's answer might not match your real tailnet.`;
+      } else {
+        text += " The test needs them.";
+      }
+      return text;
     },
     prove: (row) => {
-      const r = row.refusal || {}, what = CAPABILITY[r.capability] || r.capability;
+      const es = refusalList(row), r = (es[0] && es[0].refusal) || row.refusal || {};
+      const caps = unique(es.map((e) => CAPABILITY[e.refusal.capability] || e.refusal.capability).filter(Boolean));
+      const what = caps.length ? andList(caps) : CAPABILITY[r.capability] || r.capability;
       return `Run it on an engine that takes ${what}. tailsuite capabilities lists them.`;
     },
   },

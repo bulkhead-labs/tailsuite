@@ -4,7 +4,7 @@
 // skipped, waiting); nothing unproven ever becomes held (0001).
 import {
   CAUSE, MEANING, protocols, onWords, up, unique, andList, stop, capFirst,
-  ruleAt, portLabel, untested,
+  ruleAt, portLabel, untested, sideSelector,
 } from "./words.mjs";
 
 const VERDICT = { PASS: "held", FAIL: "failed", UNKNOWN: "untested", REFUSED: "untested" };
@@ -30,22 +30,55 @@ export function sentence(row) {
   return `${row.from} should ${row.deny ? "not " : ""}connect to ${row.to} on ${row.on}`;
 }
 
+// isPort says whether a string is a port, range or wildcard a rule can
+// cover, so host:port entries and identity names containing a colon can
+// be told apart.
+function isPort(p) {
+  return p === "*" || /^\d+$/.test(p) || /^\d+-\d+$/.test(p);
+}
+
+// rulePorts are the ports a rule allows, from a grant's `ports` and an
+// ACL's `dst` entries, which carry host:port (split at the last colon so
+// an IPv6 host keeps its own).
+export function rulePorts(r) {
+  if (r.ports && r.ports.length) return [...r.ports];
+  const out = [];
+  for (const d of r.dst || []) {
+    const i = d.lastIndexOf(":");
+    if (i <= 0 || i === d.length - 1) continue;
+    const p = d.slice(i + 1);
+    if (isPort(p)) out.push(p);
+  }
+  return out;
+}
+
+// portCovers says whether a port spec ("*", "80", "tcp:80", "8000-9000",
+// "tcp:*") covers the test's port and protocols. A bare port matches
+// both protocols.
+function portCovers(p, t) {
+  if (p === "*") return true;
+  if (p === "app") return false;
+  const ps = protocols(t).map((x) => x.toLowerCase());
+  const i = p.indexOf(":");
+  let spec = p;
+  if (i >= 0) {
+    const proto = p.slice(0, i).toLowerCase();
+    if (!ps.includes(proto)) return false;
+    spec = p.slice(i + 1);
+  }
+  if (spec === "*") return true;
+  const range = /^(\d+)-(\d+)$/.exec(spec);
+  if (range) {
+    const n = Number(t.port), lo = Number(range[1]), hi = Number(range[2]);
+    return Number.isFinite(n) && n >= lo && n <= hi;
+  }
+  return /^\d+$/.test(spec) && spec === String(t.port);
+}
+
 // ruleCoversTest says whether one of a rule's ports covers a test's port
 // and protocols.
-function ruleCoversTest(r, t) {
-  const ps = protocols(t);
-  for (const p of r.ports || []) {
-    if (p === "*") return true;
-    if (p === "app") continue;
-    const i = p.indexOf(":");
-    if (i < 0) {
-      if (p === String(t.port)) return true;
-    } else {
-      const proto = p.slice(0, i).toLowerCase(), n = p.slice(i + 1);
-      if ((n === "*" || n === String(t.port)) && ps.includes(proto)) return true;
-    }
-  }
-  return false;
+export function ruleCoversTest(r, t) {
+  return rulePorts(r).some((p) => portCovers(p, t));
 }
 
 // allowedBy is the rules that let from reach to on what t asserts.
@@ -54,6 +87,28 @@ function allowedBy(view, from, to, t) {
   return ((path && path.rules) || [])
     .map((id) => (view.rules || []).find((r) => r.id === id))
     .filter((r) => r && ruleCoversTest(r, t));
+}
+
+// rulesFor returns the policy rules that draw a pair.
+export function rulesFor(view, from, to) {
+  const ids = [];
+  for (const p of view.paths || []) {
+    if (p.from !== from || p.to !== to) continue;
+    for (const id of p.rules || []) if (!ids.includes(id)) ids.push(id);
+  }
+  return ids
+    .map((id) => (view.rules || []).find((r) => r.id === id))
+    .filter(Boolean);
+}
+
+// undrawnRules are the policy rules the map cannot draw a path for, or
+// whose entry has a Missing note (such as an IP set naming no device).
+export function undrawnRules(view) {
+  const drawn = new Set();
+  for (const p of view.paths || []) {
+    for (const id of p.rules || []) drawn.add(id);
+  }
+  return (view.rules || []).filter((r) => !drawn.has(r.id) || (r.missing && r.missing.length > 0));
 }
 
 function whereFor(t, view) {
@@ -68,7 +123,7 @@ function saysText(view, row, pair) {
   const t = row.test, deny = t.expect === "deny";
   const halves = pair.halves || [];
   const first = halves[0] ? halves[0].protocol : protocols(t)[0];
-  const on = `${up(first)} ${t.port}`;
+  const on = t.port ? `${up(first)} ${t.port}` : "a port that can't be probed";
   if (row.state === "held") {
     if (!deny) {
       const blind = halves.find((h) => h.saw === "unknown");
@@ -99,8 +154,7 @@ function saysText(view, row, pair) {
 
 function causeKey(row, code) {
   if (code === "unresolved") {
-    const sel = row.side === "to" ? row.test.to : row.test.from;
-    return `unresolved:${row.identity || ""}:${row.side || ""}:${sel || ""}`;
+    return `unresolved:${row.identity || ""}:${row.side || ""}:${sideSelector(row)}`;
   }
   if (code === "skipped") {
     const b = row.test.skippedBy || {};
@@ -108,7 +162,12 @@ function causeKey(row, code) {
   }
   if (code === "engine") {
     const r = row.refusal || {};
-    return `engine:${(r.rule || "").toLowerCase()}:${r.capability || ""}:${r.engine || ""}`;
+    const es = row.refusals && row.refusals.length
+      ? row.refusals
+      : [{ refusal: r, rule: row.rule }];
+    const reasons = unique(es.map((e) =>
+      `${(e.refusal.rule || "").toLowerCase()}:${e.refusal.capability || ""}`)).sort();
+    return `engine:${r.engine || ""}:${reasons.join("|")}`;
   }
   if (code === "no-probe") return `no-probe:${row.half ? row.half.protocol : ""}:${row.half ? row.half.issue || "" : ""}`;
   if (code === "unproved" || code === "moved") return `${code}:${row.detail || ""}`;
@@ -138,18 +197,23 @@ function whyFor(row) {
 
 function refusalOf(pair, view) {
   const seen = new Set();
-  const rs = (pair.refusals || []).filter((r) => {
-    const k = (r.rule || "").toLowerCase() + " " + r.capability;
-    if (seen.has(k)) return false;
+  const refusals = [];
+  for (const r of pair.refusals || []) {
+    const k = (r.rule || "").toLowerCase() + " " + (r.capability || "");
+    if (seen.has(k)) continue;
     seen.add(k);
-    return true;
-  });
-  const refusal = rs.find((r) => r.rule) || rs[0] || null;
-  return { refusal, rule: refusal ? ruleAt(view, refusal.rule) || null : null };
+    refusals.push({ refusal: r, rule: r.rule ? ruleAt(view, r.rule) || null : null });
+  }
+  const first = refusals.find((x) => x.rule) || refusals[0] || null;
+  return {
+    refusal: first ? first.refusal : null,
+    rule: first ? first.rule : null,
+    refusals,
+  };
 }
 
 function causeOf(row, view) {
-  let code = "", half = null, refusal = null, rule = null;
+  let code = "", half = null, refusal = null, rule = null, refusals = [];
   const pair = row.pair, t = row.test;
   if (row.state === "waiting") code = "waiting";
   else if (row.state === "skipped") code = "skipped";
@@ -159,7 +223,7 @@ function causeOf(row, view) {
       switch (pair.cause) {
         case "engine": {
           const r = refusalOf(pair, view);
-          if (r.refusal) { code = "engine"; refusal = r.refusal; rule = r.rule; }
+          if (r.refusal) { code = "engine"; refusal = r.refusal; rule = r.rule; refusals = r.refusals; }
           break;
         }
         case "moved": code = "moved"; break;
@@ -180,7 +244,7 @@ function causeOf(row, view) {
       }
     } else if (pair && (pair.refusals || []).length) {
       const r = refusalOf(pair, view);
-      if (r.refusal) { code = "engine"; refusal = r.refusal; rule = r.rule; }
+      if (r.refusal) { code = "engine"; refusal = r.refusal; rule = r.rule; refusals = r.refusals; }
     } else if (pair && (pair.halves || []).some((h) => h.cause)) {
       half = pair.halves.find((h) => h.cause);
       code = half.cause;
@@ -190,6 +254,7 @@ function causeOf(row, view) {
   row.half = half;
   row.refusal = refusal;
   row.rule = rule;
+  row.refusals = refusals;
 }
 
 // Builds one row per test and device pair (or one loose row when the test
@@ -241,6 +306,7 @@ export function rows(view, run) {
       } else if (hasResult) state = VERDICT[pair.result];
       else state = notInRun ? "untested" : "untested";
       const verdict = state === "held" ? "held" : state === "failed" ? "failed" : "untested";
+      const ruleRefs = rulesFor(view, from, to);
       const row = {
         id: `${testId}:${index}`,
         testId,
@@ -258,6 +324,9 @@ export function rows(view, run) {
         pair: pair || null,
         identity: t.identity || "",
         side: t.side || "",
+        rules: ruleRefs.map((r) => r.id),
+        ruleRefs,
+        refusals: [],
         detail: (pair && pair.reason) || t.reason || t.unknown || "",
         profile: run ? run.profile : "",
         where: whereFor(t, view),

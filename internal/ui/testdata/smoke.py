@@ -146,12 +146,40 @@ with sync_playwright() as p:
     body = page.locator(".ui").inner_text()
     for s in sentences:
         check(s in body, "before a run, missing sentence %r" % s)
+    # The policy's rules are listed in words, with comments and the
+    # entries the map can't draw, and undrawn rules are in the no-test pile.
+    rules_text = page.locator(".A-sec-rules").inner_text()
+    for w in ("grant 1", "Engineers reach the web tier over HTTP.",
+              "group:eng can reach tag:prod on TCP 80.",
+              "not in this lab: ipset:office names no lab device"):
+        check(w.lower() in rules_text.lower(), "the policy's rules list lacks %r" % w)
+    notest_text = page.locator(".A-sec-notest").inner_text().lower()
+    check("grant 3" in notest_text and "not in this lab: ipset:office names no lab device" in notest_text,
+          "the no-test pile lacks an undrawn rule and its note")
+    # A rule in the list filters and lights its lines.
+    page.locator('.rule-btn[data-rule="grant 1"]').click()
+    expect(page.locator(".A-pick")).to_contain_text("Showing 5 intents")
+    expect(page.locator(".A-pick")).to_contain_text("grant 1")
+    expect(page.locator('.line.on[data-from="laptop"][data-to="server"][data-deny="false"]')).to_have_count(1)
+    page.locator(".A-pick button").click()
+    expect(page.locator(".row")).to_have_count(10)
     # Before any run every line is dotted grey, and every chip idle.
     check(page.locator(".line.tone-idle").count() >= 6, "before a run the lines aren't grey")
     check(page.locator(".line.tone-held, .line.tone-failed, .line.tone-untested").count() == 0,
           "a line already has a verdict before a run")
     check(page.locator(".chip.tone-held, .chip.tone-failed, .chip.tone-untested").count() == 0,
           "a chip already has a verdict before a run")
+    # A waiting ghost is dotted grey, not dashed amber.
+    ghost_style = page.evaluate("""() => {
+        const g = document.querySelector('.ghost.ghost-waiting');
+        if (!g) return null;
+        const s = getComputedStyle(g);
+        return {style: s.borderTopStyle, color: s.borderTopColor};
+    }""")
+    check(ghost_style is not None and ghost_style["style"] == "dotted",
+          "a waiting ghost isn't dotted: %s" % ghost_style)
+    check(ghost_style is not None and ghost_style["color"] == "rgb(83, 91, 99)",
+          "a waiting ghost isn't grey: %s" % ghost_style)
     page.screenshot(path=(shots + "/before-run.png")) if shots else None
 
     with open(results, "w") as f:
@@ -175,6 +203,26 @@ with sync_playwright() as p:
     for w in ("PASS", "FAIL", "UNKNOWN", "REFUSED"):
         check(any(w == t.strip() for t in page.locator(".row .cli").all_inner_texts()),
               "missing small %s tag on a row" % w)
+    # Small outcome tags are keyboard focusable and explain themselves on
+    # hover and focus.
+    pass_tag = page.locator('.row .cli[tabindex="0"]').filter(has_text="PASS").first
+    check(pass_tag.get_attribute("tabindex") == "0", "PASS tag isn't focusable")
+    expect(pass_tag).to_have_attribute("aria-label", "PASS: " + "Passed: the traffic did what the test expects, whether that's getting through or being blocked.")
+    pass_tag.scroll_into_view_if_needed()
+    pass_tag.hover()
+    pass_tip = pass_tag.locator("xpath=following-sibling::*[contains(@class,'tip')]")
+    expect(pass_tip).to_be_visible()
+    expect(pass_tip).to_contain_text("Passed: the traffic did what the test expects")
+    page.mouse.move(2, 2)
+    expect(pass_tip).to_be_hidden()
+    pass_tag.focus()
+    expect(pass_tip).to_be_visible()
+    expect(pass_tag).to_be_focused()
+    page.evaluate("document.activeElement && document.activeElement.blur()")
+    # The legend's tags explain UNKNOWN, REFUSED and skipped too.
+    legend_text = page.locator(".legend:visible").first.inner_text()
+    for w in ("couldn't set it up", "engine can't do it", "filter left it out"):
+        check(w in legend_text, "legend lacks tag explanation %r" % w)
     # The held deny carries its positive control; the held allow says UDP wasn't probed.
     held_deny = page.locator('.row[data-test="%s"][data-from="laptop"][data-to="server"]' % D)
     expect(held_deny).to_contain_text("The block held.")
@@ -215,6 +263,37 @@ with sync_playwright() as p:
     check(page.locator(".line.tone-untested").count() > 0, "no not-tested line")
     check(page.locator(".line.tone-idle").count() == 0, "an idle line after the run")
     check(page.locator(".chip[data-chip-count='2']").count() >= 1, "two rows on one port weren't grouped ×2")
+    # After a run an unresolved ghost is still dashed amber.
+    ghost_after = page.evaluate("""() => {
+        const g = document.querySelector('.ghost.ghost-untested');
+        if (!g) return null;
+        const s = getComputedStyle(g);
+        return {style: s.borderTopStyle, color: s.borderTopColor};
+    }""")
+    check(ghost_after is not None and ghost_after["style"] == "dashed"
+          and ghost_after["color"] == "rgb(138, 90, 0)",
+          "an unresolved ghost isn't dashed amber: %s" % ghost_after)
+
+    # The map's lines and nodes are keyboard operable: Enter and Space
+    # pick them, as a click does.
+    line_el = page.locator('.line[data-line="laptop>server>may"]')
+    check(line_el.get_attribute("tabindex") == "0" and line_el.get_attribute("role") == "button",
+          "a map line isn't keyboard focusable as a button")
+    line_el.focus()
+    page.keyboard.press("Enter")
+    expect(page.locator(".A-pick")).to_contain_text("Showing 2 intents")
+    expect(page.locator(".A-pick")).to_contain_text("laptop should connect to server")
+    page.locator(".A-pick button").click()
+    expect(page.locator(".row")).to_have_count(10)
+    node_el = page.locator('.node[data-node="server"]')
+    check(node_el.get_attribute("tabindex") == "0" and node_el.get_attribute("role") == "button",
+          "a map node isn't keyboard focusable as a button")
+    node_el.focus()
+    page.keyboard.press("Space")
+    expect(page.locator(".A-pick")).to_contain_text("Showing 7 intents")
+    expect(page.locator(".A-pick b")).to_have_text("everything from or to server")
+    page.locator(".A-pick button").click()
+    expect(page.locator(".row")).to_have_count(10)
 
     # Picking a line filters the piles and brings the Showing bar into view;
     # then picking a device filters them again.
@@ -318,6 +397,115 @@ with sync_playwright() as p:
     check(model["tone"] == "untested", "a policy-only chip let its line look held: %s" % model)
     check(model["oldFrom"] == "a" and model["oldText"] == "The lab lost its mind.",
           "an old result's free text fallback = %s" % model)
+
+    # The model's edge cases: ACL ports on a failed deny, port 0, a test
+    # unresolved on `to`, and several refusal reasons in one group.
+    edges = page.evaluate("""async () => {
+        const { rows, groups, ruleCoversTest } = await import('/model.mjs');
+        const { sentence } = await import('/model.mjs');
+        const { sideSelector } = await import('/words.mjs');
+        const { picked } = await import('/map.mjs');
+        const aclView = {
+            devices: [{name: 'a'}, {name: 'b'}],
+            rules: [
+                {id: 'acl 1', pointer: '/acls/0', src: ['a'], dst: ['tag:b:8000-9000']},
+                {id: 'acl 2', pointer: '/acls/1', src: ['a'], dst: ['tag:b:80']},
+            ],
+            paths: [
+                {from: 'a', to: 'b', ports: ['8000-9000', '80'], rules: ['acl 1', 'acl 2']},
+            ],
+            tests: [],
+        };
+        const aclRun = port => ({profile: 'default', tests: [{
+            name: 'acl deny', from: 'a', to: 'b', port, protocols: ['tcp'], expect: 'deny',
+            source: 'tests', where: 't', result: 'FAIL',
+            pairs: [{from: 'a', to: 'b', probe: 'tcp', result: 'FAIL', cause: 'halves',
+                     halves: [{protocol: 'tcp', saw: 'reached'}]}],
+        }]});
+        const rangeSay = rows(aclView, aclRun(8080))[0].says;
+        const exactSay = rows(aclView, aclRun(80))[0].says;
+        const aclPaths = rows(aclView, aclRun(8080))[0].rules;
+        const coversBare = ruleCoversTest({id: 'acl 2', dst: ['tag:b:80']}, {port: 80, protocols: ['udp']});
+        const coversRange = ruleCoversTest({id: 'acl 1', dst: ['tag:b:8000-9000']}, {port: 8080, protocols: ['tcp']});
+        const coversOutside = ruleCoversTest({id: 'acl 1', dst: ['tag:b:8000-9000']}, {port: 7999, protocols: ['tcp']});
+        const coversIdentity = ruleCoversTest({id: 'g', dst: ['tag:db'], ports: []}, {port: 5432, protocols: ['tcp']});
+
+        const zeroRows = rows({devices: [{name: 'a'}, {name: 'b'}], tests: [{
+            name: 'z', from: 'a', to: 'b', port: 0, protocols: ['tcp', 'udp'], expect: 'allow',
+            source: 'policy', where: '/tests/0/accept/0',
+        }]}, null);
+        const zeroTcp = rows({devices: [{name: 'a'}, {name: 'b'}], tests: [{
+            name: 'z', from: 'a', to: 'b', port: 0, protocols: ['tcp'], expect: 'allow',
+            source: 'policy', where: '/tests/0/accept/0',
+        }]}, null)[0];
+
+        const toPlan = {
+            name: 'to-unresolved', from: 'laptop', to: 'tag:db', port: 80, protocols: ['tcp'],
+            expect: 'allow', source: 'policy', where: '/tests/0/accept/0',
+            cause: 'unresolved', identity: 'no-device', side: 'to',
+        };
+        const toRow = rows({devices: [{name: 'laptop'}], tests: []}, {profile: 'default', tests: [{
+            ...toPlan, result: 'UNKNOWN', reason: 'to tag:db: matches no device in the lab',
+        }]})[0];
+        const who = sideSelector(toRow);
+
+        const refView = {
+            devices: [], paths: [], tests: [],
+            rules: [
+                {id: 'grant 2', pointer: '/grants/1', src: ['a'], dst: ['b'], ports: ['tcp:1']},
+                {id: 'acl 3', pointer: '/acls/2', src: ['a'], dst: ['c:2']},
+            ],
+        };
+        const refTest = (name, refusals) => ({
+            name, from: 'a', to: 'b', port: 1, protocols: ['tcp'], expect: 'allow',
+            source: 'tests', where: 't', result: 'REFUSED',
+            pairs: [{from: 'a', to: 'b', probe: 'tcp', result: 'REFUSED', cause: 'engine', refusals}],
+        });
+        const two = [
+            {engine: 'headscale', capability: 'ip-sets', rule: '/grants/1', change: 'leaves out'},
+            {engine: 'headscale', capability: 'ssh-check', rule: '/acls/2'},
+        ];
+        const refRows = rows(refView, {profile: 'default', tests: [
+            refTest('two reasons', two),
+            refTest('one reason', [two[0]]),
+        ]});
+        const gs = groups(refRows);
+        return {
+            rangeSay, exactSay, aclPaths,
+            coversBare, coversRange, coversOutside, coversIdentity,
+            zeroOn: zeroRows[0].on, zeroSentence: sentence(zeroRows[0]),
+            zeroTcpOn: zeroTcp.on,
+            toTitle: toRow.why.title, toText: toRow.why.text, toProve: toRow.why.prove,
+            toWho: who, toPick: picked({intent: 't', who}),
+            groupCount: gs.length,
+            groupTitles: gs.map(g => g.why.title),
+            groupTexts: gs.map(g => g.why.text),
+            groupKeys: gs.map(g => g.key),
+        };
+    }""")
+    check("acl 1 allows it" in edges["rangeSay"].lower(),
+          "an ACL range failed deny didn't name its rule: %s" % edges["rangeSay"])
+    check("acl 2 allows it" in edges["exactSay"].lower(),
+          "an ACL port failed deny didn't name its rule: %s" % edges["exactSay"])
+    check(edges["aclPaths"] == ["acl 1", "acl 2"], "row rules = %s" % edges["aclPaths"])
+    check(edges["coversBare"] and edges["coversRange"] and not edges["coversOutside"] and not edges["coversIdentity"],
+          "ACL port coverage = %s" % edges)
+    check("port 0" not in edges["zeroSentence"] and "TCP 0" not in edges["zeroSentence"]
+          and "can't be probed" in edges["zeroSentence"], "port 0 sentence = %s" % edges["zeroSentence"])
+    check("TCP 0" not in edges["zeroTcpOn"] and "port 0" not in edges["zeroTcpOn"],
+          "port 0 onWords = %s" % edges["zeroTcpOn"])
+    check(edges["toWho"] == "tag:db" and edges["toTitle"] == "No device for tag:db in this lab"
+          and "nowhere for this traffic to go" in edges["toText"]
+          and "fix the test's to" in edges["toProve"]
+          and edges["toPick"].startswith("tag:db, which has no device"),
+          "unresolved-on-to explanation = %s" % edges)
+    check(edges["groupCount"] == 2 and len(set(edges["groupKeys"])) == 2,
+          "distinct refusal reason sets merged or split: %s" % edges)
+    both = [t for t in edges["groupTexts"] if "grant 2" in t and "acl 3" in t]
+    check(len(both) == 1 and "an IP set" in both[0] and "SSH check mode" in both[0],
+          "a pair's refusal reasons weren't all shown: %s" % edges["groupTexts"])
+    check(any("grant 2" in t and "acl 3" not in t for t in edges["groupTitles"]),
+          "single-reason group title wrong: %s" % edges["groupTitles"])
 
     # Light and dark, at desktop and phone widths; no sideways scroll.
     shots_by = [("light", 1280, "desktop-light"), ("dark", 1280, "desktop-dark"),

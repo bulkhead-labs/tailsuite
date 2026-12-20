@@ -6,8 +6,8 @@
 import { h, render } from "./vendor/preact.mjs";
 import { useEffect, useMemo, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
-import { portLabel, ruleRef } from "./words.mjs";
-import { rows as buildRows, groups as buildGroups, counts as countRows, policyOnly, STATE_WORD } from "./model.mjs";
+import { portLabel, ruleRef, ruleSays, MEANING } from "./words.mjs";
+import { rows as buildRows, groups as buildGroups, counts as countRows, policyOnly, undrawnRules, rulesFor, STATE_WORD } from "./model.mjs";
 import { LabMap, matches, matchesPolicy, picked } from "./map.mjs";
 
 const html = htm.bind(h);
@@ -92,8 +92,13 @@ function Stamp({ v }) {
 }
 
 // Cli is the word tailsuite test prints for the same result, kept as a
-// small grey tag.
-const Cli = ({ w }) => (w ? html`<span class="cli" title="What tailsuite test prints for this">${w}</span>` : null);
+// small grey tag. It explains itself on hover and keyboard focus (#89).
+const Cli = ({ w }) => w
+  ? html`<span class="cli-wrap">
+      <span class="cli" tabindex="0" role="note" aria-label=${`${w}: ${MEANING[w] || w}`}>${w}</span>
+      <span class="tip" role="tooltip">${MEANING[w] || w}</span>
+    </span>`
+  : null;
 
 // Say is the intent in a plain sentence. Allow or block is said in words,
 // never in color.
@@ -159,6 +164,7 @@ function Row({ r, lead, onHot }) {
         ${t.name && html`<span class="q">“${t.name}”</span> · `}
         ${r.wider && html`${t.from} → ${t.to} · `}
         ${r.where}
+        ${r.ruleRefs && r.ruleRefs.length > 0 && html` · ${r.ruleRefs.map((x) => ruleRef(x)).join(", ")}`}
         ${r.cli && html` · <${Cli} w=${r.cli} />`}
         ${r.notInRun && html` · <span class="cli">not in the last run</span>`}
       </span>
@@ -190,13 +196,33 @@ function Section({ v, title, sub, count, children }) {
 }
 
 // Legend says what the three verdicts mean, and the words the terminal
-// uses for them.
+// uses for them. Each grey tag explains its own meaning on hover or focus.
 function Legend() {
   return html`<dl class="legend">
     <div><dt><${Stamp} v="held" /></dt><dd>Real traffic did what the intent says. A block also needs proof the target was up. <${Cli} w="PASS" /></dd></div>
     <div><dt><${Stamp} v="failed" /></dt><dd>Real traffic did the opposite. <${Cli} w="FAIL" /></dd></div>
-    <div><dt><${Stamp} v="untested" /></dt><dd>This lab couldn't prove it either way. It never counts as held. <${Cli} w="UNKNOWN" /> <${Cli} w="REFUSED" /> <${Cli} w="skipped" /></dd></div>
+    <div><dt><${Stamp} v="untested" /></dt><dd>Never counts as held: the lab couldn't set it up or prove it (<${Cli} w="UNKNOWN" />), the engine can't do it (<${Cli} w="REFUSED" />), or a filter left it out (<${Cli} w="skipped" />).</dd></div>
   </dl>`;
+}
+
+// RuleList says each accept rule in plain words, with its author's
+// comment and the entries the map can't draw. Picking a rule lights its
+// lines and filters the piles.
+function RuleList({ rules, sel, onPick }) {
+  return html`<ul class="A-rules">${rules.map((r) => {
+    const on = !!(sel && sel.rule === r.id);
+    return html`<li key=${r.id} class=${on ? "on" : ""}>
+      <button type="button" class="rule-btn" data-rule=${r.id} aria-pressed=${on}
+        onClick=${() => onPick(on ? null : { rule: r.id, label: ruleRef(r) })}>
+        <code class="nm">${r.id}</code>
+        ${r.comment && html`<q class="rule-c">${r.comment}</q>`}
+        <span class="rule-s">${ruleSays(r)}</span>
+      </button>
+      ${(r.missing || []).length > 0 && html`<ul class="rule-missing">
+        ${r.missing.map((m) => html`<li key=${m}><b>Not in this lab:</b> ${m}</li>`)}
+      </ul>`}
+    </li>`;
+  })}</ul>`;
 }
 
 function App() {
@@ -236,6 +262,9 @@ function App() {
   }, [sel]);
   const all = useMemo(() => (view ? buildRows(view, run) : []), [view, run]);
   const policy = useMemo(() => (view ? policyOnly(view, all) : []), [view, all]);
+  const undrawn = useMemo(() => (view ? undrawnRules(view) : []), [view]);
+  const pickedRules = useMemo(() => (view && sel && sel.from && sel.to && !sel.rule
+    ? rulesFor(view, sel.from, sel.to) : []), [view, sel]);
   const c = useMemo(() => countRows(all), [all]);
   const list = useMemo(() => all.filter((r) => matches(sel, r)), [all, sel]);
   const bare = useMemo(() => policy.filter((x) => matchesPolicy(sel, x)), [policy, sel]);
@@ -263,7 +292,8 @@ function App() {
         </aside>
         <main>
           ${sel && html`<p class="A-pick" role="status" ref=${bar}>
-            <span>Showing ${n(list.length + bare.length, "intent", "intents")}: <b>${picked(sel)}</b>.</span>
+            <span>Showing ${n(list.length + bare.length, "intent", "intents")}: <b>${picked(sel)}</b>.
+              ${pickedRules.length > 0 && html`<span class="A-pick-rules">Rules: ${pickedRules.map((r) => ruleRef(r)).join(", ")}</span>`}</span>
             <button type="button" onClick=${() => setSel(null)}>Show all ${all.length}</button></p>`}
           ${failed.length > 0 && html`<${Section} v="failed" title="Failed" count=${failed.length} sub="The traffic did the opposite of what these say.">
             ${failed.map((r) => html`<${Row} key=${r.id} r=${r} onHot=${setHot} />`)}
@@ -280,14 +310,24 @@ function App() {
           ${held.length > 0 && html`<${Section} v="held" title="Held" count=${held.length} sub="Proven with real traffic.">
             ${held.map((r) => html`<${Row} key=${r.id} r=${r} onHot=${setHot} />`)}
           <//>`}
-          ${bare.length > 0 && html`<section class="A-sec A-sec-notest">
-            <h2><span class="A-h">In the policy, with no test</span><span class="A-n">${bare.length}</span>
-              <span class="A-sub">Rules say these connect. No test has asked.</span></h2>
+          ${(view.rules || []).length > 0 && html`<section class="A-sec A-sec-rules">
+            <h2><span class="A-h">The policy's rules</span><span class="A-n">${view.rules.length}</span>
+              <span class="A-sub">Each accept rule the policy writes, in plain words. No traffic has proven them yet.</span></h2>
+            <${RuleList} rules=${view.rules} sel=${sel} onPick=${setSel} />
+          </section>`}
+          ${bare.length + undrawn.length > 0 && html`<section class="A-sec A-sec-notest">
+            <h2><span class="A-h">In the policy, with no test</span><span class="A-n">${bare.length + undrawn.length}</span>
+              <span class="A-sub">Rules say these connect, or name something the map can't draw. No test has asked.</span></h2>
             <ul class="A-bare">${bare.map((x) => html`<li key=${x.id}>
               <${Mark} v="notest" small />
               <span><code class="nm">${x.from}</code> can connect to <code class="nm">${x.to}</code> on ${portLabel(x.port)}
                 ${x.rules.length > 0 && html`<span class="src"> · ${x.rules.map((r) => ruleRef(r)).join(", ")}</span>`}
               </span></li>`)}</ul>
+            ${undrawn.length > 0 && html`<ul class="A-bare A-undrawn">${undrawn.map((r) => html`<li key=${"undrawn:" + r.id}>
+              <${Mark} v="notest" small />
+              <span><code class="nm">${r.id}</code> ${ruleSays(r)}
+                ${(r.missing || []).map((m) => html`<span class="rule-missing-i"><b>Not in this lab:</b> ${m}</span>`)}
+              </span></li>`)}</ul>`}
           </section>`}
           ${sel && list.length === 0 && bare.length === 0 && html`<p class="A-none">No test or rule names this.</p>`}
           <section class="side A-legend A-narrow"><h4>Reading this page</h4><${Legend} /></section>

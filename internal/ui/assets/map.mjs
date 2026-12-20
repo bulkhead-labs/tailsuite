@@ -6,7 +6,7 @@
 import { h } from "./vendor/preact.mjs";
 import { useEffect, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
-import { shortPort } from "./words.mjs";
+import { shortPort, sideSelector } from "./words.mjs";
 
 const html = htm.bind(h);
 
@@ -52,10 +52,14 @@ export function lines(view, rows, policy) {
       : l.claims.some((r) => r.state === "failed")
         ? "failed"
         : l.claims.some((r) => r.state !== "held") || l.policies.length > 0 ? "untested" : "held";
+    const ruleSet = new Set();
+    for (const r of l.claims) for (const id of r.rules || []) ruleSet.add(id);
+    for (const p of l.policies) for (const r of p.rules || []) if (r && r.id) ruleSet.add(r.id);
     return {
       ...l,
       chips: [...chips.values()],
       tone,
+      rules: [...ruleSet],
       ids: l.claims.map((r) => r.testId),
       says: `${l.from} should ${l.deny ? "not " : ""}connect to ${l.to}`,
     };
@@ -270,6 +274,7 @@ export function picked(sel) {
   if (!sel) return "";
   if (sel.device) return `everything from or to ${sel.device}`;
   if (sel.intent) return `${sel.who}, which has no device in this lab`;
+  if (sel.rule) return sel.label || `the lines drawn by ${sel.rule}`;
   if (sel.policy) return `${sel.from} → ${sel.to}, which a rule allows and no test covers`;
   return `${sel.from} should ${sel.deny ? "not " : ""}connect to ${sel.to}`;
 }
@@ -278,6 +283,7 @@ export function picked(sel) {
 export function matches(sel, r) {
   if (!sel) return true;
   if (sel.intent) return !!r.loose && r.testId === sel.intent;
+  if (sel.rule) return !r.loose && (r.rules || []).includes(sel.rule);
   if (r.loose) return false;
   if (sel.device) return r.from === sel.device || r.to === sel.device;
   return !sel.policy && r.deny === sel.deny && r.from === sel.from && r.to === sel.to;
@@ -287,6 +293,7 @@ export function matches(sel, r) {
 export function matchesPolicy(sel, x) {
   if (!sel) return true;
   if (!x || sel.intent) return false;
+  if (sel.rule) return (x.rules || []).some((r) => r.id === sel.rule);
   if (sel.device) return x.from === sel.device || x.to === sel.device;
   return !sel.deny && x.from === sel.from && x.to === sel.to;
 }
@@ -316,6 +323,7 @@ export function LabMap({ view, rows, policy, sel, hot, onPick }) {
   const vw = xs.length ? Math.max(...xs) + 8 - x0 : 300, vh = ys.length ? Math.max(...ys) + 8 - y0 : 100;
   const on = (l) => {
     if (sel && sel.line) return sel.line === l.key;
+    if (sel && sel.rule) return (l.rules || []).includes(sel.rule);
     if (sel && sel.device) return l.from === sel.device || l.to === sel.device;
     if (sel) return false;
     if (!hot) return null;
@@ -364,10 +372,11 @@ export function LabMap({ view, rows, policy, sel, hot, onPick }) {
     </svg>
     ${ghosts.length > 0 && html`<p class="ghosts">Not in this lab: ${ghosts.map((g) => {
       const active = !!(sel && sel.intent === g.testId);
-      return html`<button type="button" class=${"ghost" + (active ? " on" : any ? " dim" : "")}
-        data-chip-count="1" data-policy="false"
-        aria-pressed=${active} onClick=${() => onPick(active ? null : { intent: g.testId, who: g.from })}>
-        ${g.from}<span class="ghost-m">${g.state === "waiting" ? "·" : g.state === "skipped" ? "–" : "?"}</span></button>`;
+      const who = sideSelector(g);
+      return html`<button type="button" class=${"ghost ghost-" + g.state + (active ? " on" : any ? " dim" : "")}
+        data-chip-count="1" data-policy="false" data-side=${g.side || "from"}
+        aria-pressed=${active} onClick=${() => onPick(active ? null : { intent: g.testId, who })}>
+        ${who}<span class="ghost-m">${g.state === "waiting" ? "·" : g.state === "skipped" ? "–" : "?"}</span></button>`;
     })}</p>`}
     <div class="mapkey">
       <span><svg viewBox="0 0 34 14" aria-hidden="true"><path class="key-way" d="M1,7H22" /><path class="key-arrow" d="M33,7L22,1.5V12.5z" /></svg>should connect</span>

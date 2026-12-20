@@ -52,7 +52,15 @@ The design rounds on #93, against the synthetic startup template:
   db on TCP 5432". The verdict words are "The block held" or "The block
   failed", and "The allow held" or "The allow failed". `PASS`, `FAIL`,
   `UNKNOWN` and `REFUSED` stay only as small grey tags; `skipped` is a
-  small grey tag too.
+  small grey tag too. Each tag is keyboard-focusable and explains itself
+  on hover or focus from `words.mjs`'s `MEANING` (#89).
+- **The policy's rules are listed in plain words** (restoring 0035's
+  rule list under the verdict-first layout): each accept rule's comment
+  and `ruleSays` sentence, with a "Not in this lab" note for each entry
+  the map can't draw, such as an IP set naming no device. A rule with no
+  drawable path or with a Missing entry also appears in "In the policy,
+  with no test"; picking a rule lights its lines and filters the piles,
+  and a line or row names the rules behind it.
 - **Each row names its test, what the test selects when that's wider
   than the pair, where it's written, and the other pairs the same test
   covers.** A test's comment, or a policy test's comment on its entry or
@@ -100,7 +108,9 @@ The design rounds on #93, against the synthetic startup template:
 
 - **Beside the list**, and under the headline when the page is narrow.
   Picking a line or a device filters the piles and scrolls the
-  "Showing…" bar into view; pointing at a row lights its line.
+  "Showing…" bar into view; pointing at a row lights its line. Lines and
+  devices are buttons: focusable with `tabindex="0"` and activated by
+  Enter or Space, as well as by click (#89).
 - **Shape is the intent**: an arrow where devices should connect, a
   wall where they should not. **Color and stroke are the verdict only**:
   solid green held, solid red failed, dashed amber not tested, dotted
@@ -153,12 +163,15 @@ The design rounds on #93, against the synthetic startup template:
   for 2- and 3-cycles in both orientations.
 - **Smoke tests pass** (`go test -tags ui ./internal/ui/`, Playwright
   1.55.0 in its pinned image, 2026-12-20): grey lines before a run,
-  every intent sentence, the headline and tally equal to the map's
-  chips, the verdict words and small tags, causes and what would prove
-  them ("Waits on #56"), line and device filtering with the Showing bar
-  in view, row hover lighting its line, light and dark at 1280px and
-  390px, no external requests and no console errors. Screenshots were
-  kept for review.
+  every intent sentence, the policy's rules in words with their Missing
+  notes and rule selection, the verdict words and small tags, outcome
+  tag explanations on hover and focus, causes and what would prove
+  them ("Waits on #56"), several refusal reasons in one group, ACL
+  ports on a failed deny, port 0, an unresolved destination ghost, line
+  and device filtering with the Showing bar in view, keyboard
+  activation of a line and a device, row hover lighting its line, light
+  and dark at 1280px and 390px, no external requests and no console
+  errors. Screenshots were kept for review.
 - **Unit tests** cover test and policy comments (both yaml.v3
   placements, blank-line cut), resolve kinds, planned causes and
   skippedBy, runner causes on every path and table case, JSON

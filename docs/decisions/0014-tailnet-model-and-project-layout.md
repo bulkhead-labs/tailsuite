@@ -2,7 +2,10 @@
 
 Status: **accepted** (2026-10-24). Settles #15 and #18. Its `lab.yaml`
 sketch is refined by [0015](0015-test-file-labels-profiles.md) (profiles)
-and [0016](0016-engine-interface-capabilities.md) (user roles). Amends
+and [0016](0016-engine-interface-capabilities.md) (user roles). Amended
+by [0044](0044-tofu-export-and-roundtrip.md): `tailsuite export tofu` is
+built with the exact source, destination, overwrite and value rules, and
+the round trip's comparison projection. Amends
 [0004](0004-opentofu-owns-config.md) twice:
 
 - On headscale, M1 reads the module's values from
@@ -292,7 +295,10 @@ engines:
   `tailsuite.tf` and a `tailnet.auto.tfvars`. `init` uses it for templates
   and `import` (M5) for a real tailnet. After that, the user owns the
   files. This isn't the rejected generated `tofu/` below: export writes
-  once, and tailsuite never regenerates the files on a run.
+  once, and tailsuite never regenerates the files on a run. Built in #10
+  with its flags, overwrite checks, tagged-devices-only values, atomic
+  write and round-trip comparison in
+  [0044](0044-tofu-export-and-roundtrip.md).
 - **Upgrading `tailsuite.tf`.**
   - The binary carries the hash of every release's `tailsuite.tf`, with
     that release's lock file. So a copy from an earlier release still
@@ -307,6 +313,9 @@ engines:
   - On the Tailscale engine, `tofu apply` applies the export.
   - On headscale, tailsuite reads the export back and applies it. That
     proves export and read-back lose nothing.
+  - Built and tested in #10; the exact copied inputs, both engines'
+    read-back paths and `runner.Compare`'s structured fields are in
+    [0044](0044-tofu-export-and-roundtrip.md).
 
 ## Why
 

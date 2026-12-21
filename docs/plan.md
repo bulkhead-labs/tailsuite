@@ -104,7 +104,7 @@ this list, and the `pr-ready` skill checks it before review
 |---|---|---|
 | Lint and unit | Every push to a PR or to `main` | Go tests, linters, the status page tests (`node --test`), the docs link check, the workflow audit, the Nix build; also a plain `go build` without Nix; the DCO sign-off check on PRs |
 | Integration | Every push to a ready PR | The lab on headscale |
-| **User journey** | When a PR is marked ready, on every push to a ready PR, on demand for any branch | Installs the binary **from the built artifacts**, the way a user would: `init --template startup` → `up` headless, in the background → `test` → `import` from a recorded "prod" → `tofu plan` shows zero changes → a scripted policy change → `test` shows the blast-radius diff → `deploy` to a second headscale → re-import → zero changes → teardown. Plus a Playwright smoke test of the UI. Steps that land in later milestones are stubbed until then |
+| **User journey** | When a PR is marked ready, on every push to a ready PR, on demand for any branch | Installs the binary **from the built artifacts**, the way a user would: `init --template startup` → `up` headless, in the background → `test` → `export tofu` into a fresh copy of the project → `test` there → same results → `import` from a recorded "prod" → `tofu plan` shows zero changes → a scripted policy change → `test` shows the blast-radius diff → `deploy` to a second headscale → re-import → zero changes → teardown. Plus a Playwright smoke test of the UI. Steps that land in later milestones are stubbed until then |
 | Real Tailscale | Nightly, and on demand: on a branch, through `branch-run`, with the maintainer's approval each run | The same journey with "prod" as a throwaway Tailscale tailnet and import over the real API. It re-records the API fixtures the per-PR run uses |
 | Cleanup | Nightly on `main`, and by hand | Deletes leaked `tailsuite-<runID>` tailnets older than 6 h by default (`TS_CLEANUP_MIN_AGE` can raise it), never the explicitly protected original tailnet (`TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` required), with the nightly-only all-scope OAuth client (0043). Age isn't a lab-lifetime bound: `up` can run longer; protect long-lived labs or raise the age. |
 | Upstream canary | Nightly | Latest headscale and Tailscale client images |
@@ -114,8 +114,9 @@ this list, and the `pr-ready` skill checks it before review
 ([0018](decisions/0018-go-toolchain-flake-ci.md)), and the DCO sign-off
 check on PRs ([0040](decisions/0040-dco-check-in-ci.md)). **Not running
 yet:** integration and the user journey, which arrive with #13; the
-`tailscale`-tagged integration tests skip without the test
-organization's credentials, and the cleanup workflow
+headscale round-trip integration test runs manually with Docker now, and
+the `tailscale`-tagged engine and round-trip tests skip without the test
+organization's credentials. The cleanup workflow
 (`.github/workflows/cleanup.yml`, 0043) needs the maintainer's second
 OAuth client and secrets, plus the original tailnet's ID/name protection
 secrets, in `nightly`. Until #13, the `pr-ready` skill
@@ -143,7 +144,7 @@ by hand (`workflow_dispatch`) before it's ready
 |---|---|
 | **Done (2026-10-24):** the CI trust model's settings (#39, [0013](decisions/0013-ci-trust-model.md)) | CI in #1; #2, #13, #14; #30's CI step |
 | **Done (2026-10-25):** a dedicated Tailscale test organization, and an OAuth client with only the `tailnets` scope, stored in the `nightly` and `branch-run` environments | #3, #6, #13's nightly tier |
-| **Needed for #6's real-credential proof and cleanup:** a second OAuth client (`all` and `tailnets:read` scope) in the test organization's original tailnet, stored as `TS_CLEANUP_OAUTH_CLIENT_ID/SECRET` only in `nightly`, plus the original tailnet's ID and/or name stored as `TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` secrets in `nightly` (required so cleanup never relies on the name prefix alone); a `branch-run` approval for the `tailscale`-tagged integration run | #6's real-API proof, #13's nightly tier |
+| **Needed for #6's real-credential proof and cleanup:** a second OAuth client (`all` and `tailnets:read` scope) in the test organization's original tailnet, stored as `TS_CLEANUP_OAUTH_CLIENT_ID/SECRET` only in `nightly`, plus the original tailnet's ID and/or name stored as `TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` secrets in `nightly` (required so cleanup never relies on the name prefix alone); a `branch-run` approval for the `tailscale`-tagged integration run | #6's real-API proof, #10's real Tailscale round-trip proof (#110), #13's nightly tier |
 | `bulkhead-labs/homebrew-tap` and the container package, created by the maintainer, and the credentials goreleaser publishes with, stored in the `release` environment | #2 |
 
 **Order:**
@@ -221,7 +222,15 @@ by hand (`workflow_dispatch`) before it's ready
    - #30, unit tests for the status page's plan parsing and disagreement
      checks: done (2026-12-21,
      [0041](decisions/0041-status-page-plan-tests.md));
-   - #10, the round trip.
+   - #10, the round trip: done (2026-12-21,
+     [0044](decisions/0044-tofu-export-and-roundtrip.md)).
+     `tailsuite export tofu` writes the shipped module and
+     `tailnet.auto.tfvars` from the declared model; structural tests prove
+     the read-back, a headscale integration test rebuilds a fresh project
+     and compares structured results with `runner.Compare`, and the
+     `tailscale`-tagged round trip skips without credentials. The
+     user-journey step is defined in 0044 and wired by #13; the real
+     Tailscale credential proof remains with #110 and the nightly tier.
 4. **#6**, the Tailscale engine: done (2026-12-21,
    [0043](decisions/0043-tailscale-engine-and-cleanup.md)). One
    API-only tailnet per run named `tailsuite-<runID>`, users lowered to

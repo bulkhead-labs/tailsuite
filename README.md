@@ -6,10 +6,10 @@ shows what can actually reach what. Then it helps you lock it down, proves
 the lockdown works on every pull request, and deploys it through OpenTofu.
 
 > **Status: building the first milestone.** Nothing to install yet.
-> Built from source, `init`, `up` (with its local UI), `test` and `down`
-> work on headscale and, with the test organization's OAuth client in
-> `TAILSCALE_OAUTH_CLIENT_ID/SECRET`, on Tailscale throwaway tailnets
-> (`--engine tailscale` or a profile that names it). `import` and
+> Built from source, `init`, `up` (with its local UI), `test`, `down` and
+> `export tofu` work on headscale and, with the test organization's OAuth
+> client in `TAILSCALE_OAUTH_CLIENT_ID/SECRET`, on Tailscale throwaway
+> tailnets (`--engine tailscale` or a profile that names it). `import` and
 > `deploy` are still the plan. Follow along on the
 > [status page](https://bulkhead-labs.github.io/tailsuite/), the
 > [plan](docs/plan.md) and the
@@ -30,6 +30,7 @@ tailsuite init --template startup   # a project folder you own; --nix for a pinn
 tailsuite up                        # the lab plus a local UI in your browser, until Ctrl-C
                                     # press Run the tests on the page, or in another terminal:
 tailsuite test --profile pr         # (in another terminal) real SSH, HTTP(S), TCP and more; allow and deny, both proven
+tailsuite export tofu [dest]        # write tofu/ from the declared model (the shipped module and tagged devices)
 tailsuite import tailscale          # read-only: your tailnet as a project, with OpenTofu
 tailsuite deploy                    # lab tests → tofu plan → blast-radius diff → apply
 ```

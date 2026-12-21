@@ -8,7 +8,10 @@ target only the policy, and more sources are refused. Amends
 `upgrade tofu` is built. Amended by
 [0043](0043-tailscale-engine-and-cleanup.md): the Tailscale engine
 applies the run directory, and its `lab.tf` imports `tailscale_acl.policy`
-so it can overwrite the engine's bootstrap policy.
+so it can overwrite the engine's bootstrap policy. Amended by
+[0044](0044-tofu-export-and-roundtrip.md): `export tofu` writes the
+shipped module and values; the run directory is unchanged, and an
+exported project's files are checked and copied the same way.
 
 ## Context
 
@@ -92,7 +95,9 @@ shipped `tailsuite.tf` declares.
   (the throwaway tailnet's name and API URL, local state) and the
   shipped release's lock file. Nothing else from `tofu/` is copied, so
   production's backend and provider settings never reach it. `Remove`
-  deletes it.
+  deletes it. An exported project is no different: `export tofu` writes
+  the shipped module and values, `CheckProject` checks them, and
+  `PrepareRun` copies them into the run directory the same way (0044).
 - **tofu's whole environment** is an allow-list of tailsuite's own
   (`PATH`, `HOME`, `TMPDIR`, proxies, `SSL_CERT_FILE`, `SSL_CERT_DIR`),
   plus `TF_CLI_CONFIG_FILE` pointing at the run's empty `tofu.rc` (so no

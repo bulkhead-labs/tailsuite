@@ -79,7 +79,7 @@ func Lower(t model.Tailnet) (engine.Lowering, error) {
 		"/oneCGNATRoute", "/randomizeClientPort",
 	} {
 		if l.f.IsNull(sec) {
-			l.refuse("", l.ptr(sec), sec[1:]+" is null, which no engine's reading has been checked for; write it as a list or object, or leave it out")
+			l.refuse("", l.ptr(sec), sec[1:]+" is null, which no engine's reading has been checked for; write a value, or leave it out")
 		}
 	}
 	l.markerSource()

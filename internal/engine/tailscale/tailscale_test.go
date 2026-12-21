@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -363,10 +364,9 @@ func TestDefaultWaitAndCapabilities(t *testing.T) {
 func TestLabNetmapWaitReadyAndStillHolds(t *testing.T) {
 	// WaitReady over a Lab whose nodes' netmaps start not ready and become
 	// ready after a few polls: marker, own DERP, peer online with DERP.
-	var mu sync.Mutex
-	ready := false
+	var ready atomic.Bool
 	nm := func(self, peer string) string {
-		if !ready {
+		if !ready.Load() {
 			return `{"SelfNode": {"Addresses": ["` + self + `/32"], "HomeDERP": 0}, "Peers": [{"Addresses": ["` + peer + `/32"], "Online": false, "HomeDERP": 0}], "PacketFilterRules": [{"SrcIPs": ["*"], "DstPorts": [{"IP": "*", "Ports": {"First": 0, "Last": 65535}}]}, {"SrcIPs": ["192.0.2.77"], "DstPorts": [{"IP": "*", "Ports": {"First": 41000, "Last": 41000}}], "IPProto": [6]}]}`
 		}
 		return `{"SelfNode": {"Addresses": ["` + self + `/32"], "HomeDERP": 999}, "Peers": [{"Addresses": ["` + peer + `/32"], "Online": true, "HomeDERP": 999}], "PacketFilterRules": [{"SrcIPs": ["*"], "DstPorts": [{"IP": "*", "Ports": {"First": 0, "Last": 65535}}]}, {"SrcIPs": ["192.0.2.77"], "DstPorts": [{"IP": "*", "Ports": {"First": 41000, "Last": 41000}}], "IPProto": [6]}]}`
@@ -399,16 +399,12 @@ func TestLabNetmapWaitReadyAndStillHolds(t *testing.T) {
 	// Become ready while WaitReady polls.
 	go func() {
 		time.Sleep(30 * time.Millisecond)
-		mu.Lock()
-		ready = true
-		mu.Unlock()
+		ready.Store(true)
 	}()
 	if err := lab.WaitReady(context.Background(), 41000); err != nil {
 		t.Errorf("ready WaitReady = %v", err)
 	}
-	mu.Lock()
-	ready = false
-	mu.Unlock()
+	ready.Store(false)
 	if err := lab.StillHolds(context.Background()); err != nil {
 		// StillHolds checks only the marker, which remains; this is fine.
 		t.Logf("StillHolds after ready reset: %v", err)

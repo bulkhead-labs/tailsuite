@@ -143,8 +143,9 @@ pointers, applying an RFC 6902 patch which keeps comments:
   approvers, nested/unresolvable groups, and users inside application
   payloads the rewrite can't reach. `autogroup:shared` rules are removed
   as a `Change` (AutogroupShared).
-- **Refused like headscale:** unknown or duplicate keys, null `acls` or
-  `grants`, a rule whose source is the readiness marker's address,
+- **Refused like headscale:** unknown or duplicate keys, any known
+  section written as null (e.g. `acls`, `grants`, `tagOwners`), a rule
+  whose source is the readiness marker's address,
   `disableIPv4: true`, non-empty `defaultSrcPosture`, and removals that
   leave no user rule in `acls`/`grants`.
 - **Exact settings** (`derpMap`, `oneCGNATRoute`, `disableIPv4: false`)

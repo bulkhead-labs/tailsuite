@@ -1,8 +1,9 @@
 # Deletes leaked throwaway Tailscale tailnets (decision 0043).
 #
-# The second OAuth client (all scope) lives only in the nightly
-# environment (decision 0013). This job runs on main only, on the nightly
-# schedule or by hand with no inputs, and no event text reaches run:.
+# The second OAuth client (all scope) and the original tailnet's explicit
+# protection live only in the nightly environment (decisions 0013, 0043).
+# This job runs on main only, on the nightly schedule or by hand with no
+# inputs, and no event text reaches run:.
 name: cleanup
 
 on:
@@ -35,4 +36,6 @@ jobs:
         env:
           TS_CLEANUP_OAUTH_CLIENT_ID: ${{ secrets.TS_CLEANUP_OAUTH_CLIENT_ID }}
           TS_CLEANUP_OAUTH_CLIENT_SECRET: ${{ secrets.TS_CLEANUP_OAUTH_CLIENT_SECRET }}
+          TS_CLEANUP_PROTECTED_TAILNET_ID: ${{ secrets.TS_CLEANUP_PROTECTED_TAILNET_ID }}
+          TS_CLEANUP_PROTECTED_TAILNET_NAME: ${{ secrets.TS_CLEANUP_PROTECTED_TAILNET_NAME }}
         run: nix develop .#ci --command go run ./cmd/tailsuite-cleanup

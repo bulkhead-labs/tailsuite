@@ -1,6 +1,6 @@
 // Package cleanup finds and deletes leaked throwaway tailnets (decision
 // 0043). Only names matching tailsuite-<8 hex run ID> that are older than
-// the longest run allows are candidates; the organization's original
+// the configured minimum age are candidates; the organization's original
 // tailnet is never touched, list lag is tolerated, and every candidate is
 // re-listed immediately before it's deleted.
 package cleanup
@@ -13,16 +13,22 @@ import (
 	"time"
 )
 
-// Environment variables holding the second OAuth client (all scope).
-// They live only in the nightly GitHub environment (decision 0013, 0043).
+// Environment variables read by tailsuite-cleanup. The OAuth client
+// lives only in the nightly GitHub environment (decisions 0013, 0043).
 const (
-	EnvClientID     = "TS_CLEANUP_OAUTH_CLIENT_ID"
-	EnvClientSecret = "TS_CLEANUP_OAUTH_CLIENT_SECRET"
+	EnvClientID             = "TS_CLEANUP_OAUTH_CLIENT_ID"
+	EnvClientSecret         = "TS_CLEANUP_OAUTH_CLIENT_SECRET" //nolint:gosec // G101: an environment variable name, not a credential
+	EnvProtectedTailnetID   = "TS_CLEANUP_PROTECTED_TAILNET_ID"
+	EnvProtectedTailnetName = "TS_CLEANUP_PROTECTED_TAILNET_NAME"
+	EnvMinAge               = "TS_CLEANUP_MIN_AGE"
 )
 
-// DefaultMaxRunAge is longer than the longest lab run allowed. A leaked
-// tailnet older than this is deleted by the cleanup job.
-const DefaultMaxRunAge = 6 * time.Hour
+// DefaultMinAge is the default minimum age of a matching tailnet before
+// cleanup deletes it (6 hours). It is not a bound on how long `up` may
+// hold a lab: `up` can run indefinitely, so cleanup can delete a live
+// lab's tailnet older than this unless its tailnet is protected or
+// TS_CLEANUP_MIN_AGE is raised (decision 0043).
+const DefaultMinAge = 6 * time.Hour
 
 // Tailnet is one tailnet from the organization's list.
 type Tailnet struct {
@@ -44,9 +50,9 @@ type Cleaner struct {
 	API API
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
-	// MaxRunAge is the minimum age before a candidate is deleted; zero
-	// means DefaultMaxRunAge.
-	MaxRunAge time.Duration
+	// MinAge is the minimum age before a candidate is deleted; zero
+	// means DefaultMinAge.
+	MinAge time.Duration
 	// ProtectedIDs and ProtectedNames are never deleted: the
 	// organization's original tailnet is skipped explicitly by ID or name.
 	ProtectedIDs   map[string]bool
@@ -78,11 +84,11 @@ func (c *Cleaner) now() time.Time {
 	return time.Now()
 }
 
-func (c *Cleaner) maxAge() time.Duration {
-	if c.MaxRunAge > 0 {
-		return c.MaxRunAge
+func (c *Cleaner) minAge() time.Duration {
+	if c.MinAge > 0 {
+		return c.MinAge
 	}
-	return DefaultMaxRunAge
+	return DefaultMinAge
 }
 
 func (c *Cleaner) protected(t Tailnet) bool {
@@ -93,7 +99,7 @@ func (c *Cleaner) eligible(t Tailnet, now time.Time) bool {
 	if !EligibleName(t.DisplayName) || t.CreatedAt.IsZero() || c.protected(t) {
 		return false
 	}
-	return now.Sub(t.CreatedAt) > c.maxAge()
+	return now.Sub(t.CreatedAt) > c.minAge()
 }
 
 func (c *Cleaner) logf(format string, args ...any) {

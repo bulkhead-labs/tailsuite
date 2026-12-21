@@ -76,7 +76,7 @@ func TestCleanerFiltersAgePrefixAndOriginal(t *testing.T) {
 		{ID: "T-zero", DisplayName: "tailsuite-33334444", CreatedAt: time.Time{}},
 	}
 	api := &fakeCleanupAPI{lists: [][]Tailnet{candidates}}
-	c := &Cleaner{API: api, Now: func() time.Time { return now }, MaxRunAge: 6 * time.Hour,
+	c := &Cleaner{API: api, Now: func() time.Time { return now }, MinAge: 6 * time.Hour,
 		ProtectedIDs: map[string]bool{"T-orig2": true}, ProtectedNames: map[string]bool{"company.example": true}}
 	res, err := c.Run(context.Background())
 	if err != nil {

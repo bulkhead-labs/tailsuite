@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/cleanup"
 )
@@ -88,14 +89,19 @@ func TestCleanupRunnerWithFakeAPI(t *testing.T) {
 	_ = now
 	f := &cleanupFake{tailnets: []map[string]any{
 		{"id": "T-orig", "displayName": "company.example", "createdAt": "2025-01-01T00:00:00Z"},
+		// Named like a throwaway too: explicit ID/name protection, not the
+		// prefix, must keep both originals untouched.
+		{"id": "T-orig2", "displayName": "tailsuite-deadbeef", "createdAt": "2020-01-01T00:00:00Z"},
 		{"id": "T-old", "displayName": "tailsuite-0123abcd", "createdAt": "2020-01-01T00:00:00Z"},
 		{"id": "T-young", "displayName": "tailsuite-11112222", "createdAt": "2099-01-01T00:00:00Z"},
 		{"id": "T-bad", "displayName": "other-0123abcd", "createdAt": old},
 	}}
 	srv := newCleanupServer(t, f)
 	env := map[string]string{
-		cleanup.EnvClientID:     "cleanup-id",
-		cleanup.EnvClientSecret: "cleanup-secret",
+		cleanup.EnvClientID:             "cleanup-id",
+		cleanup.EnvClientSecret:         "cleanup-secret",
+		cleanup.EnvProtectedTailnetID:   "T-orig2",
+		cleanup.EnvProtectedTailnetName: "company.example",
 	}
 	code, out, errOut := runCleanup(t, srv.URL, env)
 	if code != 0 {
@@ -137,8 +143,9 @@ func TestCleanupRunnerFailsNonzeroWhenDeleteFails(t *testing.T) {
 	}
 	srv := newCleanupServer(t, f)
 	code, out, errOut := runCleanup(t, srv.URL, map[string]string{
-		cleanup.EnvClientID:     "cleanup-id",
-		cleanup.EnvClientSecret: "cleanup-secret",
+		cleanup.EnvClientID:             "cleanup-id",
+		cleanup.EnvClientSecret:         "cleanup-secret",
+		cleanup.EnvProtectedTailnetName: "company.example",
 	})
 	if code != exitFailed {
 		t.Fatalf("failed delete exit %d, want %d", code, exitFailed)
@@ -148,5 +155,64 @@ func TestCleanupRunnerFailsNonzeroWhenDeleteFails(t *testing.T) {
 	}
 	if strings.Contains(out+errOut, "cleanup-secret") {
 		t.Errorf("output leaks secret: %q / %q", out, errOut)
+	}
+}
+
+func TestCleanupRunnerRequiresProtectedTailnet(t *testing.T) {
+	f := &cleanupFake{tailnets: []map[string]any{
+		{"id": "T-orig", "displayName": "tailsuite-deadbeef", "createdAt": "2020-01-01T00:00:00Z"},
+	}}
+	srv := newCleanupServer(t, f)
+	code, out, errOut := runCleanup(t, srv.URL, map[string]string{
+		cleanup.EnvClientID:     "cleanup-id",
+		cleanup.EnvClientSecret: "cleanup-secret",
+	})
+	if code != exitCouldNotRun || !strings.Contains(errOut, cleanup.EnvProtectedTailnetID) || !strings.Contains(errOut, cleanup.EnvProtectedTailnetName) {
+		t.Fatalf("missing protection: exit %d, %q / %q", code, out, errOut)
+	}
+	if len(f.deletes) != 0 || f.listCalls != 0 {
+		t.Errorf("cleanup touched the API without explicit protection: deletes %v, lists %d", f.deletes, f.listCalls)
+	}
+}
+
+func TestCleanupRunnerProtectedListsAndMinAgeOverride(t *testing.T) {
+	recent := time.Now().Add(-30 * time.Minute).UTC().Format(time.RFC3339)
+	f := &cleanupFake{tailnets: []map[string]any{
+		{"id": "T-keep1", "displayName": "tailsuite-aaaa0001", "createdAt": "2020-01-01T00:00:00Z"},
+		{"id": "T-keep2", "displayName": "tailsuite-aaaa0002", "createdAt": "2020-01-01T00:00:00Z"},
+		{"id": "T-recent", "displayName": "tailsuite-bbbb0001", "createdAt": recent},
+	}}
+	srv := newCleanupServer(t, f)
+	env := map[string]string{
+		cleanup.EnvClientID:             "cleanup-id",
+		cleanup.EnvClientSecret:         "cleanup-secret",
+		cleanup.EnvProtectedTailnetID:   "T-keep1, T-keep2",
+		cleanup.EnvProtectedTailnetName: "company.example,",
+		cleanup.EnvMinAge:               "1m",
+	}
+	code, out, errOut := runCleanup(t, srv.URL, env)
+	if code != 0 {
+		t.Fatalf("cleanup exit %d: %s\n%s", code, out, errOut)
+	}
+	if len(f.deletes) != 1 || f.deletes[0] != "T-recent" {
+		t.Errorf("deletes = %v, want only the recent but now-old-enough tailnet", f.deletes)
+	}
+}
+
+func TestCleanupRunnerRejectsBadMinAge(t *testing.T) {
+	env := map[string]string{
+		cleanup.EnvClientID:             "cleanup-id",
+		cleanup.EnvClientSecret:         "cleanup-secret",
+		cleanup.EnvProtectedTailnetName: "company.example",
+		cleanup.EnvMinAge:               "soon",
+	}
+	code, _, errOut := runCleanup(t, "http://127.0.0.1:1", env)
+	if code != exitCouldNotRun || !strings.Contains(errOut, cleanup.EnvMinAge) {
+		t.Errorf("bad min age: exit %d, %q", code, errOut)
+	}
+	env[cleanup.EnvMinAge] = "0s"
+	code, _, errOut = runCleanup(t, "http://127.0.0.1:1", env)
+	if code != exitCouldNotRun || !strings.Contains(errOut, cleanup.EnvMinAge) {
+		t.Errorf("zero min age: exit %d, %q", code, errOut)
 	}
 }

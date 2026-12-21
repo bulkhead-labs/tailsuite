@@ -67,8 +67,9 @@ reviewer agent are those checks.
    sets up, and what it changes in the plan. The page is
    private to the maintainer, so it's never linked from the repo, and
    anything settled on it is written into the repo before it's acted on.
-5. **The maintainer approves, then it's merged with a merge commit**
-   ([0024](decisions/0024-merge-commits.md)). The branch's commits reach
+5. **The maintainer approves, or under the standing bypass the agent
+   merges its own reviewed PR, then it's merged with a merge commit**
+   ([0024](decisions/0024-merge-commits.md), [0037](decisions/0037-standing-merge-approval.md)). The branch's commits reach
    `main` as they are, each with its `Signed-off-by`, so each one is
    written to be read. Whoever merges gives the merge commit the PR's
    title and number as its title, and the PR's description as its body
@@ -128,12 +129,17 @@ follow the same checklist.
 
 ## CI and secrets
 
-Agents may write workflows and code. Nothing merges, reaches a secret or
-ships without the maintainer:
+Agents may write workflows and code. Nothing reaches a secret or ships
+without the maintainer; merges follow 0013 and its amendment
+[0037](decisions/0037-standing-merge-approval.md):
 
-- **Every PR needs the maintainer's approving review.** CODEOWNERS names
-  them for every path, so no one else's approval counts, and new pushes
-  dismiss it.
+- **Every PR needs the `pr-ready` checklist, green CI and an independent
+  review.** CODEOWNERS names the maintainer for every path; by default
+  their approving review is what merges a PR. Under
+  [0037](decisions/0037-standing-merge-approval.md), the maintainer may
+  give the agent's account the `main` ruleset bypass so it can merge its
+  own reviewed PRs after CI is green. Agents never approve PRs or change
+  rulesets, environments, secrets, tags or releases.
 - **Secrets live only in GitHub environments:**
   - `nightly` runs from `main`;
   - `release` runs from `v*` tags and needs the maintainer's approval;

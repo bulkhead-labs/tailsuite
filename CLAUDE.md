@@ -62,7 +62,12 @@ are in [`docs/decisions/`](docs/decisions/README.md).
    included (`git merge --signoff`). Only the merge commit GitHub makes
    when a PR merges is exempt: it adds no content.
 8. **CI follows [0013](docs/decisions/0013-ci-trust-model.md).**
-   - Every PR needs the maintainer's approving review.
+   - Every PR needs the `pr-ready` checklist, green CI and an independent
+     review. Merging needs the maintainer's approval, or, when the
+     maintainer has given the agent's account the `main` ruleset bypass,
+     the agent may merge its own reviewed PRs after CI is green
+     ([0037](docs/decisions/0037-standing-merge-approval.md)). Never
+     approve another PR.
    - Secrets live only in environments, never at the repo level:
      - `nightly` from `main`;
      - `release` from `v*` tags;

@@ -93,9 +93,13 @@ func spawnHolder(ctx context.Context, dir, abs, profile, engineName string, brow
 	_, _ = fmt.Fprintf(stderr, "Starting the lab in the background (pid %d)...\n", pid)
 	tick := time.NewTicker(readyPoll)
 	defer tick.Stop()
+	warned := false
 	for {
 		select {
 		case err := <-exited:
+			if st, ok, err := readState(dir); err == nil && ok {
+				warnHolderGap(st, token, &warned, stderr)
+			}
 			out, _ := os.ReadFile(logFile) //nolint:gosec // G304: our holder's log
 			_, _ = stderr.Write(out)
 			return fail(stderr, fmt.Errorf("the background process stopped before the lab was up (%w); its log is %s", err, logFile))
@@ -113,6 +117,7 @@ func spawnHolder(ctx context.Context, dir, abs, profile, engineName string, brow
 			return fail(stderr, errors.New("interrupted; the background process stopped, and no lab of it is left"))
 		case <-tick.C:
 			if st, ok, err := readState(dir); err == nil && ok && st.Token == token && st.Holder == pid && st.Ready {
+				warnHolderGap(st, token, &warned, stderr)
 				out, _ := os.ReadFile(logFile) //nolint:gosec // G304: our holder's log
 				_, _ = stdout.Write(out)
 				if browser {
@@ -130,6 +135,18 @@ func spawnHolder(ctx context.Context, dir, abs, profile, engineName string, brow
 			}
 		}
 	}
+}
+
+// warnHolderGap prints the host-gateway warning a detached holder left in
+// the lab state, once, on the starting up's stderr rather than its stdout
+// (where the holder's log is copied). It ignores a state from another
+// holder (#54, 0042).
+func warnHolderGap(st labState, token string, warned *bool, stderr io.Writer) {
+	if *warned || st.Token != token {
+		return
+	}
+	*warned = true
+	warnHostGateway(st.Warning, stderr)
 }
 
 // cleanProject tears down every earlier lab of this project: the runs

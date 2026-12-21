@@ -37,6 +37,7 @@ func TestInitUpTestDown(t *testing.T) {
 		t.Fatal(agentbin.ErrNotEmbedded)
 	}
 	dir := initProject(t)
+	gap := engineGatewayWarning(t)
 	t.Cleanup(func() {
 		if st, ok, _ := readState(dir); ok {
 			runCmd(t, "down", "--run", st.Run)
@@ -48,6 +49,7 @@ func TestInitUpTestDown(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("test with no lab up: exit %d\n%s\n%s", code, out, errOut)
 	}
+	checkGatewayWarning(t, "test's own lab", gap, out, errOut, 1)
 	own := results(t, out)
 	if own.Summary.Pass == 0 || own.Summary.Fail != 0 {
 		t.Errorf("the template's suite: %+v", own.Summary)
@@ -56,7 +58,8 @@ func TestInitUpTestDown(t *testing.T) {
 		t.Error("test's own lab left a lab state")
 	}
 
-	stop, upOut := startUp(t, dir)
+	stop, upOut, upErr := startUp(t, dir)
+	checkGatewayWarning(t, "up", gap, upOut.String(), upErr.String(), 1)
 	st, ok, err := readState(dir)
 	if !ok || err != nil {
 		t.Fatalf("up left no lab state: %v", err)
@@ -70,6 +73,7 @@ func TestInitUpTestDown(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("test on the lab: exit %d\n%s", code, errOut)
 	}
+	checkGatewayWarning(t, "test on up's lab", gap, out, errOut, 0)
 	if strings.Contains(errOut, "starting one") {
 		t.Fatalf("test started its own lab with up's running: %s", errOut)
 	}
@@ -282,10 +286,11 @@ func TestInitUpTestDown(t *testing.T) {
 	if err := writeState(dir, st); err != nil {
 		t.Fatal(err)
 	}
-	code, _, errOut = runCmd(t, "test", "--dir", dir, "--run", "the web tier reaches the database")
+	code, goneOut, errOut := runCmd(t, "test", "--dir", dir, "--run", "the web tier reaches the database")
 	if code != 0 || !strings.Contains(errOut, "is gone") || !strings.Contains(errOut, "starting one") {
 		t.Errorf("test with a gone lab's state: exit %d, %q", code, errOut)
 	}
+	checkGatewayWarning(t, "test's lab after a gone lab", gap, goneOut, errOut, 1)
 	if _, ok, _ := readState(dir); ok {
 		t.Error("the gone lab's state is still there")
 	}
@@ -344,13 +349,13 @@ func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(
 
 // startUp runs up in the background until its lab is up, and returns what
 // stops it, as Ctrl-C does, with up's exit code.
-func startUp(t *testing.T, dir string) (stop func() int, out *syncBuf) {
+func startUp(t *testing.T, dir string) (stop func() int, out, errOut *syncBuf) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	out = &syncBuf{}
-	var errOut syncBuf
+	errOut = &syncBuf{}
 	done := make(chan int, 1)
-	go func() { done <- run(ctx, []string{"up", "--dir", dir, "--no-browser"}, out, &errOut) }()
+	go func() { done <- run(ctx, []string{"up", "--dir", dir, "--no-browser"}, out, errOut) }()
 	code, stopped := 0, false
 	stop = func() int {
 		if !stopped {
@@ -371,7 +376,40 @@ func startUp(t *testing.T, dir string) (stop func() int, out *syncBuf) {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	return stop, out
+	return stop, out, errOut
+}
+
+// engineGatewayWarning is the host-gateway warning this Docker Engine earns
+// (#54, 0042): empty on Docker 28+, non-empty on older engines and Podman.
+func engineGatewayWarning(t *testing.T) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	sb, err := docker.NewFor(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sb.Close() }()
+	return sb.HostGatewayWarning()
+}
+
+// checkGatewayWarning checks the warning is on stderr, exactly want times,
+// and never on stdout, where menus and --json results stay unchanged.
+func checkGatewayWarning(t *testing.T, what, gap, stdout, stderr string, want int) {
+	t.Helper()
+	if gap == "" {
+		if strings.Contains(stdout, "tailsuite: warning: internal lab networks") || strings.Contains(stderr, "tailsuite: warning: internal lab networks") {
+			t.Errorf("%s printed a host-gateway warning on an isolated engine\nstdout: %s\nstderr: %s", what, stdout, stderr)
+		}
+		return
+	}
+	line := "tailsuite: warning: " + gap
+	if got := strings.Count(stderr, line); got != want {
+		t.Errorf("%s: stderr has %d host-gateway warnings, want %d\nstderr: %s", what, got, want, stderr)
+	}
+	if strings.Contains(stdout, line) {
+		t.Errorf("%s: stdout has the host-gateway warning; it belongs on stderr:\n%s", what, stdout)
+	}
 }
 
 // up --detach and --clean, and down ending a detached lab (#81).
@@ -387,6 +425,7 @@ func TestDetachAndClean(t *testing.T) {
 	t.Cleanup(func() { openBrowser = old })
 	ctx := context.Background()
 	dir := initProject(t)
+	gap := engineGatewayWarning(t)
 	abs, _ := projectDir(dir)
 	t.Cleanup(func() {
 		if st, ok, _ := readState(dir); ok {
@@ -418,6 +457,7 @@ func TestDetachAndClean(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "The lab is up") || !strings.Contains(out, "Held by pid") {
 		t.Fatalf("up --detach --clean: exit %d\n%s\n%s", code, out, errOut)
 	}
+	checkGatewayWarning(t, "up --detach", gap, out, errOut, 1)
 	if alive, _ := runAlive(ctx, left.RunID()); alive {
 		t.Error("--clean left this project's leftover")
 	}
@@ -442,10 +482,11 @@ func TestDetachAndClean(t *testing.T) {
 	}
 
 	// test uses the detached lab.
-	code, _, errOut = runCmd(t, "test", "--dir", dir, "--run", "the web tier reaches the database")
+	code, testOut, errOut := runCmd(t, "test", "--dir", dir, "--run", "the web tier reaches the database")
 	if code != 0 || strings.Contains(errOut, "starting one") {
 		t.Errorf("test on the detached lab: exit %d, %q", code, errOut)
 	}
+	checkGatewayWarning(t, "test on the detached lab", gap, testOut, errOut, 0)
 
 	// A page run on the detached lab works, and the detached holder logs
 	// its start and end lines with quoted names.
@@ -459,6 +500,9 @@ func TestDetachAndClean(t *testing.T) {
 		t.Errorf("detached page run state = %+v", done)
 	}
 	holderLog, _ := os.ReadFile(logPath(dir, st.Token))
+	if gap != "" && strings.Contains(string(holderLog), gap) {
+		t.Errorf("the detached holder's log has the host-gateway warning; the parent prints it on stderr:\n%s", holderLog)
+	}
 	for _, want := range []string{
 		`Starting a page run: profile "pr", test "the web tier reaches the database".`,
 		`The page run ended: profile "pr", test "the web tier reaches the database": exit`,
@@ -474,6 +518,7 @@ func TestDetachAndClean(t *testing.T) {
 	if code != 0 || strings.Contains(out, st.Run) || strings.ContainsRune(out, 0) {
 		t.Fatalf("a second up --detach --clean: exit %d\n%q\n%s", code, out, errOut)
 	}
+	checkGatewayWarning(t, "a second up --detach", gap, out, errOut, 1)
 	waitExit(t, st.Holder)
 	if alive, _ := runAlive(ctx, st.Run); alive {
 		t.Error("--clean left the earlier detached lab")
@@ -499,9 +544,11 @@ func TestDetachAndClean(t *testing.T) {
 		t.Fatal(err)
 	}
 	// ...and --no-redirect-file opens the link itself, with no redirect file.
-	if code, out, errOut := runCmd(t, "up", "--dir", dir, "--no-redirect-file"); code != 0 || !strings.Contains(out, "Held by pid") {
+	code, out, errOut = runCmd(t, "up", "--dir", dir, "--no-redirect-file")
+	if code != 0 || !strings.Contains(out, "Held by pid") {
 		t.Fatalf("up with up.detach in lab.yaml: exit %d\n%s\n%s", code, out, errOut)
 	}
+	checkGatewayWarning(t, "up with up.detach in lab.yaml", gap, out, errOut, 1)
 	st2, _, _ := readState(dir)
 	if last := opened[len(opened)-1]; !uiLink.MatchString(last) || st2.Redirect != "" {
 		t.Errorf("detached --no-redirect-file: opened %q, redirect %q", last, st2.Redirect)

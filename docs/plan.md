@@ -196,6 +196,11 @@ by hand (`workflow_dispatch`) before it's ready
      (2026-12-21, #94);
    - #49, the sandbox follows the current Docker context: done
      (2026-12-21, #96);
+   - #54, the sandbox keeps internal lab networks off the host on Docker
+     28+: done (2026-12-21,
+     [0042](decisions/0042-sandbox-isolated-gateway.md)); isolated
+     gateway mode where the engine supports it, and a warning where a lab
+     starts on older engines;
    - #90, running the tests from the page: done (2026-12-21);
      [0038](decisions/0038-page-runs.md) amends 0017, 0030, 0031 and
      0036: the page runs the suite, a profile or one test on the lab

@@ -2,7 +2,10 @@
 
 Status: **accepted** (2026-10-25). Built in #4. Amends
 [0003](0003-docker-one-container-per-node.md): agents are controlled
-through the sandbox's exec channel, not over a separate network.
+through the sandbox's exec channel, not over a separate network. Amended
+by [0030](0030-the-cli.md) and [0042](0042-sandbox-isolated-gateway.md)
+(the host gateway is closed on Docker 28+ and warned about on older
+engines).
 
 ## Context
 
@@ -95,12 +98,16 @@ type Sandbox interface {
   on the Docker Engines the sandbox accepts, no DNS out of it either. A
   network opts into the internet only for the Tailscale engine, which
   needs Tailscale's control plane.
-  - **One way out remains: the host itself.** Docker gives an internal
-    bridge an address on the host, the network's gateway. Its rules drop
-    only forwarded traffic, so a node can connect to a host service that
-    listens on all interfaces, such as a resolver. Nothing tailsuite runs
-    sends traffic there, and tailscaled doesn't on its own. Docker 28's
-    isolated gateway mode closes it (#54).
+  - **On Docker 28+ (API 1.48+), internal networks use isolated gateway
+    mode** (`com.docker.network.bridge.gateway_mode_ipv4=isolated`): the
+    bridge has no address on the host, closing the host-gateway way out
+    (#54, [0042](0042-sandbox-isolated-gateway.md)). On older engines
+    (Docker 26 and 27 are still accepted) and Podman, Docker gives an
+    internal bridge a host address, the network's gateway, and its rules
+    drop only forwarded traffic, so a node can still connect to a host
+    service that listens on all interfaces. `up` and `test` warn where a
+    lab starts when that gap remains. Lab networks are IPv4-only today;
+    if they get IPv6, `gateway_mode_ipv6=isolated` goes with it.
 - **A node has 128 MiB of memory and no swap**, unless its spec says
   otherwise. The 2026-10-23 benchmark measured 20–31 MiB per tailscaled.
 
@@ -167,8 +174,9 @@ type Sandbox interface {
 - **Labels make teardown work after a crash**, with nothing to read from
   disk first.
 - **Internal networks make most of rule 3 a property of the lab**, rather
-  than a habit of the code: no route out, and no DNS out. The host's
-  gateway address is the exception, until #54.
+  than a habit of the code: no route out, and no DNS out. On Docker 28+
+  the host's gateway address is closed too (0042); on older engines and
+  Podman it remains the exception, and a warning states it.
 
 ## Evidence (checked 2026-10-25)
 
@@ -250,9 +258,10 @@ type Sandbox interface {
 - **Podman isn't checked** for leaking DNS from internal networks.
   aardvark-dns forwarded internal networks' queries upstream until
   v1.11.0 (2024-05-30).
-- **Nodes on an internal network can reach the host** through the
-  network's gateway address, until #54 uses Docker 28's isolated gateway
-  mode where the engine has it.
+- **On Docker older than 28 (API 1.48) and on Podman, nodes on an
+  internal network can still reach the host** through the network's
+  gateway address. `up` and `test` warn where a lab starts; refusing older
+  engines was considered and not chosen ([0042](0042-sandbox-isolated-gateway.md)).
 - **A cancelled `Exec` leaves its process running**, because the Docker
   Engine can't stop an exec'd process. It ends when the node is torn
   down.

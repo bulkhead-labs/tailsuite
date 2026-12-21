@@ -14,14 +14,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
@@ -142,6 +147,162 @@ func TestInternetNetworkHasARoute(t *testing.T) {
 	if got := defaultRoute(t, sb, node); !strings.HasPrefix(got, "default via") {
 		t.Errorf("a network with Internet has no default route: %q", got)
 	}
+}
+
+// On an engine with Docker 28's isolated gateway mode, an internal lab
+// network has no address on the host, so a node can't reach a host service
+// through the network's gateway address, though the same listener answers
+// the host. Older engines skip this test: the gap is stated where a lab
+// starts and in 0019's "Given up" (0042).
+func TestInternalNetworkIsolatedFromHostGateway(t *testing.T) {
+	ctx := context.Background()
+	sb := newSandbox(t)
+	if !sb.HostGatewayIsolated() {
+		t.Skipf("this engine doesn't support isolated gateway mode (Docker 28+ / API 1.48+): %s", sb.HostGatewayWarning())
+	}
+	lan, err := sb.CreateNetwork(ctx, sandbox.NetworkSpec{Name: "lan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspected, err := sb.cli.NetworkInspect(ctx, lan.ID, client.NetworkInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !inspected.Network.Internal {
+		t.Error("lab network isn't internal")
+	}
+	if got := inspected.Network.Options[networkGatewayModeIPv4]; got != "isolated" {
+		t.Errorf("network option %s = %q, want isolated", networkGatewayModeIPv4, got)
+	}
+	gateway, err := networkGatewayAddr(inspected.Network.Network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A network with Internet keeps its gateway on Docker 28+. It gives
+	// the node probe a positive control: the same node must reach the
+	// same host listener through a gateway that has an address on the host.
+	wan, err := sb.CreateNetwork(ctx, sandbox.NetworkSpec{Name: "wan", Internet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanInspected, err := sb.cli.NetworkInspect(ctx, wan.ID, client.NetworkInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanGateway, err := networkGatewayAddr(wanInspected.Network.Network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := sb.StartNode(ctx, sandbox.NodeSpec{
+		Name: "box", Role: sandbox.RoleService, Image: tailscaleImage,
+		Networks: []sandbox.Network{lan, wan}, Entrypoint: []string{"sleep", "infinity"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Without a reserved gateway, an engine could give the first node that
+	// address; the host listener isn't there, so pick the next one.
+	if node.Addrs["lan"] == gateway {
+		gateway = gateway.Next()
+	}
+	if node.Addrs["wan"] == wanGateway {
+		wanGateway = wanGateway.Next()
+	}
+
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = io.WriteString(c, "host\n")
+			_ = c.Close()
+		}
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	// Positive control: the same listener answers the host.
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(context.Background(), "tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatalf("positive control: the host couldn't reach its listener on 127.0.0.1:%d: %v", port, err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	hostLine, err := bufio.NewReader(conn).ReadString('\n')
+	_ = conn.Close()
+	if err != nil || hostLine != "host\n" {
+		t.Fatalf("positive control: listener answered %q, %v; want %q", hostLine, err, "host\n")
+	}
+
+	// A missing probe tool exits 127 (or 125/126 when timeout can't run
+	// it); those must fail the test, not look like a deny. Check first.
+	var tools bytes.Buffer
+	code, err := sb.Exec(ctx, node, sandbox.ExecSpec{
+		Cmd:    []string{"sh", "-c", "command -v nc >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1"},
+		Stdout: &tools,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 0 {
+		t.Fatalf("the node lacks nc or timeout, so the probe can't run (exit %d)", code)
+	}
+
+	probe := func(target netip.Addr) (string, bool) {
+		t.Helper()
+		cmd := fmt.Sprintf("out=$(timeout 3 nc -w 2 %s %d </dev/null 2>/dev/null); code=$?; printf '%%d %%s' \"$code\" \"$out\"", target, port)
+		var out bytes.Buffer
+		code, err := sb.Exec(ctx, node, sandbox.ExecSpec{Cmd: []string{"sh", "-c", cmd}, Stdout: &out})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if code != 0 {
+			t.Fatalf("node probe exited %d: %s", code, out.String())
+		}
+		fields := strings.Fields(out.String())
+		if len(fields) == 0 {
+			t.Fatalf("node probe to %s:%d printed nothing", target, port)
+		}
+		switch fields[0] {
+		case "125", "126", "127":
+			t.Fatalf("node probe to %s:%d couldn't run the probe (status %s): %q", target, port, fields[0], out.String())
+		}
+		return out.String(), fields[0] == "0"
+	}
+
+	// Positive control: through a gateway with an address on the host,
+	// the same node reaches the same listener.
+	if out, reached := probe(wanGateway); !reached || !strings.Contains(out, "host") {
+		t.Fatalf("positive control: node probe to non-isolated gateway %s:%d didn't reach the host listener: %q", wanGateway, port, out)
+	}
+
+	// From the node, try the gateway address Docker would give an internal
+	// bridge: on an engine without isolated mode the bridge has it, so the
+	// same wildcard listener answers there.
+	if out, reached := probe(gateway); reached || strings.Contains(out, "host") {
+		t.Errorf("a node reached the host listener through the isolated gateway %s:%d: %q", gateway, port, out)
+	}
+}
+
+// networkGatewayAddr is the IPv4 gateway address Docker assigns an
+// internal bridge, or would if the network had one. Isolated mode leaves
+// the bridge without an address, so the IPAM config may not name one.
+func networkGatewayAddr(n network.Network) (netip.Addr, error) {
+	for _, cfg := range n.IPAM.Config {
+		if !cfg.Subnet.IsValid() || !cfg.Subnet.Addr().Is4() {
+			continue
+		}
+		if cfg.Gateway.IsValid() && !cfg.Gateway.IsUnspecified() {
+			return cfg.Gateway.Unmap(), nil
+		}
+		return cfg.Subnet.Masked().Addr().Next(), nil
+	}
+	return netip.Addr{}, errors.New("network has no IPv4 subnet")
 }
 
 // The path the engines will use: the official image's own entrypoint

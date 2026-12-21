@@ -55,6 +55,11 @@ type labState struct {
 	// Redirect is a detached holder's redirect file to the local UI, for
 	// the up that started it to open in a browser.
 	Redirect string `json:"redirect,omitempty"`
+	// Warning is the host-gateway warning for this lab's engine (#54,
+	// 0042). A detached holder leaves it here for the up that started it
+	// to print on its stderr, keeping the holder's log (copied to stdout)
+	// clean.
+	Warning string `json:"warning,omitempty"`
 }
 
 // projectDir is a project folder's absolute path with symlinks resolved:
@@ -209,6 +214,27 @@ func newSandbox(ctx context.Context, project string) (*docker.Sandbox, []byte, e
 	return sb, agent, nil
 }
 
+// warnHostGateway states the host-gateway gap where a lab starts, once per
+// lab (#54, 0042). It goes to stderr so stdout and `test --json` stay
+// machine-readable.
+func warnHostGateway(warning string, stderr io.Writer) {
+	if warning == "" {
+		return
+	}
+	_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", warning)
+}
+
+// warnLabStart prints the host-gateway gap for a lab this process starts.
+// A detached holder leaves it to the up that started it (from the lab
+// state) so the holder's output, copied into that up's stdout, keeps its
+// shape (#54, 0042).
+func warnLabStart(warning string, holder bool, stderr io.Writer) {
+	if holder {
+		return
+	}
+	warnHostGateway(warning, stderr)
+}
+
 // projectProblem says why dir can't be a project folder before anything
 // reads it: a folder with neither project file is the usual wrong-folder
 // mistake, and one with only one of them names the file that's missing.
@@ -318,8 +344,10 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 	defer func() { _ = sb.Close() }()
+	warning := sb.HostGatewayWarning()
+	warnLabStart(warning, holder, stderr)
 	plan := engine.PlanEveryDevice(p.Tailnet)
-	st := labState{Run: sb.RunID(), Dir: abs, Engine: o.Engine, Build: buildOf(agent), Devices: plan.Devices, Holder: os.Getpid(), Token: *token}
+	st := labState{Run: sb.RunID(), Dir: abs, Engine: o.Engine, Build: buildOf(agent), Devices: plan.Devices, Holder: os.Getpid(), Token: *token, Warning: warning}
 	// Written first, so a crash while starting still leaves the run ID
 	// for down.
 	if err := writeState(*dir, st); err != nil {

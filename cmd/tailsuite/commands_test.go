@@ -243,7 +243,7 @@ func TestLabState(t *testing.T) {
 	if _, ok, err := readState(dir); ok || err != nil {
 		t.Fatalf("no state: %v %v", ok, err)
 	}
-	want := labState{Run: "0123abcd", Dir: dir, Engine: "headscale", Build: buildOf([]byte("agent")), Devices: []engine.PlanDevice{{Name: "laptop", User: "alice@example.com"}, {Name: "db", Tags: []string{"tag:db"}}}}
+	want := labState{Run: "0123abcd", Dir: dir, Engine: "headscale", Build: buildOf([]byte("agent")), Devices: []engine.PlanDevice{{Name: "laptop", User: "alice@example.com"}, {Name: "db", Tags: []string{"tag:db"}}}, Warning: "nodes can reach the host gateway"}
 	if err := writeState(dir, want); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestLabState(t *testing.T) {
 		t.Errorf("state file mode = %v, %v; want 0600", fi.Mode().Perm(), err)
 	}
 	got, ok, err := readState(dir)
-	if !ok || err != nil || !reflect.DeepEqual(got, labState{Version: labStateVersion, Run: want.Run, Dir: want.Dir, Engine: want.Engine, Build: want.Build, Devices: want.Devices}) {
+	if !ok || err != nil || !reflect.DeepEqual(got, labState{Version: labStateVersion, Run: want.Run, Dir: want.Dir, Engine: want.Engine, Build: want.Build, Devices: want.Devices, Warning: want.Warning}) {
 		t.Errorf("readState = %+v %v %v", got, ok, err)
 	}
 	for _, bad := range []string{"{", `{"version": 9, "run": "0123abcd"}`, `{"version": 1, "run": "../x"}`} {
@@ -532,5 +532,55 @@ func TestAProjectThatAppliesMoreIsRefused(t *testing.T) {
 	}
 	if code, _, errOut := runCmd(t, "up", "--dir", dir); code != exitCouldNotRun || !strings.Contains(errOut, "resource block") {
 		t.Errorf("up: exit %d, %q", code, errOut)
+	}
+}
+
+func TestWarnHostGateway(t *testing.T) {
+	var out bytes.Buffer
+	warnHostGateway("", &out)
+	if out.Len() != 0 {
+		t.Errorf("no gap printed %q", out.String())
+	}
+	warnHostGateway("nodes can reach the host gateway", &out)
+	if got, want := out.String(), "tailsuite: warning: nodes can reach the host gateway\n"; got != want {
+		t.Errorf("warning = %q, want %q", got, want)
+	}
+}
+
+// A lab this process starts warns on stderr; a detached holder doesn't, so
+// the warning doesn't land in the holder log copied to up --detach's stdout.
+func TestWarnLabStart(t *testing.T) {
+	const warning = "nodes can reach the host gateway"
+	var out bytes.Buffer
+	warnLabStart(warning, false, &out)
+	if got, want := out.String(), "tailsuite: warning: "+warning+"\n"; got != want {
+		t.Errorf("up's warning = %q, want %q", got, want)
+	}
+	out.Reset()
+	warnLabStart(warning, true, &out)
+	if out.Len() != 0 {
+		t.Errorf("detached holder printed %q; its parent prints the warning on stderr", out.String())
+	}
+}
+
+// A detaching up prints the holder's warning on its own stderr, once, and
+// ignores a state left by a different holder.
+func TestWarnHolderGap(t *testing.T) {
+	const token = "0a1b2c3d"
+	const warning = "nodes can reach the host gateway"
+	st := labState{Token: token, Warning: warning}
+	var out bytes.Buffer
+	warned := false
+	warnHolderGap(st, token, &warned, &out)
+	warnHolderGap(st, token, &warned, &out)
+	if got, want := out.String(), "tailsuite: warning: "+warning+"\n"; got != want {
+		t.Errorf("detached up warning = %q, want %q", got, want)
+	}
+
+	warned = false
+	out.Reset()
+	warnHolderGap(labState{Token: "ffffffff", Warning: warning}, token, &warned, &out)
+	if out.Len() != 0 || warned {
+		t.Errorf("another holder's warning: %q, warned %v", out.String(), warned)
 	}
 }

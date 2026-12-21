@@ -7,7 +7,9 @@ page receives the planned suite in the view, merges it with each run by
 test name, and reads structured cause codes rather than parsing prose.
 Amends [0035](0035-map-lines-rules-and-lock.md) in part: a map line is
 keyed by direction and intent and carries chips per port and verdict;
-the lock goes with zoom, pan and dragging. For #93, carrying #91's
+the lock goes with zoom, pan and dragging. Amended by
+[0038](0038-page-runs.md): the view isn't built only once, and the page
+gains the Run bar and the per-test button. For #93, carrying #91's
 commits. #33's M2 headline and reachability matrix stay open.
 
 ## Context

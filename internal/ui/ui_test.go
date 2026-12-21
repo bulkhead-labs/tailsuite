@@ -242,12 +242,15 @@ func TestEventsStreamTheViewThenNewResults(t *testing.T) {
 	if ev, data := readEvent(t, res.Body); ev != "view" || !strings.Contains(data, `"project":"synthetic"`) {
 		t.Fatalf("first event %s %s", ev, data)
 	}
+	if ev, data := readEvent(t, res.Body); ev != "run" || !strings.Contains(data, `"status":"idle"`) {
+		t.Fatalf("second event %s %s", ev, data)
+	}
 	if err := os.WriteFile(results, []byte("{\"version\":\"new\",\n\"exit\":0}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ev, data := readEvent(t, res.Body)
 	if ev != "results" || !strings.Contains(data, `"new"`) || strings.Contains(data, "\n") {
-		t.Fatalf("second event %s %q", ev, data)
+		t.Fatalf("after results %s %q", ev, data)
 	}
 	// A reused link ends the session, and its stream.
 	trade(t, s, secretOf(t, link))

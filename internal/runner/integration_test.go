@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
@@ -128,10 +129,37 @@ func pair(t *testing.T, tr TestResult, from string) PairResult {
 func TestTheStartupSuite(t *testing.T) {
 	wrong := suite.Test{Name: "the laptop reaches the database (wrongly expected)", From: "laptop", To: "db", Port: 5432, Expect: suite.Allow, Source: suite.SourceTests, Where: "test", Protocols: []string{"tcp"}}
 	f := startLab(t, wrong)
-	run, err := Execute(context.Background(), f.config(), f.planned())
+	cfg := f.config()
+	var mu sync.Mutex
+	var progress [][2]int
+	cfg.Progress = func(done, total int) {
+		mu.Lock()
+		progress = append(progress, [2]int{done, total})
+		mu.Unlock()
+	}
+	run, err := Execute(context.Background(), cfg, f.planned())
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Progress starts at (0, total) once listeners are declared, never goes
+	// backwards, and reaches the total, once per pair.
+	mu.Lock()
+	if len(progress) < 2 || progress[0][0] != 0 || progress[0][1] != len(progress)-1 {
+		t.Fatalf("progress calls = %v", progress)
+	}
+	total := progress[0][1]
+	for i, p := range progress {
+		if p[1] != total || p[0] != i {
+			t.Errorf("progress[%d] = %v, want [%d %d]", i, p, i, total)
+		}
+	}
+	if last := progress[len(progress)-1]; last[0] != total {
+		t.Errorf("progress ended at %v, want done %d", last, total)
+	}
+	if total == 0 {
+		t.Error("progress total is 0 on a suite with pairs")
+	}
+	mu.Unlock()
 
 	// An allow, proven: Alice's laptop reaches the server over HTTP.
 	e := test(t, run, "engineers reach the web tier")

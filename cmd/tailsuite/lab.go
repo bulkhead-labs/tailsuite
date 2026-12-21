@@ -358,7 +358,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if !holder && isTerminal(os.Stdin) {
 		stdin = os.Stdin
 	}
-	u, err := startUI(ctx, *dir, p, holder, browserAllowed(*noBrowser), *noRedirect, stdin, stdout)
+	u, err := startUI(ctx, *dir, p, sb.RunID(), o.Engine, holder, browserAllowed(*noBrowser), *noRedirect, stdin, stdout)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "tailsuite: the local UI: %v\n", err)
 		return teardownUp(ctx, *dir, sb, stderr, exitCouldNotRun)
@@ -368,6 +368,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	st.Ready = true
 	if err := writeState(*dir, st); err != nil {
 		_, _ = fmt.Fprintf(stderr, "tailsuite: %v\n", err)
+		u.close() // the UI goes before the lab it shows
 		return teardownUp(ctx, *dir, sb, stderr, exitCouldNotRun)
 	}
 	// The maintainer's choice (2026-10-26): up holds the lab, and Ctrl-C

@@ -157,6 +157,46 @@ body { margin: 0; background: var(--bh-bg); color: var(--bh-text); }
 .rule-missing b, .rule-missing-i b { font: 11.5px/1 var(--bh-font-mono); letter-spacing: 0.05em; text-transform: uppercase; margin-right: 4px; }
 .A-pick-rules { display: block; font-size: 12.5px; color: var(--bh-muted); margin-top: 3px; }
 
+
+/* The Run bar (decision 0038). */
+.A-run { display: grid; gap: 8px; max-width: 760px; }
+.A-run-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-width: 0; }
+.run-btn {
+  min-height: 40px; padding: 8px 18px; cursor: pointer;
+  font: 800 15px/1 var(--bh-font-head); letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--bh-bg); background: var(--bh-text); border: 2px solid var(--bh-text); border-radius: 4px;
+}
+.run-btn.run-stop { color: var(--bh-text); background: var(--bh-surface); border-color: var(--bh-text); }
+.run-btn:focus-visible, .run-test:focus-visible, .run-profile:focus-visible { outline: 2px solid var(--bh-accent); outline-offset: 2px; }
+.run-btn:disabled, .run-test:disabled, .run-profile:disabled { opacity: 0.5; cursor: not-allowed; }
+.run-prof { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.run-prof-l { font: 11.5px/1 var(--bh-font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--bh-muted); }
+.run-profile {
+  min-width: 0; max-width: 100%; min-height: 36px; padding: 4px 28px 4px 10px;
+  font: 600 13px/1.4 var(--bh-font-mono); color: var(--bh-text);
+  background: var(--bh-surface); border: 1px solid var(--bh-line); border-radius: 3px;
+}
+.run-now { font: 600 14px/1.4 var(--bh-font-mono); color: var(--bh-text); overflow-wrap: anywhere; }
+.run-now:empty { display: none; }
+.run-stopped, .run-failed, .run-act-err {
+  font-size: 14.5px; overflow-wrap: anywhere; background: var(--bh-surface);
+  border: 1px solid var(--bh-line); border-left: 4px solid var(--bh-accent); padding: 10px 12px;
+}
+.run-failed, .run-act-err { white-space: pre-wrap; }
+.A-older { font: 11.5px/1.4 var(--bh-font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--bh-muted); }
+.A-top .notice { margin: 0; max-width: 760px; }
+.A-warnings ul { margin-top: 6px; display: grid; gap: 4px; list-style: disc; padding-left: 20px; }
+.run-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.run-test {
+  min-height: 32px; padding: 5px 12px; cursor: pointer;
+  font: 600 12.5px/1 var(--bh-font-mono); color: var(--bh-bg); background: var(--bh-text); border: 0; border-radius: 3px;
+}
+.run-test-note { font-size: 12.5px; color: var(--bh-muted); overflow-wrap: anywhere; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
 /* The map. Shape is the intent, color and stroke the verdict. */
 .tone-held { --t: var(--v-held); }
 .tone-failed { --t: var(--v-failed); }

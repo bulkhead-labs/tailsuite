@@ -199,6 +199,19 @@ func TestOptionsAndSelect(t *testing.T) {
 	if _, err := Resolve(p.Lab, Options{Profile: "nightlee"}); err == nil {
 		t.Error("a misspelt profile ran")
 	}
+	// A lab that defines profiles but no default still has the implicit
+	// default, whether named or omitted.
+	noDefault := project.Lab{Profiles: map[string]project.Profile{"pr": {Engine: "headscale", Skip: []string{"slow"}}}}
+	for _, opts := range []Options{{}, {Profile: "default"}} {
+		o, err := Resolve(noDefault, opts)
+		if err != nil || o.Profile != "default" || o.Engine != "headscale" || o.Unproven != "report" || o.Strict {
+			t.Errorf("implicit default with %+v: %+v %v", opts, o, err)
+		}
+	}
+	o, err = Resolve(project.Lab{}, Options{Profile: "default"})
+	if err != nil || o.Profile != "default" || o.Engine != "headscale" {
+		t.Errorf("explicit default with no profiles: %+v %v", o, err)
+	}
 
 	planned := build(t)
 	o, _ = Resolve(p.Lab, Options{Profile: "pr"})
@@ -241,6 +254,47 @@ func TestOptionsAndSelect(t *testing.T) {
 	}
 	if byName(t, planned, "engineers reach the web tier").Skipped != "skip smoke" {
 		t.Error("--skip didn't win over --only")
+	}
+}
+
+func TestSelectByTestExactName(t *testing.T) {
+	p, _ := startup(t)
+	planned := build(t)
+	// A profile's skip doesn't apply to an exact-name run: the profile only
+	// sets the engine and strictness.
+	o, err := Resolve(p.Lab, Options{Profile: "pr", Test: "the web tier reaches the database"})
+	if err != nil || o.Test != "the web tier reaches the database" || o.Profile != "pr" {
+		t.Fatalf("resolve: %+v %v", o, err)
+	}
+	warn, err := Select(planned, o)
+	if err != nil || len(warn) != 0 {
+		t.Fatal(err, warn)
+	}
+	chosen := byName(t, planned, "the web tier reaches the database")
+	if chosen.Skipped != "" || chosen.SkippedBy != nil {
+		t.Errorf("the named test was skipped: %+v", chosen)
+	}
+	for _, pt := range planned {
+		if pt.Name == chosen.Name {
+			continue
+		}
+		if pt.SkippedBy == nil || pt.SkippedBy.Flag != "test" || pt.SkippedBy.Value != chosen.Name {
+			t.Errorf("%s: skippedBy %+v, want the test flag", pt.Name, pt.SkippedBy)
+		}
+	}
+	// Quotes and regex characters are matched literally, never as a pattern.
+	weird := `a "quoted" [regex] (test)*? + name`
+	planned = append(planned[:0:0], planned...)
+	planned = append(planned, Planned{Test: Test{Name: weird}})
+	if _, err := Select(planned, Options{Test: weird}); err != nil {
+		t.Errorf("exact name with quotes and regex characters: %v", err)
+	}
+	planned = build(t)
+	if _, err := Select(planned, Options{Test: "the web tier"}); err == nil || !strings.Contains(err.Error(), "matches no test") {
+		t.Errorf("a partial name: %v", err)
+	}
+	if _, err := Select(planned, Options{Test: "no such test"}); err == nil || !strings.Contains(err.Error(), `"no such test"`) {
+		t.Errorf("an unknown name: %v", err)
 	}
 }
 

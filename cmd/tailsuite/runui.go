@@ -1,0 +1,123 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
+	"github.com/bulkhead-labs/tailsuite/internal/project"
+	"github.com/bulkhead-labs/tailsuite/internal/runner"
+	"github.com/bulkhead-labs/tailsuite/internal/suite"
+	"github.com/bulkhead-labs/tailsuite/internal/ui"
+)
+
+// runOnHeld runs the suite on the lab this up holds, for the page
+// (decision 0038). It requires the state to name this up's run and that
+// run to be alive; it never starts a lab, never runs on one of its own
+// and never removes the state.
+func runOnHeld(ctx context.Context, dir, runID string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned, progress func(done, total int)) (*runner.Run, error) {
+	st, ok, err := readState(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !ok || st.Run != runID {
+		return nil, fmt.Errorf("the lab this page shows (run %s) is gone; tailsuite down, then tailsuite up, starts a new one", runID)
+	}
+	alive, err := runAlive(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if !alive {
+		return nil, fmt.Errorf("the lab this page shows (run %s) is gone; tailsuite down, then tailsuite up, starts a new one", runID)
+	}
+	cfg := runner.Config{
+		Engine:   headscale.Name,
+		Version:  headscale.New(headscale.Config{}).Version(),
+		Project:  p,
+		Options:  o,
+		Progress: progress,
+	}
+	return onUpsLab(ctx, dir, st, engine.PlanEveryDevice(p.Tailnet), low, planned, cfg)
+}
+
+// runFromPage runs the suite for the page through the CLI's own path,
+// saves the results before returning, and rebuilds the view from the
+// project the run loaded.
+func runFromPage(ctx context.Context, dir string, flags suite.Options, labEngine string, on labFunc) (*ui.View, *runner.Run, error) {
+	sr, err := runSuite(ctx, dir, flags, on)
+	if err != nil {
+		return nil, nil, err
+	}
+	// A stop or timeout that landed before the save drops the results: a
+	// stopped run must never leave results.json behind (decision 0038).
+	if ctx.Err() != nil {
+		return nil, nil, fmt.Errorf("interrupted: %w", ctx.Err())
+	}
+	if err := saveResults(dir, sr.Run); err != nil {
+		return nil, sr.Run, fmt.Errorf("saving the results: %w", err)
+	}
+	v := viewFor(sr.Project, sr.Suite, nil, labEngine)
+	return &v, sr.Run, nil
+}
+
+// pageRunner is the UI's RunFunc: it logs one line when a page run starts
+// and one when it ends (names %q-quoted), and runs on the lab up holds.
+func pageRunner(dir, runID, labEngine string, logf func(string, ...any)) ui.RunFunc {
+	return func(ctx context.Context, req ui.RunRequest, progress func(done, total int)) (*ui.View, error) {
+		name := req.Profile
+		if name == "" {
+			name = "default"
+		}
+		label := fmt.Sprintf("profile %q", name)
+		if req.Test != "" {
+			label += fmt.Sprintf(", test %q", req.Test)
+		}
+		logf("Starting a page run: %s.\n", label)
+		on := func(ctx context.Context, dir string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned) (*runner.Run, error) {
+			return runOnHeld(ctx, dir, runID, p, o, low, planned, progress)
+		}
+		v, r, err := runFromPage(ctx, dir, suite.Options{Profile: req.Profile, Test: req.Test}, labEngine, on)
+		if err != nil {
+			logf("The page run ended: %s: failed.\n", label)
+			return nil, err
+		}
+		logf("The page run ended: %s: exit %d.\n", label, r.Exit)
+		return v, nil
+	}
+}
+
+// viewFor builds the page's view from a project and its planned suite.
+func viewFor(p *project.Project, planned []suite.Planned, err error, labEngine string) ui.View {
+	v := ui.NewView(p)
+	v.WithSuite(planned, err)
+	v.Profiles = profilesFor(p.Lab, labEngine)
+	return v
+}
+
+// profilesFor lists the profiles lab.yaml defines plus the implicit
+// default; one whose engine isn't this lab's is listed but not runnable.
+func profilesFor(lab project.Lab, labEngine string) []ui.Profile {
+	if labEngine == "" {
+		labEngine = headscale.Name
+	}
+	names := []string{"default"}
+	var rest []string
+	for name := range lab.Profiles {
+		if name != "default" {
+			rest = append(rest, name)
+		}
+	}
+	slices.Sort(rest)
+	names = append(names, rest...)
+	out := make([]ui.Profile, 0, len(names))
+	for _, name := range names {
+		e := lab.Profiles[name].Engine
+		if e == "" {
+			e = headscale.Name
+		}
+		out = append(out, ui.Profile{Name: name, Engine: e, Runnable: e == labEngine})
+	}
+	return out
+}

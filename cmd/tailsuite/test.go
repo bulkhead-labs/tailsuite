@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agentbin"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
@@ -39,36 +40,74 @@ func cmdTest(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	f.Only, f.Skip = only, skip
 
-	p, o, err := load(*dir, f)
+	sr, err := runSuite(ctx, *dir, f, func(ctx context.Context, dir string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned) (*runner.Run, error) {
+		return runOnLab(ctx, dir, p, o, low, planned, stderr)
+	})
 	if err != nil {
 		return fail(stderr, err)
+	}
+	return report(sr.Run, *dir, *asJSON, *junit, stdout, stderr)
+}
+
+// suiteRun is one run of the project's suite: the project and planned
+// suite it loaded (before selection, for the page's view), and the run.
+type suiteRun struct {
+	Project *project.Project
+	Suite   []suite.Planned // before Select, for the page's view
+	Run     *runner.Run
+}
+
+// labFunc runs the planned suite on a lab: the one up holds, or one of
+// its own.
+type labFunc func(ctx context.Context, dir string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned) (*runner.Run, error)
+
+// runSuite is the one path for `tailsuite test` and the page: load, lower,
+// plan, check tofu/, then run on the lab the caller chose. Any error is
+// exit 3.
+func runSuite(ctx context.Context, dir string, flags suite.Options, on labFunc) (suiteRun, error) {
+	p, o, err := load(dir, flags)
+	if err != nil {
+		return suiteRun{}, err
 	}
 	e := headscale.New(headscale.Config{})
 	low, err := e.Lower(p.Tailnet)
 	if err != nil {
-		return fail(stderr, err)
+		return suiteRun{}, err
 	}
 	if err := low.Err(); err != nil {
-		return fail(stderr, err)
+		return suiteRun{}, err
 	}
-	planned, warnings, err := plan(p, e.Capabilities(), low, o)
+	planned, err := buildSuite(p, e.Capabilities(), low)
 	if err != nil {
-		return fail(stderr, err)
+		return suiteRun{}, err
 	}
+	before := slices.Clone(planned)
+	warnings, err := suite.Select(planned, o)
+	if err != nil {
+		return suiteRun{}, err
+	}
+	warnings = append(warnings, suite.Warnings(planned, p.Lab, o.Engine)...)
+	sr := suiteRun{Project: p, Suite: before}
 
 	// A lab can stand in for production only if tofu/ applies nothing but
 	// tailsuite's module (0014, 0032): otherwise nothing here is proven.
 	if problems := tofu.CheckProject(filepath.Join(p.Dir, "tofu")); len(problems) > 0 {
-		r := runner.RefuseAll(headscale.Name, headscale.New(headscale.Config{}).Version(), o, planned, refusedTofu(problems))
+		r := runner.RefuseAll(headscale.Name, e.Version(), o, planned, refusedTofu(problems))
 		r.Warnings = append(r.Warnings, warnings...)
-		return report(r, *dir, *asJSON, *junit, stdout, stderr)
+		sr.Run = r
+		return sr, nil
 	}
-	r, err := runOnLab(ctx, *dir, p, o, low, planned, stderr)
+	r, err := on(ctx, dir, p, o, low, planned)
 	if err != nil {
-		return fail(stderr, err)
+		return suiteRun{}, err
+	}
+	if ctx.Err() != nil {
+		// Interrupted: probes cut short read as failures to connect.
+		return suiteRun{}, fmt.Errorf("interrupted: %w", ctx.Err())
 	}
 	r.Warnings = append(r.Warnings, warnings...)
-	return report(r, *dir, *asJSON, *junit, stdout, stderr)
+	sr.Run = r
+	return sr, nil
 }
 
 // buildSuite reads and plans the project's suite, before selecting what
@@ -241,18 +280,46 @@ func report(r *runner.Run, dir string, asJSON bool, junit string, stdout, stderr
 	}
 	writeErr := write(stdout, r)
 	// The last results, for the UI (#11). Losing them loses no result.
-	var b bytes.Buffer
-	if err := runner.WriteJSON(&b, r); err == nil {
-		err = os.MkdirAll(filepath.Join(dir, stateDir), 0o700)
-		if err == nil {
-			err = os.WriteFile(filepath.Join(dir, stateDir, "results.json"), b.Bytes(), 0o600)
-		}
-		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "tailsuite: warning: couldn't save the results in %s: %v\n", stateDir, err)
-		}
+	if err := saveResults(dir, r); err != nil {
+		_, _ = fmt.Fprintf(stderr, "tailsuite: warning: couldn't save the results in %s: %v\n", stateDir, err)
 	}
 	if err := errors.Join(junitErr, writeErr); err != nil {
 		return fail(stderr, err)
 	}
 	return r.Exit
+}
+
+// saveResults writes the last run's JSON for the UI (#11), through a temp
+// file and a rename so a reader never sees half of it.
+func saveResults(dir string, r *runner.Run) error {
+	var b bytes.Buffer
+	if err := runner.WriteJSON(&b, r); err != nil {
+		return err
+	}
+	state := filepath.Join(dir, stateDir)
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(state, "results-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() {
+		if tmp != "" {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err := f.Write(b.Bytes()); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(state, "results.json")); err != nil {
+		return err
+	}
+	tmp = ""
+	return nil
 }

@@ -150,24 +150,28 @@ export const CAUSE = {
   waiting: {
     title: () => "Not run yet",
     text: () => "The lab is up, and nothing has sent traffic for this yet.",
-    prove: () => "Run tailsuite test in this folder.",
+    prove: () => "Press Run, or use tailsuite test in this folder.",
   },
   notrun: {
     title: () => "Not in the last run",
-    text: () => "The last run of tailsuite test didn't include this test.",
-    prove: () => "Run tailsuite test again.",
+    text: () => "The last run didn't include this test.",
+    prove: () => "Run the tests again.",
   },
   skipped: {
     title: () => "Left out of this run",
     text: (row) => {
       const by = row.test.skippedBy;
       const profile = row.profile ? ` (the ${row.profile} profile)` : "";
+      if (by && by.flag === "test") return `This run only runs the test “${by.value}”; the other tests are left out.`;
       if (by && by.flag === "skip") return `This run skips tests labelled ${by.value}${profile}.`;
       if (by && by.flag === "only") return `This run only runs tests labelled ${by.value}${profile}.`;
       if (by && by.flag === "run") return `This run's --run filter (${by.value}) left it out.`;
       return `This run left it out: ${row.test.skipped || row.detail || "a filter"}.`;
     },
-    prove: () => "Run tailsuite test without that filter, or under another profile.",
+    prove: (row) => {
+      if (row.test.skippedBy && row.test.skippedBy.flag === "test") return "Run the tests to run every test again.";
+      return "Run the tests without that filter, or under another profile.";
+    },
   },
   unresolved: {
     title: (row) => {
@@ -222,7 +226,7 @@ export const CAUSE = {
   unproved: {
     title: () => "The results were withdrawn",
     text: () => "The lab couldn't vouch for this run's results, so they're marked UNKNOWN rather than trusted.",
-    prove: () => "Run tailsuite test again.",
+    prove: () => "Run the tests again.",
   },
   engine: {
     title: (row) => {
@@ -275,7 +279,7 @@ export const CAUSE = {
   moved: {
     title: () => "Listeners changed during the run",
     text: () => "A listener moved under the probes, so the result can't be vouched for.",
-    prove: () => "Run tailsuite test again, with nothing else changing the lab's listeners.",
+    prove: () => "Run the tests again, with nothing else changing the lab's listeners.",
   },
   "needs-ssh": {
     title: () => "tailsuite can't check an SSH login yet",
@@ -305,36 +309,36 @@ export const CAUSE = {
   "probe-error": {
     title: () => "The probe couldn't run",
     text: () => "The probe failed before the target could answer, so the traffic proves nothing.",
-    prove: () => "Run tailsuite test again; if it keeps failing, the lab's nodes need a look.",
+    prove: () => "Run the tests again; if it keeps failing, the lab's nodes need a look.",
   },
   "other-peer": {
     title: () => "Something else answered",
     text: () => "A different device answered than the one the test names, so the result can't be trusted.",
-    prove: () => "Check the lab's addresses and listeners, then run tailsuite test again.",
+    prove: () => "Check the lab's addresses and listeners, then run the tests again.",
   },
   silent: {
     title: () => "The connection opened, then went quiet",
     text: () => "The target accepted the connection but never answered, so the result is unknown.",
-    prove: () => "Check the listener the target serves, then run tailsuite test again.",
+    prove: () => "Check the listener the target serves, then run the tests again.",
   },
   "target-refused": {
     title: () => "The target refused the connection",
     text: () => "Nothing listened on that port, even though lab.yaml declares a listener there, so a block can't be told from a dead service.",
-    prove: () => "Check the listener starts on that device, then run tailsuite test again.",
+    prove: () => "Check the listener starts on that device, then run the tests again.",
   },
   "filter-may-admit": {
     title: () => "The target's filter may admit the source",
     text: () => "The probe was blocked, but the target's compiled filter has a rule that might let the source in, so the block may be the lab's fault rather than the policy's.",
-    prove: () => "Run tailsuite test again, after the lab's peers have settled.",
+    prove: () => "Run the tests again, after the lab's peers have settled.",
   },
   "filter-unreadable": {
     title: () => "The target's filter couldn't be read",
     text: () => "The probe was blocked, but the target's compiled filter couldn't be read to rule out a lab fault, so the block isn't proven.",
-    prove: () => "Run tailsuite test again; if it keeps failing, check the engine's filter dump.",
+    prove: () => "Run the tests again; if it keeps failing, check the engine's filter dump.",
   },
   "control-dead": {
     title: () => "The target couldn't be shown alive",
     text: () => "The probe was blocked, but the positive control didn't show the target up on that port, so a dead service can't be ruled out.",
-    prove: () => "Check the target's listener, then run tailsuite test again.",
+    prove: () => "Check the target's listener, then run the tests again.",
   },
 };

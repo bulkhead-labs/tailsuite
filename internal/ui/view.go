@@ -25,6 +25,18 @@ type View struct {
 	// the suite couldn't be planned; the page stays up either way.
 	Tests    []suite.Planned `json:"tests,omitempty"`
 	Problems []string        `json:"problems,omitempty"`
+	// Profiles are the ways to run, from lab.yaml plus the default; one whose
+	// engine isn't this lab's is listed but not runnable (decision 0038).
+	Profiles []Profile `json:"profiles,omitempty"`
+	// CanRun says the server can start runs from the page (Options.Run).
+	CanRun bool `json:"canRun,omitempty"`
+}
+
+// Profile is one profile the page can pick when running the tests.
+type Profile struct {
+	Name     string `json:"name"`
+	Engine   string `json:"engine"`
+	Runnable bool   `json:"runnable"`
 }
 
 // Rule is one accept rule of the policy, for the page to say in words.

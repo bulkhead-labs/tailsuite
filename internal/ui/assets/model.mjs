@@ -14,6 +14,63 @@ export const STATE_WORD = {
   skipped: "left out of this run", waiting: "not run yet",
 };
 
+const JOB_RANK = { idle: 0, running: 1, stopping: 2, done: 3, stopped: 3, failed: 3 };
+
+// mergeJob keeps the newest state of one run: a response can arrive after
+// a stream event for the same run, so never move a run backwards.
+export function mergeJob(prev, next) {
+  if (!next || !next.status) return prev;
+  if (!prev) return next;
+  if (next.id < prev.id) return prev;
+  if (next.id > prev.id) return next;
+  const p = JOB_RANK[prev.status] || 0, n = JOB_RANK[next.status] || 0;
+  if (n < p) return prev;
+  if (n === p && next.status === prev.status) {
+    if (next.done < prev.done || next.total < prev.total) return prev;
+    if (n === 3) return prev;
+  }
+  return next;
+}
+
+// pickProfile keeps the user's runnable choice, or falls back to a
+// runnable default and then the first runnable profile. Empty means none.
+export function pickProfile(profiles, chosen) {
+  const ok = (p) => !!(p && p.runnable);
+  if ((profiles || []).some((p) => p.name === chosen && ok(p))) return chosen;
+  if ((profiles || []).some((p) => p.name === "default" && ok(p))) return "default";
+  const first = (profiles || []).find(ok);
+  return first ? first.name : "";
+}
+
+// runPhase is what the Run bar says while a run is on. Total -1 means the
+// listeners aren't declared yet; 0 means ready with no pairs to probe.
+export function runPhase(job) {
+  if (!job) return "";
+  switch (job.status) {
+    case "running":
+      if (job.total < 0) return "Getting the lab ready";
+      if (job.done >= job.total) return "Checking the results still hold";
+      return `Probing ${job.done} of ${job.total}`;
+    case "stopping": return "Stopping…";
+    default: return "";
+  }
+}
+
+// runAnnounce is the phase-only text for role=status, so a screen reader
+// hears phase changes and not every count.
+export function runAnnounce(job) {
+  if (!job) return "";
+  switch (job.status) {
+    case "running":
+      if (job.total < 0) return "Getting the lab ready";
+      if (job.done >= job.total) return "Checking the results still hold";
+      return "Probing the tests";
+    case "stopping": return "Stopping the run";
+    case "done": return "The run finished";
+    default: return "";
+  }
+}
+
 export function verdictWords(row) {
   const word = row.deny ? "block" : "allow";
   switch (row.state) {

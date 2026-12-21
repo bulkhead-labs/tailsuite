@@ -37,7 +37,7 @@ type Planned struct {
 
 // Skip is the profile or flag that left a test out.
 type Skip struct {
-	Flag  string `json:"flag"` // run, only or skip
+	Flag  string `json:"flag"` // run, only, skip or test
 	Value string `json:"value"`
 }
 
@@ -173,26 +173,30 @@ func labels(pt Planned) []string {
 
 // Options choose what runs (0015). Flags override the profile.
 type Options struct {
-	Profile  string
-	Engine   string
-	Only     []string
-	Skip     []string
-	Run      string
+	Profile string
+	Engine  string
+	Only    []string
+	Skip    []string
+	Run     string
+	// Test selects one test by exact name, alone; the page's "Run this test".
+	// There is no CLI flag for it. It ignores only, skip and run so a
+	// profile's skip can't turn a one-test run into a run of nothing; the
+	// profile still sets the engine and strictness.
+	Test     string
 	Strict   bool
 	Unproven string // report or fail
 }
 
 // Resolve applies a profile from lab.yaml under flags. With no profile
-// named, the one called default applies; with none, headscale, every
-// test, and unproven: report.
+// named, or one named default that lab.yaml doesn't define, the implicit
+// default applies: headscale, every test, and unproven: report.
 func Resolve(lab project.Lab, flags Options) (Options, error) {
 	name := flags.Profile
-	prof, ok := lab.Profiles[name]
-	switch {
-	case name == "":
+	if name == "" {
 		name = "default"
-		prof = lab.Profiles["default"]
-	case !ok:
+	}
+	prof, ok := lab.Profiles[name]
+	if !ok && name != "default" {
 		return Options{}, fmt.Errorf("no profile %q in lab.yaml", name)
 	}
 	o := Options{Profile: name, Engine: prof.Engine, Only: prof.Only, Skip: prof.Skip, Unproven: prof.Unproven}
@@ -206,6 +210,7 @@ func Resolve(lab project.Lab, flags Options) (Options, error) {
 		o.Skip = flags.Skip
 	}
 	o.Run = flags.Run
+	o.Test = flags.Test
 	if o.Engine == "" {
 		o.Engine = "headscale"
 	}
@@ -220,6 +225,19 @@ func Resolve(lab project.Lab, flags Options) (Options, error) {
 // pattern that matches no test is an error (exit 3): a typo would
 // otherwise run nothing. A --skip label no test has is only a warning.
 func Select(tests []Planned, o Options) (warnings []string, err error) {
+	if o.Test != "" {
+		if !slices.ContainsFunc(tests, func(t Planned) bool { return t.Name == o.Test }) {
+			return nil, &LoadError{Problems: []error{fmt.Errorf("test %q matches no test in the suite", o.Test)}}
+		}
+		for i := range tests {
+			t := &tests[i]
+			if t.Name != o.Test {
+				t.Skipped = "test " + o.Test
+				t.SkippedBy = &Skip{Flag: "test", Value: o.Test}
+			}
+		}
+		return nil, nil
+	}
 	var re *regexp.Regexp
 	if o.Run != "" {
 		if re, err = regexp.Compile(o.Run); err != nil {

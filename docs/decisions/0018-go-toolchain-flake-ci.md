@@ -184,7 +184,10 @@ runs `node --test tests/statuspage/plan.test.cjs`.
     It reports GO-2026-7038 (encoding/json), GO-2026-7049 and
     GO-2026-7051 (net/http) and GO-2026-7052 (net/http/httputil) in the
     standard library, all fixed in Go 1.27.5 (released 2026-12-08, 13 days
-    old on 2026-12-21, too new for the two-week rule).
+    old on 2026-12-21, too new for the two-week rule; follow-up #113).
+    The same scan reports reachable module findings GO-2026-6974
+    (`go.opentelemetry.io/otel/trace` v1.35.0) and GO-2026-5970
+    (`golang.org/x/text` v0.31.0), outside this Go pin's scope.
   - golangci-lint 2.15.0's errcheck flagged three unchecked channel
     receives in existing code: `agent_test` now checks `Run`'s error,
     `control_test` discards `Close`'s expected error explicitly, and the

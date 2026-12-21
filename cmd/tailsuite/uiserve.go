@@ -49,12 +49,17 @@ type uiRun struct {
 //     noRedirect, and prints the link if the page hasn't traded it within
 //     linkGrace; with no browser, it prints the link at once. Enter, on a
 //     terminal, prints a fresh one-time link.
-func startUI(ctx context.Context, dir string, p *project.Project, holder, browser, noRedirect bool, stdin io.Reader, out io.Writer) (*uiRun, error) {
-	srv, err := ui.Start(ui.Options{View: suiteView(p), Results: filepath.Join(dir, stateDir, "results.json")})
+func startUI(ctx context.Context, dir string, p *project.Project, runID, labEngine string, holder, browser, noRedirect bool, stdin io.Reader, out io.Writer) (*uiRun, error) {
+	u := &uiRun{remove: func() {}, done: make(chan struct{}), out: out}
+	opts := ui.Options{View: suiteView(p, labEngine), Results: filepath.Join(dir, stateDir, "results.json")}
+	if runID != "" {
+		opts.Run = pageRunner(dir, runID, labEngine, u.printf)
+	}
+	srv, err := ui.Start(opts)
 	if err != nil {
 		return nil, err
 	}
-	u := &uiRun{srv: srv, remove: func() {}, done: make(chan struct{}), out: out}
+	u.srv = srv
 	link, traded, err := srv.NewLink()
 	if err != nil {
 		u.close()
@@ -109,21 +114,20 @@ func startUI(ctx context.Context, dir string, p *project.Project, holder, browse
 	return u, nil
 }
 
-// suiteView builds the page's view once, at up: the policy's map and the
-// planned suite. A suite that can't be planned is a problem on the page,
-// never a reason to fail to serve it.
-func suiteView(p *project.Project) ui.View {
-	v := ui.NewView(p)
+// suiteView builds the page's view at up: the policy's map, the planned
+// suite and the profiles. A suite that can't be planned is a problem on
+// the page, never a reason to fail to serve it.
+func suiteView(p *project.Project, labEngine string) ui.View {
 	e := headscale.New(headscale.Config{})
 	low, err := e.Lower(p.Tailnet)
 	if err == nil {
 		err = low.Err()
 	}
 	if err != nil {
-		return *v.WithSuite(nil, err)
+		return viewFor(p, nil, err, labEngine)
 	}
 	planned, err := buildSuite(p, e.Capabilities(), low)
-	return *v.WithSuite(planned, err)
+	return viewFor(p, planned, err, labEngine)
 }
 
 // freshLinks prints a fresh one-time link for every line read.

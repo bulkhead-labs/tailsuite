@@ -48,7 +48,7 @@ func startTestUI(t *testing.T, holder, browser, noRedirect bool, stdin string) (
 	if stdin != "" {
 		in = strings.NewReader(stdin)
 	}
-	u, err := startUI(context.Background(), dir, p, holder, browser, noRedirect, in, out)
+	u, err := startUI(context.Background(), dir, p, "", "headscale", holder, browser, noRedirect, in, out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestSuiteViewRecordsProblemsAndStillServes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := suiteView(p)
+	v := suiteView(p, "headscale")
 	if len(v.Problems) == 0 || v.Problems[0] == "" {
 		t.Fatalf("problems = %v, want the bad test named", v.Problems)
 	}
@@ -142,7 +142,7 @@ func TestSuiteViewRecordsProblemsAndStillServes(t *testing.T) {
 	}
 	// The UI still serves the map.
 	out := &lockedBuf{}
-	u, err := startUI(context.Background(), dir, p, false, false, false, nil, out)
+	u, err := startUI(context.Background(), dir, p, "", "headscale", false, false, false, nil, out)
 	if err != nil {
 		t.Fatalf("startUI with a broken suite: %v", err)
 	}

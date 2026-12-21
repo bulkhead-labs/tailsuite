@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -21,6 +23,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/runner"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox/docker"
+	"github.com/bulkhead-labs/tailsuite/internal/ui"
 )
 
 // The CLI on a real headscale lab, from init to down, with the node agent
@@ -78,6 +81,85 @@ func TestInitUpTestDown(t *testing.T) {
 		t.Errorf("test --strict with unproven results: exit %d, want 2", code)
 	}
 
+	// Page runs (decision 0038): the full suite gives the same summary on
+	// the same lab, never a second lab, and a second POST while busy is a
+	// 409 carrying the current state.
+	base, sess := uiAuth(t, upOut.String())
+	labsBefore := dockerRuns(t)
+	code, body := uiCall(t, http.MethodPost, base, sess, "/api/run", `{"after":0}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("page run: %d %s", code, body)
+	}
+	var first ui.RunState
+	if err := json.Unmarshal(body, &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.ID != 1 || first.Status != "running" {
+		t.Errorf("first page run state = %+v", first)
+	}
+	code, body = uiCall(t, http.MethodPost, base, sess, "/api/run", `{"after":1}`)
+	if code != http.StatusConflict {
+		t.Errorf("a second page POST while busy: %d %s", code, body)
+	}
+	done := waitUIRunStatus(t, base, sess, "done")
+	if done.ID != 1 || done.Error != "" || done.Ended.IsZero() {
+		t.Errorf("finished page run state = %+v", done)
+	}
+	if labsAfter := dockerRuns(t); !slices.Equal(labsBefore, labsAfter) || !slices.Contains(labsAfter, st.Run) {
+		t.Errorf("page run changed the labs: before %v, after %v", labsBefore, labsAfter)
+	}
+	page := savedResults(t, dir)
+	if page.Summary != own.Summary || page.Exit != own.Exit {
+		t.Errorf("page run on up's lab: %+v exit %d; test's own lab: %+v exit %d", page.Summary, page.Exit, own.Summary, own.Exit)
+	}
+
+	// One test by exact name: only it runs, and the others are skipped by
+	// the test flag.
+	const one = "laptops can't reach the database"
+	code, body = uiCall(t, http.MethodPost, base, sess, "/api/run", `{"after":1,"test":"laptops can't reach the database"}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("one-test page run: %d %s", code, body)
+	}
+	if done := waitUIRunStatus(t, base, sess, "done"); done.ID != 2 {
+		t.Errorf("one-test run id = %d, want 2", done.ID)
+	}
+	oneRun := savedResults(t, dir)
+	for _, tr := range oneRun.Tests {
+		if tr.Name == one {
+			if tr.Skipped != "" || tr.Result != runner.Pass {
+				t.Errorf("the one test: %+v", tr)
+			}
+			continue
+		}
+		if tr.SkippedBy == nil || tr.SkippedBy.Flag != "test" || tr.SkippedBy.Value != one {
+			t.Errorf("%s wasn't left out by the test flag: %+v", tr.Name, tr)
+		}
+	}
+
+	// Stop cancels a run and drops its results, and the server can run
+	// again afterwards.
+	code, body = uiCall(t, http.MethodPost, base, sess, "/api/run", `{"after":2}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("run before stop: %d %s", code, body)
+	}
+	code, body = uiCall(t, http.MethodDelete, base, sess, "/api/run", `{"id":3}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("stop page run: %d %s", code, body)
+	}
+	if st := waitUIRunStatus(t, base, sess, "stopped"); st.ID != 3 {
+		t.Errorf("stopped run = %+v", st)
+	}
+	if afterStop := savedResults(t, dir); afterStop.Summary != oneRun.Summary {
+		t.Errorf("a stopped run replaced the results: %+v", afterStop.Summary)
+	}
+	code, body = uiCall(t, http.MethodPost, base, sess, "/api/run", `{"after":3,"test":"the web tier reaches the database"}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("clean run after stop: %d %s", code, body)
+	}
+	if done := waitUIRunStatus(t, base, sess, "done"); done.ID != 4 {
+		t.Errorf("clean run after stop id = %d, want 4", done.ID)
+	}
+
 	// A device whose tags change needs a new lab: its node keeps the tags
 	// it joined with.
 	tfvars := filepath.Join(dir, "tofu", "tailnet.auto.tfvars")
@@ -133,7 +215,35 @@ func TestInitUpTestDown(t *testing.T) {
 		t.Errorf("no FAIL after the grant was removed: %+v", got.Summary)
 	}
 
-	// Ctrl-C tears up's lab down.
+	// A page run after the policy edit gives a FAIL and rebuilds the view
+	// without the removed rule.
+	code, body = uiCall(t, http.MethodPost, base, sess, "/api/run", `{"after":4,"test":"engineers reach the web tier"}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("page run after the grant was removed: %d %s", code, body)
+	}
+	if done := waitUIRunStatus(t, base, sess, "done"); done.ID != 5 {
+		t.Errorf("edited-policy page run id = %d, want 5", done.ID)
+	}
+	edited := savedResults(t, dir)
+	if edited.Summary.Fail == 0 || edited.Exit != 1 {
+		t.Errorf("page run after the grant was removed: %+v exit %d", edited.Summary, edited.Exit)
+	}
+	view := uiView(t, base, sess)
+	for _, r := range view.Rules {
+		if strings.Contains(r.Comment, "Engineers reach the web tier") {
+			t.Errorf("the rebuilt view still has the removed rule: %+v", r)
+		}
+	}
+	if len(view.Rules) != 2 {
+		t.Errorf("rebuilt view rules = %d, want 2: %+v", len(view.Rules), view.Rules)
+	}
+
+	// Ctrl-C during a page run closes the UI, cancels the run and tears the
+	// lab down, leaving nothing behind.
+	code, body = uiCall(t, http.MethodPost, base, sess, "/api/run", `{"after":5}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("page run before Ctrl-C: %d %s", code, body)
+	}
 	if code := stop(); code != 0 {
 		t.Fatalf("up after Ctrl-C: exit %d", code)
 	}
@@ -371,6 +481,146 @@ func waitExit(t *testing.T, pid int) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+}
+
+var uiHTTP = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+// uiAuth trades up's one-time link for a session, as the page does.
+func uiAuth(t *testing.T, upOut string) (base, session string) {
+	t.Helper()
+	link := uiLink.FindString(upOut)
+	if link == "" {
+		t.Fatalf("up printed no link to the local UI:\n%s", upOut)
+	}
+	var secret string
+	base, secret, _ = strings.Cut(link, "/#")
+	req, _ := http.NewRequest(http.MethodPost, base+"/api/session", nil)
+	req.Header.Set("Origin", base)
+	req.Header.Set("X-Tailsuite-Link", secret)
+	res, err := uiHTTP.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct{ Session string }
+	_ = json.NewDecoder(res.Body).Decode(&out)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK || out.Session == "" {
+		t.Fatalf("trading up's link: %d", res.StatusCode)
+	}
+	return base, out.Session
+}
+
+// uiCall sends one authenticated API request.
+func uiCall(t *testing.T, method, base, session, path, body string) (int, []byte) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, base+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", base)
+	req.Header.Set("X-Tailsuite-Session", session)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := uiHTTP.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, b
+}
+
+// uiEvent reads the stream until the named event and returns its data.
+func uiEvent(t *testing.T, base, session, want string) []byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/events", nil)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("X-Tailsuite-Session", session)
+	res, err := uiHTTP.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	sc := bufio.NewScanner(res.Body)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	event := ""
+	for sc.Scan() {
+		line := sc.Text()
+		if e, ok := strings.CutPrefix(line, "event: "); ok {
+			event = e
+		}
+		if d, ok := strings.CutPrefix(line, "data: "); ok && event == want {
+			return []byte(d)
+		}
+	}
+	t.Fatalf("the stream ended before a %s event: %v", want, sc.Err())
+	return nil
+}
+
+func uiRunState(t *testing.T, base, session string) ui.RunState {
+	t.Helper()
+	var st ui.RunState
+	if err := json.Unmarshal(uiEvent(t, base, session, "run"), &st); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func waitUIRunStatus(t *testing.T, base, session, want string) ui.RunState {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Minute)
+	var st ui.RunState
+	for {
+		st = uiRunState(t, base, session)
+		if st.Status == want {
+			return st
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("page run status %q, want %q: %+v", st.Status, want, st)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func uiView(t *testing.T, base, session string) ui.View {
+	t.Helper()
+	var v ui.View
+	if err := json.Unmarshal(uiEvent(t, base, session, "view"), &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func savedResults(t *testing.T, dir string) runner.Run {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, stateDir, "results.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r runner.Run
+	if err := json.Unmarshal(b, &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func dockerRuns(t *testing.T) []string {
+	t.Helper()
+	ctx := context.Background()
+	cli, err := docker.Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cli.Close() }()
+	runs, err := docker.Runs(ctx, cli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(runs)
+	return runs
 }
 
 // checkUI trades up's one-time link for a session, as the page does, and

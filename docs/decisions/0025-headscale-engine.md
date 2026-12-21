@@ -219,10 +219,10 @@ needs a restart. So:
   source it can't read admits everything, so it expects more peers, never
   fewer: a wrongly expected peer stops the run at the bound (exit 3); a
   wrongly missing one could let a probe start before the path exists.
-  The last two conditions cover the path as well as the policy: a peer
-  listed before headscale has learned and propagated its preferred DERP
-  region (or while it's offline) isn't reachable yet (see Evidence,
-  2026-12-20).
+  Knowing one's own DERP region, and seeing each expected peer online
+  with one, cover the path as well as the policy: a peer listed before
+  headscale has learned and propagated its preferred DERP region (or
+  while it's offline) isn't reachable yet (see Evidence, 2026-12-20).
 - **headscale's bound is 30 s**, polled every 250 ms. headscale took up to
   2.5 s for a policy to reach traffic ([research 0004](../research/0004-benchmark-2026-10-23.md)).
 

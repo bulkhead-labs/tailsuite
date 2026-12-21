@@ -34,8 +34,9 @@ type Engine interface {
 	Lower(t model.Tailnet) (Lowering, error)
 	// Start brings up the lab and returns only when it's ready: the
 	// control plane is up, the nodes have joined, the policy is applied,
-	// and every node's packet filter and peer list show it, with every
-	// expected peer online and knowing its DERP region. A Lowering
+	// and every node's packet filter and peer list show it, each node
+	// knows its own DERP region, and every expected peer is online with
+	// one. A Lowering
 	// with refusals isn't started: Start returns a *Refusal.
 	Start(ctx context.Context, plan LabPlan, l Lowering) (Lab, error)
 }

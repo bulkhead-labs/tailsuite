@@ -195,8 +195,8 @@ func Resolve(lab project.Lab, flags Options) (Options, error) {
 	if name == "" {
 		name = "default"
 	}
-	prof, ok := lab.Profiles[name]
-	if !ok && name != "default" {
+	prof, ok := profilesOf(lab)[name]
+	if !ok {
 		return Options{}, fmt.Errorf("no profile %q in lab.yaml", name)
 	}
 	o := Options{Profile: name, Engine: prof.Engine, Only: prof.Only, Skip: prof.Skip, Unproven: prof.Unproven}
@@ -219,6 +219,20 @@ func Resolve(lab project.Lab, flags Options) (Options, error) {
 	}
 	o.Strict = flags.Strict || o.Unproven == "fail"
 	return o, nil
+}
+
+// profilesOf is lab.yaml's profiles plus the implicit default, consistent
+// with Resolve and the page's profile list. The map is a copy: the implicit
+// default isn't added to the lab.
+func profilesOf(lab project.Lab) map[string]project.Profile {
+	profiles := make(map[string]project.Profile, len(lab.Profiles)+1)
+	for name, p := range lab.Profiles {
+		profiles[name] = p
+	}
+	if _, ok := profiles["default"]; !ok {
+		profiles["default"] = project.Profile{}
+	}
+	return profiles
 }
 
 // Select marks what the options leave out. An --only label or a --run
@@ -289,10 +303,7 @@ func Select(tests []Planned, o Options) (warnings []string, err error) {
 // computed for one engine, so the second is said only when every profile
 // uses that engine.
 func Warnings(tests []Planned, lab project.Lab, engineName string) []string {
-	profiles := lab.Profiles
-	if len(profiles) == 0 {
-		profiles = map[string]project.Profile{"default": {}}
-	}
+	profiles := profilesOf(lab)
 	sameEngine := true
 	for _, p := range profiles {
 		e := p.Engine

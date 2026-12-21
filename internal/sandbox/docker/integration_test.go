@@ -210,7 +210,7 @@ func TestInternalNetworkIsolatedFromHostGateway(t *testing.T) {
 	}
 
 	var lc net.ListenConfig
-	ln, err := lc.Listen(context.Background(), "tcp4", "0.0.0.0:0") //nolint:gosec // G102: a lab node on the bridge must reach the host listener
+	ln, err := lc.Listen(context.Background(), "tcp4", "0.0.0.0:0")
 	if err != nil {
 		t.Fatal(err)
 	}

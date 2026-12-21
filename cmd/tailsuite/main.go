@@ -44,11 +44,14 @@ Usage:
   tailsuite down [--run <id> | --all]                tear down the lab, a run, or every run
   tailsuite upgrade tofu [--force]                   put this release's tofu/tailsuite.tf in
                                                     place, keeping tailnet.auto.tfvars
+  tailsuite export tofu [--dir <source>] [--force] [<dest>]
+                                                    write tofu/ from the project's model
   tailsuite capabilities [--json]                    what each engine supports
   tailsuite version                                  print the version
 
-up, test and down work on the project in the current folder, or the one
---dir names. test uses the lab up holds, or starts one for the run.
+up, test, down and export tofu work on the project in the current folder,
+or the one --dir names. test uses the lab up holds, or starts one for the
+run.
 
 Exit codes: 0 fine, 1 a test failed, 2 nothing proven (or unproven results
 under --strict), 3 tailsuite couldn't run.
@@ -87,6 +90,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return cmdDown(ctx, rest, stdout, stderr)
 	case "upgrade":
 		return cmdUpgrade(rest, stdout, stderr)
+	case "export":
+		return cmdExport(rest, stdout, stderr)
 	case "capabilities":
 		return cmdCapabilities(rest, stdout, stderr)
 	default:

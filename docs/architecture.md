@@ -29,13 +29,23 @@
   while it holds the lab, and which can start and stop runs of the
   project's own suite on that lab;
 - tailsuite's OpenTofu module, the allow-list over `tofu/`, the
-  Tailscale engine's run directory, and editing the values,
-  `internal/tofu` and `internal/project`
-  ([0032](decisions/0032-the-opentofu-module.md)). `init` writes the
-  module, `upgrade tofu` replaces it, and a lab whose `tofu/` applies
-  anything else is refused. The Tailscale engine applies the run
-  directory, with `lab.tf` importing `tailscale_acl.policy` over its
-  bootstrap policy (0043).
+  Tailscale engine's run directory, editing the values, and exporting
+  `tofu/`, `internal/tofu` and `internal/project`
+  ([0032](decisions/0032-the-opentofu-module.md),
+  [0044](decisions/0044-tofu-export-and-roundtrip.md)). `init` writes the
+  module, `upgrade tofu` replaces it, `export tofu` writes the shipped
+  module and `tailnet.auto.tfvars` from the declared model into a fresh or
+  existing project after validating them in a temp directory, and a lab
+  whose `tofu/` applies anything else is refused. The Tailscale engine
+  applies the run directory, with `lab.tf` importing
+  `tailscale_acl.policy` over its bootstrap policy (0043).
+- the round-trip check: `tailsuite export tofu`, structural read-back,
+  the headscale and Tailscale round-trip tests, and `runner.Compare`
+  ([0044](decisions/0044-tofu-export-and-roundtrip.md)). Export writes
+  only `tofu/`; a fresh project copies `policy.hujson`, `lab.yaml` and
+  `tests/` unchanged. Both engines read the export back through their
+  existing paths, and `Compare` compares structured results while ignoring
+  prose and probe detail.
 
 The rest describes the intended design, and the open questions are linked
 where they apply. Update it in the same pull request as any change to it.
@@ -72,13 +82,13 @@ where they apply. Update it in the same pull request as any change to it.
 
 | Layer | Interface | Implementations | Notes |
 |---|---|---|---|
-| **Sources** | `Source → TailnetModel` | The project's files; Tailscale API (read-only); OpenTofu plan JSON; later Pulumi and headscale | [0014](decisions/0014-tailnet-model-and-project-layout.md) |
+| **Sources** | `Source → TailnetModel` | The project's files; Tailscale API (read-only); OpenTofu plan JSON; later Pulumi and headscale. `tailsuite export tofu` turns the project's declared model back into `tofu/tailsuite.tf` and `tofu/tailnet.auto.tfvars` (tags only in M1) ([0044](decisions/0044-tofu-export-and-roundtrip.md)) | [0014](decisions/0014-tailnet-model-and-project-layout.md) |
 | **Tailnet model** | Plain data | **Built** (`internal/model`, `internal/project`). Our own types, in Tailscale's terms, independent of the source. The policy is the user's file as read, plus a read-only typed copy that lists every key it doesn't understand. Devices are keyed by MagicDNS name, and users by login, with their roles; DNS and settings follow. Each record says whether it was observed, declared or inferred. Only inputs are stored; effective state is computed | [0014](decisions/0014-tailnet-model-and-project-layout.md), [0022](decisions/0022-reading-a-project.md) |
 | **Planner** | `TailnetModel + LabConfig → LabPlan` | Pure and deterministic. It chooses one representative node per equivalence class, the networks and the listeners. It computes each test's needs, and calls the chosen engine's `Lower`, which returns a patch on the user's file that records every rewrite | [0014](decisions/0014-tailnet-model-and-project-layout.md), [0016](decisions/0016-engine-interface-capabilities.md), [#22](https://github.com/bulkhead-labs/tailsuite/issues/22) |
 | **Engines** | `Capabilities()`, `Lower(model)`, `Start(plan)`; the lab: `CompiledFilter(node)`, `Teardown()`. Both engines also have `Attach`, which reopens a lab another process started; headscale's has `Apply` and both have `StillHolds`, which checks no other process replaced the policy since ([0030](decisions/0030-the-cli.md), [0043](decisions/0043-tailscale-engine-and-cleanup.md)) | **Built:** headscale 0.29.6 (`internal/engine/headscale`): its own internal network, TLS from the run's own CA, its embedded DERP server, the policy set through its CLI with no restart. Its copy of the policy leaves out what headscale can't take, and records each change; role autogroups are lowered to lab.yaml's roles; pinned addresses aren't honoured there yet (#67). **Built:** the Tailscale throwaway-tailnet engine (`internal/engine/tailscale`, 0043): one API-only tailnet named `tailsuite-<runID>` per run, created and always deleted by the engine (leaks from a killed process are cleaned up by the nightly `tailsuite-cleanup` job, 6 h default minimum age configurable by `TS_CLEANUP_MIN_AGE`, strict prefix, and explicit required protection of the original tailnet by ID/name; age is not a lab-lifetime bound); users lowered to one tag each with every rewrite recorded; the 0021 validate gate; tagged ephemeral keys on stdin, kernel-TUN nodes under the node agent with `--no-logs-no-support`, `CheckKernelTUN` on every node, pinned IPv4 by API, tags verified per node; policy applied through OpenTofu from tailsuite's run directory; 60 s readiness wait; `tailscale`-tagged integration tests skip without the test organization's credentials. Later: NetBird. Each declares every capability as native, lowered (by a rewrite that's exact for every test it touches) or refused. Lowering is pure, and every test an inexact rewrite would touch is REFUSED. `Start` returns once every node's filter holds the apply's readiness marker, each node knows its own DERP region, and every peer its filters call for is online with one | [0002](decisions/0002-two-engines.md), [0016](decisions/0016-engine-interface-capabilities.md), [0021](decisions/0021-empty-grants-and-the-marker-on-tailscale.md), [0025](decisions/0025-headscale-engine.md), [0043](decisions/0043-tailscale-engine-and-cleanup.md) |
 | **Sandbox** | `CreateNetwork`, `StartNode`, `Exec`, `Teardown`; `sandbox.Run` tears down however a run ends. Docker's `Attach` and `Nodes` reopen a running run | **Built:** Docker, through the official client (Podman through the same API). It follows the current Docker context as the `docker` CLI does (`DOCKER_HOST`, `DOCKER_CONTEXT`, `currentContext`, then the default socket); TLS and `ssh://` contexts are refused with an error naming the context, and a failed connection names the host and context tried. Every resource is named and labelled with its run's ID, so teardown works after a crash. Lab networks are internal unless an engine needs the internet: no route out, and on Docker 28+ (API 1.48+) no address on the host either, using isolated gateway mode; older Docker engines and Podman still let nodes reach the host through the network's gateway, and `up` and `test` warn where a lab starts (#54, [0042](decisions/0042-sandbox-isolated-gateway.md)). Docker Engines whose internal networks leak DNS (CVE-2024-29018) are refused; Podman isn't checked. Tailnet nodes get a kernel TUN device. Userspace mode is refused before start, and `CheckKernelTUN` catches it on a running node; both engines call it on every tailnet node. Later: a VM driver (Lima) and real macOS or Windows nodes for verify runs | [0003](decisions/0003-docker-one-container-per-node.md), [0009](decisions/0009-os-mimicry.md), [0019](decisions/0019-docker-sandbox.md), [0042](decisions/0042-sandbox-isolated-gateway.md) |
 | **Node agent** | Each tailsuite process opens its own sessions through the sandbox's exec channel (newline-delimited JSON), never over a network, so never the tailnet. `set_listeners` declares a node's whole set of listeners | **Built:** `tailsuite-agent`, a small stdlib-only binary and each node's entrypoint, running the node's own command under it. It owns the node's listeners, so they outlive sessions, and `up` and `test` share them. TCP and HTTP listeners name their node; TCP and HTTP probes have four outcomes that are never merged: success, refused, timeout (what a filter drop looks like), error | [0019](decisions/0019-docker-sandbox.md), [0020](decisions/0020-node-agent.md) |
-| **Tests** | YAML files in `tests/`, plus the policy's own `tests` and `sshTests` | **Built** (`internal/suite`, `internal/runner`, [0026](decisions/0026-test-runner.md)), run by `tailsuite test` or from the page on the lab `up` holds ([0038](decisions/0038-page-runs.md)). A test names devices or identities (every matching device), probes the real protocol, and expects allow, deny or, for SSH, check. The planner computes each test's needs, and turns a missing capability into REFUSED or UNKNOWN before anything runs. Every deny gets a positive control. Labels and profiles choose what runs where; the page can run the suite, a profile or one test by exact name | [0015](decisions/0015-test-file-labels-profiles.md), [0016](decisions/0016-engine-interface-capabilities.md), [0026](decisions/0026-test-runner.md) |
+| **Tests** | YAML files in `tests/`, plus the policy's own `tests` and `sshTests` | **Built** (`internal/suite`, `internal/runner`, [0026](decisions/0026-test-runner.md)), run by `tailsuite test` or from the page on the lab `up` holds ([0038](decisions/0038-page-runs.md)). A test names devices or identities (every matching device), probes the real protocol, and expects allow, deny or, for SSH, check. The planner computes each test's needs, and turns a missing capability into REFUSED or UNKNOWN before anything runs. Every deny gets a positive control. Labels and profiles choose what runs where; the page can run the suite, a profile or one test by exact name. `runner.Compare` compares two runs' structured results for the round-trip check ([0044](decisions/0044-tofu-export-and-roundtrip.md)) | [0015](decisions/0015-test-file-labels-profiles.md), [0016](decisions/0016-engine-interface-capabilities.md), [0026](decisions/0026-test-runner.md), [0044](decisions/0044-tofu-export-and-roundtrip.md) |
 | **Outputs** | Reporters and writers | **Built:** text, JSON and JUnit (`internal/runner`), through `tailsuite test --json` and `--junit`. The local UI (`internal/ui`, [0031](decisions/0031-the-local-ui-built.md), [0036](decisions/0036-intents-first-verdict-and-map.md)) leads with the verdict: the headline and tally of intents (one row per test and device pair on one port), Failed, "Couldn't be tested here" grouped by cause with what would prove each, Held, then "In the policy, with no test". Each row's plain sentence leads ("laptop should not connect to db on TCP 5432"); its verdict is "The block held / failed" or "The allow held / failed", with PASS, FAIL, UNKNOWN and REFUSED only as small grey tags that are keyboard-focusable and explain themselves on hover or focus. The view carries the planned suite and the policy's rules and paths; results merge by test name and arrive over Server-Sent Events, the same JSON as `tailsuite test --json`. The page lists the policy's rules in plain words with their comments and "Not in this lab" notes for entries it can't draw, includes undrawn or Missing rules in "In the policy, with no test", and lets picking a rule light its lines; rows and picked lines name their rules. The map sits beside the list (under the headline when narrow): arrows where devices should connect, walls where they should not in shape; color and stroke are only the verdict (solid green held, solid red failed, dashed amber not tested, dotted grey policy-only or before a run). Chips are one per port and verdict, with ×n when rows share one; policy-only ports ride as grey chips; picking a line or device filters the piles, lines and devices are keyboard buttons (Enter or Space), and hovering a row lights its line. The map lays itself out deterministically with cycles broken for ranking only, and has no drag or zoom. Rules, refusals and test comments say what they mean in plain words; causes come from structured fields, never parsed prose, and a pair with several refusal reasons lists all of them in its group. The page also has the Run bar ([0038](decisions/0038-page-runs.md)): Run the tests, a profile picker that lists engines this lab can't run but disables them (unless the lab runs an engine no profile names, when all run on that engine, 0043), Stop, a count while a run is on ("Probing 3 of 7") with no per-row verdicts, the run's warnings, and "Run this test" in each opened row. A page run goes through the same `runSuite` path as `tailsuite test`, saves `results.json`, and sends a rebuilt view from the project it loaded. A new results file from a terminal run refreshes the view from the project before its results are sent ([0039](decisions/0039-view-refresh-on-results.md)). Later: a PR comment; a policy file, a checklist, OpenTofu | [0015](decisions/0015-test-file-labels-profiles.md), [0017](decisions/0017-local-ui.md), [0036](decisions/0036-intents-first-verdict-and-map.md), [0038](decisions/0038-page-runs.md), [0039](decisions/0039-view-refresh-on-results.md) |
 
 ## Results
@@ -170,8 +180,8 @@ headscale it needs no credentials at all.
 
 ## Commands
 
-Built ([0030](decisions/0030-the-cli.md)); `up`, `test` and `down` work on
-the project in the current folder, or `--dir`:
+Built ([0030](decisions/0030-the-cli.md)); `up`, `test`, `down` and
+`export tofu` work on the project in the current folder, or `--dir`:
 
 | Command | Does |
 |---|---|
@@ -181,11 +191,13 @@ the project in the current folder, or `--dir`:
 | `tailsuite capabilities [--json]` | Prints what each engine does natively, after a rewrite, or refuses ([0016](decisions/0016-engine-interface-capabilities.md)) |
 | `tailsuite down [--run <id> \| --all]` | Tears down the project's lab (ending a detached `up`), a run by its ID, or every run |
 | `tailsuite upgrade tofu [--force]` | Writes this release's `tofu/tailsuite.tf`, leaving the values alone; an edited copy only with `--force` ([0032](decisions/0032-the-opentofu-module.md)) |
+| `tailsuite export tofu [--dir <source>] [--force] [<dest>]` | Writes `<dest>/tofu/tailsuite.tf` (this release's shipped module) and `tofu/tailnet.auto.tfvars` (the declared model's tagged devices, sorted) from the source project; `<dest>` defaults to the source and must exist. Refuses existing files unless `--force` (which replaces only those two) and any other `tofu/` entry; validates with `CheckProject` in a temp directory before moving the files into place, and prints the files and device/tagged counts ([0044](decisions/0044-tofu-export-and-roundtrip.md)) |
 
-Outside a project, `up` and `test` (and `down` when there's no lab state
-to tear down) say there is no tailsuite project in that folder, name it,
-and say to `cd` to the project, pass `--dir`, or run `tailsuite init`. A
-project missing `policy.hujson` or `lab.yaml` names the missing file.
+Outside a project, `up`, `test` and `export tofu` (and `down` when there's
+no lab state to tear down) say there is no tailsuite project in that
+folder, name it, and say to `cd` to the project, pass `--dir`, or run
+`tailsuite init`. A project missing `policy.hujson` or `lab.yaml` names the
+missing file.
 `down --run <id>` and `down --all` work anywhere.
 
 On the Tailscale engine, the throwaway tailnet's credentials never touch
@@ -204,7 +216,6 @@ Planned:
 | Command | Does |
 |---|---|
 | `tailsuite export tests` | Copies the tests that fit Tailscale's format into the policy's `tests` and `sshTests`, after showing the diff ([0015](decisions/0015-test-file-labels-profiles.md)) |
-| `tailsuite export tofu` | Writes `tofu/` (tailsuite's module and the values) from the current model, once; `import` uses it. `init` and `upgrade tofu` write only the module ([0032](decisions/0032-the-opentofu-module.md)). The user owns the result |
 | `tailsuite import tailscale` | Reads a real tailnet read-only into a project, with OpenTofu import blocks |
 | `tailsuite deploy` | Lab tests → `tofu plan` against production → blast-radius diff → apply, behind the gates in [0007](decisions/0007-read-only-by-default.md) |
 

@@ -53,6 +53,115 @@ jobs:
           nix build .#tailsuite --print-build-logs
           ./result/bin/tailsuite version
 
+  dco:
+    name: DCO sign-off
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history so the PR's base and head commits are present.
+          fetch-depth: 0
+          persist-credentials: false
+      # On pull_request, every commit in base..head (branch merge commits
+      # included) needs a Signed-off-by trailer. GitHub's synthetic merge
+      # commit is not in that range, and only it is exempt (0024). This
+      # job has no `if:`: on push and workflow_dispatch it runs, says
+      # there is no PR range, and succeeds, so a skipped twin can never
+      # satisfy a required check (0018).
+      - name: Check Signed-off-by on every PR commit
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          shopt -s nocasematch
+
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "Not a pull request; no PR commit range to check."
+            exit 0
+          fi
+
+          if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ]; then
+            echo "Pull request event has no base or head commit SHA." >&2
+            exit 1
+          fi
+
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "Base commit $BASE_SHA is missing from the checkout." >&2
+            exit 1
+          fi
+          if ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+            echo "Head commit $HEAD_SHA is missing from the checkout." >&2
+            exit 1
+          fi
+
+          has_signoff() {
+            local sha=$1
+            local line
+            local -a lines=()
+            local n i start j found=0
+            local signed_re='^signed-off-by:[[:space:]]+[^[:space:]].*[[:space:]]+<[^[:space:]<>]+@[^[:space:]<>]+>[[:space:]]*$'
+            local trailer_re='^[[:alnum:]-]+:'
+            local continuation_re='^[[:space:]]+'
+
+            while IFS= read -r line || [ -n "$line" ]; do
+              lines+=("$line")
+            done < <(git show -s --format=%B "$sha")
+
+            # Find the last non-empty line, then the start of its paragraph
+            # (the trailer block).
+            n=${#lines[@]}
+            i=$((n - 1))
+            while [ "$i" -ge 0 ] && [ -z "${lines[$i]}" ]; do
+              i=$((i - 1))
+            done
+            if [ "$i" -lt 0 ]; then
+              return 1
+            fi
+            start=$i
+            while [ "$start" -gt 0 ] && [ -n "${lines[$((start - 1))]}" ]; do
+              start=$((start - 1))
+            done
+
+            # Every line of the last paragraph must be a trailer (or a
+            # trailer continuation); a sign-off mentioned in prose earlier
+            # doesn't qualify.
+            for ((j = start; j <= i; j++)); do
+              line=${lines[$j]}
+              if [[ "$line" =~ $signed_re ]]; then
+                found=1
+              elif [[ "$line" =~ $trailer_re ]] || [[ "$line" =~ $continuation_re ]]; then
+                :
+              else
+                return 1
+              fi
+            done
+            [ "$found" -eq 1 ]
+          }
+
+          commits=$(git rev-list "$BASE_SHA..$HEAD_SHA")
+          total=0
+          missing=0
+          while IFS= read -r sha; do
+            [ -n "$sha" ] || continue
+            total=$((total + 1))
+            if ! has_signoff "$sha"; then
+              missing=$((missing + 1))
+              subject=$(git show -s --format=%s "$sha")
+              printf 'Commit %s lacks a valid Signed-off-by trailer: %s\n' "$sha" "$subject" >&2
+            fi
+          done <<< "$commits"
+
+          if [ "$missing" -ne 0 ]; then
+            printf 'DCO check failed: %d of %d commit(s) lack a valid Signed-off-by: Name <email> trailer.\n' "$missing" "$total" >&2
+            printf 'Fix with git commit --amend -s, or rebase with sign-off; see CONTRIBUTING.md.\n' >&2
+            exit 1
+          fi
+          printf 'DCO check passed: %d commit(s) in %s..%s are signed off.\n' "$total" "${BASE_SHA:0:12}" "${HEAD_SHA:0:12}"
+
   plain-go:
     name: Plain go build
     runs-on: ubuntu-24.04

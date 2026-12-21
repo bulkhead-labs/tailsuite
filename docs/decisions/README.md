@@ -24,7 +24,7 @@ table in the same PR.
 | [0015](0015-test-file-labels-profiles.md) | The test file, labels and profiles | Accepted 2026-10-25 |
 | [0016](0016-engine-interface-capabilities.md) | The engine interface and the capability matrix | Accepted 2026-10-25; amended by 0021 and 0025 |
 | [0017](0017-local-ui.md) | The local UI: the map first, localhost only, no build step | Accepted 2026-10-25; built and amended by 0031; amended by 0036 and 0038 |
-| [0018](0018-go-toolchain-flake-ci.md) | The Go toolchain, the flake, and CI for lint and unit tests | Accepted 2026-10-25; amended by 0024 |
+| [0018](0018-go-toolchain-flake-ci.md) | The Go toolchain, the flake, and CI for lint and unit tests | Accepted 2026-10-25; amended by 0024; extended by 0040 |
 | [0019](0019-docker-sandbox.md) | The Docker sandbox, and agents controlled through it | Accepted 2026-10-25; amended by 0030 |
 | [0020](0020-node-agent.md) | The node agent: it lives with the node, and sessions come and go | Accepted 2026-10-25; amended by 0030 |
 | [0021](0021-empty-grants-and-the-marker-on-tailscale.md) | An empty `grants` section denies everything, and the marker holds on Tailscale | Accepted 2026-10-25 |
@@ -46,3 +46,4 @@ table in the same PR.
 | [0037](0037-standing-merge-approval.md) | Standing merge approval: the agent merges reviewed PRs through a ruleset bypass | Accepted 2026-12-21 |
 | [0038](0038-page-runs.md) | The page runs the tests on the lab that's up: one at a time, through the CLI's own path | Accepted 2026-12-21; amends 0017, 0030, 0031 and 0036; amended by 0039 |
 | [0039](0039-view-refresh-on-results.md) | The page's view follows the project after a terminal test | Accepted 2026-12-21; amends 0038 |
+| [0040](0040-dco-check-in-ci.md) | DCO sign-off checked in CI on pull requests | Accepted 2026-12-21; adds to 0018 |

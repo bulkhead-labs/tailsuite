@@ -31,6 +31,12 @@ licence.
 git commit -s -m "Add the TCP probe"
 ```
 
+CI checks every commit in a pull request, branch merge commits included.
+A commit without a valid `Signed-off-by: Name <email>` trailer in its
+final trailer block fails the `DCO sign-off` check; fix it with
+`git commit --amend -s`, or a rebase with sign-off, and push. GitHub's
+merge commit when a PR merges is the only exemption.
+
 There is no CLA. Contributions are under the project's
 [Apache-2.0](LICENSE) licence.
 

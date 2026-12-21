@@ -42,8 +42,15 @@ type Options struct {
 	// Results is the file `tailsuite test` writes the last run's JSON to
 	// (the same JSON as --json). The page shows each new run.
 	Results string
+	// Run starts and stops runs of the project's suite on the lab up holds
+	// (decision 0038). Nil hides the Run button and /api/run.
+	Run RunFunc
 	// now is the clock, for tests.
 	now func() time.Time
+	// runTimeout and closeWait are bounds for tests; zero means runLimit
+	// and closeWait.
+	runTimeout time.Duration
+	closeWait  time.Duration
 }
 
 // Server is a running UI.
@@ -59,8 +66,20 @@ type Server struct {
 	files http.Handler
 	// started is when the UI started; results older than it aren't shown.
 	started time.Time
-	// stop ends open streams, so Close doesn't wait on them.
-	stop context.CancelFunc
+	// stop ends open streams and cancels a run, so Close doesn't leave one
+	// going under a lab teardown.
+	stop  context.CancelFunc
+	base  context.Context
+	limit time.Duration
+
+	mu        sync.Mutex
+	view      View
+	run       RunState
+	cancelRun context.CancelFunc
+	runDone   chan struct{}
+
+	wakeMu sync.Mutex
+	wake   chan struct{}
 }
 
 // Start serves the UI on 127.0.0.1 and ::1, on one random free port. ::1
@@ -73,7 +92,13 @@ func Start(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{opts: opts, auth: newAuth(opts.now), files: http.FileServerFS(root), started: opts.now()}
+	opts.View.CanRun = opts.Run != nil
+	limit := runLimit
+	if opts.runTimeout > 0 {
+		limit = opts.runTimeout
+	}
+	s := &Server{opts: opts, auth: newAuth(opts.now), files: http.FileServerFS(root), started: opts.now(),
+		view: opts.View, run: RunState{Status: runIdle}, limit: limit, wake: make(chan struct{})}
 	if err := s.listen(); err != nil {
 		return nil, err
 	}
@@ -84,7 +109,7 @@ func Start(opts Options) (*Server, error) {
 		s.orig["http://"+hp] = true
 	}
 	base, stop := context.WithCancel(context.Background())
-	s.stop = stop
+	s.base, s.stop = base, stop
 	s.srv = &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second, BaseContext: func(net.Listener) context.Context { return base }}
 	for _, ln := range s.lns {
 		s.wg.Go(func() { _ = s.srv.Serve(ln) })
@@ -126,9 +151,18 @@ func noIPv6(err error) bool {
 	return false
 }
 
-// Close stops serving. Open streams end.
+// Close stops serving. Open streams end, a run is cancelled, and Close
+// waits up to 10 s for it to end before up tears down its lab.
 func (s *Server) Close() error {
 	s.stop()
+	s.mu.Lock()
+	done := s.runDone
+	s.mu.Unlock()
+	wait := closeWait
+	if s.opts.closeWait > 0 {
+		wait = s.opts.closeWait
+	}
+	deadline := time.Now().Add(wait)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	err := s.srv.Shutdown(ctx)
@@ -136,6 +170,18 @@ func (s *Server) Close() error {
 		err = s.srv.Close()
 	}
 	s.wg.Wait()
+	if done != nil {
+		left := time.Until(deadline)
+		if left < 0 {
+			left = 0
+		}
+		t := time.NewTimer(left)
+		defer t.Stop()
+		select {
+		case <-done:
+		case <-t.C:
+		}
+	}
 	return err
 }
 
@@ -170,6 +216,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.session(w, r)
 	case "/api/events":
 		s.events(w, r)
+	case "/api/run":
+		s.apiRun(w, r)
 	default:
 		if len(r.URL.Path) >= 5 && r.URL.Path[:5] == "/api/" {
 			http.NotFound(w, r)
@@ -239,9 +287,12 @@ func (s *Server) authorized(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// events streams Server-Sent Events: the view once, then each run's
-// results as `tailsuite test` writes them. The session is checked again
-// before each event, so a session ended by a reused link stops streaming.
+// events streams Server-Sent Events: on connect view, run, then results if
+// there are any; later view changes, new results and run state changes. A
+// pass copies the state first, then reads the results file, and sends
+// view, results, run, so done never arrives before its results. The
+// session is checked again before each event, so a session ended by a
+// reused link stops streaming.
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		apiError(w, http.StatusMethodNotAllowed, errors.New("GET only"))
@@ -259,14 +310,10 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-store")
 	session := r.Header.Get(headerSession)
-	send := func(event string, v any) bool {
+	send := func(event string, b []byte) bool {
 		if !s.auth.valid(session) {
 			_, _ = fmt.Fprintf(w, "event: ended\ndata: %q\n\n", errReused.Error())
 			flusher.Flush()
-			return false
-		}
-		b, err := json.Marshal(v)
-		if err != nil {
 			return false
 		}
 		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b); err != nil {
@@ -275,18 +322,63 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 		return true
 	}
-	if !send("view", s.opts.View) {
+	sendValue := func(event string, v any) ([]byte, bool) {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return nil, false
+		}
+		return b, send(event, b)
+	}
+	started := s.started
+	// On connect: view, run, then results if there are any.
+	view, run := s.snapshot()
+	lastView, okV := sendValue("view", view)
+	if !okV {
 		return
 	}
-	var last []byte
-	started := s.started
+	lastRun, okR := sendValue("run", run)
+	if !okR {
+		return
+	}
+	var lastResults []byte
+	// Only runs since the UI started: an older file is another lab's.
+	if b, ok := s.results(started); ok {
+		lastResults = b
+		if !send("results", b) {
+			return
+		}
+	}
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
 	for {
-		// Only runs since the UI started: an older file is another lab's.
-		if b, ok := s.results(started); ok && !bytes.Equal(b, last) {
-			last = b
-			if !send("results", json.RawMessage(b)) {
+		wake := s.wakeChan()
+		// Copy the state first, then read the file, so done never arrives
+		// before its results.
+		view, run := s.snapshot()
+		b, has := s.results(started)
+		viewJSON, err := json.Marshal(view)
+		if err != nil {
+			return
+		}
+		runJSON, err := json.Marshal(run)
+		if err != nil {
+			return
+		}
+		if !bytes.Equal(viewJSON, lastView) {
+			lastView = viewJSON
+			if !send("view", viewJSON) {
+				return
+			}
+		}
+		if has && !bytes.Equal(b, lastResults) {
+			lastResults = b
+			if !send("results", b) {
+				return
+			}
+		}
+		if !bytes.Equal(runJSON, lastRun) {
+			lastRun = runJSON
+			if !send("run", runJSON) {
 				return
 			}
 		}
@@ -295,9 +387,11 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-tick.C:
 			if !s.auth.valid(session) {
-				send("ended", nil)
+				_, _ = fmt.Fprintf(w, "event: ended\ndata: %q\n\n", errReused.Error())
+				flusher.Flush()
 				return
 			}
+		case <-wake:
 		}
 	}
 }

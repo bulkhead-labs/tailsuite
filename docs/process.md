@@ -70,9 +70,9 @@ reviewer agent are those checks.
 5. **The maintainer approves, or under the standing bypass the agent
    merges its own reviewed PR, then it's merged with a merge commit**
    ([0024](decisions/0024-merge-commits.md),
-   [0037](decisions/0037-standing-merge-approval.md)). The branch's commits reach
-   `main` as they are, each with its `Signed-off-by`, so each one is
-   written to be read. Whoever merges gives the merge commit the PR's
+   [0037](decisions/0037-standing-merge-approval.md)). The branch's
+   commits reach `main` as they are, each with its `Signed-off-by`, so
+   each one is written to be read. Whoever merges gives the merge commit the PR's
    title and number as its title, and the PR's description as its body
    (through the API, `commit_title` and `commit_message`). The
    branch is deleted. To undo a PR, revert its merge commit
@@ -109,12 +109,13 @@ build on another that hasn't merged yet:
   the PR's own commits before it merges. Then, unless a fix below
   conflicts with it (next point), it merges cleanly with no push.
 - **Each one needs a fresh approval after the one below merges** (or,
-  under the standing bypass, a fresh review and green CI on its new
-  head). The `main` ruleset requires the last push to be approved, and
-  GitHub reads an approval given before the merge base changed as stale,
-  even with no push. GitHub doesn't re-sync the stacked PR's base
-  either, so an approval given right after the merge can still read as
-  stale; the maintainer may need to merge it from the web.
+  under the standing bypass, a fresh review and green CI on its head
+  against the new base). The `main` ruleset requires the last push to be
+  approved, and GitHub reads an approval given before the merge base
+  changed as stale, even with no push. GitHub doesn't re-sync the stacked
+  PR's base either, so an approval given right after the merge can still
+  read as stale; under the bypass the agent can merge despite the stale
+  approval, and without it the maintainer may need to merge from the web.
 - **Fix a lower PR with a new commit.** The PRs above keep the same
   range, and merge with no push once it has, unless the fix conflicts
   with one of them. git counts edits to neighbouring lines as a conflict,

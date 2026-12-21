@@ -2,10 +2,12 @@
 
 Status: **accepted** (2026-12-21). Amends [0013](0013-ci-trust-model.md)'s
 "Every pull request needs the maintainer's approving review" and its
-evidence that the agent can't bypass the ruleset. The maintainer's
-decision (2026-12-20): remove the per-PR Approve click so agents can keep
-the M1 queue moving without waiting on them. For the first batch of PRs
-after this, the maintainer approved #95, #94, #96 and #97 directly.
+evidence that the agent can't bypass the ruleset, and
+[0029](0029-stacked-prs-need-reapproval.md)'s fresh approval for a stacked
+PR after the one below merges. The maintainer's decision (2026-12-20):
+remove the per-PR Approve click so agents can keep the M1 queue moving
+without waiting on them. For the first batch of PRs after this, the
+maintainer approved #95, #94, #96 and #97 directly.
 
 ## Context
 
@@ -39,6 +41,11 @@ after this, the maintainer approved #95, #94, #96 and #97 directly.
 - **Removing the bypass restores 0013's gate.** If the maintainer takes
   the agent's role off the bypass list, merges wait for the maintainer's
   approving review again, as 0013 says.
+- **Stacked PRs:** under the bypass, a stacked PR whose base changed
+  needs a fresh review and green CI on its head against the new base
+  instead of 0029's fresh human approval; the check that
+  `origin/main..origin/<branch>` lists only its own commits still
+  applies. Without the bypass, 0029's fresh approval stands.
 - **Review trails stay public.** Each PR records its review rounds and
   findings, and the coordinator reports merged SHAs at checkpoints so the
   maintainer can review what landed asynchronously.

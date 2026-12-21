@@ -39,19 +39,17 @@ are in [`docs/decisions/`](docs/decisions/README.md).
    - runs the `pr-ready` skill before it's marked ready (that skill runs
      `pr-review`, which starts the `pr-reviewer` agent);
    - is merged with a merge commit after the maintainer's approving
-     review, or under the standing merge approval
+     review when they ask, or under the standing merge approval
      ([0037](docs/decisions/0037-standing-merge-approval.md)) once it is
-     reviewed and CI is green, and when asked
-     ([0024](docs/decisions/0024-merge-commits.md)). Every commit on the
-     branch reaches `main`, so each one is signed off and written to be
-     read;
+     reviewed and CI is green ([0024](docs/decisions/0024-merge-commits.md)).
+     Every commit on the branch reaches `main`, so each one is signed off
+     and written to be read;
    - is stacked on another PR only when the two would conflict
      ([0029](docs/decisions/0029-stacked-prs-need-reapproval.md)). A
      stacked PR has its base on `main` and its branch built on the one
      below, and needs the maintainer's approval again once that one
-     merges (or, with the standing bypass, the review and green CI
-     [0037](docs/decisions/0037-standing-merge-approval.md) requires).
-     Before it merges, after a fetch,
+     merges, or under the standing bypass a fresh review and green CI on
+     its head against the new base (0037). Before it merges, after a fetch,
      `git log origin/main..origin/<branch>` must list only its own
      commits: that proves the one below merged, and that it brings
      nothing its review didn't see.

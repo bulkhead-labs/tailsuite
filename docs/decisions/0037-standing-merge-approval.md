@@ -52,8 +52,10 @@ after this, the maintainer approved #95, #94, #96 and #97 directly.
 - Before the bypass, `gh pr merge` on #94 failed with "the base branch
   policy prohibits the merge" (`REVIEW_REQUIRED`); the same merge call
   succeeded on #97 once the bypass was in place.
-- CI on each head was green (`ci` runs 50710674518, 50710673909,
-  50711258025, 50710674914, and the post-merge #97 run 50713319750).
+- CI on each head was green (`ci` runs 50710674518 on #95's `0fd93a7`,
+  50710673909 on #94's `0d68063`, 50711258025 on #96's `c70165c`,
+  50710674914 on #97's `5d9dcac`, and 50713319750 on `66c5153`, the
+  signed merge of `main` into #97 before it merged).
 
 ## Given up
 

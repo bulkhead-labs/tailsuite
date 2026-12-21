@@ -79,7 +79,8 @@ Read each against the code on `main`:
 - **Otherwise:**
   - open a **docs-only** draft PR named `docs: sync after #<n>` with every
     fix;
-  - run `pr-ready` on it. It needs the maintainer's approval like any PR;
+  - run `pr-ready` on it. It follows the same merge rule as any PR
+    (0013, or the standing bypass in 0037 once reviewed and CI-green);
   - report each drift found and its fix.
 
 Never change behaviour in this PR.

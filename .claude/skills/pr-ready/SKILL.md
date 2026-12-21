@@ -127,5 +127,8 @@ together to be ready,
 build the group's review page with the `review-artifact` skill, and give
 its link in the report. A PR outside any group gets no page.
 
-Merging needs the maintainer's approving review (decision 0013), and their
-say-so. Don't merge unless asked.
+Merging needs the maintainer's approving review (decision 0013) and their
+say-so, or the standing merge approval ([0037](../../../docs/decisions/0037-standing-merge-approval.md)): once `pr-ready` is done, CI is green and
+the review is clean, the agent may merge with a merge commit under the
+maintainer's ruleset bypass. Never merge with a blocking finding or red CI;
+never merge a PR that asked the maintainer to hold it.

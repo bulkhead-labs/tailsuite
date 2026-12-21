@@ -166,6 +166,10 @@ func TestCapabilities(t *testing.T) {
 // Everything wrong with the project, the flags or the selection is exit 3,
 // before any lab is touched (0015).
 func TestTestCouldNotRun(t *testing.T) {
+	// Never let real credentials turn the nightly profile's missing-creds
+	// case below into a real Tailscale lab.
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
 	dir := initProject(t)
 	for _, tc := range []struct {
 		args []string
@@ -438,6 +442,49 @@ func TestUpsLabRefusals(t *testing.T) {
 		_, err := onUpsLab(context.Background(), dir, tc.st, plan, engine.Lowering{}, nil, runner.Config{Options: o})
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+func TestUpsLabTailscalePolicyHashRefusal(t *testing.T) {
+	dir := initProject(t)
+	p, o, err := load(dir, suite.Options{Engine: "tailscale"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := engineFor("tailscale")
+	if err != nil {
+		t.Fatal(err)
+	}
+	low, err := e.Lower(p.Tailnet)
+	if err != nil || low.Refused() {
+		t.Fatalf("tailscale lowering: %v %v", err, low.Err())
+	}
+	plan := engine.PlanEveryDevice(p.Tailnet)
+	abs, _ := projectDir(dir)
+	good := labState{Run: "0123abcd", Dir: abs, Engine: "tailscale", Devices: plan.Devices, Marker: 41000, Policy: policyHash(low.Policy)}
+	cfg := runner.Config{Engine: "tailscale", Options: o}
+	for name, st := range map[string]labState{
+		"no marker":      func() labState { s := good; s.Marker = 0; return s }(),
+		"no policy hash": func() labState { s := good; s.Policy = ""; return s }(),
+		"another policy": func() labState { s := good; s.Policy = "different"; return s }(),
+	} {
+		_, err := onUpsLab(context.Background(), dir, st, plan, low, nil, cfg)
+		if err == nil || !strings.Contains(err.Error(), "started with another policy") || !strings.Contains(err.Error(), "tailsuite down, then tailsuite up") {
+			t.Errorf("%s: %v, want the Tailscale policy-hash refusal", name, err)
+		}
+	}
+}
+
+func TestLeftoverHint(t *testing.T) {
+	h := leftoverHint("headscale", "0123abcd", true)
+	if !strings.Contains(h, "tailsuite down --run 0123abcd") || strings.Contains(h, "cleanup") {
+		t.Errorf("headscale hint = %q", h)
+	}
+	h = leftoverHint("tailscale", "0123abcd", false)
+	for _, want := range []string{"tailsuite down", "tailsuite-cleanup", "cleanup age"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("tailscale hint = %q, want %q", h, want)
 		}
 	}
 }

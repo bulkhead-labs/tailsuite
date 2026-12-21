@@ -198,6 +198,12 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 	case !samePlan(plan.Devices, st.Devices):
 		return nil, fmt.Errorf("lab.yaml or tailnet.auto.tfvars changed a device since the lab came up (run %s): a node keeps the user and tags it joined with%s", st.Run, again)
 	}
+	if cfg.Engine == tsengine.Name && (st.Marker == 0 || st.Policy == "" || st.Policy != policyHash(low.Policy)) {
+		// Checked before Docker is touched: a Tailscale lab's credentials
+		// are never on disk, so a later test can't apply a new policy and
+		// must refuse a different lowered policy (decision 0043).
+		return nil, fmt.Errorf("the lab that's up (run %s) was started with another policy; its credentials aren't on disk, so tailsuite can't apply the new one%s", st.Run, again)
+	}
 	sb, err := docker.Attach(ctx, st.Run)
 	if err != nil {
 		return nil, fmt.Errorf("%w%s", err, again)
@@ -211,12 +217,6 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 		return nil, fmt.Errorf("the lab that's up (run %s) was started by another tailsuite build (%s, agent %.12s), and this is %s, agent %.12s%s", st.Run, st.Build.Tailsuite, st.Build.Agent, b.Tailsuite, b.Agent, again)
 	}
 	if cfg.Engine == tsengine.Name {
-		// A Tailscale lab's credentials are never on disk, so a later
-		// test can't apply a new policy: it uses the recorded marker and
-		// refuses a different lowered policy (decision 0043).
-		if st.Marker == 0 || st.Policy == "" || st.Policy != policyHash(low.Policy) {
-			return nil, fmt.Errorf("the lab that's up (run %s) was started with another policy; its credentials aren't on disk, so tailsuite can't apply the new one%s", st.Run, again)
-		}
 		lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), planNames(st.Devices), st.Marker)
 		if err != nil {
 			return nil, fmt.Errorf("%w%s", err, again)
@@ -311,7 +311,7 @@ func onOwnLab(ctx context.Context, dir, abs, project string, plan engine.LabPlan
 		return err
 	})
 	if err != nil && r != nil && ctx.Err() == nil {
-		warn := fmt.Sprintf("tearing down run %s: %v; tailsuite down --run %s removes what's left", sb.RunID(), err, sb.RunID())
+		warn := fmt.Sprintf("tearing down run %s: %v; %s", sb.RunID(), err, leftoverHint(cfg.Engine, sb.RunID(), true))
 		_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", warn)
 		r.Warnings = append(r.Warnings, warn)
 		return r, nil

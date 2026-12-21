@@ -368,7 +368,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if alive, aerr := runAlive(context.WithoutCancel(ctx), sb.RunID()); aerr == nil && !alive {
 			_ = removeState(*dir, sb.RunID())
 		} else {
-			_, _ = fmt.Fprintf(stderr, "tailsuite: run %s is still partly up: tailsuite down removes it\n", sb.RunID())
+			_, _ = fmt.Fprintf(stderr, "tailsuite: run %s is still partly up: %s\n", sb.RunID(), leftoverHint(o.Engine, sb.RunID(), false))
 		}
 		return fail(stderr, fmt.Errorf("the lab didn't start: %w", err))
 	}
@@ -377,7 +377,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if err := writeState(*dir, st); err != nil {
 		_, _ = fmt.Fprintf(stderr, "tailsuite: %v\n", err)
-		return teardownUp(ctx, *dir, sb, lab, stderr, exitCouldNotRun)
+		return teardownUp(ctx, *dir, o.Engine, sb, lab, stderr, exitCouldNotRun)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "The lab is up: run %s, %s, %d nodes.\n", sb.RunID(), e.Version(), len(lab.Nodes()))
@@ -393,7 +393,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		b.WriteString("\nThe lab stays up until Ctrl-C, which tears it down. tailsuite test, in another terminal, runs the suite on it, and the local UI shows the results.\n")
 	}
 	if code := wrote(io.WriteString(stdout, b.String())); code != exitOK {
-		return teardownUp(ctx, *dir, sb, lab, stderr, code)
+		return teardownUp(ctx, *dir, o.Engine, sb, lab, stderr, code)
 	}
 	// The local UI, served while this process holds the lab (0017, #11).
 	var stdin io.Reader
@@ -403,7 +403,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	u, err := startUI(ctx, *dir, p, sb.RunID(), o.Engine, holder, browserAllowed(*noBrowser), *noRedirect, stdin, stdout)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "tailsuite: the local UI: %v\n", err)
-		return teardownUp(ctx, *dir, sb, lab, stderr, exitCouldNotRun)
+		return teardownUp(ctx, *dir, o.Engine, sb, lab, stderr, exitCouldNotRun)
 	}
 	defer u.close()
 	st.Redirect = u.redirect
@@ -411,7 +411,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err := writeState(*dir, st); err != nil {
 		_, _ = fmt.Fprintf(stderr, "tailsuite: %v\n", err)
 		u.close() // the UI goes before the lab it shows
-		return teardownUp(ctx, *dir, sb, lab, stderr, exitCouldNotRun)
+		return teardownUp(ctx, *dir, o.Engine, sb, lab, stderr, exitCouldNotRun)
 	}
 	// The maintainer's choice (2026-10-26): up holds the lab, and Ctrl-C
 	// (or SIGTERM, SIGHUP) tears it down. A down from elsewhere ends the
@@ -423,12 +423,12 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		case <-ctx.Done():
 			u.close() // the UI goes before the lab it shows
 			_, _ = fmt.Fprintf(stderr, "Tearing down run %s...\n", sb.RunID())
-			return teardownUp(ctx, *dir, sb, lab, stderr, exitOK)
+			return teardownUp(ctx, *dir, o.Engine, sb, lab, stderr, exitOK)
 		case <-tick.C:
 			if alive, err := runAlive(ctx, sb.RunID()); err == nil && !alive {
 				u.close()
 				_, _ = fmt.Fprintf(stderr, "Run %s was torn down from elsewhere.\n", sb.RunID())
-				return teardownUp(ctx, *dir, sb, lab, stderr, exitOK)
+				return teardownUp(ctx, *dir, o.Engine, sb, lab, stderr, exitOK)
 			}
 		}
 	}
@@ -437,7 +437,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 // teardownUp removes up's lab and its state, with a context of its own
 // so a cancelled one doesn't stop it (0019). A failed teardown keeps the
 // state, for down.
-func teardownUp(ctx context.Context, dir string, sb *docker.Sandbox, lab engine.Lab, stderr io.Writer, code int) int {
+func teardownUp(ctx context.Context, dir, engineName string, sb *docker.Sandbox, lab engine.Lab, stderr io.Writer, code int) int {
 	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandbox.TeardownTimeout)
 	defer cancel()
 	var err error
@@ -447,7 +447,7 @@ func teardownUp(ctx context.Context, dir string, sb *docker.Sandbox, lab engine.
 		err = sb.Teardown(tctx)
 	}
 	if err != nil {
-		return fail(stderr, fmt.Errorf("tearing down run %s: %w; tailsuite down removes what's left", sb.RunID(), err))
+		return fail(stderr, fmt.Errorf("tearing down run %s: %w; %s", sb.RunID(), err, leftoverHint(engineName, sb.RunID(), false)))
 	}
 	if err := removeState(dir, sb.RunID()); err != nil {
 		return fail(stderr, err)

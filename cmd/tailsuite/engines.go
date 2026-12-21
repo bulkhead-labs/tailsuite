@@ -89,3 +89,18 @@ func policyHash(pol []byte) string {
 	sum := sha256.Sum256(pol)
 	return hex.EncodeToString(sum[:])
 }
+
+// leftoverHint says how to remove what a failed teardown left behind. On
+// Tailscale, down can't delete a leaked tailnet because its credentials
+// never touch disk; the nightly cleanup job deletes it after the cleanup
+// age (decision 0043).
+func leftoverHint(engineName, runID string, byRun bool) string {
+	down := "tailsuite down"
+	if byRun {
+		down = "tailsuite down --run " + runID
+	}
+	if engineName == tsengine.Name {
+		return fmt.Sprintf("%s removes what's left of the Docker run; a leaked Tailscale tailnet is deleted by the nightly cleanup job (tailsuite-cleanup) once it is older than the cleanup age", down)
+	}
+	return down + " removes what's left"
+}

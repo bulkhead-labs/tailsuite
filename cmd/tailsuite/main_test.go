@@ -15,6 +15,16 @@ import (
 const asMain = "TAILSUITE_TEST_AS_MAIN"
 
 func TestMain(m *testing.M) {
+	// Unit tests in this package must never reach a real Tailscale
+	// organization or cleanup, even when the shell exports credentials
+	// (the engine's tagged tests live in internal/engine/tailscale).
+	for _, k := range []string{
+		"TAILSCALE_OAUTH_CLIENT_ID", "TAILSCALE_OAUTH_CLIENT_SECRET",
+		"TS_CLEANUP_OAUTH_CLIENT_ID", "TS_CLEANUP_OAUTH_CLIENT_SECRET",
+		"TS_CLEANUP_PROTECTED_TAILNET_ID", "TS_CLEANUP_PROTECTED_TAILNET_NAME",
+	} {
+		_ = os.Unsetenv(k)
+	}
 	if os.Getenv(asMain) == "1" {
 		main()
 	}

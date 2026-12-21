@@ -460,6 +460,13 @@ func TestProfilesForLab(t *testing.T) {
 	if len(got) != 3 || got[0].Name != "default" || got[1].Name != "nightly" || got[1].Runnable || got[2].Name != "webserver" || !got[2].Runnable || got[2].Engine != "headscale" {
 		t.Errorf("profiles with implicit default = %+v", got)
 	}
+	// A lab started with --engine tailscale when no profile names tailscale:
+	// every profile is offered on the lab's engine instead of none runnable.
+	onlyHeadscale := project.Lab{Profiles: map[string]project.Profile{"pr": {Engine: "headscale"}}}
+	got = profilesFor(onlyHeadscale, "tailscale")
+	if len(got) != 2 || got[0].Name != "default" || got[0].Engine != "tailscale" || !got[0].Runnable || got[1].Name != "pr" || got[1].Engine != "tailscale" || !got[1].Runnable {
+		t.Errorf("profiles on an overridden tailscale lab = %+v", got)
+	}
 }
 
 func TestPageRunDefaultProfileWithNoDefaultInLab(t *testing.T) {
@@ -598,5 +605,28 @@ func TestPageRunnerLogsQuotedNamesOnOneLineEach(t *testing.T) {
 	}
 	if !strings.Contains(lines[1], `The page run ended: profile "pr", test "bad \"name\"\nnext": failed.`) {
 		t.Errorf("end line = %q", lines[1])
+	}
+}
+
+func TestRunFromPageUsesHeldLabsEngine(t *testing.T) {
+	dir := initProject(t)
+	for _, tc := range []struct {
+		profile, labEngine string
+	}{
+		{"default", "tailscale"},
+		{"nightly", "headscale"},
+	} {
+		var got suite.Options
+		on := func(_ context.Context, _ string, _ *project.Project, o suite.Options, _ engine.Lowering, _ []suite.Planned) (*runner.Run, error) {
+			got = o
+			return &runner.Run{Engine: o.Engine, Profile: o.Profile, Exit: 0}, nil
+		}
+		res, r, err := runFromPage(context.Background(), dir, suite.Options{Profile: tc.profile}, tc.labEngine, on)
+		if err != nil {
+			t.Fatalf("%s on %s: %v", tc.profile, tc.labEngine, err)
+		}
+		if got.Engine != tc.labEngine || got.Profile != tc.profile || r.Engine != tc.labEngine || res == nil || res.View == nil {
+			t.Errorf("%s on %s: options %+v, run %+v, result %+v", tc.profile, tc.labEngine, got, r, res)
+		}
 	}
 }

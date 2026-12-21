@@ -38,14 +38,16 @@ and design questions live from GitHub, so it can't drift on its own.
 
 ## A pull request, start to finish
 
-Lint and unit tests run on every push to a pull request
-([0018](decisions/0018-go-toolchain-flake-ci.md)). The heavy tiers in steps
-2 and 4 arrive with #13. Until then, the `pr-ready` checklist and the
-reviewer agent are those checks.
+Lint and unit tests and the DCO sign-off check run on every push to a
+pull request
+([0018](decisions/0018-go-toolchain-flake-ci.md),
+[0040](decisions/0040-dco-check-in-ci.md)). The heavy tiers in steps 2 and
+4 arrive with #13. Until then, the `pr-ready` checklist and the reviewer
+agent are those checks.
 
 1. **Open it as a draft**, linked to its issue (`Closes #n`), using the
-   [template](../.github/pull_request_template.md). Drafts run lint and unit
-   tests only.
+   [template](../.github/pull_request_template.md). Drafts run lint, unit
+   tests and the DCO sign-off check only.
 2. **Need the heavy tests early?** Run the journey workflow by hand on the
    branch (`workflow_dispatch`).
 3. **Before marking it ready, run the `pr-ready` skill**
@@ -187,3 +189,9 @@ Every commit is signed off under the
 commit on a branch is signed off like any other (`git merge --signoff`).
 Only the merge commit GitHub makes when a PR merges is exempt: it adds no
 content.
+
+CI enforces this on pull requests
+([0040](decisions/0040-dco-check-in-ci.md)): the `DCO sign-off` check
+fails if any commit in the PR's `base..head` range lacks a valid
+`Signed-off-by: Name <email>` trailer. On a branch, merge commits are in
+that range and must carry it; GitHub's merge commit is not in the range.

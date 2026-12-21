@@ -42,7 +42,7 @@ jobs:
       - name: Unit tests
         run: nix develop .#ci --command env CGO_ENABLED=1 go test -race ./...
       - name: Status page tests
-        run: nix develop .#ci --command node --test tests/statuspage/
+        run: nix develop .#ci --command node --test tests/statuspage/plan.test.cjs
       - name: Docs links
         run: nix develop .#ci --command lychee --config lychee.toml .
       - name: Workflows

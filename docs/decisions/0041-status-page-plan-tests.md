@@ -67,8 +67,9 @@ the CI/dev shell has Node as a test runner only. Adds a step to the CI in
     `nodejs` (Node 24, checked 2026-12-21).
 - **CI runs the tests in "Lint and unit".** `.github/workflows/ci.yml`
   adds a `Status page tests` step:
-  `nix develop .#ci --command node --test tests/statuspage/`. It adds no
-  action, secret, environment or permission, and follows 0013 and 0018.
+  `nix develop .#ci --command node --test tests/statuspage/plan.test.cjs`.
+  It adds no action, secret, environment or permission, and follows 0013
+  and 0018.
 
 ## Why
 
@@ -85,15 +86,15 @@ the CI/dev shell has Node as a test runner only. Adds a step to the CI in
 
 ## Evidence (checked 2026-12-21)
 
-- **Local Node 26.15.1:** `node --test tests/statuspage/` passed all 24
-  tests. `node --check` parsed `plan.js` and `app.js`. The tests use only
-  APIs stable in Node 18+ (`node:test`, `node:assert`, CommonJS) and
-  `node --test` on a directory.
+- **Local Node 26.15.1:** `node --test tests/statuspage/plan.test.cjs`
+  passed all 24 tests. `node --check` parsed `plan.js` and `app.js`. The
+  tests use only APIs stable in Node 18+ (`node:test`, `node:assert`,
+  CommonJS); CI names the test file explicitly because Node 24 does not
+  discover a directory argument the way Node 26 does.
 - **Pinned nixpkgs:** `flake.lock` locks nixpkgs rev
   `6510408d147d8c5e6d76043e899e9251756f6a75`; its
   `pkgs/top-level/all-packages.nix` sets `nodejs = nodejs_24`. CI verifies
-  the pinned shell's `node --test` run; the local run above used Node
-  26.15.1.
+  the pinned shell's Node 24 run; the local run above used Node 26.15.1.
 - **Workflow:** `ci.yml` still declares `permissions: contents: read`, no
   secrets, the same pinned actions and the same `Lint and unit` job; the
   new step uses the existing `ci` shell through `nix develop`.

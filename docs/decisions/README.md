@@ -45,3 +45,4 @@ table in the same PR.
 | [0036](0036-intents-first-verdict-and-map.md) | The first screen is intents, not a map: verdict first, rows match chips, no Cytoscape | Accepted 2026-12-20; amended by 0038 |
 | [0037](0037-standing-merge-approval.md) | Standing merge approval: the agent merges reviewed PRs through a ruleset bypass | Accepted 2026-12-21 |
 | [0038](0038-page-runs.md) | The page runs the tests on the lab that's up: one at a time, through the CLI's own path | Accepted 2026-12-21; amends 0017, 0030, 0031 and 0036 |
+| [0039](0039-view-refresh-on-results.md) | The page's view follows the project after a terminal test | Accepted 2026-12-21; amends 0038 |

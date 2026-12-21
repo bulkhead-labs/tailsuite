@@ -234,6 +234,150 @@ func TestRunFromPageRebuildsViewFromEditedPolicy(t *testing.T) {
 	}
 }
 
+func TestStartUIRefreshesViewAfterTerminalResults(t *testing.T) {
+	dir := initProject(t)
+	p, err := project.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := startUI(context.Background(), dir, p, "", "headscale", false, false, false, nil, &lockedBuf{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(u.close)
+	link, _, err := u.srv.NewLink()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, secret, ok := strings.Cut(link, "/#")
+	if !ok {
+		t.Fatalf("link %q", link)
+	}
+	trade := httptest.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/session", nil)
+	trade.Header.Set("Origin", base)
+	trade.Header.Set("X-Tailsuite-Link", secret)
+	rec := httptest.NewRecorder()
+	u.srv.ServeHTTP(rec, trade)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("trade: %d %s", rec.Code, rec.Body.Bytes())
+	}
+	var traded struct{ Session string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &traded); err != nil || traded.Session == "" {
+		t.Fatalf("trade response: %s (%v)", rec.Body.Bytes(), err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("X-Tailsuite-Session", traded.Session)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	sc := bufio.NewScanner(res.Body)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	next := func() (string, string) {
+		t.Helper()
+		event := ""
+		for sc.Scan() {
+			line := sc.Text()
+			if e, ok := strings.CutPrefix(line, "event: "); ok {
+				event = e
+			}
+			if d, ok := strings.CutPrefix(line, "data: "); ok && event != "" {
+				return event, d
+			}
+		}
+		t.Fatalf("the stream ended: %v", sc.Err())
+		return "", ""
+	}
+	if ev, data := next(); ev != "view" || !strings.Contains(data, "Engineers reach the web tier") {
+		t.Fatalf("initial view %s %s", ev, data)
+	}
+	if ev, _ := next(); ev != "run" {
+		t.Fatalf("initial run event = %s", ev)
+	}
+
+	// A terminal test after a policy edit: the page gets the new rules
+	// and paths before the new results (#99).
+	pol := filepath.Join(dir, "policy.hujson")
+	b, err := os.ReadFile(pol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const grant = "{\"src\": [\"group:eng\"], \"dst\": [\"tag:prod\"], \"ip\": [\"tcp:80\"]},"
+	if !strings.Contains(string(b), grant) {
+		t.Fatalf("the template policy has no %s", grant)
+	}
+	if err := os.WriteFile(pol, []byte(strings.Replace(string(b), grant, "", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveResults(dir, &runner.Run{Engine: "headscale", Exit: 0, Summary: runner.Summary{Pass: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	ev, data := next()
+	if ev != "view" {
+		t.Fatalf("after terminal results: first event %s %s, want the refreshed view first", ev, data)
+	}
+	var view ui.View
+	if err := json.Unmarshal([]byte(data), &view); err != nil {
+		t.Fatalf("refreshed view %q: %v", data, err)
+	}
+	if len(view.Rules) != 2 {
+		t.Errorf("refreshed view rules = %d, want 2: %+v", len(view.Rules), view.Rules)
+	}
+	for _, r := range view.Rules {
+		if strings.Contains(r.Comment, "Engineers reach the web tier") {
+			t.Errorf("the refreshed view still has the removed rule: %+v", r)
+		}
+	}
+	for _, p := range view.Paths {
+		if p.From == "laptop" && p.To == "server" {
+			t.Errorf("the refreshed view still draws the removed path: %+v", p)
+		}
+	}
+	if ev, data := next(); ev != "results" || !strings.Contains(data, `"pass":1`) {
+		t.Errorf("after refreshed view: %s %s, want the results", ev, data)
+	}
+
+	// A broken suite during the refresh is a problem on the page, not a
+	// reason to stop the UI, and the results still arrive after it.
+	bad := "version: 1\ntests:\n  - {name: bad, from: nobody, to: db, port: 1, expect: allow}\n"
+	if err := os.WriteFile(filepath.Join(dir, "tests", "bad.yaml"), []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveResults(dir, &runner.Run{Engine: "headscale", Exit: 0, Summary: runner.Summary{Pass: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	ev, data = next()
+	if ev != "view" {
+		t.Fatalf("after breaking the suite: first event %s %s, want the refreshed view", ev, data)
+	}
+	var broken ui.View
+	if err := json.Unmarshal([]byte(data), &broken); err != nil {
+		t.Fatal(err)
+	}
+	if len(broken.Problems) == 0 {
+		t.Errorf("refreshed view after a broken suite has no problems: %+v", broken)
+	}
+	if ev, data := next(); ev != "results" || !strings.Contains(data, `"pass":2`) {
+		t.Errorf("after broken-suite refreshed view: %s %s, want the results", ev, data)
+	}
+
+	// A policy that no longer loads is an error from the refresher; the
+	// server keeps its last good view and its stream alive.
+	if err := os.WriteFile(pol, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := viewRefresher(dir, "headscale")(); err == nil {
+		t.Error("a broken policy refreshed without an error")
+	}
+}
+
 func TestProfilesForLab(t *testing.T) {
 	dir := initProject(t)
 	p, err := project.Load(dir)

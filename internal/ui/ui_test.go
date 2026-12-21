@@ -2,6 +2,8 @@ package ui
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -9,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -256,6 +259,160 @@ func TestEventsStreamTheViewThenNewResults(t *testing.T) {
 	trade(t, s, secretOf(t, link))
 	if ev, _ := readEvent(t, res.Body); ev != "ended" {
 		t.Errorf("after the session ended: %s", ev)
+	}
+}
+
+func TestEventsRefreshViewBeforeNewResults(t *testing.T) {
+	results := filepath.Join(t.TempDir(), "results.json")
+	c := &clock{t: time.Now()}
+	var calls atomic.Int32
+	s, err := Start(Options{
+		View:    View{Project: "old"},
+		Results: results,
+		RefreshView: func() (View, error) {
+			return View{Project: fmt.Sprintf("refreshed %d", calls.Add(1))}, nil
+		},
+		now: c.now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	link, _, _ := s.NewLink()
+	_, sess := trade(t, s, secretOf(t, link))
+	res := do(t, s, "GET", "/api/events", map[string]string{"Sec-Fetch-Site": "same-origin", headerSession: sess})
+	if ev, data := readEvent(t, res.Body); ev != "view" || !strings.Contains(data, `"old"`) {
+		t.Fatalf("connect view %s %s", ev, data)
+	}
+	if ev, data := readEvent(t, res.Body); ev != "run" {
+		t.Fatalf("connect run %s %s", ev, data)
+	}
+
+	// A new results file rebuilds the view and sends it before the
+	// results, even when the file is written after the UI started.
+	newResults := []byte(`{"version":"new","exit":0}`)
+	if err := os.WriteFile(results, newResults, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ev, data := readEvent(t, res.Body); ev != "view" || !strings.Contains(data, `"refreshed 1"`) {
+		t.Fatalf("after new results: %s %s, want the refreshed view first", ev, data)
+	}
+	if ev, data := readEvent(t, res.Body); ev != "results" || !strings.Contains(data, `"new"`) {
+		t.Fatalf("after refreshed view: %s %s, want results", ev, data)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("RefreshView called %d times, want 1", got)
+	}
+	// Repeated polls of the same results file don't rebuild the view.
+	time.Sleep(pollEvery + 150*time.Millisecond)
+	if got := calls.Load(); got != 1 {
+		t.Errorf("RefreshView called %d times for one results file, want 1", got)
+	}
+
+	// Rewriting the same results with a newer mtime is a new run: the
+	// view still refreshes, though the results bytes need not be resent.
+	if err := os.WriteFile(results, newResults, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newer := time.Now().Add(time.Second)
+	if err := os.Chtimes(results, newer, newer); err != nil {
+		t.Fatal(err)
+	}
+	if ev, data := readEvent(t, res.Body); ev != "view" || !strings.Contains(data, `"refreshed 2"`) {
+		t.Fatalf("after same results rewritten: %s %s", ev, data)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("RefreshView called %d times after a rewritten results file, want 2", got)
+	}
+}
+
+func TestNewStreamConnectRefreshesViewForNewResults(t *testing.T) {
+	results := filepath.Join(t.TempDir(), "results.json")
+	c := &clock{t: time.Now()}
+	var calls atomic.Int32
+	s, err := Start(Options{
+		View:    View{Project: "old"},
+		Results: results,
+		RefreshView: func() (View, error) {
+			calls.Add(1)
+			return View{Project: "new"}, nil
+		},
+		now: c.now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if err := os.WriteFile(results, []byte(`{"version":"new","exit":0}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link, _, _ := s.NewLink()
+	_, sess := trade(t, s, secretOf(t, link))
+	hdr := map[string]string{"Sec-Fetch-Site": "same-origin", headerSession: sess}
+	res := do(t, s, "GET", "/api/events", hdr)
+	if ev, data := readEvent(t, res.Body); ev != "view" || !strings.Contains(data, `"new"`) {
+		t.Fatalf("connect view %s %s, want the refreshed view before results", ev, data)
+	}
+	if ev, _ := readEvent(t, res.Body); ev != "run" {
+		t.Fatalf("connect run event = %s", ev)
+	}
+	if ev, data := readEvent(t, res.Body); ev != "results" || !strings.Contains(data, `"new"`) {
+		t.Fatalf("connect results %s %s", ev, data)
+	}
+	// A second tab sees the already-refreshed view without rebuilding it.
+	res2 := do(t, s, "GET", "/api/events", hdr)
+	if ev, data := readEvent(t, res2.Body); ev != "view" || !strings.Contains(data, `"new"`) {
+		t.Fatalf("second tab view %s %s", ev, data)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("RefreshView called %d times, want 1", got)
+	}
+}
+
+func TestFailedRefreshHoldsNewResultsUntilItWorks(t *testing.T) {
+	results := filepath.Join(t.TempDir(), "results.json")
+	c := &clock{t: time.Now()}
+	var calls atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	s, err := Start(Options{
+		View:    View{Project: "old"},
+		Results: results,
+		RefreshView: func() (View, error) {
+			if calls.Add(1) == 1 {
+				close(entered)
+				<-release
+				return View{}, errors.New("policy is half-saved")
+			}
+			return View{Project: "new"}, nil
+		},
+		now: c.now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	link, _, _ := s.NewLink()
+	_, sess := trade(t, s, secretOf(t, link))
+	res := do(t, s, "GET", "/api/events", map[string]string{"Sec-Fetch-Site": "same-origin", headerSession: sess})
+	readEvent(t, res.Body) // view old
+	readEvent(t, res.Body) // run idle
+
+	if err := os.WriteFile(results, []byte(`{"version":"new","exit":0}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	close(release)
+	// The first rebuild failed, so no results may arrive under the old
+	// view. The next pass rebuilds the view and sends it before results.
+	if ev, data := readEvent(t, res.Body); ev != "view" || !strings.Contains(data, `"new"`) {
+		t.Fatalf("after a failed refresh: %s %s, want the refreshed view first", ev, data)
+	}
+	if ev, data := readEvent(t, res.Body); ev != "results" || !strings.Contains(data, `"new"`) {
+		t.Fatalf("after refreshed view: %s %s, want results", ev, data)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("RefreshView called %d times, want 2 (one failure then success)", got)
 	}
 }
 

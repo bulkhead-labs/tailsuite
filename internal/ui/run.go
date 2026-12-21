@@ -254,6 +254,12 @@ func (s *Server) executeRun(ctx context.Context, cancel context.CancelFunc, id i
 	// A nil return means RunFunc saved the results before it returned. If a
 	// Stop or timeout arrived after that save, the run is still done: its
 	// outcome and results.json must never disagree.
+	var savedVersion string
+	if view != nil {
+		if rf, ok := s.readResults(s.started); ok {
+			savedVersion = rf.version
+		}
+	}
 	now := s.opts.now()
 	s.mu.Lock()
 	if s.run.ID != id {
@@ -276,6 +282,12 @@ func (s *Server) executeRun(ctx context.Context, cancel context.CancelFunc, id i
 		v := *view
 		v.CanRun = s.opts.Run != nil
 		s.view = v
+		s.viewGen++
+		// The view is from the project the run loaded, so its saved
+		// results need no second rebuild (#99).
+		if savedVersion != "" {
+			s.viewFor = savedVersion
+		}
 	}
 	s.run.Status = status
 	s.run.Error = errText

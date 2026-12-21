@@ -5,7 +5,10 @@ Status: **accepted** (2026-10-26). Builds
 the module" for #9, and amends its allow-list: an `import` block may
 target only the policy, and more sources are refused. Amends
 [0030](0030-the-cli.md): `init` writes `tofu/tailsuite.tf`, and
-`upgrade tofu` is built.
+`upgrade tofu` is built. Amended by
+[0043](0043-tailscale-engine-and-cleanup.md): the Tailscale engine
+applies the run directory, and its `lab.tf` imports `tailscale_acl.policy`
+so it can overwrite the engine's bootstrap policy.
 
 ## Context
 
@@ -14,8 +17,9 @@ target only the policy, and more sources are refused. Amends
   values; a lab never runs tofu in the user's `tofu/`, and applies only
   tailsuite's module, checked by an allow-list over every file OpenTofu
   would load.
-- The Tailscale engine (#6) is what runs `tofu apply`. Until it lands,
-  the run directory can be built and validated, not applied.
+- The Tailscale engine (#6) is what runs `tofu apply`. It landed with
+  [0043](0043-tailscale-engine-and-cleanup.md), so the run directory is
+  now applied there, not only built and validated.
 - The CLI (#12, [0030](0030-the-cli.md)) runs the lab; this record also
   covers what it does with the module.
 
@@ -154,5 +158,7 @@ shipped `tailsuite.tf` declares.
   applies nothing: telling them apart is more than the M1 lab needs.
 - **Imports into device tags are refused**, which M5's import (#36) will
   need for a zero-change plan; M5 revisits the rule.
-- **The run directory is applied only once the Tailscale engine lands**
-  (#6). Until then it's validated, not applied.
+- **Headscale doesn't apply the run directory through OpenTofu.** It is
+  built and validated on every project, and applied only on the Tailscale
+  engine, which landed with #6 and carries `lab.tf`'s import
+  ([0043](0043-tailscale-engine-and-cleanup.md)).

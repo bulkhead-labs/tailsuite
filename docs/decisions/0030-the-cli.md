@@ -1,6 +1,6 @@
 # 0030: The CLI, and how its commands share a lab
 
-Status: **accepted** (2026-10-26); amended by [0033](0033-up-start-and-stop-options.md) and [0032](0032-the-opentofu-module.md) (`init` writes `tofu/tailsuite.tf`; `upgrade tofu` is built), and by [0038](0038-page-runs.md) (`up` can also run the suite, in its own process). Settles #12. Amends
+Status: **accepted** (2026-10-26); amended by [0033](0033-up-start-and-stop-options.md) and [0032](0032-the-opentofu-module.md) (`init` writes `tofu/tailsuite.tf`; `upgrade tofu` is built), and by [0038](0038-page-runs.md) (`up` can also run the suite, in its own process). Amended by [0043](0043-tailscale-engine-and-cleanup.md): both engines are built, a `test` attaching to a Tailscale lab is read-only and refuses a changed policy by its recorded hash and marker, and `down --run` cannot delete a leaked Tailscale tailnet (the nightly cleanup job does). Settles #12. Amends
 [0019](0019-docker-sandbox.md) and [0020](0020-node-agent.md): the lab
 outlives `test`, not `up`, which holds it until Ctrl-C. Names the commands
 [0014](0014-tailnet-model-and-project-layout.md) and
@@ -66,7 +66,10 @@ outlives `test`, not `up`, which holds it until Ctrl-C. Names the commands
 - **`tailsuite down [--run <id>]`** tears the project's lab down, or any
   run by its ID: for a lab whose `up` was killed outright (SIGKILL, a
   crash), which couldn't tear down. With no lab up, it lists the runs the Docker Engine still
-  has, so one left by a crash can be found.
+  has, so one left by a crash can be found. On the Tailscale engine it
+  removes what Docker still has, but cannot delete a leaked throwaway
+  tailnet: its credentials never touch disk, so the nightly cleanup job
+  deletes it (0043).
 - **`tailsuite capabilities [--json]`** prints each built engine's rows of
   0016's matrix.
 - **Named, not built:**
@@ -106,6 +109,10 @@ outlives `test`, not `up`, which holds it until Ctrl-C. Names the commands
 - **It applies the current policy first**, with a fresh readiness
   marker, and waits for every node to hold it (0016). The policy may have
   changed since `up`, and a result read off the old one would be false.
+  On the Tailscale engine it is read-only instead: no credentials are on
+  disk, so it compares the lowered policy's recorded hash, refuses a
+  change with exit 3 and down/up instructions, and checks `StillHolds` by
+  the recorded marker (0043).
 - **After the probes, every node must still hold that marker**
   (`StillHolds`). If another process applied a policy meanwhile, as a
   second `test` would, every PASS and FAIL becomes UNKNOWN: they weren't
@@ -121,11 +128,15 @@ outlives `test`, not `up`, which holds it until Ctrl-C. Names the commands
   printed results carry the same exit, 3.
 - **On its own lab, a teardown that fails after the run** keeps the
   results, which the lab proved, and says how to remove what's left
-  (`down --run`).
+  (`down --run`; on Tailscale, the nightly cleanup job after its minimum
+  age, since `down` can't delete a leaked tailnet, 0043).
 - **The last run's JSON goes to `.tailsuite/results.json`**, for the UI
   (#11). Failing to save it is a warning; it loses no result.
-- **Only headscale is built.** `--engine tailscale`, or a profile that
-  picks it, is exit 3 until #6.
+- **Both engines are built** ([0043](0043-tailscale-engine-and-cleanup.md)):
+  `headscale` (the default) and `tailscale`; `--engine` overrides a
+  profile's engine, and an unknown engine is exit 3 naming both. A lab
+  started with `--engine tailscale` still serves the UI and page runs on
+  that engine (0043).
 
 ## Why
 

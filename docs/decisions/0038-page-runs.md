@@ -11,6 +11,11 @@ can be re-sent. Amends
 once, and the page gains a Run bar and a per-test button. Amended by
 [0039](0039-view-refresh-on-results.md): a new results file from a
 terminal run also rebuilds the view before its results are sent.
+Amended by [0043](0043-tailscale-engine-and-cleanup.md): a page run uses
+the held lab's engine (as `--engine` does on the CLI), so profiles are
+runnable on an overridden engine even when their declared engine
+differs, and when no profile names the lab's engine they are all offered
+on that engine.
 
 ## Context
 
@@ -167,8 +172,10 @@ the current run is a 409, so a late Stop can't hit another tab's run.
 | `up` gone | Today's "tailsuite up has stopped"; buttons disabled |
 
 - **Profiles:** the view gains `profiles`. One whose engine isn't the
-  lab's is listed but disabled ("nightly: needs the tailscale engine").
-  The default is preselected if this lab can run it.
+  lab's is listed but disabled ("nightly: needs the tailscale engine"),
+  unless the lab runs an engine no profile names (`up --engine`), when
+  the profiles run on the lab's engine (0043). The default is preselected
+  if this lab can run it.
 - **"Run this test"** goes in the opened row, so every row becomes
   expandable. It runs the whole test, which can be several rows, and
   says so.

@@ -32,9 +32,13 @@ func runOnHeld(ctx context.Context, dir, runID string, p *project.Project, o sui
 	if !alive {
 		return nil, fmt.Errorf("the lab this page shows (run %s) is gone; tailsuite down, then tailsuite up, starts a new one", runID)
 	}
+	e, err := engineFor(o.Engine)
+	if err != nil {
+		return nil, err
+	}
 	cfg := runner.Config{
-		Engine:   headscale.Name,
-		Version:  headscale.New(headscale.Config{}).Version(),
+		Engine:   e.Name(),
+		Version:  e.Version(),
 		Project:  p,
 		Options:  o,
 		Progress: progress,
@@ -47,6 +51,13 @@ func runOnHeld(ctx context.Context, dir, runID string, p *project.Project, o sui
 // project the run loaded. The result carries the saved write's version so
 // the server can associate the view with it exactly (#99).
 func runFromPage(ctx context.Context, dir string, flags suite.Options, labEngine string, on labFunc) (*ui.RunResult, *runner.Run, error) {
+	// The page runs on the lab up holds, whose engine is fixed. The
+	// profile selects tests and strictness; the lab's engine wins, as
+	// --engine does on the CLI, so an up started with --engine never
+	// mismatches the page's profile.
+	if labEngine != "" {
+		flags.Engine = labEngine
+	}
 	sr, err := runSuite(ctx, dir, flags, on)
 	if err != nil {
 		return nil, nil, err
@@ -99,7 +110,9 @@ func viewFor(p *project.Project, planned []suite.Planned, err error, labEngine s
 }
 
 // profilesFor lists the profiles lab.yaml defines plus the implicit
-// default; one whose engine isn't this lab's is listed but not runnable.
+// default. One whose engine isn't this lab's is listed but not runnable,
+// unless this lab runs an engine no profile names (up --engine override):
+// then the page's profiles all run on the lab's engine.
 func profilesFor(lab project.Lab, labEngine string) []ui.Profile {
 	if labEngine == "" {
 		labEngine = headscale.Name
@@ -113,13 +126,29 @@ func profilesFor(lab project.Lab, labEngine string) []ui.Profile {
 	}
 	slices.Sort(rest)
 	names = append(names, rest...)
-	out := make([]ui.Profile, 0, len(names))
-	for _, name := range names {
+	engineOf := func(name string) string {
 		e := lab.Profiles[name].Engine
 		if e == "" {
 			e = headscale.Name
 		}
-		out = append(out, ui.Profile{Name: name, Engine: e, Runnable: e == labEngine})
+		return e
+	}
+	matches := false
+	for _, name := range names {
+		if engineOf(name) == labEngine {
+			matches = true
+			break
+		}
+	}
+	out := make([]ui.Profile, 0, len(names))
+	for _, name := range names {
+		e := engineOf(name)
+		runnable := e == labEngine
+		if !matches {
+			runnable = true
+			e = labEngine
+		}
+		out = append(out, ui.Profile{Name: name, Engine: e, Runnable: runnable})
 	}
 	return out
 }

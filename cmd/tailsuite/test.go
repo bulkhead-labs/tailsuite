@@ -13,7 +13,7 @@ import (
 
 	"github.com/bulkhead-labs/tailsuite/internal/agentbin"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
-	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
+	tsengine "github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/runner"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
@@ -70,7 +70,10 @@ func runSuite(ctx context.Context, dir string, flags suite.Options, on labFunc) 
 	if err != nil {
 		return suiteRun{}, err
 	}
-	e := headscale.New(headscale.Config{})
+	e, err := engineFor(o.Engine)
+	if err != nil {
+		return suiteRun{}, err
+	}
 	low, err := e.Lower(p.Tailnet)
 	if err != nil {
 		return suiteRun{}, err
@@ -93,7 +96,7 @@ func runSuite(ctx context.Context, dir string, flags suite.Options, on labFunc) 
 	// A lab can stand in for production only if tofu/ applies nothing but
 	// tailsuite's module (0014, 0032): otherwise nothing here is proven.
 	if problems := tofu.CheckProject(filepath.Join(p.Dir, "tofu")); len(problems) > 0 {
-		r := runner.RefuseAll(headscale.Name, e.Version(), o, planned, refusedTofu(problems))
+		r := runner.RefuseAll(e.Name(), e.Version(), o, planned, refusedTofu(problems))
 		r.Warnings = append(r.Warnings, warnings...)
 		sr.Run = r
 		return sr, nil
@@ -139,7 +142,11 @@ func plan(p *project.Project, caps engine.Capabilities, low engine.Lowering, o s
 // runOnLab runs on the project's lab if it's up, with the current policy
 // applied first; otherwise on a lab of its own, torn down after.
 func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned, stderr io.Writer) (*runner.Run, error) {
-	cfg := runner.Config{Engine: headscale.Name, Version: headscale.New(headscale.Config{}).Version(), Project: p, Options: o}
+	e, err := engineFor(o.Engine)
+	if err != nil {
+		return nil, err
+	}
+	cfg := runner.Config{Engine: e.Name(), Version: e.Version(), Project: p, Options: o}
 	plan := engine.PlanEveryDevice(p.Tailnet)
 
 	st, up, err := readState(dir)
@@ -165,7 +172,7 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 		if aerr != nil {
 			return nil, aerr
 		}
-		r, err = onOwnLab(ctx, projectID(abs), plan, low, planned, cfg, stderr)
+		r, err = onOwnLab(ctx, dir, abs, projectID(abs), plan, low, planned, cfg, stderr)
 	}
 	if err == nil && ctx.Err() != nil {
 		// Interrupted: probes cut short read as failures to connect.
@@ -191,6 +198,12 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 	case !samePlan(plan.Devices, st.Devices):
 		return nil, fmt.Errorf("lab.yaml or tailnet.auto.tfvars changed a device since the lab came up (run %s): a node keeps the user and tags it joined with%s", st.Run, again)
 	}
+	if cfg.Engine == tsengine.Name && (st.Marker == 0 || st.Policy == "" || st.Policy != policyHash(low.Policy)) {
+		// Checked before Docker is touched: a Tailscale lab's credentials
+		// are never on disk, so a later test can't apply a new policy and
+		// must refuse a different lowered policy (decision 0043).
+		return nil, fmt.Errorf("the lab that's up (run %s) was started with another policy; its credentials aren't on disk, so tailsuite can't apply the new one%s", st.Run, again)
+	}
 	sb, err := docker.Attach(ctx, st.Run)
 	if err != nil {
 		return nil, fmt.Errorf("%w%s", err, again)
@@ -203,13 +216,44 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 	if b := buildOf(agent); !reflect.DeepEqual(b, st.Build) {
 		return nil, fmt.Errorf("the lab that's up (run %s) was started by another tailsuite build (%s, agent %.12s), and this is %s, agent %.12s%s", st.Run, st.Build.Tailsuite, st.Build.Agent, b.Tailsuite, b.Agent, again)
 	}
-	lab, err := headscale.New(headscale.Config{Sandbox: sb}).Attach(ctx, sb.Nodes(), planNames(st.Devices))
+	if cfg.Engine == tsengine.Name {
+		lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), planNames(st.Devices), st.Marker)
+		if err != nil {
+			return nil, fmt.Errorf("%w%s", err, again)
+		}
+		holds, ok := lab.(interface {
+			StillHolds(context.Context) error
+		})
+		if !ok {
+			return nil, fmt.Errorf("engine %s can't check its lab's policy%s", cfg.Engine, again)
+		}
+		if err := holds.StillHolds(ctx); err != nil {
+			return nil, fmt.Errorf("the lab that's up (run %s) no longer holds its policy: %w%s", st.Run, err, again)
+		}
+		cfg.Sandbox, cfg.Lab = sb, lab
+		r, err := runner.Execute(ctx, cfg, planned)
+		if err != nil {
+			return nil, err
+		}
+		if err := holds.StillHolds(ctx); err != nil {
+			r.Unprove("not read under this run's policy: " + err.Error())
+		}
+		return r, nil
+	}
+	lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), planNames(st.Devices), 0)
 	if err != nil {
 		return nil, fmt.Errorf("%w%s", err, again)
 	}
+	hl, ok := lab.(interface {
+		Apply(context.Context, []byte) ([]byte, error)
+		StillHolds(context.Context) error
+	})
+	if !ok {
+		return nil, fmt.Errorf("engine %s can't reopen a lab%s", cfg.Engine, again)
+	}
 	// The policy may have changed since up: apply it, and wait for every
 	// node to hold it, before any probe (0016).
-	if _, err := lab.Apply(ctx, low.Policy); err != nil {
+	if _, err := hl.Apply(ctx, low.Policy); err != nil {
 		return nil, fmt.Errorf("applying the policy to the lab: %w", err)
 	}
 	cfg.Sandbox, cfg.Lab = sb, lab
@@ -219,7 +263,7 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 	}
 	// Another process may have applied its own policy while this one
 	// probed: then no result here was read under this run's policy.
-	if err := lab.StillHolds(ctx); err != nil {
+	if err := hl.StillHolds(ctx); err != nil {
 		r.Unprove("not read under this run's policy: " + err.Error())
 	}
 	return r, nil
@@ -228,7 +272,17 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 // onOwnLab starts a lab for this run alone, and always tears it down. A
 // teardown that fails after the run doesn't change what was proven; it's
 // reported, with what removes the rest.
-func onOwnLab(ctx context.Context, project string, plan engine.LabPlan, low engine.Lowering, planned []suite.Planned, cfg runner.Config, stderr io.Writer) (*runner.Run, error) {
+func onOwnLab(ctx context.Context, dir, abs, project string, plan engine.LabPlan, low engine.Lowering, planned []suite.Planned, cfg runner.Config, stderr io.Writer) (*runner.Run, error) {
+	e, err := engineFor(cfg.Engine)
+	if err != nil {
+		return nil, err
+	}
+	var org tsengine.OAuthClient
+	if cfg.Engine == tsengine.Name {
+		if org, err = tailscaleCredentials(); err != nil {
+			return nil, err
+		}
+	}
 	sb, agent, err := newSandbox(ctx, project)
 	if err != nil {
 		return nil, err
@@ -238,16 +292,26 @@ func onOwnLab(ctx context.Context, project string, plan engine.LabPlan, low engi
 	_, _ = fmt.Fprintf(stderr, "No lab is up; starting one for this run (run %s). tailsuite up keeps one running.\n", sb.RunID())
 	var r *runner.Run
 	err = sandbox.Run(ctx, sb, func(ctx context.Context) error {
-		lab, err := headscale.New(headscale.Config{Sandbox: sb, Agent: agent}).Start(ctx, plan, low)
+		lab, err := startLab(ctx, e, startConfig{sandbox: sb, agent: agent, projectDir: abs, tofu: "tofu", org: org}, plan, low)
 		if err != nil {
 			return fmt.Errorf("the lab didn't start: %w", err)
 		}
 		cfg.Sandbox, cfg.Lab = sb, lab
 		r, err = runner.Execute(ctx, cfg, planned)
+		if cfg.Engine == tsengine.Name {
+			// Deleting the throwaway tailnet needs the credentials that
+			// only this process holds; tear the engine's lab down too.
+			tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandbox.TeardownTimeout)
+			terr := lab.Teardown(tctx)
+			cancel()
+			if terr != nil {
+				err = errors.Join(err, fmt.Errorf("tearing down run %s: %w", sb.RunID(), terr))
+			}
+		}
 		return err
 	})
 	if err != nil && r != nil && ctx.Err() == nil {
-		warn := fmt.Sprintf("tearing down run %s: %v; tailsuite down --run %s removes what's left", sb.RunID(), err, sb.RunID())
+		warn := fmt.Sprintf("tearing down run %s: %v; %s", sb.RunID(), err, leftoverHint(cfg.Engine, sb.RunID(), true))
 		_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", warn)
 		r.Warnings = append(r.Warnings, warn)
 		return r, nil

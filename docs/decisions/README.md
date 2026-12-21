@@ -22,12 +22,12 @@ table in the same PR.
 | [0013](0013-ci-trust-model.md) | Agents write CI; nothing merges or ships without the maintainer | Accepted 2026-10-24; settings in place (#39); amended by 0037 |
 | [0014](0014-tailnet-model-and-project-layout.md) | The tailnet model, and which project file owns each fact | Accepted 2026-10-24; `lab.yaml` sketch refined by 0015 and 0016; allow-list amended by 0032 |
 | [0015](0015-test-file-labels-profiles.md) | The test file, labels and profiles | Accepted 2026-10-25 |
-| [0016](0016-engine-interface-capabilities.md) | The engine interface and the capability matrix | Accepted 2026-10-25; amended by 0021 and 0025 |
+| [0016](0016-engine-interface-capabilities.md) | The engine interface and the capability matrix | Accepted 2026-10-25; amended by 0021, 0025 and 0043 |
 | [0017](0017-local-ui.md) | The local UI: the map first, localhost only, no build step | Accepted 2026-10-25; built and amended by 0031; amended by 0036, 0038 and 0041 |
 | [0018](0018-go-toolchain-flake-ci.md) | The Go toolchain, the flake, and CI for lint and unit tests | Accepted 2026-10-25; amended by 0024; extended by 0040; amended by 0041 |
-| [0019](0019-docker-sandbox.md) | The Docker sandbox, and agents controlled through it | Accepted 2026-10-25; amended by 0030 and 0042 |
+| [0019](0019-docker-sandbox.md) | The Docker sandbox, and agents controlled through it | Accepted 2026-10-25; amended by 0030, 0042 and 0043 |
 | [0020](0020-node-agent.md) | The node agent: it lives with the node, and sessions come and go | Accepted 2026-10-25; amended by 0030 |
-| [0021](0021-empty-grants-and-the-marker-on-tailscale.md) | An empty `grants` section denies everything, and the marker holds on Tailscale | Accepted 2026-10-25 |
+| [0021](0021-empty-grants-and-the-marker-on-tailscale.md) | An empty `grants` section denies everything, and the marker holds on Tailscale | Accepted 2026-10-25; amended by 0043 |
 | [0022](0022-reading-a-project.md) | Reading a project: the policy's edge cases, and strict project files | Accepted 2026-10-25 |
 | [0023](0023-subagents-on-opus.md) | Subagents run on Opus, with the effort set by the work | Accepted 2026-10-26; amended by 0028 |
 | [0024](0024-merge-commits.md) | Pull requests merge with merge commits, not squash | Accepted 2026-10-26; amended by 0029 |
@@ -36,16 +36,17 @@ table in the same PR.
 | [0027](0027-embedded-agent.md) | The tailsuite binary carries the node agent | Accepted 2026-10-26 |
 | [0028](0028-review-tiers.md) | Reviews are sized to the PR | Accepted 2026-10-26 |
 | [0029](0029-stacked-prs-need-reapproval.md) | A stacked pull request needs a fresh approval once the one below merges | Accepted 2026-10-26; amended by 0037 |
-| [0030](0030-the-cli.md) | The CLI, and how its commands share a lab | Accepted 2026-10-26; amended by 0033, 0032 and 0038 |
+| [0030](0030-the-cli.md) | The CLI, and how its commands share a lab | Accepted 2026-10-26; amended by 0033, 0032, 0038 and 0043 |
 | [0031](0031-the-local-ui-built.md) | The local UI, as built | Accepted 2026-10-26; amended by 0035, 0036, 0038 and 0041 |
-| [0032](0032-the-opentofu-module.md) | The OpenTofu module, the allow-list, and the run directory | Accepted 2026-10-26 |
+| [0032](0032-the-opentofu-module.md) | The OpenTofu module, the allow-list, and the run directory | Accepted 2026-10-26; amended by 0043 |
 | [0033](0033-up-start-and-stop-options.md) | How `up` starts and stops: detach, clean, and lab.yaml's defaults | Accepted 2026-10-26 |
 | [0034](0034-token-economy.md) | Lean agent sessions: one per issue, short prompts and replies | Accepted 2026-10-26 |
 | [0035](0035-map-lines-rules-and-lock.md) | The map: one line per direction, rules in words, locked by default | Accepted 2026-11-08; amended in part by 0036 |
 | [0036](0036-intents-first-verdict-and-map.md) | The first screen is intents, not a map: verdict first, rows match chips, no Cytoscape | Accepted 2026-12-20; amended by 0038 |
 | [0037](0037-standing-merge-approval.md) | Standing merge approval: the agent merges reviewed PRs through a ruleset bypass | Accepted 2026-12-21 |
-| [0038](0038-page-runs.md) | The page runs the tests on the lab that's up: one at a time, through the CLI's own path | Accepted 2026-12-21; amends 0017, 0030, 0031 and 0036; amended by 0039 |
+| [0038](0038-page-runs.md) | The page runs the tests on the lab that's up: one at a time, through the CLI's own path | Accepted 2026-12-21; amends 0017, 0030, 0031 and 0036; amended by 0039 and 0043 |
 | [0039](0039-view-refresh-on-results.md) | The page's view follows the project after a terminal test | Accepted 2026-12-21; amends 0038 |
 | [0040](0040-dco-check-in-ci.md) | DCO sign-off checked in CI on pull requests | Accepted 2026-12-21; adds to 0018 |
 | [0041](0041-status-page-plan-tests.md) | Status page plan logic in `plan.js`, unit-tested with Node in CI | Accepted 2026-12-21; amends 0012, 0017, 0018 and 0031 |
 | [0042](0042-sandbox-isolated-gateway.md) | Isolated lab networks from the host gateway on Docker 28+, with a warning on older engines | Accepted 2026-12-21; amends 0019 |
+| [0043](0043-tailscale-engine-and-cleanup.md) | The Tailscale throwaway-tailnet engine and its cleanup job | Accepted 2026-12-21; amends 0016, 0021, 0030, 0032 and 0038 |

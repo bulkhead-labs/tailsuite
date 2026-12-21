@@ -111,7 +111,7 @@ func spawnHolder(ctx context.Context, dir, abs, profile, engineName string, brow
 			<-exited
 			if st, ok, err := readState(dir); err == nil && ok && st.Token == token {
 				if alive, aerr := runAlive(context.WithoutCancel(ctx), st.Run); aerr != nil || alive {
-					return fail(stderr, fmt.Errorf("interrupted; run %s may still be partly up: tailsuite down removes it", st.Run))
+					return fail(stderr, fmt.Errorf("interrupted; run %s may still be partly up: %s", st.Run, leftoverHint(engineName, st.Run, false)))
 				}
 			}
 			return fail(stderr, errors.New("interrupted; the background process stopped, and no lab of it is left"))

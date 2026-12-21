@@ -1,0 +1,34 @@
+package tailscale
+
+import "github.com/bulkhead-labs/tailsuite/internal/engine"
+
+// capabilities is 0016's matrix for the Tailscale throwaway-tailnet
+// engine, as built in M1 (decision 0043). A capability is refused until
+// the milestone that builds it ships; Target and Milestone say where it's
+// going. A capability with no row is refused.
+var capabilities = engine.Capabilities{
+	{Capability: engine.GrantsACLs, Support: engine.Native, Note: "M1's basics: TCP ports between tags, hosts, users (lowered to tags) and groups, *, and \"ip\": [\"*\"]; every port and protocol form in M2"},
+	{Capability: engine.UsersGroups, Support: engine.Lowered, Note: "one user becomes one tag, recorded in the patch; rules whose meaning depends on the source's login are refused until #21 (decision 0043)"},
+	{Capability: engine.AutogroupMember, Support: engine.Refused, Note: "API-only tailnets have no human users; #21 (M3) decides autogroup:member and autogroup:self"},
+	{Capability: engine.AutogroupTagged, Support: engine.Refused, Note: "while users are lowered to tags every lab device is tagged; #21 (M3) decides"},
+	{Capability: engine.AutogroupShared, Support: engine.Refused, Note: "API-only tailnets have no sharing, and no groups synced from an identity provider"},
+	{Capability: engine.RoleAutogroups, Support: engine.Refused, Note: "API-only tailnets have no human users (Tailscale says users are coming)"},
+	{Capability: engine.Posture, Support: engine.Refused, Target: engine.Native, Milestone: "M4", Note: "native; #57 checks attrConfig in API-only tailnets (research 0006)"},
+	{Capability: engine.IPSets, Support: engine.Refused, Target: engine.Native, Milestone: "M2"},
+	{Capability: engine.Routing, Support: engine.Refused, Target: engine.Native, Milestone: "M3"},
+	{Capability: engine.SSH, Support: engine.Refused, Target: engine.Native, Milestone: "M3"},
+	{Capability: engine.SSHLocalpart, Support: engine.Refused, Note: "a tagged device has no login; #21 (M3) decides"},
+	{Capability: engine.SSHCheck, Support: engine.Refused, Note: "a tagged device has no login, and Tailscale refuses check mode from a tagged source"},
+	{Capability: engine.SSHRecording, Support: engine.Refused, Target: engine.Native, Milestone: "M3"},
+	{Capability: engine.Funnel, Support: engine.Refused, Target: engine.Native, Milestone: "M2", Note: "configuration checks from #32; #57 settles nodeAttrs in API-only tailnets"},
+	{Capability: engine.NodeAttrs, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "#57 settles nodeAttrs in API-only tailnets"},
+	{Capability: engine.AttrConfig, Support: engine.Refused, Target: engine.Native, Milestone: "M4", Note: "research 0006: this test organization's API-only tailnets are not permitted to use attrConfig; #57 settles it"},
+	{Capability: engine.Services, Support: engine.Refused, Note: "no milestone adds services yet"},
+	{Capability: engine.ExternalTailnets, Support: engine.Refused, Note: "API-only tailnets have no human users to share from"},
+	{Capability: engine.AppGrants, Support: engine.Refused, Target: engine.Native, Milestone: "M2"},
+	{Capability: engine.PinnedIPv4, Support: engine.Native, Note: "POST /api/v2/device/{id}/ip (research 0006)"},
+	{Capability: engine.PinnedIPv6, Support: engine.Refused},
+	{Capability: engine.CompiledFilter, Support: engine.Native},
+	{Capability: engine.IPv4Disabled, Support: engine.Refused, Note: "the lab's probes are IPv4"},
+	{Capability: engine.PolicyTests, Support: engine.Refused, Note: "the policy's own tests are removed from the copy and run with real traffic (0015)"},
+}

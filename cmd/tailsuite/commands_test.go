@@ -67,6 +67,38 @@ func TestInitWritesAProjectThatLoadsAndPlans(t *testing.T) {
 	}
 }
 
+func TestTailscaleLowersAndPlansTheTemplate(t *testing.T) {
+	dir := initProject(t)
+	p, o, err := load(dir, suite.Options{Engine: "tailscale"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := engineFor("tailscale")
+	if err != nil {
+		t.Fatal(err)
+	}
+	low, err := e.Lower(p.Tailnet)
+	if err != nil || low.Refused() {
+		t.Fatalf("lowering the template on tailscale: %v %v", err, low.Err())
+	}
+	if _, _, err := plan(p, e.Capabilities(), low, o); err != nil {
+		t.Fatalf("planning the template on tailscale: %v", err)
+	}
+}
+
+func TestTailscaleNeedsOrgCredentials(t *testing.T) {
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
+	if _, err := tailscaleCredentials(); err == nil || !strings.Contains(err.Error(), "TAILSCALE_OAUTH_CLIENT_ID") || !strings.Contains(err.Error(), "TAILSCALE_OAUTH_CLIENT_SECRET") {
+		t.Errorf("tailscaleCredentials without env = %v", err)
+	}
+	dir := initProject(t)
+	code, _, errOut := runCmd(t, "test", "--dir", dir, "--engine", "tailscale")
+	if code != exitCouldNotRun || !strings.Contains(errOut, "TAILSCALE_OAUTH_CLIENT_ID") {
+		t.Errorf("test --engine tailscale without credentials: exit %d, %q", code, errOut)
+	}
+}
+
 func TestInitNeverOverwrites(t *testing.T) {
 	dir := initProject(t)
 	pol := filepath.Join(dir, "policy.hujson")
@@ -121,12 +153,12 @@ func TestFlakePinsTheRelease(t *testing.T) {
 
 func TestCapabilities(t *testing.T) {
 	code, out, _ := runCmd(t, "capabilities")
-	if code != 0 || !strings.Contains(out, "headscale (headscale ") || !strings.Contains(out, "grants-acls") {
+	if code != 0 || !strings.Contains(out, "headscale (headscale ") || !strings.Contains(out, "tailscale (tailscale ") || !strings.Contains(out, "grants-acls") {
 		t.Errorf("capabilities: exit %d, %q", code, out)
 	}
 	code, out, _ = runCmd(t, "capabilities", "--json")
 	var ms []matrix
-	if code != 0 || json.Unmarshal([]byte(out), &ms) != nil || len(ms) != 1 || len(ms[0].Capabilities) == 0 {
+	if code != 0 || json.Unmarshal([]byte(out), &ms) != nil || len(ms) != 2 || len(ms[0].Capabilities) == 0 || len(ms[1].Capabilities) == 0 {
 		t.Errorf("capabilities --json: exit %d, %q", code, out)
 	}
 }
@@ -134,6 +166,10 @@ func TestCapabilities(t *testing.T) {
 // Everything wrong with the project, the flags or the selection is exit 3,
 // before any lab is touched (0015).
 func TestTestCouldNotRun(t *testing.T) {
+	// Never let real credentials turn the nightly profile's missing-creds
+	// case below into a real Tailscale lab.
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
 	dir := initProject(t)
 	for _, tc := range []struct {
 		args []string
@@ -144,7 +180,7 @@ func TestTestCouldNotRun(t *testing.T) {
 		{[]string{"test", "--dir", dir, "--run", "no such test"}, "matches no test name"},
 		{[]string{"test", "--dir", dir, "--run", "("}, "--run"},
 		{[]string{"test", "--dir", dir, "--profile", "nope"}, `no profile "nope"`},
-		{[]string{"test", "--dir", dir, "--profile", "nightly"}, "Tailscale engine isn't built yet"},
+		{[]string{"test", "--dir", dir, "--profile", "nightly"}, "TAILSCALE_OAUTH_CLIENT_ID"},
 		{[]string{"test", "--dir", dir, "--engine", "netbird"}, `no engine "netbird"`},
 		{[]string{"test", "--dir", dir, "extra"}, "unexpected argument"},
 		{[]string{"test", "--no-such-flag"}, "no-such-flag"},
@@ -335,12 +371,16 @@ func TestLabelsFlag(t *testing.T) {
 }
 
 func TestEngines(t *testing.T) {
-	if err := checkEngine("headscale"); err != nil {
-		t.Error(err)
+	for _, e := range []string{"headscale", "tailscale"} {
+		if err := checkEngine(e); err != nil {
+			t.Errorf("checkEngine(%q): %v", e, err)
+		}
 	}
-	for _, e := range []string{"tailscale", "", "netbird"} {
+	for _, e := range []string{"", "netbird"} {
 		if err := checkEngine(e); err == nil {
 			t.Errorf("checkEngine(%q) accepted it", e)
+		} else if !strings.Contains(err.Error(), "headscale") || !strings.Contains(err.Error(), "tailscale") {
+			t.Errorf("unknown engine error doesn't list both: %v", err)
 		}
 	}
 }
@@ -402,6 +442,49 @@ func TestUpsLabRefusals(t *testing.T) {
 		_, err := onUpsLab(context.Background(), dir, tc.st, plan, engine.Lowering{}, nil, runner.Config{Options: o})
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+func TestUpsLabTailscalePolicyHashRefusal(t *testing.T) {
+	dir := initProject(t)
+	p, o, err := load(dir, suite.Options{Engine: "tailscale"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := engineFor("tailscale")
+	if err != nil {
+		t.Fatal(err)
+	}
+	low, err := e.Lower(p.Tailnet)
+	if err != nil || low.Refused() {
+		t.Fatalf("tailscale lowering: %v %v", err, low.Err())
+	}
+	plan := engine.PlanEveryDevice(p.Tailnet)
+	abs, _ := projectDir(dir)
+	good := labState{Run: "0123abcd", Dir: abs, Engine: "tailscale", Devices: plan.Devices, Marker: 41000, Policy: policyHash(low.Policy)}
+	cfg := runner.Config{Engine: "tailscale", Options: o}
+	for name, st := range map[string]labState{
+		"no marker":      func() labState { s := good; s.Marker = 0; return s }(),
+		"no policy hash": func() labState { s := good; s.Policy = ""; return s }(),
+		"another policy": func() labState { s := good; s.Policy = "different"; return s }(),
+	} {
+		_, err := onUpsLab(context.Background(), dir, st, plan, low, nil, cfg)
+		if err == nil || !strings.Contains(err.Error(), "started with another policy") || !strings.Contains(err.Error(), "tailsuite down, then tailsuite up") {
+			t.Errorf("%s: %v, want the Tailscale policy-hash refusal", name, err)
+		}
+	}
+}
+
+func TestLeftoverHint(t *testing.T) {
+	h := leftoverHint("headscale", "0123abcd", true)
+	if !strings.Contains(h, "tailsuite down --run 0123abcd") || strings.Contains(h, "cleanup") {
+		t.Errorf("headscale hint = %q", h)
+	}
+	h = leftoverHint("tailscale", "0123abcd", false)
+	for _, want := range []string{"tailsuite down", "tailsuite-cleanup", "cleanup age"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("tailscale hint = %q, want %q", h, want)
 		}
 	}
 }

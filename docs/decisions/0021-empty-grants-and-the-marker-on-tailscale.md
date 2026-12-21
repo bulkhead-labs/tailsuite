@@ -6,7 +6,10 @@ Status: **accepted** (2026-10-25). Settles the two checks
 [research 0006](../research/0006-throwaway-tailnets-spike.md), runs 5 and 7.
 Its open point, the marker's source, is settled by
 [0025](0025-headscale-engine.md): `192.0.2.77/32`, outside the tailnet's
-range, after #5 checked both candidates on headscale.
+range, after #5 checked both candidates on headscale. Amended by
+[0043](0043-tailscale-engine-and-cleanup.md): a scheduled cleanup job
+with a second `all`-scope client held only in `nightly` deletes a leaked
+throwaway tailnet; `down` after a crash cannot.
 
 The spike also found that one line of 0016 can't hold on the Tailscale
 engine as things stand: "`tailsuite down` can also run it after a crash,

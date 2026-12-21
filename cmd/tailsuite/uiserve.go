@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/ui"
@@ -136,8 +137,15 @@ func viewRefresher(dir, labEngine string) func() (ui.View, error) {
 // suite and the profiles. A suite that can't be planned is a problem on
 // the page, never a reason to fail to serve it.
 func suiteView(p *project.Project, labEngine string) ui.View {
-	e := headscale.New(headscale.Config{})
-	low, err := e.Lower(p.Tailnet)
+	name := labEngine
+	if name == "" {
+		name = headscale.Name
+	}
+	e, err := engineFor(name)
+	var low engine.Lowering
+	if err == nil {
+		low, err = e.Lower(p.Tailnet)
+	}
 	if err == nil {
 		err = low.Err()
 	}

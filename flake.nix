@@ -29,6 +29,7 @@
           zizmor
           shellcheck # actionlint checks run: scripts with it
           nixfmt
+          nodejs # the status page's unit tests (0041)
         ];
     in
     {

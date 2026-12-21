@@ -38,8 +38,9 @@ and design questions live from GitHub, so it can't drift on its own.
 
 ## A pull request, start to finish
 
-Lint and unit tests and the DCO sign-off check run on every push to a
-pull request
+Lint and unit tests (including the status page's Node-run plan tests,
+[0041](decisions/0041-status-page-plan-tests.md)) and the DCO sign-off
+check run on every push to a pull request
 ([0018](decisions/0018-go-toolchain-flake-ci.md),
 [0040](decisions/0040-dco-check-in-ci.md)). The heavy tiers in steps 2 and
 4 arrive with #13. Until then, the `pr-ready` checklist and the reviewer

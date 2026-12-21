@@ -2,7 +2,8 @@
 
 Status: **accepted** (2026-10-24). Its context is amended by
 [0013](0013-ci-trust-model.md): the agent's token can now push workflow
-files.
+files. Amended by [0041](0041-status-page-plan-tests.md): the plan logic
+lives in `docs/assets/plan.js` and has Node-run unit tests in CI.
 
 ## Context
 
@@ -65,7 +66,9 @@ and GitHub Pages can serve a folder on a branch directly.
   - with the script source blocked, the raw markdown is shown and the plan
     is still parsed.
 
-  Unit tests for the parsing are #30.
+  The pure plan logic has unit tests in Node since #30
+  ([0041](0041-status-page-plan-tests.md)); the DOM wiring and rendering
+  remain checked by hand.
 
 ## Alternatives
 
@@ -87,4 +90,6 @@ and GitHub Pages can serve a folder on a branch directly.
   today.
 - **Vendored libraries are updated by hand** (#31 is the first).
 - **Live data is limited by the per-IP rate limit.**
-- **The parsing logic has no automated tests** until #30.
+- **Only the pure plan logic has automated tests**
+  ([0041](0041-status-page-plan-tests.md)); the page's DOM wiring and
+  rendering are still checked by hand in Chromium.

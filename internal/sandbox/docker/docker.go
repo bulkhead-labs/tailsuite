@@ -35,6 +35,12 @@ type Sandbox struct {
 	arch    string
 	project string // the LabelProject value, or ""
 
+	// isolatedGateway is whether internal lab networks are created with
+	// Docker 28's isolated gateway mode. gatewayGap says why they aren't
+	// when it's false, for a warning where a lab starts (#54, 0042).
+	isolatedGateway bool
+	gatewayGap      string
+
 	mu       sync.Mutex
 	networks map[string]sandbox.Network
 	nodes    map[string]sandbox.Node
@@ -63,13 +69,16 @@ func NewFor(ctx context.Context, project string) (*Sandbox, error) {
 		_ = cli.Close()
 		return nil, fmt.Errorf("docker: the Docker Engine runs %s containers; tailsuite's lab nodes are Linux", v.Os)
 	}
+	isolated, gap := hostGatewayIsolation(v)
 	return &Sandbox{
-		cli:      cli,
-		runID:    runID,
-		arch:     v.Arch,
-		project:  project,
-		networks: map[string]sandbox.Network{},
-		nodes:    map[string]sandbox.Node{},
+		cli:             cli,
+		runID:           runID,
+		arch:            v.Arch,
+		project:         project,
+		isolatedGateway: isolated,
+		gatewayGap:      gap,
+		networks:        map[string]sandbox.Network{},
+		nodes:           map[string]sandbox.Node{},
 	}, nil
 }
 
@@ -85,7 +94,8 @@ func Attach(ctx context.Context, runID string) (*Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Sandbox{cli: cli, runID: runID, arch: v.Arch, networks: map[string]sandbox.Network{}, nodes: map[string]sandbox.Node{}}
+	isolated, gap := hostGatewayIsolation(v)
+	s := &Sandbox{cli: cli, runID: runID, arch: v.Arch, isolatedGateway: isolated, gatewayGap: gap, networks: map[string]sandbox.Network{}, nodes: map[string]sandbox.Node{}}
 	if err := s.attach(ctx); err != nil {
 		_ = cli.Close()
 		return nil, err
@@ -186,35 +196,53 @@ func connect(ctx context.Context) (*client.Client, client.ServerVersionResult, e
 	return cli, v, nil
 }
 
+func isPodmanEngine(v client.ServerVersionResult) bool {
+	for _, c := range v.Components {
+		if c.Name == "Podman Engine" {
+			return true
+		}
+	}
+	return false
+}
+
 // checkEngine refuses a Docker Engine whose internal networks forward DNS
 // queries out of the lab, through the host's resolver (CVE-2024-29018).
 // Podman's networking is its own, and isn't checked (decision 0019).
 func checkEngine(v client.ServerVersionResult) error {
-	for _, c := range v.Components {
-		if c.Name == "Podman Engine" {
-			return nil
-		}
+	if isPodmanEngine(v) {
+		return nil
 	}
 	return checkEngineVersion(v.Version)
+}
+
+// parseEngineVersion splits a Docker Engine version (name only, no build
+// metadata) into major, minor, patch and a prerelease suffix, as in
+// 26.1.5+dfsg1 or 28.0.0-rc1.
+func parseEngineVersion(version string) (major, minor, patch int, pre string, ok bool) {
+	core, pre, _ := strings.Cut(strings.SplitN(version, "+", 2)[0], "-")
+	parts := strings.Split(core, ".")
+	if len(parts) != 3 {
+		return 0, 0, 0, "", false
+	}
+	nums := make([]int, 3)
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return 0, 0, 0, "", false
+		}
+		nums[i] = n
+	}
+	return nums[0], nums[1], nums[2], pre, true
 }
 
 // checkEngineVersion accepts the Docker Engine versions with the fix for
 // CVE-2024-29018: 26.0.0 and later, 25.0.5 and later in 25.x, and 23.0.11
 // and later in 23.x. 24.x never got it.
 func checkEngineVersion(version string) error {
-	core, pre, _ := strings.Cut(strings.SplitN(version, "+", 2)[0], "-")
-	var nums [3]int
-	parts := strings.Split(core, ".")
-	ok := len(parts) == 3
-	for i := 0; ok && i < 3; i++ {
-		n, err := strconv.Atoi(parts[i])
-		ok = err == nil && n >= 0
-		nums[i] = n
-	}
+	major, minor, patch, pre, ok := parseEngineVersion(version)
 	if !ok {
 		return fmt.Errorf("engine version %q: can't tell whether it has the fix for CVE-2024-29018, so the lab couldn't be kept inside its networks", version)
 	}
-	major, minor, patch := nums[0], nums[1], nums[2]
 	safe := major > 26 ||
 		(major == 26 && (minor > 0 || patch > 0 || pre == "")) ||
 		(major == 25 && (minor > 0 || patch >= 5)) ||
@@ -225,6 +253,62 @@ func checkEngineVersion(version string) error {
 	return nil
 }
 
+// hostGatewayIsolation reports whether the engine supports the isolated
+// gateway mode for internal bridge networks (#54), and when it doesn't, a
+// warning for where a lab starts. Older engines still run: tailsuite warns
+// instead of refusing them (0042).
+func hostGatewayIsolation(v client.ServerVersionResult) (bool, string) {
+	if isPodmanEngine(v) {
+		return false, "internal lab networks on Podman still let nodes reach host services through the bridge gateway; Podman doesn't support Docker 28's isolated gateway option"
+	}
+	if supportsIsolatedGateway(v) {
+		return true, ""
+	}
+	version := v.Version
+	if version == "" {
+		version = "unknown version"
+	}
+	return false, fmt.Sprintf("internal lab networks on Docker <28 still let nodes reach host services through the bridge gateway; Docker 28+ (API 1.48+) isolates it (this engine is %s)", version)
+}
+
+// supportsIsolatedGateway reports whether the Docker Engine accepts
+// com.docker.network.bridge.gateway_mode_ipv4=isolated. Docker 28.0 added
+// it, at API 1.48. Podman's compatible API doesn't implement it.
+func supportsIsolatedGateway(v client.ServerVersionResult) bool {
+	if isPodmanEngine(v) {
+		return false
+	}
+	if major, minor, ok := parseAPIVersion(v.APIVersion); ok {
+		return major > 1 || (major == 1 && minor >= 48)
+	}
+	// Version fallback when the API version isn't usable. A 28.0.0
+	// prerelease isn't counted as 28.0.0, like checkEngineVersion's
+	// prerelease rule.
+	major, minor, patch, pre, ok := parseEngineVersion(v.Version)
+	if !ok {
+		return false
+	}
+	return major > 28 || (major == 28 && (minor > 0 || patch > 0 || pre == ""))
+}
+
+// parseAPIVersion parses a Docker API version such as "1.48" or "1.48.0"
+// into major and minor.
+func parseAPIVersion(version string) (major, minor int, ok bool) {
+	parts := strings.Split(version, ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return 0, 0, false
+	}
+	nums := make([]int, len(parts))
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return 0, 0, false
+		}
+		nums[i] = n
+	}
+	return nums[0], nums[1], true
+}
+
 // Close closes the connection to the Docker Engine. It doesn't tear down.
 func (s *Sandbox) Close() error { return s.cli.Close() }
 
@@ -232,11 +316,43 @@ func (s *Sandbox) Close() error { return s.cli.Close() }
 // the one its Linux nodes run, so the node agent must be built for it.
 func (s *Sandbox) Arch() string { return s.arch }
 
+// HostGatewayIsolated reports whether internal lab networks are created
+// without an address on the host, using Docker 28's isolated gateway mode
+// (#54). False on older Docker Engines and Podman.
+func (s *Sandbox) HostGatewayIsolated() bool { return s.isolatedGateway }
+
+// HostGatewayWarning says why internal lab networks can still reach host
+// services through the bridge gateway, or is empty when they can't. `up`
+// and a `test` starting its own lab show it on stderr where the lab starts.
+func (s *Sandbox) HostGatewayWarning() string { return s.gatewayGap }
+
 // RunID implements sandbox.Sandbox.
 func (s *Sandbox) RunID() string { return s.runID }
 
+// networkGatewayModeIPv4 is Docker's bridge option for the IPv4 gateway
+// mode. "isolated" leaves an internal bridge without an address on the
+// host (Docker 28+, API 1.48+). Lab networks are IPv4-only today, so there
+// is no gateway_mode_ipv6 to set; if they get IPv6, it gets isolated too.
+const networkGatewayModeIPv4 = "com.docker.network.bridge.gateway_mode_ipv4"
+
+func networkCreateOptions(spec sandbox.NetworkSpec, labels map[string]string, isolatedGateway bool) client.NetworkCreateOptions {
+	opts := client.NetworkCreateOptions{
+		Driver:   "bridge",
+		Internal: !spec.Internet,
+		Labels:   labels,
+	}
+	// Only internal networks get isolated mode; a WAN network needs its
+	// gateway. On older engines the option isn't sent: Docker 27 rejects
+	// it, and 26 ignores it (0042).
+	if !spec.Internet && isolatedGateway {
+		opts.Options = map[string]string{networkGatewayModeIPv4: "isolated"}
+	}
+	return opts
+}
+
 // CreateNetwork implements sandbox.Sandbox. A network without Internet is
-// internal: Docker gives it no route out of the host.
+// internal: Docker gives it no route out of the host, and on Docker 28+ no
+// address on the host either.
 func (s *Sandbox) CreateNetwork(ctx context.Context, spec sandbox.NetworkSpec) (sandbox.Network, error) {
 	if err := sandbox.CheckName(spec.Name); err != nil {
 		return sandbox.Network{}, fmt.Errorf("network: %w", err)
@@ -247,11 +363,9 @@ func (s *Sandbox) CreateNetwork(ctx context.Context, spec sandbox.NetworkSpec) (
 	if dup {
 		return sandbox.Network{}, fmt.Errorf("network %s already exists in run %s", spec.Name, s.runID)
 	}
-	res, err := s.cli.NetworkCreate(ctx, sandbox.ResourceName(s.runID, spec.Name), client.NetworkCreateOptions{
-		Driver:   "bridge",
-		Internal: !spec.Internet,
-		Labels:   s.withProject(labels(s.runID, spec.Name, "")),
-	})
+	name := sandbox.ResourceName(s.runID, spec.Name)
+	opts := networkCreateOptions(spec, s.withProject(labels(s.runID, spec.Name, "")), s.isolatedGateway)
+	res, err := s.cli.NetworkCreate(ctx, name, opts)
 	if err != nil {
 		return sandbox.Network{}, fmt.Errorf("creating network %s: %w", spec.Name, err)
 	}

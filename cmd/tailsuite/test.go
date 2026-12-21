@@ -234,6 +234,7 @@ func onOwnLab(ctx context.Context, project string, plan engine.LabPlan, low engi
 		return nil, err
 	}
 	defer func() { _ = sb.Close() }()
+	warnHostGateway(sb.HostGatewayWarning(), stderr)
 	_, _ = fmt.Fprintf(stderr, "No lab is up; starting one for this run (run %s). tailsuite up keeps one running.\n", sb.RunID())
 	var r *runner.Run
 	err = sandbox.Run(ctx, sb, func(ctx context.Context) error {

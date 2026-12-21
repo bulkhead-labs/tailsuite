@@ -209,6 +209,16 @@ func newSandbox(ctx context.Context, project string) (*docker.Sandbox, []byte, e
 	return sb, agent, nil
 }
 
+// warnHostGateway states the host-gateway gap where a lab starts, once per
+// lab (#54, 0042). It goes to stderr so stdout and `test --json` stay
+// machine-readable.
+func warnHostGateway(warning string, stderr io.Writer) {
+	if warning == "" {
+		return
+	}
+	_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", warning)
+}
+
 // projectProblem says why dir can't be a project folder before anything
 // reads it: a folder with neither project file is the usual wrong-folder
 // mistake, and one with only one of them names the file that's missing.
@@ -318,6 +328,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 	defer func() { _ = sb.Close() }()
+	warnHostGateway(sb.HostGatewayWarning(), stderr)
 	plan := engine.PlanEveryDevice(p.Tailnet)
 	st := labState{Run: sb.RunID(), Dir: abs, Engine: o.Engine, Build: buildOf(agent), Devices: plan.Devices, Holder: os.Getpid(), Token: *token}
 	// Written first, so a crash while starting still leaves the run ID

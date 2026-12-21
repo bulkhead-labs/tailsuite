@@ -78,9 +78,11 @@ type NetworkSpec struct {
 
 	// Internet gives the network a route out of the lab. Off, the network
 	// is internal: no route out, and on the Docker Engines the sandbox
-	// accepts, no DNS out. Its nodes can still connect to the host itself,
-	// through the network's gateway address (#54). Only the Tailscale
-	// engine needs Internet, to reach Tailscale's control plane.
+	// accepts, no DNS out. On Docker 28+ (API 1.48+) it has no address on
+	// the host either, so nodes can't reach host services through the
+	// gateway; older engines and Podman still keep that gateway, and the
+	// caller warns where a lab starts (#54, decision 0042). Only the
+	// Tailscale engine needs Internet, to reach Tailscale's control plane.
 	Internet bool
 }
 

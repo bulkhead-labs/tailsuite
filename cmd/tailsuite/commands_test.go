@@ -534,3 +534,15 @@ func TestAProjectThatAppliesMoreIsRefused(t *testing.T) {
 		t.Errorf("up: exit %d, %q", code, errOut)
 	}
 }
+
+func TestWarnHostGateway(t *testing.T) {
+	var out bytes.Buffer
+	warnHostGateway("", &out)
+	if out.Len() != 0 {
+		t.Errorf("no gap printed %q", out.String())
+	}
+	warnHostGateway("nodes can reach the host gateway", &out)
+	if got, want := out.String(), "tailsuite: warning: nodes can reach the host gateway\n"; got != want {
+		t.Errorf("warning = %q, want %q", got, want)
+	}
+}

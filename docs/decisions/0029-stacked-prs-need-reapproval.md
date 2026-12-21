@@ -1,6 +1,9 @@
 # 0029: A stacked pull request needs a fresh approval once the one below merges
 
-Status: **accepted** (2026-10-26). Amends
+Status: **accepted** (2026-10-26); amended by
+[0037](0037-standing-merge-approval.md) (under the standing merge
+approval, a fresh review and green CI on the head against the new base
+replace the fresh human approval). Amends
 [0024](0024-merge-commits.md)'s "Stacked PRs". Settles the stacking part of #64; the default
 merge-commit message for web merges is still open there.
 

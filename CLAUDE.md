@@ -38,16 +38,18 @@ are in [`docs/decisions/`](docs/decisions/README.md).
    - opens as a draft;
    - runs the `pr-ready` skill before it's marked ready (that skill runs
      `pr-review`, which starts the `pr-reviewer` agent);
-   - is merged with a merge commit, only after the maintainer's approving
-     review, and when they ask
-     ([0024](docs/decisions/0024-merge-commits.md)). Every commit on the
-     branch reaches `main`, so each one is signed off and written to be
-     read;
+   - is merged with a merge commit after the maintainer's approving
+     review when they ask, or under the standing merge approval
+     ([0037](docs/decisions/0037-standing-merge-approval.md)) once it is
+     reviewed and CI is green ([0024](docs/decisions/0024-merge-commits.md)).
+     Every commit on the branch reaches `main`, so each one is signed off
+     and written to be read;
    - is stacked on another PR only when the two would conflict
      ([0029](docs/decisions/0029-stacked-prs-need-reapproval.md)). A
      stacked PR has its base on `main` and its branch built on the one
      below, and needs the maintainer's approval again once that one
-     merges. Before it merges, after a fetch,
+     merges, or under the standing bypass a fresh review and green CI on
+     its head against the new base (0037). Before it merges, after a fetch,
      `git log origin/main..origin/<branch>` must list only its own
      commits: that proves the one below merged, and that it brings
      nothing its review didn't see.
@@ -62,7 +64,12 @@ are in [`docs/decisions/`](docs/decisions/README.md).
    included (`git merge --signoff`). Only the merge commit GitHub makes
    when a PR merges is exempt: it adds no content.
 8. **CI follows [0013](docs/decisions/0013-ci-trust-model.md).**
-   - Every PR needs the maintainer's approving review.
+   - Every PR needs the `pr-ready` checklist, green CI and an independent
+     review. Merging needs the maintainer's approval, or, when the
+     maintainer has given the agent's account the `main` ruleset bypass,
+     the agent may merge its own reviewed PRs after CI is green
+     ([0037](docs/decisions/0037-standing-merge-approval.md)). Never
+     approve another PR.
    - Secrets live only in environments, never at the repo level:
      - `nightly` from `main`;
      - `release` from `v*` tags;

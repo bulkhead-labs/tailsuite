@@ -67,10 +67,12 @@ reviewer agent are those checks.
    sets up, and what it changes in the plan. The page is
    private to the maintainer, so it's never linked from the repo, and
    anything settled on it is written into the repo before it's acted on.
-5. **The maintainer approves, then it's merged with a merge commit**
-   ([0024](decisions/0024-merge-commits.md)). The branch's commits reach
-   `main` as they are, each with its `Signed-off-by`, so each one is
-   written to be read. Whoever merges gives the merge commit the PR's
+5. **The maintainer approves, or under the standing bypass the agent
+   merges its own reviewed PR, then it's merged with a merge commit**
+   ([0024](decisions/0024-merge-commits.md),
+   [0037](decisions/0037-standing-merge-approval.md)). The branch's
+   commits reach `main` as they are, each with its `Signed-off-by`, so
+   each one is written to be read. Whoever merges gives the merge commit the PR's
    title and number as its title, and the PR's description as its body
    (through the API, `commit_title` and `commit_message`). The
    branch is deleted. To undo a PR, revert its merge commit
@@ -85,9 +87,10 @@ reviewer agent are those checks.
 **Avoid stacking** unless two PRs would conflict
 ([0029](decisions/0029-stacked-prs-need-reapproval.md)). A stack saves
 rebases, not approvals: each stacked PR needs the maintainer's approval
-again once the one below merges. Otherwise, wait for the one below to
-merge and build on `main`. When one PR must build on another that hasn't
-merged yet:
+again once the one below merges, unless it meets the standing bypass's
+checks ([0037](decisions/0037-standing-merge-approval.md)). Otherwise,
+wait for the one below to merge and build on `main`. When one PR must
+build on another that hasn't merged yet:
 
 - **Every PR's base is `main`.** Never base a PR on another PR's branch.
   GitHub retargets such a PR when the one below merges, and a base change
@@ -105,35 +108,42 @@ merged yet:
   fetch, `git log --oneline origin/main..origin/<branch>` must list only
   the PR's own commits before it merges. Then, unless a fix below
   conflicts with it (next point), it merges cleanly with no push.
-- **Each one needs a fresh approval after the one below merges.** The
-  `main` ruleset requires the last push to be approved, and GitHub reads
-  an approval given before the merge base changed as stale, even with
-  no push. GitHub doesn't re-sync the stacked PR's base either, so an
-  approval given right after the merge can still read as stale; the
-  maintainer may need to merge it from the web.
+- **Each one needs a fresh approval after the one below merges** (or,
+  under the standing bypass, a fresh review and green CI on its head
+  against the new base). The `main` ruleset requires the last push to be
+  approved, and GitHub reads an approval given before the merge base
+  changed as stale, even with no push. GitHub doesn't re-sync the stacked
+  PR's base either, so an approval given right after the merge can still
+  read as stale; under the bypass the agent can merge despite the stale
+  approval, and without it the maintainer may need to merge from the web.
 - **Fix a lower PR with a new commit.** The PRs above keep the same
   range, and merge with no push once it has, unless the fix conflicts
   with one of them. git counts edits to neighbouring lines as a conflict,
   as in the decision index, the plan's M1 list or the architecture's
   status list; post-merge's `mergeable` check finds it. That PR then needs
-  a push and a fresh approval: fix it with a signed-off merge of the
-  branch below (`git merge --signoff`), which keeps the ranges above it,
-  never a rebase. A rewrite of a lower branch (a reword, an amend, a
-  rebase) means rebuilding every branch above it, and a push to each,
-  which makes their approvals stale; rewrite only before the maintainer
-  reviews the stack.
+  a push and a fresh approval (or the standing bypass's checks): fix it
+  with a signed-off merge of the branch below (`git merge --signoff`),
+  which keeps the ranges above it, never a rebase. A rewrite of a lower
+  branch (a reword, an amend, a rebase) means rebuilding every branch
+  above it, and a push to each, which makes their approvals stale;
+  rewrite only before the maintainer reviews the stack.
 
 Humans can do every step by hand. The skills exist so agents and people
 follow the same checklist.
 
 ## CI and secrets
 
-Agents may write workflows and code. Nothing merges, reaches a secret or
-ships without the maintainer:
+Agents may write workflows and code. Nothing reaches a secret or ships
+without the maintainer; merges follow 0013 and its amendment
+[0037](decisions/0037-standing-merge-approval.md):
 
-- **Every PR needs the maintainer's approving review.** CODEOWNERS names
-  them for every path, so no one else's approval counts, and new pushes
-  dismiss it.
+- **Every PR needs the `pr-ready` checklist, green CI and an independent
+  review.** CODEOWNERS names the maintainer for every path; by default
+  their approving review is what merges a PR. Under
+  [0037](decisions/0037-standing-merge-approval.md), the maintainer may
+  give the agent's account the `main` ruleset bypass so it can merge its
+  own reviewed PRs after CI is green. Agents never approve PRs or change
+  rulesets, environments, secrets, tags or releases.
 - **Secrets live only in GitHub environments:**
   - `nightly` runs from `main`;
   - `release` runs from `v*` tags and needs the maintainer's approval;

@@ -35,7 +35,10 @@ deleted that branch. Point it back before anything else:
   its own commits. If it lists more, the branch below was rewritten:
   rebuild that PR's branch before anyone merges it. Its approval is now
   stale ([0029](../../../docs/decisions/0029-stacked-prs-need-reapproval.md)):
-  say in the report that it needs the maintainer's approval again.
+  under the standing bypass ([0037](../../../docs/decisions/0037-standing-merge-approval.md))
+  it needs a fresh review and green CI on its head against the new base;
+  otherwise say in the report that it needs the maintainer's approval
+  again.
 - The issues it closed must be closed. If one was only partly done, reopen
   it, or file the rest as a new issue on the same milestone.
 
@@ -79,7 +82,8 @@ Read each against the code on `main`:
 - **Otherwise:**
   - open a **docs-only** draft PR named `docs: sync after #<n>` with every
     fix;
-  - run `pr-ready` on it. It needs the maintainer's approval like any PR;
+  - run `pr-ready` on it. It follows the same merge rule as any PR
+    (0013, or the standing bypass in 0037 once reviewed and CI-green);
   - report each drift found and its fix.
 
 Never change behaviour in this PR.

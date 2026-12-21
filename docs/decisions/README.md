@@ -19,7 +19,7 @@ table in the same PR.
 | [0010](0010-public-tracking-in-issues.md) | All work tracked in public GitHub issues | Accepted 2026-10-24 |
 | [0011](0011-name-tailsuite.md) | The name is tailsuite | Accepted 2026-10-24 |
 | [0012](0012-status-page-hosting.md) | The status page: GitHub Pages from `docs/`, no build | Accepted 2026-10-24; context amended by 0013 |
-| [0013](0013-ci-trust-model.md) | Agents write CI; nothing merges or ships without the maintainer | Accepted 2026-10-24; settings in place (#39) |
+| [0013](0013-ci-trust-model.md) | Agents write CI; nothing merges or ships without the maintainer | Accepted 2026-10-24; settings in place (#39); amended by 0037 |
 | [0014](0014-tailnet-model-and-project-layout.md) | The tailnet model, and which project file owns each fact | Accepted 2026-10-24; `lab.yaml` sketch refined by 0015 and 0016; allow-list amended by 0032 |
 | [0015](0015-test-file-labels-profiles.md) | The test file, labels and profiles | Accepted 2026-10-25 |
 | [0016](0016-engine-interface-capabilities.md) | The engine interface and the capability matrix | Accepted 2026-10-25; amended by 0021 and 0025 |
@@ -35,7 +35,7 @@ table in the same PR.
 | [0026](0026-test-runner.md) | The test runner: reading traffic into results | Accepted 2026-10-26 |
 | [0027](0027-embedded-agent.md) | The tailsuite binary carries the node agent | Accepted 2026-10-26 |
 | [0028](0028-review-tiers.md) | Reviews are sized to the PR | Accepted 2026-10-26 |
-| [0029](0029-stacked-prs-need-reapproval.md) | A stacked pull request needs a fresh approval once the one below merges | Accepted 2026-10-26 |
+| [0029](0029-stacked-prs-need-reapproval.md) | A stacked pull request needs a fresh approval once the one below merges | Accepted 2026-10-26; amended by 0037 |
 | [0030](0030-the-cli.md) | The CLI, and how its commands share a lab | Accepted 2026-10-26; amended by 0033 and 0032 |
 | [0031](0031-the-local-ui-built.md) | The local UI, as built | Accepted 2026-10-26; amended by 0035 and 0036 |
 | [0032](0032-the-opentofu-module.md) | The OpenTofu module, the allow-list, and the run directory | Accepted 2026-10-26 |
@@ -43,3 +43,4 @@ table in the same PR.
 | [0034](0034-token-economy.md) | Lean agent sessions: one per issue, short prompts and replies | Accepted 2026-10-26 |
 | [0035](0035-map-lines-rules-and-lock.md) | The map: one line per direction, rules in words, locked by default | Accepted 2026-11-08; amended in part by 0036 |
 | [0036](0036-intents-first-verdict-and-map.md) | The first screen is intents, not a map: verdict first, rows match chips, no Cytoscape | Accepted 2026-12-20 |
+| [0037](0037-standing-merge-approval.md) | Standing merge approval: the agent merges reviewed PRs through a ruleset bypass | Accepted 2026-12-21 |

@@ -61,7 +61,7 @@ func freshRoundTripCopy(t *testing.T, src string) string {
 			if d.IsDir() {
 				return os.MkdirAll(filepath.Join(dst, rel), 0o750)
 			}
-			b, err := os.ReadFile(p)
+			b, err := os.ReadFile(p) //nolint:gosec // G122: test fixture tree under t.TempDir
 			if err != nil {
 				return err
 			}
@@ -170,7 +170,7 @@ func treeFiles(t *testing.T, dir string) map[string][]byte {
 		if err != nil {
 			return err
 		}
-		b, err := os.ReadFile(p)
+		b, err := os.ReadFile(p) //nolint:gosec // G122: test fixture tree under t.TempDir
 		if err != nil {
 			return err
 		}

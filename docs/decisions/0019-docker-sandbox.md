@@ -5,7 +5,8 @@ Status: **accepted** (2026-10-25). Built in #4. Amends
 through the sandbox's exec channel, not over a separate network. Amended
 by [0030](0030-the-cli.md) and [0042](0042-sandbox-isolated-gateway.md)
 (the host gateway is closed on Docker 28+ and warned about on older
-engines).
+engines). Both engines call `CheckKernelTUN` on every tailnet node: #5
+on headscale and #6 on Tailscale ([0043](0043-tailscale-engine-and-cleanup.md)).
 
 ## Context
 

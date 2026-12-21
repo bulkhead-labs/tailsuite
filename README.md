@@ -7,7 +7,10 @@ the lockdown works on every pull request, and deploys it through OpenTofu.
 
 > **Status: building the first milestone.** Nothing to install yet.
 > Built from source, `init`, `up` (with its local UI), `test` and `down`
-> work on headscale; `import` and `deploy` are still the plan. Follow along on the
+> work on headscale and, with the test organization's OAuth client in
+> `TAILSCALE_OAUTH_CLIENT_ID/SECRET`, on Tailscale throwaway tailnets
+> (`--engine tailscale` or a profile that names it). `import` and
+> `deploy` are still the plan. Follow along on the
 > [status page](https://bulkhead-labs.github.io/tailsuite/), the
 > [plan](docs/plan.md) and the
 > [milestones](https://github.com/bulkhead-labs/tailsuite/milestones).

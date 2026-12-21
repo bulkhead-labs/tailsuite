@@ -49,3 +49,4 @@ table in the same PR.
 | [0040](0040-dco-check-in-ci.md) | DCO sign-off checked in CI on pull requests | Accepted 2026-12-21; adds to 0018 |
 | [0041](0041-status-page-plan-tests.md) | Status page plan logic in `plan.js`, unit-tested with Node in CI | Accepted 2026-12-21; amends 0012, 0017, 0018 and 0031 |
 | [0042](0042-sandbox-isolated-gateway.md) | Isolated lab networks from the host gateway on Docker 28+, with a warning on older engines | Accepted 2026-12-21; amends 0019 |
+| [0043](0043-tailscale-engine-and-cleanup.md) | The Tailscale throwaway-tailnet engine and its cleanup job | Accepted 2026-12-21; amends 0016 and 0032 |

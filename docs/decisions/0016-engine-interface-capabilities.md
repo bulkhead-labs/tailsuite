@@ -10,6 +10,11 @@ can also run it after a crash" doesn't hold on the Tailscale engine until
 #6 settles how lost throwaway tailnets are deleted. Amended by
 [0025](0025-headscale-engine.md): on headscale, role autogroups are
 lowered from M1, and pinned IPv4 addresses are refused until #67.
+Amended by [0043](0043-tailscale-engine-and-cleanup.md): the Tailscale
+engine is built for M1 with the rows below; a crashed run's leaked
+tailnet is deleted by the scheduled cleanup job instead of `down`, and
+research 0006 found `attrConfig` isn't permitted in the test
+organization's API-only tailnets until #57 settles it.
 
 Refines earlier records:
 
@@ -158,7 +163,7 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 | Capability | headscale | Tailscale engine |
 |---|---|---|
 | Grants, ACLs, ports, hosts, tags | native (M1's basics; in full from M2) | native (M1's basics; in full from M2) |
-| Users and groups | native (matched by email) | lowered: one user becomes one tag (#6). Rules whose meaning depends on the source's login are refused until #21 (rows below) |
+| Users and groups | native (matched by email) | lowered: one user becomes one tag (#6, 0043). Rules whose meaning depends on the source's login are refused until #21 (rows below) |
 | `autogroup:member`, `autogroup:self` | native from M4 | refused; #21 (M3) decides |
 | `autogroup:tagged` | native from M4 | refused while users are lowered to tags, since every device is then tagged (#21) |
 | `autogroup:shared`, groups synced from an identity provider | refused | refused |
@@ -171,11 +176,12 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 | SSH check | native from M3: the demand is proven, completing it is UNKNOWN | refused: "an SSH access rule from a tagged device cannot be in check mode" |
 | SSH session recording | refused | native from M3, with a recorder node |
 | Funnel (`nodeAttrs`) | refused | native as configuration, from the config checks of #32 (M2); traffic from the internet is UNKNOWN |
-| `attrConfig` | refused | native from M4 |
+| `attrConfig` | refused | native from M4; not permitted in the test organization's API-only tailnets until #57 (research 0006, 0043) |
 | Services (`svc:`) | refused | refused until a milestone adds them |
 | Pinned IPv4 addresses | native (allocation, #5) | native (`POST /device/{id}/ip`) |
 | Pinned IPv6 addresses | refused | refused |
 | Compiled filter dump | native | native |
+| The policy's own `tests` and `sshTests` | removed (0015, 0016) | removed (0015, 0016; 0043) |
 
 ### How a test becomes REFUSED or UNKNOWN
 

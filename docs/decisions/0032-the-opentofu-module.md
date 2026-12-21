@@ -5,7 +5,10 @@ Status: **accepted** (2026-10-26). Builds
 the module" for #9, and amends its allow-list: an `import` block may
 target only the policy, and more sources are refused. Amends
 [0030](0030-the-cli.md): `init` writes `tofu/tailsuite.tf`, and
-`upgrade tofu` is built.
+`upgrade tofu` is built. Amended by
+[0043](0043-tailscale-engine-and-cleanup.md): the Tailscale engine
+applies the run directory, and its `lab.tf` imports `tailscale_acl.policy`
+so it can overwrite the engine's bootstrap policy.
 
 ## Context
 
@@ -155,4 +158,5 @@ shipped `tailsuite.tf` declares.
 - **Imports into device tags are refused**, which M5's import (#36) will
   need for a zero-change plan; M5 revisits the rule.
 - **The run directory is applied only once the Tailscale engine lands**
-  (#6). Until then it's validated, not applied.
+  (#6). Until then it's validated, not applied; #6 built the engine and
+  `lab.tf`'s import ([0043](0043-tailscale-engine-and-cleanup.md)).

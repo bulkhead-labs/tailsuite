@@ -3,11 +3,16 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
@@ -58,11 +63,81 @@ func TestSmoke(t *testing.T) {
 	}
 	v := NewView(p)
 	v.WithSuite(planned, nil)
+	v.Profiles = []Profile{
+		{Name: "default", Engine: "headscale", Runnable: true},
+		{Name: "pr", Engine: "headscale", Runnable: true},
+		{Name: "nightly", Engine: "tailscale", Runnable: false},
+	}
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o777); err != nil { //nolint:gosec // G302: the browser container writes the results file as another user
 		t.Fatal(err)
 	}
-	s, err := Start(Options{View: v, Results: filepath.Join(dir, "results.json")})
+	resultsPath := filepath.Join(dir, "results.json")
+	ctl := filepath.Join(dir, "ctl")
+	if err := os.MkdirAll(ctl, 0o777); err != nil { //nolint:gosec // G301: the browser container writes control files as another user
+		t.Fatal(err)
+	}
+	if err := os.Chmod(ctl, 0o777); err != nil { //nolint:gosec // G302: as above
+		t.Fatal(err)
+	}
+	// fakeRun holds each page run until the script writes ctl/<n>.release:
+	// "ok" copies ctl/next-results.json into results.json; "error:…" fails.
+	// Stop cancels the context.
+	var runs atomic.Int32
+	fakeRun := func(ctx context.Context, _ RunRequest, progress func(done, total int)) (*View, error) {
+		n := runs.Add(1)
+		progress(0, 7)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(120 * time.Millisecond):
+		}
+		progress(3, 7)
+		release := filepath.Join(ctl, fmt.Sprintf("%d.release", n))
+		tick := time.NewTicker(25 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-tick.C:
+			}
+			b, err := os.ReadFile(release) //nolint:gosec // G304: the script's own control file in this test's temp dir
+			if err != nil {
+				continue
+			}
+			action := strings.TrimSpace(string(b))
+			switch {
+			case action == "ok":
+				next, err := os.ReadFile(filepath.Join(ctl, "next-results.json")) //nolint:gosec // G304: as above
+				if err != nil {
+					return nil, err
+				}
+				f, err := os.CreateTemp(dir, "results-*.tmp")
+				if err != nil {
+					return nil, err
+				}
+				tmp := f.Name()
+				if _, err := f.Write(next); err != nil {
+					_ = f.Close()
+					_ = os.Remove(tmp)
+					return nil, err
+				}
+				if err := f.Close(); err != nil {
+					_ = os.Remove(tmp)
+					return nil, err
+				}
+				if err := os.Rename(tmp, resultsPath); err != nil {
+					_ = os.Remove(tmp)
+					return nil, err
+				}
+				return nil, nil
+			case strings.HasPrefix(action, "error:"):
+				return nil, errors.New(strings.TrimPrefix(action, "error:"))
+			}
+		}
+	}
+	s, err := Start(Options{View: v, Results: resultsPath, Run: fakeRun})
 	if err != nil {
 		t.Fatal(err)
 	}

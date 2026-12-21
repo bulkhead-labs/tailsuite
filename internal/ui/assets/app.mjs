@@ -74,6 +74,24 @@ async function stream(sess, on, signal) {
 }
 
 const WORD = { held: "Held", failed: "Failed", untested: "Not tested", skipped: "Left out", waiting: "Not run yet", notest: "No test" };
+const JOB_RANK = { idle: 0, running: 1, stopping: 2, done: 3, stopped: 3, failed: 3 };
+
+// mergeJob keeps the newest state of one run: a response can arrive after
+// a stream event for the same run, so never move a run backwards.
+function mergeJob(prev, next) {
+  if (!next || !next.status) return prev;
+  if (!prev) return next;
+  if (next.id < prev.id) return prev;
+  if (next.id > prev.id) return next;
+  const p = JOB_RANK[prev.status] || 0, n = JOB_RANK[next.status] || 0;
+  if (n < p) return prev;
+  if (n === p && next.status === prev.status) {
+    if (next.done < prev.done || next.total < prev.total) return prev;
+    if (n === 3) return prev;
+  }
+  return next;
+}
+
 const PATH = { held: "M4 10.5l4 4 8-9", failed: "M5 5l10 10M15 5L5 15" };
 const GLYPH = { untested: "?", skipped: "–", waiting: "·", notest: "·" };
 
@@ -117,13 +135,15 @@ function Why({ w, title }) {
 
 const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
 
-function Headline({ c }) {
+function Headline({ c, canRun }) {
   if (c.total === 0) {
     return html`<div class="A-head"><h1>No intents yet.</h1><p>Add tests to <code>tests/</code> or to the policy's own <code>tests</code>.</p></div>`;
   }
   if (c.waiting) {
     return html`<div class="A-head"><h1>Nothing has run yet.</h1>
-      <p>${n(c.total, "intent is", "intents are")} waiting. Run <code>tailsuite test</code> in this folder.</p></div>`;
+      <p>${n(c.total, "intent is", "intents are")} waiting. ${canRun
+        ? html`Press Run, or use <code>tailsuite test</code> in this folder.`
+        : html`Run <code>tailsuite test</code> in this folder.`}</p></div>`;
   }
   const rest = [
     c.held && `${c.held} held`,
@@ -150,9 +170,10 @@ function Tally({ c, tests }) {
 
 // Row is one intent: its sentence, the verdict and what the traffic did,
 // then the test it came from in its author's words.
-function Row({ r, lead, onHot }) {
+function Row({ r, lead, onHot, canRun, disabled, onRunTest }) {
   const t = r.test;
-  const more = r.others.length > 0 || t.comment || r.detail;
+  const runThis = canRun && t.name;
+  const more = r.others.length > 0 || t.comment || r.detail || runThis;
   const hot = r.loose ? null : { from: r.from, to: r.to, deny: r.deny };
   const enter = () => onHot(hot);
   const leave = () => onHot(null);
@@ -179,6 +200,12 @@ function Row({ r, lead, onHot }) {
     onMouseEnter=${enter} onMouseLeave=${leave} onFocusIn=${enter} onFocusOut=${leave}>
     <summary class="row-s">${head}</summary>
     <div class="ev">
+      ${runThis && html`<div class="run-row">
+        <button type="button" class="run-test" disabled=${disabled} onClick=${() => onRunTest(t.name)}>Run this test</button>
+        <span class="run-test-note">${r.others.length > 0
+          ? `Runs the whole test, ${r.others.length + 1} intents, and skips the other tests.`
+          : "Runs this test alone and skips the other tests."}</span>
+      </div>`}
       ${r.others.length > 0 && html`<div><p class="also">The same test also covers</p><ul class="claims">
         ${r.others.map((o) => html`<li><${Mark} v=${o.state} small /><span><b class="pair">${o.from} → ${o.to}</b> ${STATE_WORD[o.state] || o.state}</span></li>`)}
       </ul></div>`}
@@ -205,6 +232,71 @@ function Legend() {
   </dl>`;
 }
 
+// runPhase is what the Run bar says while a run is on. Results still
+// arrive a whole run at a time (0031, 0038).
+function runPhase(job) {
+  if (!job) return "";
+  switch (job.status) {
+    case "running":
+      if (!job.total) return "Getting the lab ready";
+      if (job.done >= job.total) return "Checking the results still hold";
+      return `Probing ${job.done} of ${job.total}`;
+    case "stopping": return "Stopping…";
+    default: return "";
+  }
+}
+
+// runAnnounce is the phase-only text for role=status, so a screen reader
+// hears phase changes and not every count.
+function runAnnounce(job) {
+  if (!job) return "";
+  switch (job.status) {
+    case "running":
+      if (!job.total) return "Getting the lab ready";
+      if (job.done >= job.total) return "Checking the results still hold";
+      return "Probing the tests";
+    case "stopping": return "Stopping the run";
+    case "done": return "The run finished";
+    default: return "";
+  }
+}
+
+// RunBar starts and stops runs on the lab up holds (decision 0038). One
+// button is Run the tests, then Stop, so focus stays put across the
+// change.
+function RunBar({ job, canRun, busy, offline, profiles, chosen, onProfile, onRun, onStop, actionError }) {
+  const st = job ? job.status : "idle";
+  const running = st === "running";
+  const stopping = st === "stopping";
+  const label = running ? "Stop" : stopping ? "Stopping…" : "Run the tests";
+  const disable = offline || (!running && !stopping && (!canRun || busy));
+  const phase = runPhase(job);
+  const live = runAnnounce(job);
+  return html`<div class="A-run" data-run-status=${st}>
+    <div class="A-run-ctl">
+      ${canRun && html`<button type="button"
+        class=${"run-btn" + (running || stopping ? " run-stop" : "")}
+        disabled=${disable}
+        aria-disabled=${stopping ? "true" : null}
+        onClick=${running ? onStop : stopping ? null : onRun}>${label}</button>`}
+      ${canRun && profiles.length > 1 && html`<label class="run-prof">
+        <span class="run-prof-l">Profile</span>
+        <select class="run-profile" value=${chosen} disabled=${busy || offline}
+          onChange=${(e) => onProfile(e.target.value)}>
+          ${profiles.map((p) => html`<option key=${p.name} value=${p.name} disabled=${!p.runnable}>
+            ${p.runnable ? p.name : `${p.name}: needs the ${p.engine} engine`}
+          </option>`)}
+        </select>
+      </label>`}
+      <span class="run-now">${phase}</span>
+      <span class="sr-only" role="status">${live}</span>
+    </div>
+    ${job && job.status === "stopped" && html`<p class="run-stopped" role="status">Stopped. A stopped run proves nothing, so its results were dropped.</p>`}
+    ${job && job.status === "failed" && html`<p class="run-failed" role="alert">${job.error}</p>`}
+    ${actionError && html`<p class="run-act-err" role="alert">${actionError}</p>`}
+  </div>`;
+}
+
 // RuleList says each accept rule in plain words, with its author's
 // comment and the entries the map can't draw. Picking a rule lights its
 // lines and filters the piles.
@@ -228,9 +320,12 @@ function RuleList({ rules, sel, onPick }) {
 function App() {
   const [view, setView] = useState(null);
   const [run, setRun] = useState(null);
+  const [job, setJob] = useState(null);
   const [sel, setSel] = useState(null);
   const [hot, setHot] = useState(null);
   const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [profile, setProfile] = useState("");
   const bar = useRef(null);
   useEffect(() => {
     let abort = null;
@@ -244,6 +339,7 @@ function App() {
         await stream(s, (event, data) => {
           if (event === "view") setView(data);
           if (event === "results") setRun(data);
+          if (event === "run") setJob((prev) => mergeJob(prev, data));
         }, mine.signal);
       } catch (e) {
         if (!mine.signal.aborted) setError(e.message);
@@ -270,10 +366,76 @@ function App() {
   const bare = useMemo(() => policy.filter((x) => matchesPolicy(sel, x)), [policy, sel]);
   const gs = useMemo(() => buildGroups(list), [list]);
   const of = (v) => list.filter((r) => r.verdict === v);
+  const canRun = !!(view && view.canRun);
+  const status = job ? job.status : "idle";
+  const busy = status === "running" || status === "stopping";
+  const offline = !!error;
+  const locked = busy || offline || !canRun;
+  const profiles = (view && view.profiles) || [];
+  const runnable = profiles.filter((p) => p.runnable);
+  const defaultProfile = runnable.some((p) => p.name === "default")
+    ? "default" : (runnable.length > 0 ? runnable[0].name : "");
+  const chosen = profiles.some((p) => p.name === profile && p.runnable) ? profile : defaultProfile;
+  const older = !!(run && job && ["running", "stopping", "failed", "stopped"].includes(job.status));
+
+  // Runs start only from a click handler, never on load, reconnect or an
+  // event; after is the last run ID this page has seen.
+  const startRun = async (test) => {
+    if (busy || !canRun || offline) return;
+    setActionError("");
+    const body = { after: job ? job.id : 0 };
+    if (test) body.test = test;
+    else if (profiles.length > 1 && chosen) body.profile = chosen;
+    try {
+      const s = await session();
+      const res = await fetch("/api/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Tailsuite-Session": s },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 202 || res.status === 409) {
+        if (data && data.status) setJob((prev) => mergeJob(prev, data));
+        if (res.status === 409) {
+          setActionError(data.status === "running" ? "A run is already on; showing it." : "This page was out of date; showing the current run.");
+        }
+        return;
+      }
+      if (res.status === 401) { store(""); throw new Error(data.error || "The session has ended."); }
+      throw new Error(data.error || `The run couldn't be started (${res.status}).`);
+    } catch (e) {
+      setActionError(e.message);
+    }
+  };
+
+  const stopRun = async () => {
+    if (!job || job.status !== "running" || !canRun || offline) return;
+    setActionError("");
+    try {
+      const s = await session();
+      const res = await fetch("/api/run", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json", "X-Tailsuite-Session": s },
+        body: JSON.stringify({ id: job.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 202 || res.status === 409) {
+        if (data && data.status) setJob((prev) => mergeJob(prev, data));
+        if (res.status === 409) setActionError("That run already ended.");
+        return;
+      }
+      if (res.status === 401) { store(""); throw new Error(data.error || "The session has ended."); }
+      throw new Error(data.error || `The run couldn't be stopped (${res.status}).`);
+    } catch (e) {
+      setActionError(e.message);
+    }
+  };
+
   const state = error ? "Disconnected" : !view ? "Connecting…" : run
-    ? html`<b>results</b> from the last <code>tailsuite test</code> · ${run.version}, profile <b>${run.profile}</b>${run.strict ? ", strict" : ""}`
+    ? html`<b>results</b> from the last run · ${run.version}, profile <b>${run.profile}</b>${run.strict ? ", strict" : ""}`
     : html`<b>lab up</b>, no run yet`;
   const failed = of("failed"), untested = of("untested"), held = of("held");
+  const onRunTest = (name) => startRun(name);
   return html`<div class="ui A A-side">
     <header class="bar"><span class="brand">tailsuite</span>
       <span class="state">${view && html`${view.project} · `}${state}</span></header>
@@ -281,7 +443,18 @@ function App() {
     ${view && view.problems && view.problems.length > 0 && html`<section class="notice problems" role="alert">
       <b>The suite couldn't be planned.</b><ul>${view.problems.map((p) => html`<li>${p}</li>`)}</ul></section>`}
     ${view && html`
-      <div class="A-top"><${Headline} c=${c} />${!c.waiting && c.total > 0 && html`<${Tally} c=${c} tests=${c.tests} />`}</div>
+      <div class="A-top">
+        <${Headline} c=${c} canRun=${canRun} />
+        ${!c.waiting && c.total > 0 && html`<${Tally} c=${c} tests=${c.tests} />`}
+        ${(canRun || (job && job.status !== "idle")) && html`<${RunBar}
+          job=${job} canRun=${canRun} busy=${busy} offline=${offline}
+          profiles=${profiles} chosen=${chosen} onProfile=${setProfile}
+          onRun=${() => startRun("")} onStop=${stopRun} actionError=${actionError} />`}
+        ${older && html`<p class="A-older">From the run before this one</p>`}
+        ${!older && run && run.strict && run.exit === 2 && html`<p class="notice A-strict" role="status">Unproven results fail this profile.</p>`}
+        ${!older && run && run.warnings && run.warnings.length > 0 && html`<section class="notice A-warnings">
+          <b>Warnings from this run</b><ul>${run.warnings.map((w, i) => html`<li key=${i}>${w}</li>`)}</ul></section>`}
+      </div>
       <div class="A-cols">
         <aside class="A-rail">
           <section class="side A-map">
@@ -296,7 +469,7 @@ function App() {
               ${pickedRules.length > 0 && html`<span class="A-pick-rules">Rules: ${pickedRules.map((r) => ruleRef(r)).join(", ")}</span>`}</span>
             <button type="button" onClick=${() => setSel(null)}>Show all ${all.length}</button></p>`}
           ${failed.length > 0 && html`<${Section} v="failed" title="Failed" count=${failed.length} sub="The traffic did the opposite of what these say.">
-            ${failed.map((r) => html`<${Row} key=${r.id} r=${r} onHot=${setHot} />`)}
+            ${failed.map((r) => html`<${Row} key=${r.id} r=${r} onHot=${setHot} canRun=${canRun} disabled=${locked} onRunTest=${onRunTest} />`)}
           <//>`}
           ${untested.length > 0 && html`<${Section} v="untested"
             title=${c.waiting ? "Waiting for a run" : "Couldn't be tested here"} count=${untested.length}
@@ -304,11 +477,11 @@ function App() {
             ${gs.map((g) => html`<div class="A-group" key=${g.key}>
               <div class="A-why"><h3>${g.why.title}<span>${n(g.rows.length, "intent", "intents")}</span></h3>
                 <${Why} w=${g.why} title=${false} /></div>
-              ${g.rows.map((r) => html`<${Row} key=${r.id} r=${r} lead=${false} onHot=${setHot} />`)}
+              ${g.rows.map((r) => html`<${Row} key=${r.id} r=${r} lead=${false} onHot=${setHot} canRun=${canRun} disabled=${locked} onRunTest=${onRunTest} />`)}
             </div>`)}
           <//>`}
           ${held.length > 0 && html`<${Section} v="held" title="Held" count=${held.length} sub="Proven with real traffic.">
-            ${held.map((r) => html`<${Row} key=${r.id} r=${r} onHot=${setHot} />`)}
+            ${held.map((r) => html`<${Row} key=${r.id} r=${r} onHot=${setHot} canRun=${canRun} disabled=${locked} onRunTest=${onRunTest} />`)}
           <//>`}
           ${(view.rules || []).length > 0 && html`<section class="A-sec A-sec-rules">
             <h2><span class="A-h">The policy's rules</span><span class="A-n">${view.rules.length}</span>

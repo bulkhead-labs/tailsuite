@@ -2,7 +2,9 @@
 # pinned Playwright image, against a server it started, as:
 #   python3 smoke.py <link> <a second link> <results file> [screenshots folder]
 # Synthetic data only.
+import copy
 import json
+import os
 import sys
 import time
 from urllib.parse import urlparse
@@ -97,6 +99,60 @@ RUN = {
 }
 
 
+# Page run fixtures (decision 0038).
+ONE_TEST = "laptops can't reach the database"
+RUN_PAGE = copy.deepcopy(RUN)
+_b = next(t for t in RUN_PAGE["tests"] if t["name"] == B)
+_b["result"] = "PASS"
+_b["reason"] = ""
+_b["pairs"][0].update({
+    "result": "PASS", "reason": "",
+    "halves": [{"protocol": "tcp", "saw": "blocked", "reason": NOROUTE,
+                "control": {"from": "server", "alive": True}}],
+})
+RUN_PAGE["summary"]["pass"] = 2
+RUN_PAGE["summary"]["fail"] = 0
+RUN_PAGE["exit"] = 0
+RUN_PAGE["warnings"] = ['skip "slwo" matches no test']
+
+ONE = copy.deepcopy(RUN)
+ONE["profile"] = "default"
+ONE["strict"] = False
+ONE["exit"] = 0
+ONE["warnings"] = []
+for _t in ONE["tests"]:
+    if _t["name"] == ONE_TEST:
+        _t["result"] = "PASS"
+        _t["reason"] = ""
+        _t["pairs"] = [{
+            "from": "laptop", "to": "db", "probe": "tcp", "result": "PASS", "cause": "halves",
+            "halves": [{"protocol": "tcp", "saw": "blocked", "reason": NOROUTE,
+                        "control": {"from": "server", "alive": True}}],
+        }]
+    else:
+        _t.pop("result", None)
+        _t.pop("reason", None)
+        _t.pop("pairs", None)
+        _t["skipped"] = "test " + ONE_TEST
+        _t["skippedBy"] = {"flag": "test", "value": ONE_TEST}
+ONE["tests"].append({
+    "name": H, "source": "tests", "where": "tests/startup.yaml:32",
+    "labels": ["source:tests", "probe:tcp"], "expect": "deny", "port": 443,
+    "from": "server", "to": "laptop", "protocols": ["tcp"],
+    "skipped": "test " + ONE_TEST, "skippedBy": {"flag": "test", "value": ONE_TEST},
+})
+ONE["summary"] = {"pass": 1, "fail": 0, "unknown": 0, "refused": 0, "skipped": 7}
+
+CTL = os.path.join(os.path.dirname(results), "ctl")
+
+
+def write_ctl(name, text):
+    path = os.path.join(CTL, name)
+    with open(path + ".tmp", "w") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+
+
 def check(cond, what):
     if not cond:
         failures.append(what)
@@ -124,7 +180,17 @@ with sync_playwright() as p:
     ctx = browser.new_context(color_scheme="light", viewport={"width": 1280, "height": 800})
     page = ctx.new_page()
     external, errors = [], []
-    page.on("request", lambda r: external.append(r.url) if urlparse(r.url).netloc != origin.netloc else None)
+    run_posts, run_dels = [], []
+
+    def on_request(r):
+        u = urlparse(r.url)
+        if u.netloc != origin.netloc:
+            external.append(r.url)
+        if u.path == "/api/run":
+            entry = {"method": r.method, "body": r.post_data or ""}
+            (run_posts if r.method == "POST" else run_dels).append(entry)
+
+    page.on("request", on_request)
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(link)
@@ -562,6 +628,112 @@ with sync_playwright() as p:
     page.wait_for_function("location.hash === ''", timeout=10000)
     expect(page.locator(".row")).to_have_count(10, timeout=10000)
     check(not page.locator("[role=alert]").is_visible(), "an error after pasting a fresh link")
+
+    # Page runs (decision 0038): Run by mouse and keyboard, busy/disabled,
+    # the count, reload mid-run, results update, warnings, an error keeping
+    # the older results labelled, Stop, and Run this test.
+    check(run_posts == [], "loading, reloading or reconnecting sent a run POST: %s" % run_posts)
+    run_btn = page.locator(".A-run .run-btn")
+    expect(run_btn).to_be_visible()
+    expect(run_btn).to_have_text("Run the tests")
+    prof = page.locator(".A-run .run-profile")
+    expect(prof).to_be_visible()
+    expect(prof).to_have_value("default")
+    nightly = prof.locator('option[value="nightly"]')
+    check(nightly.evaluate("o => o.disabled") is True, "the nightly profile isn't disabled")
+    check("nightly: needs the tailscale engine" in prof.inner_text(),
+          "the disabled profile doesn't say why: %r" % prof.inner_text())
+
+    # Run the suite by mouse; the fake holds at 3 of 7.
+    write_ctl("next-results.json", json.dumps(RUN_PAGE))
+    run_btn.click()
+    expect(page.locator(".A-run .run-btn")).to_have_text("Stop", timeout=5000)
+    expect(page.locator(".A-run .run-now")).to_contain_text("Probing 3 of 7", timeout=5000)
+    check(prof.is_disabled(), "the profile picker isn't disabled while busy")
+    run_tests = page.locator(".run-test")
+    check(run_tests.count() > 0 and all(b.is_disabled() for b in run_tests.all()),
+          "a Run this test button isn't disabled while busy")
+    expect(page.locator(".A-older")).to_have_text("From the run before this one")
+    check(len(run_posts) == 1, "the Run click sent %d POSTs" % len(run_posts))
+    body0 = json.loads(run_posts[0]["body"])
+    check(body0.get("after") == 0 and body0.get("profile") == "default" and "test" not in body0,
+          "the Run POST body = %s" % body0)
+
+    # A reload mid-run is still busy, and sends no second POST.
+    page.reload()
+    expect(page.locator(".A-run .run-btn")).to_have_text("Stop", timeout=10000)
+    expect(page.locator(".A-run .run-now")).to_contain_text("Probing 3 of 7", timeout=10000)
+    check(len(run_posts) == 1, "a reload mid-run sent another POST: %s" % run_posts)
+    expect(page.locator(".A-older")).to_have_text("From the run before this one")
+    write_ctl("1.release", "ok")
+    expect(page.locator(".A-head h1")).to_have_text("Nothing failed.", timeout=10000)
+    expect(page.locator(".A-run .run-btn")).to_have_text("Run the tests", timeout=10000)
+    expect(page.locator(".A-older")).to_have_count(0)
+    expect(page.locator(".A-warnings")).to_contain_text('skip "slwo" matches no test')
+    expect(page.locator('.row[data-test="%s"]' % B)).to_contain_text("The block held.")
+    line_cls = page.locator('.line[data-from="laptop"][data-to="db"][data-deny="true"]').get_attribute("class")
+    check("tone-failed" not in line_cls and "tone-untested" in line_cls,
+          "the map didn't update after the page run: %r" % line_cls)
+
+    # Run by keyboard: focus stays on the same button when it becomes Stop.
+    write_ctl("next-results.json", json.dumps(RUN_PAGE))
+    page.locator(".A-run .run-btn").focus()
+    page.keyboard.press("Enter")
+    expect(page.locator(".A-run .run-btn")).to_have_text("Stop", timeout=5000)
+    active = page.evaluate("""() => {
+        const e = document.activeElement;
+        return e ? {tag: e.tagName, cls: e.className, text: e.textContent} : null;
+    }""")
+    check(active is not None and active["tag"] == "BUTTON" and "run-btn" in active["cls"] and active["text"] == "Stop",
+          "focus didn't stay on Run/Stop: %s" % active)
+    expect(page.locator(".A-run .run-now")).to_contain_text("Probing 3 of 7", timeout=5000)
+    write_ctl("2.release", "error:the suite can't load (synthetic)")
+    expect(page.locator(".run-failed")).to_contain_text("the suite can't load (synthetic)", timeout=10000)
+    expect(page.locator(".A-run .run-btn")).to_have_text("Run the tests", timeout=10000)
+    expect(page.locator(".A-older")).to_contain_text("From the run before this one")
+    expect(page.locator(".A-head h1")).to_have_text("Nothing failed.", timeout=5000)
+    expect(page.locator('.row[data-test="%s"]' % B)).to_contain_text("The block held.")
+    check(len(run_posts) == 2 and json.loads(run_posts[1]["body"]).get("after") == 1,
+          "the keyboard Run POST: %s" % run_posts)
+
+    # Stop: the run's results are dropped and the older results stay labelled.
+    page.locator(".A-run .run-btn").click()
+    expect(page.locator(".A-run .run-btn")).to_have_text("Stop", timeout=5000)
+    expect(page.locator(".A-run .run-now")).to_contain_text("Probing 3 of 7", timeout=5000)
+    page.locator(".A-run .run-btn").click()
+    expect(page.locator(".run-stopped")).to_contain_text(
+        "Stopped. A stopped run proves nothing, so its results were dropped", timeout=10000)
+    expect(page.locator(".A-run .run-btn")).to_have_text("Run the tests", timeout=10000)
+    expect(page.locator(".A-older")).to_contain_text("From the run before this one")
+    check(len(run_dels) == 1 and json.loads(run_dels[0]["body"]).get("id") == 3,
+          "the Stop DELETE: %s" % run_dels)
+
+    # Run this test: opens from the row, posts its exact name, and shows
+    # that run only with the rest left out and Run all one click away.
+    row_b = page.locator('.row[data-test="%s"]' % B)
+    row_b.locator("summary").click()
+    test_btn = row_b.locator(".run-test")
+    expect(test_btn).to_be_visible()
+    expect(row_b.locator(".run-test-note")).to_contain_text("Runs this test alone")
+    write_ctl("next-results.json", json.dumps(ONE))
+    test_btn.click()
+    expect(page.locator(".A-run .run-btn")).to_have_text("Stop", timeout=5000)
+    expect(page.locator(".A-run .run-now")).to_contain_text("Probing 3 of 7", timeout=5000)
+    expect(test_btn).to_be_disabled()
+    body3 = json.loads(run_posts[-1]["body"])
+    check(body3.get("test") == ONE_TEST and body3.get("after") == 3 and "profile" not in body3,
+          "the Run this test POST body = %s" % body3)
+    check(len(run_posts) == 4, "Run this test sent %d POSTs" % len(run_posts))
+    write_ctl("4.release", "ok")
+    expect(page.locator(".A-run .run-btn")).to_have_text("Run the tests", timeout=10000)
+    expect(row_b).to_contain_text("The block held.", timeout=10000)
+    other = page.locator('.row[data-test="%s"]' % A).first
+    expect(other).to_contain_text("Left out of this run")
+    skipped = page.locator(".A-group").filter(has=page.locator("h3", has_text="Left out of this run"))
+    expect(skipped).to_contain_text("This run only runs the test")
+    expect(skipped).to_contain_text(ONE_TEST)
+    expect(page.locator(".A-run .run-btn")).to_be_enabled()
+
     check(not external, "requests outside the UI: %s" % external)
     check(not errors, "console errors: %s" % errors)
     ctx.close()

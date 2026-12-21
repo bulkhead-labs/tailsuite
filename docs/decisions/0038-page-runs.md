@@ -75,6 +75,7 @@ the current run is a 409, so a late Stop can't hit another tab's run.
 | 400 / 405 / 415 | Bad body or unknown field / wrong method / not JSON |
 | 401 / 403 | No live session / wrong Origin. Checked before the body is read |
 | 409 | A run is on, or `after` is out of date. The body carries the current state |
+| 503 | The UI is closing, so no new run is accepted |
 
 - **CSRF:** the session secret is a custom header no other site has, a
   cross-origin page would need a preflight the server never grants, and

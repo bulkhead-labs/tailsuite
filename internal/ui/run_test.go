@@ -662,7 +662,7 @@ func TestRunPostWhileClosingIsUnavailable(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	req := httptest.NewRequest(http.MethodPost, s.origin()+"/api/run", strings.NewReader(`{"after":1}`))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, s.origin()+"/api/run", strings.NewReader(`{"after":1}`))
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}

@@ -1,0 +1,223 @@
+package runner
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/bulkhead-labs/tailsuite/internal/suite"
+)
+
+// Compare returns human-readable differences between two runs' structured
+// results, or nil when they agree (decision 0044). It is order-independent
+// over tests, pairs, warnings and structured refusals.
+//
+// It compares:
+//   - the run: Engine, Version, Profile, Strict, Warnings (sorted), every
+//     Summary count, and Exit;
+//   - each test by Name: Result, Cause, Skipped and SkippedBy (its Flag and
+//     Value);
+//   - each pair keyed by (From, To, Probe): Result, Cause, and Refusals as
+//     structured fields (Engine, Capability, Rule, Change).
+//
+// It ignores prose Reason, probe Outcome and Control, half-level detail,
+// timings, run IDs and marker ports: those explain a verdict or vary
+// between two valid labs, not what was proven. Structured Cause and
+// Refusals still catch an UNKNOWN or REFUSED for a different reason.
+func Compare(a, b *Run) []string {
+	if a == nil || b == nil {
+		if a == nil && b == nil {
+			return nil
+		}
+		return []string{"one run is missing"}
+	}
+	var diffs []string
+	add := func(format string, args ...any) {
+		diffs = append(diffs, fmt.Sprintf(format, args...))
+	}
+	if a.Engine != b.Engine {
+		add("engine: %q != %q", a.Engine, b.Engine)
+	}
+	if a.Version != b.Version {
+		add("version: %q != %q", a.Version, b.Version)
+	}
+	if a.Profile != b.Profile {
+		add("profile: %q != %q", a.Profile, b.Profile)
+	}
+	if a.Strict != b.Strict {
+		add("strict: %v != %v", a.Strict, b.Strict)
+	}
+	wa, wb := slices.Clone(a.Warnings), slices.Clone(b.Warnings)
+	slices.Sort(wa)
+	slices.Sort(wb)
+	if !slices.Equal(wa, wb) {
+		add("warnings: %q != %q", wa, wb)
+	}
+	if a.Summary.Pass != b.Summary.Pass {
+		add("summary.pass: %d != %d", a.Summary.Pass, b.Summary.Pass)
+	}
+	if a.Summary.Fail != b.Summary.Fail {
+		add("summary.fail: %d != %d", a.Summary.Fail, b.Summary.Fail)
+	}
+	if a.Summary.Unknown != b.Summary.Unknown {
+		add("summary.unknown: %d != %d", a.Summary.Unknown, b.Summary.Unknown)
+	}
+	if a.Summary.Refused != b.Summary.Refused {
+		add("summary.refused: %d != %d", a.Summary.Refused, b.Summary.Refused)
+	}
+	if a.Summary.Skipped != b.Summary.Skipped {
+		add("summary.skipped: %d != %d", a.Summary.Skipped, b.Summary.Skipped)
+	}
+	if a.Exit != b.Exit {
+		add("exit: %d != %d", a.Exit, b.Exit)
+	}
+
+	ta, dupsA := indexTests(a.Tests)
+	tb, dupsB := indexTests(b.Tests)
+	if len(dupsA) > 0 {
+		add("tests with duplicate names in the first run: %q", dupsA)
+	}
+	if len(dupsB) > 0 {
+		add("tests with duplicate names in the second run: %q", dupsB)
+	}
+	names := map[string]bool{}
+	for n := range ta {
+		names[n] = true
+	}
+	for n := range tb {
+		names[n] = true
+	}
+	sorted := make([]string, 0, len(names))
+	for n := range names {
+		sorted = append(sorted, n)
+	}
+	slices.Sort(sorted)
+	for _, name := range sorted {
+		aTest, inA := ta[name]
+		bTest, inB := tb[name]
+		switch {
+		case !inA:
+			add("test %q is only in the second run", name)
+			continue
+		case !inB:
+			add("test %q is only in the first run", name)
+			continue
+		}
+		if aTest.Result != bTest.Result {
+			add("test %q result: %s != %s", name, aTest.Result, bTest.Result)
+		}
+		if aTest.Cause != bTest.Cause {
+			add("test %q cause: %q != %q", name, aTest.Cause, bTest.Cause)
+		}
+		if aTest.Skipped != bTest.Skipped || !sameSkip(aTest.SkippedBy, bTest.SkippedBy) {
+			add("test %q skipped: %s != %s", name, skipString(aTest.Skipped, aTest.SkippedBy), skipString(bTest.Skipped, bTest.SkippedBy))
+		}
+		comparePairs(name, aTest.Pairs, bTest.Pairs, add)
+	}
+	return diffs
+}
+
+func indexTests(tests []TestResult) (map[string]TestResult, []string) {
+	out := map[string]TestResult{}
+	var dups []string
+	for _, t := range tests {
+		if _, ok := out[t.Name]; ok && !slices.Contains(dups, t.Name) {
+			dups = append(dups, t.Name)
+		}
+		out[t.Name] = t
+	}
+	slices.Sort(dups)
+	return out, dups
+}
+
+func sameSkip(a, b *suite.Skip) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Flag == b.Flag && a.Value == b.Value
+}
+
+func skipString(skipped string, by *suite.Skip) string {
+	if by == nil {
+		return fmt.Sprintf("%q", skipped)
+	}
+	return fmt.Sprintf("%q (by %s %q)", skipped, by.Flag, by.Value)
+}
+
+type pairKey struct {
+	from, to, probe string
+}
+
+func (k pairKey) String() string {
+	return fmt.Sprintf("(%s -> %s, %s)", k.from, k.to, k.probe)
+}
+
+func comparePairs(test string, a, b []PairResult, add func(string, ...any)) {
+	index := func(ps []PairResult) map[pairKey][]PairResult {
+		out := map[pairKey][]PairResult{}
+		for _, p := range ps {
+			k := pairKey{from: p.From, to: p.To, probe: p.Probe}
+			out[k] = append(out[k], p)
+		}
+		for k := range out {
+			slices.SortFunc(out[k], func(x, y PairResult) int {
+				return strings.Compare(pairSignature(x), pairSignature(y))
+			})
+		}
+		return out
+	}
+	ia, ib := index(a), index(b)
+	keys := map[pairKey]bool{}
+	for k := range ia {
+		keys[k] = true
+	}
+	for k := range ib {
+		keys[k] = true
+	}
+	sorted := make([]pairKey, 0, len(keys))
+	for k := range keys {
+		sorted = append(sorted, k)
+	}
+	slices.SortFunc(sorted, func(x, y pairKey) int {
+		if c := strings.Compare(x.from, y.from); c != 0 {
+			return c
+		}
+		if c := strings.Compare(x.to, y.to); c != 0 {
+			return c
+		}
+		return strings.Compare(x.probe, y.probe)
+	})
+	for _, k := range sorted {
+		pa, pb := ia[k], ib[k]
+		if len(pa) != len(pb) {
+			add("test %q pair %s: %d pair(s) != %d pair(s)", test, k, len(pa), len(pb))
+			continue
+		}
+		for i := range pa {
+			x, y := pa[i], pb[i]
+			if x.Result != y.Result {
+				add("test %q pair %s result: %s != %s", test, k, x.Result, y.Result)
+			}
+			if x.Cause != y.Cause {
+				add("test %q pair %s cause: %q != %q", test, k, x.Cause, y.Cause)
+			}
+			ra, rb := refusalStrings(x.Refusals), refusalStrings(y.Refusals)
+			if !slices.Equal(ra, rb) {
+				add("test %q pair %s refusals: %v != %v", test, k, ra, rb)
+			}
+		}
+	}
+}
+
+func pairSignature(p PairResult) string {
+	return fmt.Sprintf("%s\x00%s\x00%s", p.Result, p.Cause, strings.Join(refusalStrings(p.Refusals), "\x01"))
+}
+
+func refusalStrings(refusals []suite.Refusal) []string {
+	out := make([]string, len(refusals))
+	for i, r := range refusals {
+		out[i] = fmt.Sprintf("engine=%s capability=%s rule=%s change=%s", r.Engine, r.Capability, r.Rule, r.Change)
+	}
+	slices.Sort(out)
+	return out
+}

@@ -73,7 +73,7 @@ func TestInitUpTestDown(t *testing.T) {
 		t.Fatalf("test started its own lab with up's running: %s", errOut)
 	}
 	// up serves the local UI: the map, then that run's results (#11).
-	checkUI(t, upOut.String())
+	base, sess := checkUI(t, upOut.String())
 	if got := results(t, out); got.Summary != own.Summary {
 		t.Errorf("on the lab that's up: %+v; on its own lab: %+v", got.Summary, own.Summary)
 	}
@@ -84,7 +84,6 @@ func TestInitUpTestDown(t *testing.T) {
 	// Page runs (decision 0038): the full suite gives the same summary on
 	// the same lab, never a second lab, and a second POST while busy is a
 	// 409 carrying the current state.
-	base, sess := uiAuth(t, upOut.String())
 	labsBefore := dockerRuns(t)
 	code, body := uiCall(t, http.MethodPost, base, sess, "/api/run", `{"after":0}`)
 	if code != http.StatusAccepted {
@@ -624,33 +623,15 @@ func dockerRuns(t *testing.T) []string {
 }
 
 // checkUI trades up's one-time link for a session, as the page does, and
-// reads the stream: the map of the lab, then the last run's results.
-func checkUI(t *testing.T, upOut string) {
+// reads the stream: the view of the lab, then the last run's results. It
+// returns the link's base and session for the page-run calls.
+func checkUI(t *testing.T, upOut string) (base, session string) {
 	t.Helper()
-	link := uiLink.FindString(upOut)
-	if link == "" {
-		t.Fatalf("up printed no link to the local UI:\n%s", upOut)
-	}
-	base, secret, _ := strings.Cut(link, "/#")
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/session", nil)
-	req.Header.Set("Origin", base)
-	req.Header.Set("X-Tailsuite-Link", secret)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var sess struct{ Session string }
-	_ = json.NewDecoder(res.Body).Decode(&sess)
-	_ = res.Body.Close()
-	if res.StatusCode != http.StatusOK || sess.Session == "" {
-		t.Fatalf("trading up's link: %d", res.StatusCode)
-	}
-	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/events", nil)
+	base, session = uiAuth(t, upOut)
+	req, _ := http.NewRequest(http.MethodGet, base+"/api/events", nil)
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
-	req.Header.Set("X-Tailsuite-Session", sess.Session)
-	res, err = http.DefaultClient.Do(req)
+	req.Header.Set("X-Tailsuite-Session", session)
+	res, err := uiHTTP.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -659,7 +640,7 @@ func checkUI(t *testing.T, upOut string) {
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	var event string
 	seen := map[string]string{}
-	for sc.Scan() && len(seen) < 2 {
+	for sc.Scan() && len(seen) < 3 {
 		line := sc.Text()
 		if e, ok := strings.CutPrefix(line, "event: "); ok {
 			event = e
@@ -668,7 +649,8 @@ func checkUI(t *testing.T, upOut string) {
 			seen[event] = d
 		}
 	}
-	if !strings.Contains(seen["view"], `"laptop"`) || !strings.Contains(seen["results"], `"summary"`) {
-		t.Errorf("the UI's stream: view %.80q, results %.80q", seen["view"], seen["results"])
+	if !strings.Contains(seen["view"], `"laptop"`) || !strings.Contains(seen["run"], `"idle"`) || !strings.Contains(seen["results"], `"summary"`) {
+		t.Errorf("the UI's stream: view %.80q, run %.80q, results %.80q", seen["view"], seen["run"], seen["results"])
 	}
+	return base, session
 }

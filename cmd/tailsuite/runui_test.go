@@ -117,6 +117,34 @@ func TestRunFromPageBrokenSuiteLeavesResultsAlone(t *testing.T) {
 	}
 }
 
+func TestRunFromPageUnknownProfileAndTestFailAsRuns(t *testing.T) {
+	dir := initProject(t)
+	if err := os.MkdirAll(filepath.Join(dir, stateDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := []byte(`{"version":"keep"}`)
+	results := filepath.Join(dir, stateDir, "results.json")
+	if err := os.WriteFile(results, sentinel, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	on := func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned) (*runner.Run, error) {
+		t.Error("an unknown profile or test reached the lab")
+		return nil, nil
+	}
+	if _, _, err := runFromPage(context.Background(), dir, suite.Options{Profile: "nope"}, "headscale", on); err == nil || !strings.Contains(err.Error(), `no profile "nope"`) {
+		t.Errorf("unknown profile: %v", err)
+	}
+	if _, _, err := runFromPage(context.Background(), dir, suite.Options{Test: "no such test"}, "headscale", on); err == nil || !strings.Contains(err.Error(), `test "no such test" matches no test`) {
+		t.Errorf("unknown test: %v", err)
+	}
+	if b, _ := os.ReadFile(results); string(b) != string(sentinel) {
+		t.Errorf("results changed to %q", b)
+	}
+	if _, ok, _ := readState(dir); ok {
+		t.Error("a failed page run left a lab state")
+	}
+}
+
 func TestRunFromPageSaveFailureFailsTheRun(t *testing.T) {
 	dir := initProject(t)
 	if err := os.WriteFile(filepath.Join(dir, stateDir), []byte("not a directory"), 0o600); err != nil {

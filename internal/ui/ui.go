@@ -37,6 +37,13 @@ const csp = "default-src 'self'; connect-src 'self'; frame-ancestors 'none'; bas
 // pollEvery is how often the results file is checked for a new run.
 const pollEvery = 500 * time.Millisecond
 
+// mtimeLag bounds how far a results file's mtime can trail the wall clock
+// that recorded a UI's start. Linux stamps mtime from a coarse clock, a few
+// ms behind time.Now() (about 5.6 ms was seen on tmpfs), so a run written
+// just after Start can have an mtime just before it. Only files this close or
+// newer can be this UI's run; older ones are another lab's.
+const mtimeLag = 100 * time.Millisecond
+
 // Options configure the server.
 type Options struct {
 	// View is the map drawn before any traffic.
@@ -428,7 +435,8 @@ func ResultsVersion(mod time.Time, data []byte) string {
 }
 
 // readResults reads the results file, if it's whole and was written at or
-// after since, compacted onto one line for an SSE data field.
+// after since (within mtimeLag), compacted onto one line for an SSE data
+// field.
 func (s *Server) readResults(since time.Time) (resultsFile, bool) {
 	f, err := os.Open(s.opts.Results)
 	if err != nil {
@@ -436,7 +444,7 @@ func (s *Server) readResults(since time.Time) (resultsFile, bool) {
 	}
 	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
-	if err != nil || fi.ModTime().Before(since.Truncate(time.Second)) {
+	if err != nil || fi.ModTime().Before(since.Add(-mtimeLag)) {
 		return resultsFile{}, false
 	}
 	b, err := io.ReadAll(f)

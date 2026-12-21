@@ -2,6 +2,7 @@ package suite
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -301,13 +302,73 @@ func TestSelectByTestExactName(t *testing.T) {
 func TestWarnings(t *testing.T) {
 	p, _ := startup(t)
 	planned := build(t)
-	p.Lab.Profiles = map[string]project.Profile{"pr": {Engine: "headscale", Skip: []string{"slow"}}}
-	w := Warnings(planned, p.Lab, "headscale")
-	if !slices.ContainsFunc(w, func(s string) bool {
-		return strings.Contains(s, "the web tier reaches the database") && strings.Contains(s, "no profile")
-	}) {
-		t.Errorf("%v", w)
-	}
+
+	t.Run("only non-default profiles leave the implicit default running everything", func(t *testing.T) {
+		lab := p.Lab
+		lab.Profiles = map[string]project.Profile{"pr": {Engine: "headscale", Skip: []string{"slow"}}}
+		if w := Warnings(planned, lab, "headscale"); len(w) != 0 {
+			t.Errorf("warnings = %v", w)
+		}
+	})
+	t.Run("a non-default profile's only doesn't hide tests from the implicit default", func(t *testing.T) {
+		lab := p.Lab
+		lab.Profiles = map[string]project.Profile{"smoke": {Engine: "headscale", Only: []string{"smoke"}}}
+		if w := Warnings(planned, lab, "headscale"); len(w) != 0 {
+			t.Errorf("warnings = %v", w)
+		}
+	})
+	t.Run("an explicit default counts once and its selection applies", func(t *testing.T) {
+		lab := p.Lab
+		lab.Profiles = map[string]project.Profile{
+			"default": {Engine: "headscale", Skip: []string{"slow"}},
+			"pr":      {Engine: "headscale", Skip: []string{"slow"}},
+		}
+		w := Warnings(planned, lab, "headscale")
+		if len(w) != 1 || !strings.Contains(w[0], "the web tier reaches the database") || !strings.Contains(w[0], "no profile") {
+			t.Errorf("warnings = %v", w)
+		}
+	})
+	t.Run("a test no profile runs still warns", func(t *testing.T) {
+		lab := p.Lab
+		lab.Profiles = map[string]project.Profile{
+			"default": {Engine: "headscale", Only: []string{"smoke"}},
+			"pr":      {Engine: "headscale", Only: []string{"smoke"}},
+		}
+		w := Warnings(planned, lab, "headscale")
+		if slices.ContainsFunc(w, func(s string) bool {
+			return strings.Contains(s, "engineers reach the web tier") && strings.Contains(s, "no profile")
+		}) {
+			t.Errorf("a smoke test warned: %v", w)
+		}
+		for _, pt := range planned {
+			if pt.Name == "engineers reach the web tier" {
+				continue
+			}
+			if !slices.ContainsFunc(w, func(s string) bool {
+				return strings.Contains(s, fmt.Sprintf("test %q", pt.Name)) && strings.Contains(s, "no profile in lab.yaml runs it")
+			}) {
+				t.Errorf("no never-run warning for %q: %v", pt.Name, w)
+			}
+		}
+		if len(w) != len(planned)-1 {
+			t.Errorf("warnings = %v", w)
+		}
+	})
+	t.Run("refused everywhere warns when the implicit default shares the engine", func(t *testing.T) {
+		tst := byName(t, planned, "engineers reach the web tier")
+		for i := range tst.Pairs {
+			tst.Pairs[i].Needs.Refused = []string{"synthetic refusal"}
+		}
+		lab := project.Lab{Profiles: map[string]project.Profile{"pr": {Engine: "headscale"}}}
+		w := Warnings([]Planned{tst}, lab, "headscale")
+		if len(w) != 1 || !strings.Contains(w[0], "every profile's engine (headscale) refuses it") {
+			t.Errorf("warnings = %v", w)
+		}
+		lab.Profiles = map[string]project.Profile{"nightly": {Engine: "tailscale"}}
+		if w := Warnings([]Planned{tst}, lab, "headscale"); len(w) != 0 {
+			t.Errorf("warnings with another implicit default engine = %v", w)
+		}
+	})
 }
 
 func TestNeedsOverApproximate(t *testing.T) {

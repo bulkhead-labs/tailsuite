@@ -3,6 +3,7 @@
 (function () {
   "use strict";
 
+  var Plan = window.TailsuitePlan;
   var REPO = "bulkhead-labs/tailsuite";
   var API = "https://api.github.com/repos/" + REPO;
   var BLOB = "https://github.com/" + REPO + "/blob/main/";
@@ -38,17 +39,12 @@
     return text.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-");
   }
 
-  function idNum(id) { return parseInt(String(id).replace(/\D/g, ""), 10) || 0; }
-
-  function flag(why) { return el("span", { class: "flag", title: why, text: "check" }); }
-
   // The plan contradicts itself when "Current milestone" isn't the lowest one it doesn't call done.
   function checkCurrent(plan) {
-    var expected = Object.keys(plan.status).filter(function (id) { return !isDone(plan.status[id]); })
-      .sort(function (a, b) { return idNum(a) - idNum(b); })[0] || "";
-    if (expected === plan.currentId) return;
+    var why = Plan.currentProblem(plan);
+    if (!why) return;
     $("now-milestone").appendChild(document.createTextNode(" "));
-    $("now-milestone").appendChild(flag("The plan names " + (plan.currentId || "nothing") + ", but the lowest milestone not done is " + (expected || "none")));
+    $("now-milestone").appendChild(Plan.flag(why));
   }
 
   // A list showing one message and a link to the same data on GitHub.
@@ -97,33 +93,8 @@
     });
   }
 
-  // What docs/plan.md says: the current milestone, the last-checked date, each milestone's status.
-  function readPlan(md) {
-    var current = ((md.match(/Current milestone:\s*\*\*([\s\S]+?)\*\*/) || [])[1] || "").replace(/\s+/g, " ").replace(/\.$/, "");
-    var checked = (md.match(/Last checked against the repo:\s*(\d{4}-\d{2}-\d{2})/) || [])[1] || "";
-    var status = {};
-    md.split("\n").forEach(function (line) {
-      var m = line.match(/^\|\s*\*\*(M\d+)\*\*\s*\|[^|]*\|\s*([^|]+?)\s*\|/);
-      if (m) status[m[1]] = m[2];
-    });
-    return { loaded: !!md, current: current, currentId: (current.match(/M\d+/) || [""])[0], checked: checked, status: status };
-  }
-
-  function isDone(s) { return /^done\b/i.test((s || "").trim()); }
-
-  // Where the plan and GitHub disagree about one milestone. Empty when they agree.
-  function disagrees(planStatus, ms) {
-    var s = (planStatus || "").trim().toLowerCase();
-    if (!s) return "This milestone is on GitHub but not in the plan";
-    if (/^not started\b/.test(s) && ms.closed_issues > 0) return "Issues are closed, but the plan says not started";
-    if (isDone(s) && ms.open_issues > 0) return "The plan says done, but issues are still open";
-    if (isDone(s) && ms.state !== "closed") return "The plan says done, but the GitHub milestone is still open";
-    if (ms.state === "closed" && !isDone(s)) return "The GitHub milestone is closed, but the plan doesn't say done";
-    return "";
-  }
-
   function pillFor(status) {
-    var c = "pill" + (/progress/i.test(status) ? " pill--progress" : isDone(status) ? " pill--done" : "");
+    var c = "pill" + (/progress/i.test(status) ? " pill--progress" : Plan.isDone(status) ? " pill--done" : "");
     return el("span", { class: c, text: status || "Not in plan" });
   }
 
@@ -132,13 +103,13 @@
     ol.innerHTML = "";
     var closed = 0, total = 0, seen = {};
     list.sort(function (a, b) { return a.number - b.number; }).forEach(function (ms) {
-      var id = (ms.title.match(/^M\d+/) || [""])[0];
+      var id = Plan.milestoneId(ms.title);
       seen[id] = true;
       var count = ms.open_issues + ms.closed_issues;
       closed += ms.closed_issues; total += count;
       var pct = count ? Math.round((ms.closed_issues / count) * 100) : 0;
       var planStatus = plan.status[id];
-      var why = plan.loaded ? disagrees(planStatus, ms) : "";
+      var why = plan.loaded ? Plan.disagrees(planStatus, ms) : "";
       var fill = el("div", { class: "bar__fill" });
       ol.appendChild(el("li", { class: "ms" + (id === plan.currentId ? " ms--current" : "") }, [
         el("div", { class: "ms__id", text: id }),
@@ -147,7 +118,7 @@
           el("p", { class: "ms__desc", text: ms.description || "" })
         ]),
         el("div", { class: "ms__side" }, [
-          el("div", { class: "ms__status" }, [pillFor(plan.loaded ? planStatus : "Plan not loaded"), why ? flag(why) : null]),
+          el("div", { class: "ms__status" }, [pillFor(plan.loaded ? planStatus : "Plan not loaded"), why ? Plan.flag(why) : null]),
           el("div", { class: "bar", role: "img", "aria-label": pct + "% of issues closed" }, [fill]),
           el("span", { class: "ms__count", text: ms.closed_issues + " of " + count + " issues closed" })
         ])
@@ -155,11 +126,11 @@
       requestAnimationFrame(function () { fill.style.width = pct + "%"; });
     });
     // Milestones the plan lists that GitHub doesn't have.
-    Object.keys(plan.status).filter(function (id) { return !seen[id]; }).sort(function (a, b) { return idNum(a) - idNum(b); }).forEach(function (id) {
+    Plan.onlyInPlan(plan, seen).forEach(function (id) {
       ol.appendChild(el("li", { class: "ms" }, [
         el("div", { class: "ms__id", text: id }),
         el("div", {}, [el("p", { class: "ms__desc", text: "In docs/plan.md, but there is no GitHub milestone for it." })]),
-        el("div", { class: "ms__side" }, [el("div", { class: "ms__status" }, [pillFor(plan.status[id]), flag("In the plan but not on GitHub")])])
+        el("div", { class: "ms__side" }, [el("div", { class: "ms__status" }, [pillFor(plan.status[id]), Plan.flag("In the plan but not on GitHub")])])
       ]));
     });
     $("now-issues").textContent = closed + " / " + total;
@@ -191,7 +162,7 @@
     }).catch(function () {});
 
     var planP = getText("plan.md").then(function (md) {
-      var plan = readPlan(md);
+      var plan = Plan.readPlan(md);
       $("now-milestone").textContent = plan.current || "—";
       $("now-checked").textContent = plan.checked || "—";
       checkCurrent(plan);
@@ -201,7 +172,7 @@
       $("plan-doc").textContent = "Couldn't load docs/plan.md (" + err.message + ").";
       $("now-milestone").textContent = "—";
       $("now-checked").textContent = "—";
-      return readPlan("");
+      return Plan.readPlan("");
     });
 
     getText("decisions/README.md").then(function (md) {

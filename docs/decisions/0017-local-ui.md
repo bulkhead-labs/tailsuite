@@ -6,7 +6,10 @@ record's. Its map-first screen and Cytoscape.js in the stack are amended
 by [0036](0036-intents-first-verdict-and-map.md). Amended by
 [0038](0038-page-runs.md): the page may also start and stop runs of the
 project's own suite on the lab `up` holds; it still can't edit a project
-file, start or stop a lab, deploy, or reach a real tailnet.
+file, start or stop a lab, deploy, or reach a real tailnet. Amended by
+[0041](0041-status-page-plan-tests.md): "no Node" is narrowed to the local
+UI and the release; the CI/dev shell has Node as the status page's test
+runner only.
 
 ## Context
 

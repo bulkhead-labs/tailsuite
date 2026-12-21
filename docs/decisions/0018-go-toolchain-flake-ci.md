@@ -6,7 +6,9 @@ Status: **accepted** (2026-10-25). Built in #1. Refines
 Amended by [0024](0024-merge-commits.md): with merge commits, "every
 commit on `main` keeps its run" means every push to `main`. Extended by
 [0040](0040-dco-check-in-ci.md): CI checks DCO sign-off on every PR
-commit.
+commit. Amended by [0041](0041-status-page-plan-tests.md): the `ci` shell
+also has `nodejs` for the status page's unit tests, and "Lint and unit"
+runs `node --test tests/statuspage/plan.test.cjs`.
 
 ## Context
 

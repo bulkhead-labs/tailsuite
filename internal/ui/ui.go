@@ -6,10 +6,12 @@ package ui
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -45,6 +47,10 @@ type Options struct {
 	// Run starts and stops runs of the project's suite on the lab up holds
 	// (decision 0038). Nil hides the Run button and /api/run.
 	Run RunFunc
+	// RefreshView rebuilds the view from the project on disk for a new
+	// results file, before its results are sent (decision 0039). Nil keeps
+	// View as it is.
+	RefreshView func() (View, error)
 	// now is the clock, for tests.
 	now func() time.Time
 	// runTimeout and closeWait are bounds for tests; zero means runLimit
@@ -74,10 +80,14 @@ type Server struct {
 
 	mu        sync.Mutex
 	view      View
+	viewGen   uint64 // changes whenever the view is replaced
+	viewFor   string // the results file version the view was built for
 	run       RunState
 	cancelRun context.CancelFunc
 	runDone   chan struct{}
 	closed    bool
+
+	refreshMu sync.Mutex // serialises RefreshView calls
 
 	wakeMu sync.Mutex
 	wake   chan struct{}
@@ -294,9 +304,10 @@ func (s *Server) authorized(w http.ResponseWriter, r *http.Request) bool {
 // events streams Server-Sent Events: on connect view, run, then results if
 // there are any; later view changes, new results and run state changes. A
 // pass copies the state first, then reads the results file, and sends
-// view, results, run, so done never arrives before its results. The
-// session is checked again before each event, so a session ended by a
-// reused link stops streaming.
+// view, results, run, so done never arrives before its results. A new
+// results file rebuilds the view first (#99), so results never arrive
+// under old rules. The session is checked again before each event, so a
+// session ended by a reused link stops streaming.
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		apiError(w, http.StatusMethodNotAllowed, errors.New("GET only"))
@@ -333,9 +344,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		}
 		return b, send(event, b)
 	}
-	started := s.started
-	// On connect: view, run, then results if there are any.
-	view, run := s.snapshot()
+	// On connect: view, run, then results if there are any. Any newer
+	// results rebuild the view before either event is sent.
+	view, run, rf, hasResults := s.resultsView()
 	lastView, okV := sendValue("view", view)
 	if !okV {
 		return
@@ -346,9 +357,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 	var lastResults []byte
 	// Only runs since the UI started: an older file is another lab's.
-	if b, ok := s.results(started); ok {
-		lastResults = b
-		if !send("results", b) {
+	if hasResults {
+		lastResults = rf.data
+		if !send("results", rf.data) {
 			return
 		}
 	}
@@ -357,9 +368,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	for {
 		wake := s.wakeChan()
 		// Copy the state first, then read the file, so done never arrives
-		// before its results.
-		view, run := s.snapshot()
-		b, has := s.results(started)
+		// before its results. Rebuild the view for new results before
+		// sending them, or hold the results back until a rebuild works.
+		view, run, rf, sendResults := s.resultsView()
 		viewJSON, err := json.Marshal(view)
 		if err != nil {
 			return
@@ -374,9 +385,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if has && !bytes.Equal(b, lastResults) {
-			lastResults = b
-			if !send("results", b) {
+		if sendResults && !bytes.Equal(rf.data, lastResults) {
+			lastResults = rf.data
+			if !send("results", rf.data) {
 				return
 			}
 		}
@@ -400,20 +411,126 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// results reads the results file, if it's whole and was written at or
+// resultsFile is one whole results file read for the page: the compact
+// JSON for the stream, and a version naming that write so the view is
+// rebuilt once per new run (#99).
+type resultsFile struct {
+	data    []byte
+	version string
+}
+
+// ResultsVersion names one write of a results file by its mtime, size and
+// SHA-256. The stream and saveResults use the same name so a page run's
+// saved view stays associated with the write it produced (#99).
+func ResultsVersion(mod time.Time, data []byte) string {
+	sum := sha256.Sum256(data)
+	return fmt.Sprintf("%d:%d:%x", mod.UnixNano(), len(data), sum)
+}
+
+// readResults reads the results file, if it's whole and was written at or
 // after since, compacted onto one line for an SSE data field.
-func (s *Server) results(since time.Time) ([]byte, bool) {
-	fi, err := os.Stat(s.opts.Results)
-	if err != nil || fi.ModTime().Before(since.Truncate(time.Second)) {
-		return nil, false
+func (s *Server) readResults(since time.Time) (resultsFile, bool) {
+	f, err := os.Open(s.opts.Results)
+	if err != nil {
+		return resultsFile{}, false
 	}
-	b, err := os.ReadFile(s.opts.Results)
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil || fi.ModTime().Before(since.Truncate(time.Second)) {
+		return resultsFile{}, false
+	}
+	b, err := io.ReadAll(f)
 	if err != nil || !json.Valid(b) {
-		return nil, false
+		return resultsFile{}, false
 	}
 	var out bytes.Buffer
 	if err := json.Compact(&out, b); err != nil {
-		return nil, false
+		return resultsFile{}, false
 	}
-	return out.Bytes(), true
+	return resultsFile{
+		data:    out.Bytes(),
+		version: ResultsVersion(fi.ModTime(), b),
+	}, true
+}
+
+// resultsView copies the run state, reads the current results file and
+// makes sure the view describes the project behind that exact write (#99).
+// If a newer write overtook the one it read while it waited or rebuilt, it
+// re-reads instead of labelling the newer project with the older version.
+// If the project can't be loaded for the current write, has is false so
+// the caller holds the results back until a later pass.
+func (s *Server) resultsView() (View, RunState, resultsFile, bool) {
+	for {
+		view, run := s.snapshot()
+		rf, has := s.readResults(s.started)
+		if !has {
+			return view, run, resultsFile{}, false
+		}
+		if v, ok := s.ensureViewFor(rf); ok {
+			return v, run, rf, true
+		}
+		// A broken project leaves the same write unexplained: hold the
+		// results. If a newer write replaced it, re-read and try again.
+		cur, still := s.readResults(s.started)
+		if still && cur.version == rf.version {
+			return view, run, rf, false
+		}
+	}
+}
+
+// ensureViewFor makes sure the view describes the project behind rf
+// before results are sent (decision 0039). Without a RefreshView hook it
+// leaves the view alone. A hook that can't load the project keeps the
+// last good view and returns ok false, so the new results wait for a
+// later pass rather than being explained by old rules. If another write
+// overtook rf while this caller waited or rebuilt, it returns ok false
+// without associating the view with rf; the caller re-reads the current
+// results and retries, so old results never pair with a newer view.
+func (s *Server) ensureViewFor(rf resultsFile) (View, bool) {
+	if s.opts.RefreshView == nil {
+		v, _ := s.snapshot()
+		return v, true
+	}
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	s.mu.Lock()
+	if s.viewFor == rf.version {
+		v := s.view
+		s.mu.Unlock()
+		return v, true
+	}
+	gen := s.viewGen
+	s.mu.Unlock()
+	// Re-check the results file now that this caller holds refreshMu:
+	// while it waited, another write may have replaced rf and advanced
+	// the project on disk. Rebuilding now would load that newer project
+	// and wrongly stamp it with rf's older version.
+	if cur, ok := s.readResults(s.started); !ok || cur.version != rf.version {
+		return View{}, false
+	}
+	v, err := s.opts.RefreshView()
+	// Re-check after the rebuild too: a write that landed during it means
+	// the view may not describe rf's project, so don't associate it.
+	if cur, ok := s.readResults(s.started); !ok || cur.version != rf.version {
+		return View{}, false
+	}
+	s.mu.Lock()
+	if s.viewGen == gen {
+		if err == nil {
+			v.CanRun = s.opts.Run != nil
+			s.view = v
+			s.viewGen++
+			s.viewFor = rf.version
+			cur := s.view
+			s.mu.Unlock()
+			return cur, true
+		}
+		s.mu.Unlock()
+		return View{}, false
+	}
+	// Another goroutine updated the view while this one rebuilt it.
+	cur := s.view
+	ok := s.viewFor == rf.version
+	s.mu.Unlock()
+	return cur, ok
 }

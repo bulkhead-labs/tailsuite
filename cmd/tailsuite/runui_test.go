@@ -60,15 +60,22 @@ func TestRunFromPageRefusedTofuSavesAllRefused(t *testing.T) {
 		called = true
 		return nil, nil
 	}
-	v, r, err := runFromPage(context.Background(), dir, suite.Options{}, "headscale", on)
+	res, r, err := runFromPage(context.Background(), dir, suite.Options{}, "headscale", on)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if called {
 		t.Error("a refused tofu/ still reached the lab")
 	}
-	if v == nil || len(v.Profiles) == 0 || v.Profiles[0].Name != "default" || !v.Profiles[0].Runnable {
+	if res == nil || res.View == nil {
+		t.Fatal("runFromPage returned no view")
+	}
+	v := res.View
+	if len(v.Profiles) == 0 || v.Profiles[0].Name != "default" || !v.Profiles[0].Runnable {
 		t.Errorf("view profiles = %+v", v)
+	}
+	if res.SavedVersion == "" {
+		t.Error("runFromPage returned no saved results version")
 	}
 	if r == nil || r.Exit != 2 || r.Summary.Refused == 0 || r.Summary.Pass+r.Summary.Fail+r.Summary.Unknown != 0 {
 		t.Fatalf("run = %+v", r)
@@ -78,9 +85,17 @@ func TestRunFromPageRefusedTofuSavesAllRefused(t *testing.T) {
 			t.Errorf("%s: %s cause %q", tr.Name, tr.Result, tr.Cause)
 		}
 	}
-	b, err := os.ReadFile(filepath.Join(dir, stateDir, "results.json"))
+	results := filepath.Join(dir, stateDir, "results.json")
+	b, err := os.ReadFile(results)
 	if err != nil {
 		t.Fatalf("results file: %v", err)
+	}
+	fi, err := os.Stat(results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := ui.ResultsVersion(fi.ModTime(), b); res.SavedVersion != want {
+		t.Errorf("saved version = %q, want the file write's version %q", res.SavedVersion, want)
 	}
 	var saved runner.Run
 	if err := json.Unmarshal(b, &saved); err != nil || saved.Exit != r.Exit || saved.Summary != r.Summary {
@@ -110,12 +125,12 @@ func TestRunFromPageBrokenSuiteLeavesResultsAlone(t *testing.T) {
 		called = true
 		return nil, nil
 	}
-	v, r, err := runFromPage(context.Background(), dir, suite.Options{}, "headscale", on)
+	res, r, err := runFromPage(context.Background(), dir, suite.Options{}, "headscale", on)
 	if err == nil {
 		t.Fatal("a broken suite ran")
 	}
-	if called || v != nil || r != nil {
-		t.Errorf("called %v, view %v, run %v", called, v, r)
+	if called || res != nil || r != nil {
+		t.Errorf("called %v, result %v, run %v", called, res, r)
 	}
 	if b, _ := os.ReadFile(results); string(b) != string(sentinel) {
 		t.Errorf("results changed to %q", b)
@@ -166,15 +181,15 @@ func TestRunFromPageCancelledBeforeSaveDropsResults(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	v, r, err := runFromPage(ctx, dir, suite.Options{}, "headscale", func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned) (*runner.Run, error) {
+	res, r, err := runFromPage(ctx, dir, suite.Options{}, "headscale", func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned) (*runner.Run, error) {
 		t.Error("a cancelled run reached the lab")
 		return nil, nil
 	})
 	if err == nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled run: %v, want context.Canceled", err)
 	}
-	if v != nil || r != nil {
-		t.Errorf("cancelled run returned view %v, run %v", v, r)
+	if res != nil || r != nil {
+		t.Errorf("cancelled run returned result %v, run %v", res, r)
 	}
 	if b, _ := os.ReadFile(results); string(b) != string(sentinel) {
 		t.Errorf("a cancelled run saved results %q", b)
@@ -189,12 +204,44 @@ func TestRunFromPageSaveFailureFailsTheRun(t *testing.T) {
 	on := func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned) (*runner.Run, error) {
 		return &runner.Run{Engine: "headscale", Exit: 0}, nil
 	}
-	v, r, err := runFromPage(context.Background(), dir, suite.Options{}, "headscale", on)
+	res, r, err := runFromPage(context.Background(), dir, suite.Options{}, "headscale", on)
 	if err == nil || !strings.Contains(err.Error(), "saving the results") {
 		t.Errorf("save failure: %v", err)
 	}
-	if v != nil || r == nil {
-		t.Errorf("view %v run %v", v, r)
+	if res != nil || r == nil {
+		t.Errorf("result %v run %v", res, r)
+	}
+}
+
+func TestSaveResultsVersionNamesItsWriteNotALaterOne(t *testing.T) {
+	dir := initProject(t)
+	first, err := saveResults(dir, &runner.Run{Engine: "headscale", Exit: 0, Summary: runner.Summary{Pass: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == "" {
+		t.Fatal("saveResults returned no version")
+	}
+	results := filepath.Join(dir, stateDir, "results.json")
+	b, err := os.ReadFile(results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := ui.ResultsVersion(fi.ModTime(), b); first != want {
+		t.Errorf("version = %q, want the saved file's version %q", first, want)
+	}
+	// A later write gets its own version and doesn't change the version
+	// already returned for the page run's write (#99).
+	second, err := saveResults(dir, &runner.Run{Engine: "headscale", Exit: 1, Summary: runner.Summary{Fail: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second == "" || second == first {
+		t.Errorf("second write version = %q, want a new version (first %q)", second, first)
 	}
 }
 
@@ -215,10 +262,14 @@ func TestRunFromPageRebuildsViewFromEditedPolicy(t *testing.T) {
 	on := func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned) (*runner.Run, error) {
 		return &runner.Run{Engine: "headscale", Exit: 0}, nil
 	}
-	v, _, err := runFromPage(context.Background(), dir, suite.Options{}, "headscale", on)
+	res, _, err := runFromPage(context.Background(), dir, suite.Options{}, "headscale", on)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if res == nil || res.View == nil {
+		t.Fatal("runFromPage returned no view")
+	}
+	v := res.View
 	for _, r := range v.Rules {
 		if strings.Contains(r.Comment, "Engineers reach the web tier") {
 			t.Errorf("the rebuilt view still has the removed rule: %+v", r)
@@ -231,6 +282,150 @@ func TestRunFromPageRebuildsViewFromEditedPolicy(t *testing.T) {
 		if p.From == "laptop" && p.To == "server" {
 			t.Errorf("the rebuilt view still draws the removed path: %+v", p)
 		}
+	}
+}
+
+func TestStartUIRefreshesViewAfterTerminalResults(t *testing.T) {
+	dir := initProject(t)
+	p, err := project.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := startUI(context.Background(), dir, p, "", "headscale", false, false, false, nil, &lockedBuf{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(u.close)
+	link, _, err := u.srv.NewLink()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, secret, ok := strings.Cut(link, "/#")
+	if !ok {
+		t.Fatalf("link %q", link)
+	}
+	trade := httptest.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/session", nil)
+	trade.Header.Set("Origin", base)
+	trade.Header.Set("X-Tailsuite-Link", secret)
+	rec := httptest.NewRecorder()
+	u.srv.ServeHTTP(rec, trade)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("trade: %d %s", rec.Code, rec.Body.Bytes())
+	}
+	var traded struct{ Session string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &traded); err != nil || traded.Session == "" {
+		t.Fatalf("trade response: %s (%v)", rec.Body.Bytes(), err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("X-Tailsuite-Session", traded.Session)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	sc := bufio.NewScanner(res.Body)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	next := func() (string, string) {
+		t.Helper()
+		event := ""
+		for sc.Scan() {
+			line := sc.Text()
+			if e, ok := strings.CutPrefix(line, "event: "); ok {
+				event = e
+			}
+			if d, ok := strings.CutPrefix(line, "data: "); ok && event != "" {
+				return event, d
+			}
+		}
+		t.Fatalf("the stream ended: %v", sc.Err())
+		return "", ""
+	}
+	if ev, data := next(); ev != "view" || !strings.Contains(data, "Engineers reach the web tier") {
+		t.Fatalf("initial view %s %s", ev, data)
+	}
+	if ev, _ := next(); ev != "run" {
+		t.Fatalf("initial run event = %s", ev)
+	}
+
+	// A terminal test after a policy edit: the page gets the new rules
+	// and paths before the new results (#99).
+	pol := filepath.Join(dir, "policy.hujson")
+	b, err := os.ReadFile(pol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const grant = "{\"src\": [\"group:eng\"], \"dst\": [\"tag:prod\"], \"ip\": [\"tcp:80\"]},"
+	if !strings.Contains(string(b), grant) {
+		t.Fatalf("the template policy has no %s", grant)
+	}
+	if err := os.WriteFile(pol, []byte(strings.Replace(string(b), grant, "", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := saveResults(dir, &runner.Run{Engine: "headscale", Exit: 0, Summary: runner.Summary{Pass: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	ev, data := next()
+	if ev != "view" {
+		t.Fatalf("after terminal results: first event %s %s, want the refreshed view first", ev, data)
+	}
+	var view ui.View
+	if err := json.Unmarshal([]byte(data), &view); err != nil {
+		t.Fatalf("refreshed view %q: %v", data, err)
+	}
+	if len(view.Rules) != 2 {
+		t.Errorf("refreshed view rules = %d, want 2: %+v", len(view.Rules), view.Rules)
+	}
+	for _, r := range view.Rules {
+		if strings.Contains(r.Comment, "Engineers reach the web tier") {
+			t.Errorf("the refreshed view still has the removed rule: %+v", r)
+		}
+	}
+	for _, p := range view.Paths {
+		if p.From == "laptop" && p.To == "server" {
+			t.Errorf("the refreshed view still draws the removed path: %+v", p)
+		}
+	}
+	if ev, data := next(); ev != "results" || !strings.Contains(data, `"pass":1`) {
+		t.Errorf("after refreshed view: %s %s, want the results", ev, data)
+	}
+
+	// A broken suite during the refresh is a problem on the page, not a
+	// reason to stop the UI, and the results still arrive after it.
+	bad := "version: 1\ntests:\n  - {name: bad, from: nobody, to: db, port: 1, expect: allow}\n"
+	if err := os.WriteFile(filepath.Join(dir, "tests", "bad.yaml"), []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := saveResults(dir, &runner.Run{Engine: "headscale", Exit: 0, Summary: runner.Summary{Pass: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	ev, data = next()
+	if ev != "view" {
+		t.Fatalf("after breaking the suite: first event %s %s, want the refreshed view", ev, data)
+	}
+	var broken ui.View
+	if err := json.Unmarshal([]byte(data), &broken); err != nil {
+		t.Fatal(err)
+	}
+	if len(broken.Problems) == 0 {
+		t.Errorf("refreshed view after a broken suite has no problems: %+v", broken)
+	}
+	if ev, data := next(); ev != "results" || !strings.Contains(data, `"pass":2`) {
+		t.Errorf("after broken-suite refreshed view: %s %s, want the results", ev, data)
+	}
+
+	// A policy that no longer loads is an error from the refresher; the
+	// server keeps its last good view and its stream alive.
+	if err := os.WriteFile(pol, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := viewRefresher(dir, "headscale")(); err == nil {
+		t.Error("a broken policy refreshed without an error")
 	}
 }
 
@@ -286,13 +481,13 @@ func TestPageRunDefaultProfileWithNoDefaultInLab(t *testing.T) {
 		t.Fatal(err)
 	}
 	gotProfile := make(chan string, 1)
-	run := func(ctx context.Context, req ui.RunRequest, progress func(int, int)) (*ui.View, error) {
-		v, _, err := runFromPage(ctx, dir, suite.Options{Profile: req.Profile, Test: req.Test}, "headscale",
+	run := func(ctx context.Context, req ui.RunRequest, progress func(int, int)) (*ui.RunResult, error) {
+		res, _, err := runFromPage(ctx, dir, suite.Options{Profile: req.Profile, Test: req.Test}, "headscale",
 			func(_ context.Context, _ string, _ *project.Project, o suite.Options, _ engine.Lowering, _ []suite.Planned) (*runner.Run, error) {
 				gotProfile <- o.Profile
 				return &runner.Run{Engine: "headscale", Profile: o.Profile, Exit: 0}, nil
 			})
-		return v, err
+		return res, err
 	}
 	results := filepath.Join(dir, stateDir, "results.json")
 	srv, err := ui.Start(ui.Options{

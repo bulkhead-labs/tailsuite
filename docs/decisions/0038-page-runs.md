@@ -8,7 +8,9 @@ process. Amends [0031](0031-the-local-ui-built.md): the session trade is
 no longer the only POST, the stream carries a `run` event, and the view
 can be re-sent. Amends
 [0036](0036-intents-first-verdict-and-map.md): the view isn't built only
-once, and the page gains a Run bar and a per-test button.
+once, and the page gains a Run bar and a per-test button. Amended by
+[0039](0039-view-refresh-on-results.md): a new results file from a
+terminal run also rebuilds the view before its results are sent.
 
 ## Context
 
@@ -141,8 +143,9 @@ the current run is a 409, so a late Stop can't hit another tab's run.
   reload or a second tab during a run sees it as busy.
 - **State changes wake the stream** through a channel; the 500 ms poll
   of `results.json` stays, for terminal runs. Each pass copies the state
-  first, then reads the file, and sends `view`, `results`, `run`, so
-  `done` never arrives before its results.
+  first, then reads the file, rebuilds the view for new results (0039),
+  and sends `view`, `results`, `run`, so `done` never arrives before its
+  results.
 - **Page runs reach the page through `results.json`**, exactly as
   terminal runs do.
 
@@ -190,7 +193,7 @@ the current run is a 409, so a late Stop can't hit another tab's run.
 - **The run's view is rebuilt from its project**, so edited rules and
   results agree on the same page.
 - **Rebuilding the view after a page run** closes the old-rules gap for
-  page runs; the terminal gap is #99.
+  page runs; **amended by 0039:** #99 closes the terminal gap too.
 
 ## Evidence (2026-12-21)
 
@@ -235,4 +238,5 @@ the current run is a 409, so a late Stop can't hit another tab's run.
 - **#88 (links on a tailnet) must decide whether a remote viewer may
   start runs.**
 - **A terminal `tailsuite test` on an edited policy still leaves the
-  page's view stale**; #99 tracks that.
+  page's view stale**; #99 tracks that. **Amended by 0039:** the view is
+  now refreshed from the project before terminal results are sent.

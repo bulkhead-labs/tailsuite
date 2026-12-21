@@ -20,6 +20,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox/docker"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 	"github.com/bulkhead-labs/tailsuite/internal/tofu"
+	"github.com/bulkhead-labs/tailsuite/internal/ui"
 )
 
 func cmdTest(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -280,7 +281,7 @@ func report(r *runner.Run, dir string, asJSON bool, junit string, stdout, stderr
 	}
 	writeErr := write(stdout, r)
 	// The last results, for the UI (#11). Losing them loses no result.
-	if err := saveResults(dir, r); err != nil {
+	if _, err := saveResults(dir, r); err != nil {
 		_, _ = fmt.Fprintf(stderr, "tailsuite: warning: couldn't save the results in %s: %v\n", stateDir, err)
 	}
 	if err := errors.Join(junitErr, writeErr); err != nil {
@@ -290,19 +291,20 @@ func report(r *runner.Run, dir string, asJSON bool, junit string, stdout, stderr
 }
 
 // saveResults writes the last run's JSON for the UI (#11), through a temp
-// file and a rename so a reader never sees half of it.
-func saveResults(dir string, r *runner.Run) error {
+// file and a rename so a reader never sees half of it. It returns the
+// version naming that write, for the page's view association (#99).
+func saveResults(dir string, r *runner.Run) (string, error) {
 	var b bytes.Buffer
 	if err := runner.WriteJSON(&b, r); err != nil {
-		return err
+		return "", err
 	}
 	state := filepath.Join(dir, stateDir)
 	if err := os.MkdirAll(state, 0o700); err != nil {
-		return err
+		return "", err
 	}
 	f, err := os.CreateTemp(state, "results-*.tmp")
 	if err != nil {
-		return err
+		return "", err
 	}
 	tmp := f.Name()
 	defer func() {
@@ -312,14 +314,22 @@ func saveResults(dir string, r *runner.Run) error {
 	}()
 	if _, err := f.Write(b.Bytes()); err != nil {
 		_ = f.Close()
-		return err
+		return "", err
 	}
 	if err := f.Close(); err != nil {
-		return err
+		return "", err
 	}
+	// Stat the temp inode before the rename: rename keeps its mtime and
+	// size, and a reader that later overwrites results.json must not
+	// change the version returned for this write.
+	fi, err := os.Stat(tmp)
+	if err != nil {
+		return "", err
+	}
+	version := ui.ResultsVersion(fi.ModTime(), b.Bytes())
 	if err := os.Rename(tmp, filepath.Join(state, "results.json")); err != nil {
-		return err
+		return "", err
 	}
 	tmp = ""
-	return nil
+	return version, nil
 }

@@ -219,6 +219,22 @@ func TestInitUpTestDown(t *testing.T) {
 	if got := results(t, out); got.Summary.Fail == 0 {
 		t.Errorf("no FAIL after the grant was removed: %+v", got.Summary)
 	}
+	// The terminal test wrote results after the policy edit: the page's
+	// view follows the new project before the next page run (#99).
+	terminalView := uiView(t, base, sess)
+	if len(terminalView.Rules) != 2 {
+		t.Errorf("view after the terminal test rules = %d, want 2: %+v", len(terminalView.Rules), terminalView.Rules)
+	}
+	for _, r := range terminalView.Rules {
+		if strings.Contains(r.Comment, "Engineers reach the web tier") {
+			t.Errorf("the view after the terminal test still has the removed rule: %+v", r)
+		}
+	}
+	for _, p := range terminalView.Paths {
+		if p.From == "laptop" && p.To == "server" {
+			t.Errorf("the view after the terminal test still draws the removed path: %+v", p)
+		}
+	}
 
 	// A page run after the policy edit gives a FAIL and rebuilds the view
 	// without the removed rule.

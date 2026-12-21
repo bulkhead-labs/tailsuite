@@ -51,7 +51,11 @@ type uiRun struct {
 //     terminal, prints a fresh one-time link.
 func startUI(ctx context.Context, dir string, p *project.Project, runID, labEngine string, holder, browser, noRedirect bool, stdin io.Reader, out io.Writer) (*uiRun, error) {
 	u := &uiRun{remove: func() {}, done: make(chan struct{}), out: out}
-	opts := ui.Options{View: suiteView(p, labEngine), Results: filepath.Join(dir, stateDir, "results.json")}
+	opts := ui.Options{
+		View:        suiteView(p, labEngine),
+		Results:     filepath.Join(dir, stateDir, "results.json"),
+		RefreshView: viewRefresher(dir, labEngine),
+	}
 	if runID != "" {
 		opts.Run = pageRunner(dir, runID, labEngine, u.printf)
 	}
@@ -112,6 +116,20 @@ func startUI(ctx context.Context, dir string, p *project.Project, runID, labEngi
 		go u.freshLinks(stdin)
 	}
 	return u, nil
+}
+
+// viewRefresher reloads the project from disk and rebuilds the page's
+// view, so a terminal `tailsuite test` after a policy or suite edit shows
+// the current rules and paths without restarting up (#99). A project that
+// can't be loaded is an error; the UI keeps its last good view.
+func viewRefresher(dir, labEngine string) func() (ui.View, error) {
+	return func() (ui.View, error) {
+		p, err := project.Load(dir)
+		if err != nil {
+			return ui.View{}, err
+		}
+		return suiteView(p, labEngine), nil
+	}
 }
 
 // suiteView builds the page's view at up: the policy's map, the planned

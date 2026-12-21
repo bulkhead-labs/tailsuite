@@ -194,8 +194,11 @@ ready starts the heavy tiers. Any branch can run them by hand
      (2026-12-21, #94);
    - #49, the sandbox follows the current Docker context: done
      (2026-12-21, #96);
-   - #90, running the tests from the page: a decision amending 0017 and
-     0031 first, then the build;
+   - #90, running the tests from the page: done (2026-12-21);
+     [0038](decisions/0038-page-runs.md) amends 0017, 0030, 0031 and
+     0036: the page runs the suite, a profile or one test on the lab
+     `up` holds, one run at a time. The page's view after a terminal
+     test on an edited policy is #99;
    - #10, the round trip.
 4. **#6**, the Tailscale engine, after #3. M1 needs only the minimal
    rewrite (one user becomes one tag, and the rewrite is recorded); the

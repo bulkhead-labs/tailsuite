@@ -342,9 +342,20 @@ func TestDockerConfigDir(t *testing.T) {
 }
 
 func TestConnectErrorNamesHostAndContext(t *testing.T) {
+	// A Unix socket path is limited to ~104 bytes; t.TempDir() includes the
+	// test name and can exceed that on a long TMPDIR (as on CI).
+	shortTempDir := func(t *testing.T) string {
+		t.Helper()
+		dir, err := os.MkdirTemp("", "dc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		return dir
+	}
 	t.Run("named context", func(t *testing.T) {
 		cleanDockerEnv(t)
-		dir := t.TempDir()
+		dir := shortTempDir(t)
 		t.Setenv("DOCKER_CONFIG", dir)
 		host := "unix://" + filepath.Join(dir, "missing.sock")
 		writeTestConfig(t, dir, "colima")
@@ -363,7 +374,7 @@ func TestConnectErrorNamesHostAndContext(t *testing.T) {
 
 	t.Run("default context", func(t *testing.T) {
 		cleanDockerEnv(t)
-		dir := t.TempDir()
+		dir := shortTempDir(t)
 		t.Setenv("DOCKER_CONFIG", dir)
 		host := "unix://" + filepath.Join(dir, "missing.sock")
 		t.Setenv("DOCKER_HOST", host)

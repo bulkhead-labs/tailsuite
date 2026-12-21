@@ -92,7 +92,7 @@ the CI/dev shell has Node as a test runner only. Adds a step to the CI in
   CommonJS); CI names the test file explicitly because Node 24 does not
   discover a directory argument the way Node 26 does.
 - **Pinned nixpkgs:** `flake.lock` locks nixpkgs rev
-  `6510408d147d8c5e6d76043e899e9251756f6a75`; its
+  `c555305170f8bdcc9d420912c04cdf3d6d61d08c` (bumped in #50); its
   `pkgs/top-level/all-packages.nix` sets `nodejs = nodejs_24`. CI verifies
   the pinned shell's Node 24 run; the local run above used Node 26.15.1.
 - **Workflow:** `ci.yml` still declares `permissions: contents: read`, no

@@ -60,8 +60,8 @@ func TestCloseWhenTheClientStopsReading(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-s.Done()
-	closed := make(chan error, 1)
-	go func() { closed <- s.Close() }()
+	closed := make(chan struct{}, 1)
+	go func() { _ = s.Close(); closed <- struct{}{} }()
 	select {
 	case <-closed:
 	case <-time.After(5 * time.Second):

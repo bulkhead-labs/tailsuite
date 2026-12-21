@@ -50,13 +50,14 @@ runs `node --test tests/statuspage/plan.test.cjs`.
 
 - **nixpkgs follows `nixos-unstable`, locked to a channel release at least
   two weeks old.**
-  - Today: `nixos-26.11pre1089111.6510408d147d`, published 2026-10-10.
+  - Today (2026-12-21): `nixos-27.05pre1133805.c555305170f8`,
+    published 2026-12-02.
   - The two-week rule counts from the day the channel published the
     release (on releases.nixos.org), not the commit date.
   - Only channel releases, never an arbitrary commit: only those are built
     in cache.nixos.org.
   - A lock bump is a PR, and CI runs on it.
-- **Go is `go_1_27`**, 1.27.2 in this lock. In this channel, golangci-lint
+- **Go is `go_1_27`**, 1.27.4 in this lock. In this channel, golangci-lint
   and gopls are built with the same Go.
 - **`packages.tailsuite`** (also the default) is built with
   `buildGo127Module`: static (cgo off), version `0.0.0-<commit>`.
@@ -101,7 +102,7 @@ runs `node --test tests/statuspage/plan.test.cjs`.
   6. `nixfmt --check flake.nix`;
   7. `nix flake check` and `nix build`, then it runs the binary.
 - **"Plain go build"** runs `go build` and `go test` in
-  `golang:1.27.2-bookworm`, pinned by digest, with no Nix. That keeps
+  `golang:1.27.4-bookworm`, pinned by digest, with no Nix. That keeps
   0005's "plain `go build` still works" tested.
 - **Pinned:**
   - `actions/checkout` v7.0.1 and `cachix/install-nix-action` v31.11.1,
@@ -122,7 +123,7 @@ runs `node --test tests/statuspage/plan.test.cjs`.
 ## Why
 
 - **One Go everywhere.** On nixos-unstable, the compiler, golangci-lint
-  and gopls are the same Go 1.27.2, and all of them come prebuilt from
+  and gopls are the same Go 1.27.4, and all of them come prebuilt from
   cache.nixos.org. On nixos-26.05, linting a Go 1.27 module would mean
   rebuilding golangci-lint on every run, and staying on Go 1.26 would mean
   tools two security releases behind.
@@ -140,27 +141,54 @@ runs `node --test tests/statuspage/plan.test.cjs`.
 - **A container job for plain Go** proves the claim without another
   action to pin.
 
-## Evidence (checked 2026-10-25)
+## Evidence (checked 2026-10-25; Go pin updated 2026-12-21)
 
 - **Go releases** ([go.dev](https://go.dev/doc/devel/release)):
   - 1.27.2, 2026-10-08: security fixes to the go command, crypto/tls,
     html/template, net/http, net/textproto and os.
-  - 1.27.3, 2026-10-19: a security fix to crypto/x509. It's too new for
-    the two-week rule. Nothing ships before #2, which should build releases
-    with a Go that has it.
+  - 1.27.3, 2026-10-19: a security fix to crypto/x509, GO-2026-6809. It
+    was too new for the two-week rule on 2026-10-25; #50 pinned a newer
+    Go once it could.
+  - 1.27.4, 2026-11-10: the Go in the 2026-12-02 nixos-unstable channel
+    and in `golang:1.27.4-bookworm`.
 - **nixos-26.05**, the 2026-10-11 release:
   - Go 1.26.8, and `go_1_27` 1.27.2;
   - golangci-lint 2.12.2, gopls and goreleaser, all built with Go 1.26.8;
   - OpenTofu 1.11.14.
-- **nixos-unstable**, the 2026-10-10 release:
-  - `go_1_27` 1.27.2;
-  - golangci-lint 2.14.0 and gopls, built with Go 1.27.2;
-  - goreleaser 2.17.1;
-  - OpenTofu 1.13.1, the version [research 0005](../research/0005-tailnet-model-trial.md)
-    used;
-  - lychee 0.24.2, actionlint 1.7.12, shellcheck, zizmor 1.30.1,
-    nixfmt 1.5.0;
-  - the Docker CLI 29.8.1.
+- **nixos-unstable**, the 2026-12-02 release
+  (`nixos-27.05pre1133805.c555305170f8`), checked 2026-12-21:
+  - `go_1_27` 1.27.4;
+  - golangci-lint 2.15.0 and gopls 0.24.0, built with Go 1.27.4, and
+    goreleaser 2.20.1, built with `go_1_27`;
+  - nodejs 24.22.3;
+  - lychee 0.24.2, actionlint 1.7.12, shellcheck, zizmor 1.33.1,
+    nixfmt 1.5.0.
+- **#50 Go bump (checked 2026-12-21):**
+  - The newest nixos-unstable channel release at least two weeks old was
+    `nixos-27.05pre1133805.c555305170f8`, published 2026-12-02 on
+    releases.nixos.org. The next,
+    `nixos-27.05pre1137158.f13cc2263db2`, was published 2026-12-09, too
+    new. It locks nixpkgs rev
+    `c555305170f8bdcc9d420912c04cdf3d6d61d08c`.
+  - nixpkgs builds golangci-lint, gopls and goreleaser with `go_1_27`
+    (1.27.4). In `nixos/nix` 2.35.2, `nix develop .#ci` reports
+    `go version go1.27.4 linux/amd64` and golangci-lint 2.15.0 "built
+    with go1.27.4". `nix flake check` and `nix build .#tailsuite`
+    passed, and `tailsuite version` printed `go1.27.4`.
+  - `golang:1.27.4-bookworm` tag digest
+    `sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34`
+    was pushed 2026-11-24T19:23:34Z (Docker Hub), 27 days old on
+    2026-12-21. `1.27.3-bookworm` from 2026-11-05 also qualified but was
+    older; `1.27.5-bookworm` from 2026-12-19 was too new.
+  - `govulncheck` v1.8.0 with Go 1.27.4 reports no GO-2026-6809 finding.
+    It reports GO-2026-7038 (encoding/json), GO-2026-7049 and
+    GO-2026-7051 (net/http) and GO-2026-7052 (net/http/httputil) in the
+    standard library, all fixed in Go 1.27.5 (released 2026-12-08, 13 days
+    old on 2026-12-21, too new for the two-week rule).
+  - golangci-lint 2.15.0's errcheck flagged three unchecked channel
+    receives in existing code: `agent_test` now checks `Run`'s error,
+    `control_test` discards `Close`'s expected error explicitly, and the
+    detach holder's exit wait is annotated as waiting only.
 - **Every check fails on a planted fault.** Run locally in `nixos/nix`
   2.34.9, on a copy of the tree with:
   - a link to a missing file;

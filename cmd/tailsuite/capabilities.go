@@ -9,6 +9,7 @@ import (
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
+	tsengine "github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
 )
 
 // matrix is one engine's rows of 0016's capability matrix.
@@ -24,8 +25,14 @@ func cmdCapabilities(args []string, stdout, stderr io.Writer) int {
 	if ok, code := parse(fs, args, 0); !ok {
 		return code
 	}
-	e := headscale.New(headscale.Config{})
-	ms := []matrix{{Engine: e.Name(), Version: e.Version(), Capabilities: e.Capabilities()}}
+	var ms []matrix
+	for _, name := range []string{headscale.Name, tsengine.Name} {
+		e, err := engineFor(name)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		ms = append(ms, matrix{Engine: e.Name(), Version: e.Version(), Capabilities: e.Capabilities()})
+	}
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -52,6 +59,6 @@ func cmdCapabilities(args []string, stdout, stderr io.Writer) int {
 		_ = tw.Flush()
 		b.WriteString("\n")
 	}
-	b.WriteString("A capability an engine doesn't list is refused. The Tailscale engine is #6.\n")
+	b.WriteString("A capability an engine doesn't list is refused.\n")
 	return wrote(io.WriteString(stdout, b.String()))
 }

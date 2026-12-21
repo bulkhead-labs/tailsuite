@@ -20,6 +20,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/agentbin"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
+	tsengine "github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox/docker"
@@ -60,6 +61,14 @@ type labState struct {
 	// to print on its stderr, keeping the holder's log (copied to stdout)
 	// clean.
 	Warning string `json:"warning,omitempty"`
+	// Marker is the Tailscale lab's readiness marker port; a later `test`
+	// uses it to check the lab still holds the policy without credentials
+	// (decision 0043).
+	Marker uint16 `json:"marker,omitempty"`
+	// Policy is a hash of the lowered policy the lab was started with,
+	// so `test` can refuse a Tailscale lab whose policy has changed (its
+	// credentials are never on disk).
+	Policy string `json:"policy,omitempty"`
 }
 
 // projectDir is a project folder's absolute path with symlinks resolved:
@@ -98,7 +107,7 @@ type build struct {
 
 func buildOf(agent []byte) build {
 	sum := sha256.Sum256(agent)
-	return build{Tailsuite: version.String(), Images: []string{headscale.HeadscaleImage, headscale.TailscaleImage}, Agent: hex.EncodeToString(sum[:])}
+	return build{Tailsuite: version.String(), Images: []string{headscale.HeadscaleImage, tsengine.TailscaleImage}, Agent: hex.EncodeToString(sum[:])}
 }
 
 // samePlan compares two plans device by device: name, user, tags, IPv4.
@@ -173,17 +182,6 @@ func runAlive(ctx context.Context, runID string) (bool, error) {
 	defer func() { _ = cli.Close() }()
 	runs, err := docker.Runs(ctx, cli)
 	return slices.Contains(runs, runID), err
-}
-
-// checkEngine refuses an engine that isn't built.
-func checkEngine(name string) error {
-	switch name {
-	case headscale.Name:
-		return nil
-	case "tailscale":
-		return errors.New("the Tailscale engine isn't built yet (#6); use --engine headscale, or a profile that does")
-	}
-	return fmt.Errorf("no engine %q: there's headscale, and tailscale from #6", name)
 }
 
 // planNames are the devices the lab rebuilds, in the plan's order.
@@ -308,13 +306,22 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
-	e := headscale.New(headscale.Config{})
+	e, err := engineFor(o.Engine)
+	if err != nil {
+		return fail(stderr, err)
+	}
 	low, err := e.Lower(p.Tailnet)
 	if err != nil {
 		return fail(stderr, err)
 	}
 	if err := low.Err(); err != nil {
 		return fail(stderr, err)
+	}
+	var org tsengine.OAuthClient
+	if o.Engine == tsengine.Name {
+		if org, err = tailscaleCredentials(); err != nil {
+			return fail(stderr, err)
+		}
 	}
 	// After the policy's checks, so a bad policy leaves the lab that's up.
 	if *clean && !holder {
@@ -347,14 +354,14 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	warning := sb.HostGatewayWarning()
 	warnLabStart(warning, holder, stderr)
 	plan := engine.PlanEveryDevice(p.Tailnet)
-	st := labState{Run: sb.RunID(), Dir: abs, Engine: o.Engine, Build: buildOf(agent), Devices: plan.Devices, Holder: os.Getpid(), Token: *token, Warning: warning}
+	st := labState{Run: sb.RunID(), Dir: abs, Engine: o.Engine, Build: buildOf(agent), Devices: plan.Devices, Holder: os.Getpid(), Token: *token, Warning: warning, Policy: policyHash(low.Policy)}
 	// Written first, so a crash while starting still leaves the run ID
 	// for down.
 	if err := writeState(*dir, st); err != nil {
 		return fail(stderr, err)
 	}
 	_, _ = fmt.Fprintf(stderr, "Starting the lab on %s (run %s)...\n", e.Version(), sb.RunID())
-	lab, err := headscale.New(headscale.Config{Sandbox: sb, Agent: agent}).Start(ctx, plan, low)
+	lab, err := startLab(ctx, e, startConfig{sandbox: sb, agent: agent, projectDir: abs, tofu: "tofu", org: org}, plan, low)
 	if err != nil {
 		// Start tears down what it made. If that failed too, the state
 		// keeps the run ID for down.
@@ -364,6 +371,13 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintf(stderr, "tailsuite: run %s is still partly up: tailsuite down removes it\n", sb.RunID())
 		}
 		return fail(stderr, fmt.Errorf("the lab didn't start: %w", err))
+	}
+	if m, ok := lab.(interface{ Marker() uint16 }); ok {
+		st.Marker = m.Marker()
+	}
+	if err := writeState(*dir, st); err != nil {
+		_, _ = fmt.Fprintf(stderr, "tailsuite: %v\n", err)
+		return teardownUp(ctx, *dir, sb, lab, stderr, exitCouldNotRun)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "The lab is up: run %s, %s, %d nodes.\n", sb.RunID(), e.Version(), len(lab.Nodes()))
@@ -379,7 +393,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		b.WriteString("\nThe lab stays up until Ctrl-C, which tears it down. tailsuite test, in another terminal, runs the suite on it, and the local UI shows the results.\n")
 	}
 	if code := wrote(io.WriteString(stdout, b.String())); code != exitOK {
-		return teardownUp(ctx, *dir, sb, stderr, code)
+		return teardownUp(ctx, *dir, sb, lab, stderr, code)
 	}
 	// The local UI, served while this process holds the lab (0017, #11).
 	var stdin io.Reader
@@ -389,7 +403,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	u, err := startUI(ctx, *dir, p, sb.RunID(), o.Engine, holder, browserAllowed(*noBrowser), *noRedirect, stdin, stdout)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "tailsuite: the local UI: %v\n", err)
-		return teardownUp(ctx, *dir, sb, stderr, exitCouldNotRun)
+		return teardownUp(ctx, *dir, sb, lab, stderr, exitCouldNotRun)
 	}
 	defer u.close()
 	st.Redirect = u.redirect
@@ -397,7 +411,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err := writeState(*dir, st); err != nil {
 		_, _ = fmt.Fprintf(stderr, "tailsuite: %v\n", err)
 		u.close() // the UI goes before the lab it shows
-		return teardownUp(ctx, *dir, sb, stderr, exitCouldNotRun)
+		return teardownUp(ctx, *dir, sb, lab, stderr, exitCouldNotRun)
 	}
 	// The maintainer's choice (2026-10-26): up holds the lab, and Ctrl-C
 	// (or SIGTERM, SIGHUP) tears it down. A down from elsewhere ends the
@@ -409,12 +423,12 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		case <-ctx.Done():
 			u.close() // the UI goes before the lab it shows
 			_, _ = fmt.Fprintf(stderr, "Tearing down run %s...\n", sb.RunID())
-			return teardownUp(ctx, *dir, sb, stderr, exitOK)
+			return teardownUp(ctx, *dir, sb, lab, stderr, exitOK)
 		case <-tick.C:
 			if alive, err := runAlive(ctx, sb.RunID()); err == nil && !alive {
 				u.close()
 				_, _ = fmt.Fprintf(stderr, "Run %s was torn down from elsewhere.\n", sb.RunID())
-				return teardownUp(ctx, *dir, sb, stderr, exitOK)
+				return teardownUp(ctx, *dir, sb, lab, stderr, exitOK)
 			}
 		}
 	}
@@ -423,10 +437,16 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 // teardownUp removes up's lab and its state, with a context of its own
 // so a cancelled one doesn't stop it (0019). A failed teardown keeps the
 // state, for down.
-func teardownUp(ctx context.Context, dir string, sb *docker.Sandbox, stderr io.Writer, code int) int {
+func teardownUp(ctx context.Context, dir string, sb *docker.Sandbox, lab engine.Lab, stderr io.Writer, code int) int {
 	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandbox.TeardownTimeout)
 	defer cancel()
-	if err := sb.Teardown(tctx); err != nil {
+	var err error
+	if lab != nil {
+		err = lab.Teardown(tctx)
+	} else {
+		err = sb.Teardown(tctx)
+	}
+	if err != nil {
 		return fail(stderr, fmt.Errorf("tearing down run %s: %w; tailsuite down removes what's left", sb.RunID(), err))
 	}
 	if err := removeState(dir, sb.RunID()); err != nil {

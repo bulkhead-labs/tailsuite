@@ -32,9 +32,13 @@ func runOnHeld(ctx context.Context, dir, runID string, p *project.Project, o sui
 	if !alive {
 		return nil, fmt.Errorf("the lab this page shows (run %s) is gone; tailsuite down, then tailsuite up, starts a new one", runID)
 	}
+	e, err := engineFor(o.Engine)
+	if err != nil {
+		return nil, err
+	}
 	cfg := runner.Config{
-		Engine:   headscale.Name,
-		Version:  headscale.New(headscale.Config{}).Version(),
+		Engine:   e.Name(),
+		Version:  e.Version(),
 		Project:  p,
 		Options:  o,
 		Progress: progress,

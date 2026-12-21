@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -20,15 +19,6 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 	"github.com/bulkhead-labs/tailsuite/internal/tofu"
 )
-
-// runCmdCtx is runCmd with a context, so a tagged integration test can bound
-// a whole lab run.
-func runCmdCtx(ctx context.Context, t *testing.T, args ...string) (code int, stdout, stderr string) {
-	t.Helper()
-	var out, errOut bytes.Buffer
-	code = run(ctx, args, &out, &errOut)
-	return code, out.String(), errOut.String()
-}
 
 // roundTripResults decodes `tailsuite test --json`.
 func roundTripResults(t *testing.T, out string) runner.Run {
@@ -54,7 +44,7 @@ func freshRoundTripCopy(t *testing.T, src string) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dst, name), b, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dst, name), b, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -69,13 +59,13 @@ func freshRoundTripCopy(t *testing.T, src string) string {
 				return err
 			}
 			if d.IsDir() {
-				return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+				return os.MkdirAll(filepath.Join(dst, rel), 0o750)
 			}
 			b, err := os.ReadFile(p)
 			if err != nil {
 				return err
 			}
-			return os.WriteFile(filepath.Join(dst, rel), b, 0o644)
+			return os.WriteFile(filepath.Join(dst, rel), b, 0o600)
 		})
 		if err != nil {
 			t.Fatal(err)

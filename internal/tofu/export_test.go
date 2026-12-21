@@ -47,7 +47,7 @@ func freshProject(t *testing.T, src string) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dst, name), b, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dst, name), b, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -62,13 +62,13 @@ func freshProject(t *testing.T, src string) string {
 				return err
 			}
 			if d.IsDir() {
-				return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+				return os.MkdirAll(filepath.Join(dst, rel), 0o750)
 			}
-			b, err := os.ReadFile(p)
+			b, err := os.ReadFile(p) //nolint:gosec // G122: test fixture tree under t.TempDir
 			if err != nil {
 				return err
 			}
-			return os.WriteFile(filepath.Join(dst, rel), b, 0o644)
+			return os.WriteFile(filepath.Join(dst, rel), b, 0o600)
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -147,7 +147,7 @@ func TestExportWritesTofuOnly(t *testing.T) {
 
 	// Exporting again gives the same bytes; an existing empty tofu/ works too.
 	again := t.TempDir()
-	if err := os.Mkdir(filepath.Join(again, "tofu"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(again, "tofu"), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	if err := Export(again, values, false); err != nil {
@@ -246,13 +246,13 @@ func TestExportRefusesExistingFilesAndOtherEntries(t *testing.T) {
 	// Existing targets: refused without force, then replaced with force.
 	dest := t.TempDir()
 	tofuDir := filepath.Join(dest, "tofu")
-	if err := os.Mkdir(tofuDir, 0o755); err != nil {
+	if err := os.Mkdir(tofuDir, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(tofuDir, ModuleFile), []byte("old module\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(tofuDir, ModuleFile), []byte("old module\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(tofuDir, ValuesFile), []byte("old values = 1\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(tofuDir, ValuesFile), []byte("old values = 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := Export(dest, values, false); err == nil || !strings.Contains(err.Error(), "tofu/"+ModuleFile) || !strings.Contains(err.Error(), "tofu/"+ValuesFile) || !strings.Contains(err.Error(), "--force") {
@@ -282,10 +282,10 @@ func TestExportRefusesExistingFilesAndOtherEntries(t *testing.T) {
 
 	// One existing target: named, and force writes both.
 	one := t.TempDir()
-	if err := os.Mkdir(filepath.Join(one, "tofu"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(one, "tofu"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(one, "tofu", ModuleFile), []byte("old\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(one, "tofu", ModuleFile), []byte("old\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := Export(one, values, false); err == nil || !strings.Contains(err.Error(), "tofu/"+ModuleFile+" already exists") {
@@ -301,10 +301,10 @@ func TestExportRefusesExistingFilesAndOtherEntries(t *testing.T) {
 	// Any other entry in tofu/ is refused always, --force or not.
 	for _, force := range []bool{false, true} {
 		other := t.TempDir()
-		if err := os.Mkdir(filepath.Join(other, "tofu"), 0o755); err != nil {
+		if err := os.Mkdir(filepath.Join(other, "tofu"), 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(other, "tofu", "main.tf"), []byte("resource \"x\" \"y\" {}\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(other, "tofu", "main.tf"), []byte("resource \"x\" \"y\" {}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		err := Export(other, values, force)
@@ -363,14 +363,14 @@ func TestExportRefusesMissingOrFileDestination(t *testing.T) {
 		t.Error("export created a missing destination")
 	}
 	file := filepath.Join(t.TempDir(), "a-file")
-	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := Export(file, values, false); err == nil || !strings.Contains(err.Error(), "isn't a directory") {
 		t.Errorf("file dest: %v", err)
 	}
 	notDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(notDir, "tofu"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(notDir, "tofu"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := Export(notDir, values, false); err == nil || !strings.Contains(err.Error(), "isn't a directory") {
@@ -532,7 +532,7 @@ func snapshot(t *testing.T, dir string) map[string][]byte {
 		if err != nil {
 			return err
 		}
-		b, err := os.ReadFile(p)
+		b, err := os.ReadFile(p) //nolint:gosec // G122: test fixture tree under t.TempDir
 		if err != nil {
 			return err
 		}

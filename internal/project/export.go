@@ -5,8 +5,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/hashicorp/hcl/v2/hclwrite"
+
+	"github.com/bulkhead-labs/tailsuite/internal/model"
 )
 
 // exportHeader is the first line of tailnet.auto.tfvars written by

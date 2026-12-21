@@ -21,7 +21,7 @@ func tinyProject(t *testing.T) string {
 		"policy.hujson": "// Synthetic.\n{\"grants\": [], \"tagOwners\": {}}\n",
 		"lab.yaml":      "version: 1\ndevices:\n  laptop: { user: alice@example.com, os: linux }\nprofiles:\n  default: { engine: headscale }\n",
 	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -53,7 +53,7 @@ func snapshotDir(t *testing.T, dir string) map[string][]byte {
 		if err != nil {
 			return err
 		}
-		b, err := os.ReadFile(p)
+		b, err := os.ReadFile(p) //nolint:gosec // G122: test fixture tree under t.TempDir
 		if err != nil {
 			return err
 		}
@@ -177,7 +177,7 @@ func TestExportTofuRefusals(t *testing.T) {
 
 	// A project that doesn't load names its file and writes nothing.
 	invalid := initProject(t)
-	if err := os.WriteFile(filepath.Join(invalid, "tofu", tofu.ValuesFile), []byte("devices = {\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(invalid, "tofu", tofu.ValuesFile), []byte("devices = {\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fresh := t.TempDir()
@@ -190,7 +190,7 @@ func TestExportTofuRefusals(t *testing.T) {
 
 	// Destination is a file.
 	file := filepath.Join(t.TempDir(), "a-file")
-	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code, _, errOut := runCmd(t, "export", "tofu", "--dir", source, file); code != exitCouldNotRun || !strings.Contains(errOut, "isn't a directory") {
@@ -199,11 +199,11 @@ func TestExportTofuRefusals(t *testing.T) {
 
 	// Existing targets are replaced only with --force.
 	existing := t.TempDir()
-	if err := os.Mkdir(filepath.Join(existing, "tofu"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(existing, "tofu"), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{tofu.ModuleFile, tofu.ValuesFile} {
-		if err := os.WriteFile(filepath.Join(existing, "tofu", name), []byte("old\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(existing, "tofu", name), []byte("old\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -219,11 +219,11 @@ func TestExportTofuRefusals(t *testing.T) {
 
 	// Another entry in tofu/ is refused even with --force.
 	other := t.TempDir()
-	if err := os.Mkdir(filepath.Join(other, "tofu"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(other, "tofu"), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	mainTF := filepath.Join(other, "tofu", "main.tf")
-	if err := os.WriteFile(mainTF, []byte("resource \"x\" \"y\" {}\n"), 0o644); err != nil {
+	if err := os.WriteFile(mainTF, []byte("resource \"x\" \"y\" {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code, _, errOut := runCmd(t, "export", "tofu", "--dir", source, "--force", other); code != exitCouldNotRun || !strings.Contains(errOut, "main.tf") {

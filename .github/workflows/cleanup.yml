@@ -1,0 +1,38 @@
+# Deletes leaked throwaway Tailscale tailnets (decision 0043).
+#
+# The second OAuth client (all scope) lives only in the nightly
+# environment (decision 0013). This job runs on main only, on the nightly
+# schedule or by hand with no inputs, and no event text reaches run:.
+name: cleanup
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  # No inputs: the job runs main's code only.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Delete leaked throwaway tailnets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    if: github.ref == 'refs/heads/main'
+    environment: nightly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs Nix 2.35.2 (same pinned action as ci.yml).
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - name: Delete leaked throwaway tailnets
+        env:
+          TS_CLEANUP_OAUTH_CLIENT_ID: ${{ secrets.TS_CLEANUP_OAUTH_CLIENT_ID }}
+          TS_CLEANUP_OAUTH_CLIENT_SECRET: ${{ secrets.TS_CLEANUP_OAUTH_CLIENT_SECRET }}
+        run: nix develop .#ci --command go run ./cmd/tailsuite-cleanup

@@ -159,6 +159,71 @@ func TestTestCouldNotRun(t *testing.T) {
 	}
 }
 
+// Outside a project, up, test and down say there's no project in that
+// folder, name it, and say what to do; a missing policy.hujson or lab.yaml
+// still names the missing file.
+func TestNoProjectInFolder(t *testing.T) {
+	empty := t.TempDir()
+	abs, err := filepath.Abs(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(t *testing.T, args []string) {
+		t.Helper()
+		code, out, errOut := runCmd(t, args...)
+		if code != exitCouldNotRun {
+			t.Errorf("%q: exit %d, want %d", args, code, exitCouldNotRun)
+		}
+		for _, want := range []string{"no tailsuite project", abs, "cd to the project", "--dir", "tailsuite init"} {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("%q: stderr %q, want %q", args, errOut, want)
+			}
+		}
+		if out != "" {
+			t.Errorf("%q printed %q", args, out)
+		}
+	}
+	for _, cmd := range []string{"up", "test", "down"} {
+		t.Run(cmd+" --dir", func(t *testing.T) { check(t, []string{cmd, "--dir", empty}) })
+	}
+	// The current folder, as when run from the wrong checkout.
+	t.Chdir(empty)
+	for _, cmd := range []string{"up", "test", "down"} {
+		t.Run(cmd+" here", func(t *testing.T) { check(t, []string{cmd}) })
+	}
+	// A mistyped --dir names the folder it looked in.
+	missing := filepath.Join(t.TempDir(), "no-such-dir")
+	for _, cmd := range []string{"up", "test", "down"} {
+		code, _, errOut := runCmd(t, cmd, "--dir", missing)
+		if code != exitCouldNotRun || !strings.Contains(errOut, "no tailsuite project") || !strings.Contains(errOut, missing) {
+			t.Errorf("%s --dir missing: exit %d, %q", cmd, code, errOut)
+		}
+	}
+}
+
+func TestProjectMissingOneFile(t *testing.T) {
+	for _, missing := range []string{project.PolicyFile, project.LabFile} {
+		for _, cmd := range []string{"up", "test", "down"} {
+			t.Run(cmd+"/"+missing, func(t *testing.T) {
+				dir := initProject(t)
+				if err := os.Remove(filepath.Join(dir, missing)); err != nil {
+					t.Fatal(err)
+				}
+				code, out, errOut := runCmd(t, cmd, "--dir", dir)
+				if code != exitCouldNotRun || !strings.Contains(errOut, missing) {
+					t.Errorf("%s: exit %d, stderr %q, want %d and %s", cmd, code, errOut, exitCouldNotRun, missing)
+				}
+				if strings.Contains(errOut, "no tailsuite project") {
+					t.Errorf("%s called a partial project no project: %q", cmd, errOut)
+				}
+				if out != "" {
+					t.Errorf("%s printed %q", cmd, out)
+				}
+			})
+		}
+	}
+}
+
 func TestUpRefusesWithoutTheAgent(t *testing.T) {
 	if len(agentbin.Embedded()) > 0 {
 		t.Skip("this build carries the node agent")

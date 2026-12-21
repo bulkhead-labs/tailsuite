@@ -3,7 +3,10 @@
 Status: **accepted** (2026-10-25). Settles #19. The maintainer settled
 what users see on 2026-10-25. The stack and the safety measures are this
 record's. Its map-first screen and Cytoscape.js in the stack are amended
-by [0036](0036-intents-first-verdict-and-map.md).
+by [0036](0036-intents-first-verdict-and-map.md). Amended by
+[0038](0038-page-runs.md): the page may also start and stop runs of the
+project's own suite on the lab `up` holds; it still can't edit a project
+file, start or stop a lab, deploy, or reach a real tailnet.
 
 ## Context
 

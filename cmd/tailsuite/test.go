@@ -71,15 +71,21 @@ func cmdTest(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return report(r, *dir, *asJSON, *junit, stdout, stderr)
 }
 
+// buildSuite reads and plans the project's suite, before selecting what
+// runs. Every problem with the files is an error, before any lab is touched.
+func buildSuite(p *project.Project, caps engine.Capabilities, low engine.Lowering) ([]suite.Planned, error) {
+	tests, err := suite.ReadDir(p.Dir)
+	if err != nil {
+		return nil, err
+	}
+	tests = append(tests, suite.PolicyTests(p.Tailnet.Policy)...)
+	return suite.Build(p, tests, caps, low)
+}
+
 // plan reads the suite and chooses what runs (0015). Every problem with
 // the files or the selection is an error, before any lab is touched.
 func plan(p *project.Project, caps engine.Capabilities, low engine.Lowering, o suite.Options) ([]suite.Planned, []string, error) {
-	tests, err := suite.ReadDir(p.Dir)
-	if err != nil {
-		return nil, nil, err
-	}
-	tests = append(tests, suite.PolicyTests(p.Tailnet.Policy)...)
-	planned, err := suite.Build(p, tests, caps, low)
+	planned, err := buildSuite(p, caps, low)
 	if err != nil {
 		return nil, nil, err
 	}

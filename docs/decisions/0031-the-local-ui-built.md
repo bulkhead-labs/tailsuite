@@ -1,6 +1,10 @@
 # 0031: The local UI, as built
 
-Status: **accepted** (2026-10-26). Builds [0017](0017-local-ui.md) for
+Status: **accepted** (2026-10-26); its map's lines are amended by
+[0035](0035-map-lines-rules-and-lock.md), and by
+[0036](0036-intents-first-verdict-and-map.md): the view carries the
+planned suite, results merge by test name, causes are fields, and
+Cytoscape is dropped. Builds [0017](0017-local-ui.md) for
 #11, and amends its "It always prints the link": the foreground `up`
 prints it only when the browser can't be used or hasn't traded it.
 Records the implementation choices 0017 left open.

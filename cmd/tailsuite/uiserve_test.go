@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -119,6 +120,35 @@ func TestUIEnterPrintsAFreshLink(t *testing.T) {
 	}
 	if links := uiLink.FindAllString(out.String(), -1); len(links) != 3 || links[0] == links[1] || links[1] == links[2] {
 		t.Errorf("links %q: want three different ones", links)
+	}
+}
+
+func TestSuiteViewRecordsProblemsAndStillServes(t *testing.T) {
+	dir := initProject(t)
+	bad := "version: 1\ntests:\n  - {name: bad, from: nobody, to: db, port: 1, expect: allow}\n"
+	if err := os.WriteFile(filepath.Join(dir, "tests", "bad.yaml"), []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := project.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := suiteView(p)
+	if len(v.Problems) == 0 || v.Problems[0] == "" {
+		t.Fatalf("problems = %v, want the bad test named", v.Problems)
+	}
+	if len(v.Tests) != 0 {
+		t.Errorf("tests = %d, want none on a suite that can't load", len(v.Tests))
+	}
+	// The UI still serves the map.
+	out := &lockedBuf{}
+	u, err := startUI(context.Background(), dir, p, false, false, false, nil, out)
+	if err != nil {
+		t.Fatalf("startUI with a broken suite: %v", err)
+	}
+	u.close()
+	if !uiLink.MatchString(out.String()) {
+		t.Errorf("no link printed: %q", out.String())
 	}
 }
 

@@ -20,10 +20,25 @@ type Planned struct {
 	// Skipped says why a profile or flag left the test out; empty when
 	// it runs. A skipped test is counted, never dropped (0015).
 	Skipped string `json:"skipped,omitempty"`
+	// SkippedBy is the same reason as fields, for the page to say in
+	// plain words.
+	SkippedBy *Skip `json:"skippedBy,omitempty"`
 	// Unknown is set when the whole test can't be proven in this lab,
 	// such as a policy test naming no lab device.
-	Unknown string        `json:"unknown,omitempty"`
-	Pairs   []PlannedPair `json:"pairs,omitempty"`
+	Unknown string `json:"unknown,omitempty"`
+	// Cause is why a test can't be run, as a code for the page: unresolved,
+	// no-port, same-device or no-listener. Identity is a ResolveError's kind
+	// for an unresolved side, named by Side ("from" or "to").
+	Cause    string        `json:"cause,omitempty"`
+	Identity string        `json:"identity,omitempty"`
+	Side     string        `json:"side,omitempty"`
+	Pairs    []PlannedPair `json:"pairs,omitempty"`
+}
+
+// Skip is the profile or flag that left a test out.
+type Skip struct {
+	Flag  string `json:"flag"` // run, only or skip
+	Value string `json:"value"`
 }
 
 // PlannedPair is one device pair of a test.
@@ -77,19 +92,24 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 		to, errTo := r.Resolve(t.To)
 		switch {
 		case errFrom != nil:
+			pt.Cause, pt.Identity, pt.Side = "unresolved", resolveKind(errFrom), "from"
 			fail(fmt.Errorf("from %w", errFrom))
 		case errTo != nil:
+			pt.Cause, pt.Identity, pt.Side = "unresolved", resolveKind(errTo), "to"
 			fail(fmt.Errorf("to %w", errTo))
 		case t.Port == 0:
+			pt.Cause = "no-port"
 			fail(fmt.Errorf("its port can't be probed: a test needs one port"))
 		default:
 			pairs := r.Pairs(from, to)
 			if len(pairs) == 0 {
+				pt.Cause = "same-device"
 				fail(errors.New("its source and destination are the same device, whose traffic to itself never meets a filter"))
 			}
 			for _, pair := range pairs {
 				probe, err := probeFor(p.Lab, t, pair.To)
 				if err != nil {
+					pt.Cause = "no-listener"
 					fail(err)
 					continue
 				}
@@ -103,6 +123,15 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 		return nil, &LoadError{Problems: problems}
 	}
 	return out, nil
+}
+
+// resolveKind is a ResolveError's kind, for a planned test's Cause fields.
+func resolveKind(err error) string {
+	var re *ResolveError
+	if errors.As(err, &re) {
+		return re.Kind
+	}
+	return ResolveUnknownIdentity
 }
 
 // probeFor picks a pair's probe: the test's own, or the protocol of what
@@ -222,12 +251,15 @@ func Select(tests []Planned, o Options) (warnings []string, err error) {
 		switch {
 		case re != nil && !re.MatchString(t.Name):
 			t.Skipped = "--run " + o.Run
+			t.SkippedBy = &Skip{Flag: "run", Value: o.Run}
 		case len(o.Only) > 0 && !slices.ContainsFunc(o.Only, func(l string) bool { return slices.Contains(t.AllLabels, l) }):
 			t.Skipped = "only " + strings.Join(o.Only, ", ")
+			t.SkippedBy = &Skip{Flag: "only", Value: strings.Join(o.Only, ", ")}
 		}
 		for _, l := range o.Skip {
 			if slices.Contains(t.AllLabels, l) {
 				t.Skipped = "skip " + l // --skip wins over --only
+				t.SkippedBy = &Skip{Flag: "skip", Value: l}
 			}
 		}
 	}

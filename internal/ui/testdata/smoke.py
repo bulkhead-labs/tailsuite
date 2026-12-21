@@ -1,4 +1,4 @@
-# The UI's Playwright smoke test (#11). smoke_test.go runs it in the
+# The UI's Playwright smoke test (#11, #93). smoke_test.go runs it in the
 # pinned Playwright image, against a server it started, as:
 #   python3 smoke.py <link> <a second link> <results file> [screenshots folder]
 # Synthetic data only.
@@ -14,15 +14,86 @@ shots = sys.argv[4] if len(sys.argv) > 4 else ""  # a folder for screenshots, to
 origin = urlparse(link)
 failures = []
 
+IPSET = ("headscale refuses ip-sets: rule /grants/2 names ipset:office; headscale's copy of the "
+         "policy leaves out /grants/2 (ip-sets): it names an IP set (ipset:office), which headscale "
+         "has no section for")
+REFUSALS = [
+    {"engine": "headscale", "capability": "ip-sets", "rule": "/grants/2"},
+    {"engine": "headscale", "capability": "ip-sets", "rule": "/grants/2", "change": "leaves out"},
+]
+NOUDP = "there's no udp probe yet (#56)"
+NOROUTE = "no route: the policy gives the two devices no path, so they aren't peers"
+
+A = "engineers reach the web tier"
+B = "laptops can't reach the database"
+C = "the web tier reaches the database"
+D = "the web tier's admin port is closed to engineers"
+E = "policy tests[0]: alice@example.com → tag:prod:80"
+F = "policy tests[0]: alice@example.com → tag:db:5432"
+G = "policy tests[1]: carol@example.com → tag:prod:80"
+H = "the server can't reach the laptop on TCP 443"
+
+# The reverse test H is planned in the view but omitted from this run, so
+# its row carries "not in the last run" and the map still has its cycle.
 RUN = {
-    "engine": "headscale", "version": "headscale 0.29.5", "profile": "default", "strict": False,
+    "engine": "headscale", "version": "headscale 0.29.5", "profile": "pr", "strict": False,
     "tests": [
-        {"name": "engineers reach the web tier", "source": "tests", "where": "t", "labels": [], "expect": "allow", "port": 80,
-         "result": "PASS", "pairs": [{"from": "laptop", "to": "server", "probe": "http", "result": "PASS"}]},
-        {"name": "laptops can't reach the database", "source": "tests", "where": "t", "labels": [], "expect": "deny", "port": 5432,
-         "result": "FAIL", "reason": "laptop reached db:5432", "pairs": [{"from": "laptop", "to": "db", "probe": "tcp", "result": "FAIL"}]},
+        {"name": A, "source": "tests", "where": "tests/startup.yaml:4", "labels": ["source:tests", "probe:http"],
+         "expect": "allow", "port": 80, "from": "group:eng", "to": "tag:prod", "protocols": ["tcp"],
+         "result": "REFUSED", "reason": "bobs-laptop → server: " + IPSET,
+         "pairs": [
+             {"from": "bobs-laptop", "to": "server", "probe": "http", "result": "REFUSED", "cause": "engine",
+              "reason": IPSET, "refusals": REFUSALS},
+             {"from": "laptop", "to": "server", "probe": "http", "result": "PASS", "cause": "halves",
+              "halves": [{"protocol": "tcp", "saw": "reached"}]},
+         ]},
+        {"name": B, "source": "tests", "where": "tests/startup.yaml:11", "labels": ["source:tests", "probe:tcp"],
+         "expect": "deny", "port": 5432, "from": "laptop", "to": "db", "protocols": ["tcp"],
+         "result": "FAIL", "reason": "expected deny, and the traffic got through",
+         "pairs": [
+             {"from": "laptop", "to": "db", "probe": "tcp", "result": "FAIL", "cause": "halves",
+              "reason": "expected deny, and the traffic got through",
+              "halves": [{"protocol": "tcp", "saw": "reached"}]},
+         ]},
+        {"name": C, "source": "tests", "where": "tests/startup.yaml:17", "labels": ["source:tests", "probe:tcp", "slow"],
+         "expect": "allow", "port": 5432, "from": "server", "to": "db", "protocols": ["tcp"],
+         "skipped": "skip slow", "skippedBy": {"flag": "skip", "value": "slow"}},
+        {"name": D, "source": "tests", "where": "tests/startup.yaml:24", "labels": ["source:tests", "probe:tcp"],
+         "expect": "deny", "port": 9000, "from": "group:eng", "to": "server", "protocols": ["tcp"],
+         "result": "REFUSED", "reason": "bobs-laptop → server: " + IPSET,
+         "pairs": [
+             {"from": "bobs-laptop", "to": "server", "probe": "tcp", "result": "REFUSED", "cause": "engine",
+              "reason": IPSET, "refusals": REFUSALS},
+             {"from": "laptop", "to": "server", "probe": "tcp", "result": "PASS", "cause": "halves",
+              "halves": [{"protocol": "tcp", "saw": "blocked", "reason": NOROUTE,
+                          "control": {"from": "server", "alive": True}}]},
+         ]},
+        {"name": E, "source": "policy", "where": "/tests/0/accept/0", "labels": ["source:policy", "probe:http"],
+         "expect": "allow", "port": 80, "from": "alice@example.com", "to": "tag:prod",
+         "protocols": ["tcp", "udp"], "result": "PASS",
+         "pairs": [
+             {"from": "laptop", "to": "server", "probe": "http", "result": "PASS", "cause": "halves",
+              "halves": [{"protocol": "tcp", "saw": "reached"},
+                         {"protocol": "udp", "saw": "unknown", "cause": "no-probe", "issue": 56,
+                          "reason": NOUDP}]},
+         ]},
+        {"name": F, "source": "policy", "where": "/tests/0/deny/0", "labels": ["source:policy", "probe:tcp"],
+         "expect": "deny", "port": 5432, "from": "alice@example.com", "to": "tag:db",
+         "protocols": ["tcp", "udp"], "result": "UNKNOWN", "reason": "tcp: " + NOROUTE + "; udp: " + NOUDP,
+         "pairs": [
+             {"from": "laptop", "to": "db", "probe": "tcp", "result": "UNKNOWN", "cause": "halves",
+              "reason": "tcp: " + NOROUTE + "; udp: " + NOUDP,
+              "halves": [{"protocol": "tcp", "saw": "blocked", "reason": NOROUTE,
+                          "control": {"from": "server", "alive": True}},
+                         {"protocol": "udp", "saw": "unknown", "cause": "no-probe", "issue": 56,
+                          "reason": NOUDP}]},
+         ]},
+        {"name": G, "source": "policy", "where": "/tests/1/accept/0", "labels": ["source:policy"],
+         "expect": "allow", "port": 80, "from": "carol@example.com", "to": "tag:prod",
+         "protocols": ["tcp", "udp"], "result": "UNKNOWN", "cause": "unresolved", "identity": "no-device",
+         "reason": "from carol@example.com: matches no device in the lab"},
     ],
-    "summary": {"pass": 1, "fail": 1, "unknown": 0, "refused": 0, "skipped": 0}, "exit": 1,
+    "summary": {"pass": 1, "fail": 1, "unknown": 2, "refused": 2, "skipped": 1}, "exit": 1,
 }
 
 
@@ -31,55 +102,476 @@ def check(cond, what):
         failures.append(what)
 
 
+def click_line(page, key):
+    """Click the middle of a line, found by its data-line key."""
+    sel = '.line[data-line="%s"] .line-way' % key
+    page.locator(sel).scroll_into_view_if_needed()
+    at = page.evaluate("""sel => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const p = el.getPointAtLength(el.getTotalLength() / 2);
+        const q = new DOMPoint(p.x, p.y).matrixTransform(el.getScreenCTM());
+        return {x: q.x, y: q.y};
+    }""", sel)
+    if at is None:
+        failures.append("no line on the map for %s" % key)
+        return
+    page.mouse.click(at["x"], at["y"])
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch()
-    for scheme, width in (("light", 1280), ("dark", 390)):
-        ctx = browser.new_context(color_scheme=scheme, viewport={"width": width, "height": 800})
-        page = ctx.new_page()
-        external, errors = [], []
-        page.on("request", lambda r: external.append(r.url) if urlparse(r.url).netloc != origin.netloc else None)
-        page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-        page.on("pageerror", lambda e: errors.append(str(e)))
-        if scheme == "light":
-            page.goto(link)
-        else:
-            # The link was traded: a fresh tab without it is told what to do.
-            page.goto(origin.scheme + "://" + origin.netloc + "/")
-            expect(page.get_by_role("alert")).to_contain_text("Open the link tailsuite up printed")
-            ctx.close()
-            continue
-        expect(page.locator(".state")).to_contain_text("unverified")
-        check("#" not in page.url, "the secret stayed in the address bar")
-        expect(page.locator(".map canvas").first).to_be_attached()
-        expect(page.locator(".summary")).to_contain_text("Waiting for results")
-        with open(results, "w") as f:
-            json.dump(RUN, f)
-        expect(page.locator(".tests li")).to_have_count(2, timeout=10000)
-        expect(page.locator(".result.FAIL")).to_have_text("FAIL")
-        expect(page.locator(".state")).to_contain_text("results")
+    ctx = browser.new_context(color_scheme="light", viewport={"width": 1280, "height": 800})
+    page = ctx.new_page()
+    external, errors = [], []
+    page.on("request", lambda r: external.append(r.url) if urlparse(r.url).netloc != origin.netloc else None)
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(link)
+    expect(page.locator(".state")).to_contain_text("lab up, no run yet")
+    check("#" not in page.url, "the secret stayed in the address bar")
+    expect(page.locator(".A-head h1")).to_have_text("Nothing has run yet.")
+    expect(page.locator(".state")).not_to_contain_text("Connecting")
+    # Every intent is said in a plain sentence, before any traffic.
+    sentences = [
+        "laptop should not connect to db on TCP 5432",
+        "laptop should connect to server on TCP 80",
+        "server should connect to db on TCP 5432",
+        "laptop should not connect to server on TCP 9000",
+        "laptop should connect to server on port 80 (TCP and UDP)",
+        "laptop should not connect to db on port 5432 (TCP and UDP)",
+        "carol@example.com should connect to tag:prod on port 80 (TCP and UDP)",
+        "server should not connect to laptop on TCP 443",
+    ]
+    body = page.locator(".ui").inner_text()
+    for s in sentences:
+        check(s in body, "before a run, missing sentence %r" % s)
+    # The policy's rules are listed in words, with comments and the
+    # entries the map can't draw, and undrawn rules are in the no-test pile.
+    rules_text = page.locator(".A-sec-rules").inner_text()
+    for w in ("grant 1", "Engineers reach the web tier over HTTP.",
+              "group:eng can reach tag:prod on TCP 80.",
+              "not in this lab: ipset:office names no lab device"):
+        check(w.lower() in rules_text.lower(), "the policy's rules list lacks %r" % w)
+    notest_text = page.locator(".A-sec-notest").inner_text().lower()
+    check("grant 3" in notest_text and "not in this lab: ipset:office names no lab device" in notest_text,
+          "the no-test pile lacks an undrawn rule and its note")
+    # A deny row never names an allow rule.
+    for deny_test in (B, D, F, H):
+        for src in page.locator('.row[data-test="%s"] .src' % deny_test).all_inner_texts():
+            check("grant 1" not in src and "grant 3" not in src,
+                  "a deny row names an allow rule: %r" % src)
+    # A rule in the list filters and lights its allow lines only: grant 1 is
+    # tcp:80 on group:eng -> tag:prod, so the 2 test-A rows and test E's row
+    # match, not the deny rows for port 9000. Undrawn rules follow the pick.
+    page.locator('.rule-btn[data-rule="grant 1"]').click()
+    expect(page.locator(".A-pick")).to_contain_text("Showing 3 intents")
+    expect(page.locator(".A-pick")).to_contain_text("grant 1")
+    expect(page.locator(".row")).to_have_count(3)
+    expect(page.locator('.row[data-test="%s"]' % D)).to_have_count(0)
+    expect(page.locator('.line.on[data-from="laptop"][data-to="server"][data-deny="false"]')).to_have_count(1)
+    check(page.locator('.line.on[data-deny="true"]').count() == 0, "picking a rule lit a deny wall")
+    check(not page.locator('.line[data-line="laptop>server>not"]').evaluate("el => el.classList.contains('on')"),
+          "picking a rule lit the deny wall")
+    check(page.locator(".A-sec-notest").count() == 0, "picking a rule still showed the undrawn rule")
+    page.locator(".A-pick button").click()
+    expect(page.locator(".row")).to_have_count(10)
+    expect(page.locator(".A-sec-notest")).to_contain_text("grant 3")
+    # Before any run every line is dotted grey, and every chip idle.
+    check(page.locator(".line.tone-idle").count() >= 6, "before a run the lines aren't grey")
+    check(page.locator(".line.tone-held, .line.tone-failed, .line.tone-untested").count() == 0,
+          "a line already has a verdict before a run")
+    check(page.locator(".chip.tone-held, .chip.tone-failed, .chip.tone-untested").count() == 0,
+          "a chip already has a verdict before a run")
+    # A waiting ghost is dotted grey, not dashed amber.
+    ghost_style = page.evaluate("""() => {
+        const g = document.querySelector('.ghost.ghost-waiting');
+        if (!g) return null;
+        const s = getComputedStyle(g);
+        return {style: s.borderTopStyle, color: s.borderTopColor};
+    }""")
+    check(ghost_style is not None and ghost_style["style"] == "dotted",
+          "a waiting ghost isn't dotted: %s" % ghost_style)
+    check(ghost_style is not None and ghost_style["color"] == "rgb(83, 91, 99)",
+          "a waiting ghost isn't grey: %s" % ghost_style)
+    page.screenshot(path=(shots + "/before-run.png")) if shots else None
+
+    with open(results, "w") as f:
+        json.dump(RUN, f)
+    expect(page.locator(".A-head h1")).to_have_text("1 intent failed.", timeout=10000)
+    expect(page.locator(".state")).to_contain_text("results")
+    expect(page.locator(".row")).to_have_count(10)
+    # The tally counts the same intents the map's chips do, ghosts included.
+    tally_total = page.evaluate("""() => [...document.querySelectorAll('.A-tally .seg-n')]
+        .reduce((s, e) => s + Number(e.textContent), 0)""")
+    chip_total = page.evaluate("""() => [...document.querySelectorAll('[data-chip-count]')]
+        .reduce((s, e) => s + Number(e.getAttribute('data-chip-count')), 0)""")
+    check(tally_total == 10, "tally total is %s, want 10" % tally_total)
+    check(chip_total == tally_total, "chip total %s doesn't equal tally total %s" % (chip_total, tally_total))
+    check(page.locator(".seg-failed .seg-n").inner_text() == "1", "the failed tally isn't 1")
+    text = page.locator(".ui").inner_text()
+    for w in sentences:
+        check(w in text, "after the run, missing sentence %r" % w)
+    for w in ("The block failed", "The block held", "The allow held"):
+        check(w in text, "missing verdict words %r" % w)
+    for w in ("PASS", "FAIL", "UNKNOWN", "REFUSED"):
+        check(any(w == t.strip() for t in page.locator(".row .cli").all_inner_texts()),
+              "missing small %s tag on a row" % w)
+    # Small outcome tags are keyboard focusable and explain themselves on
+    # hover and focus.
+    pass_tag = page.locator('.row .cli[tabindex="0"]').filter(has_text="PASS").first
+    check(pass_tag.get_attribute("tabindex") == "0", "PASS tag isn't focusable")
+    expect(pass_tag).to_have_attribute("aria-label", "PASS: " + "Passed: the traffic did what the test expects, whether that's getting through or being blocked.")
+    pass_tag.scroll_into_view_if_needed()
+    pass_tag.hover()
+    pass_tip = pass_tag.locator("xpath=following-sibling::*[contains(@class,'tip')]")
+    expect(pass_tip).to_be_visible()
+    expect(pass_tip).to_contain_text("Passed: the traffic did what the test expects")
+    page.mouse.move(2, 2)
+    expect(pass_tip).to_be_hidden()
+    pass_tag.focus()
+    expect(pass_tip).to_be_visible()
+    expect(pass_tag).to_be_focused()
+    page.evaluate("document.activeElement && document.activeElement.blur()")
+    # The legend's tags explain UNKNOWN, REFUSED and skipped too.
+    legend_text = page.locator(".legend:visible").first.inner_text()
+    for w in ("couldn't set it up", "engine can't do it", "filter left it out"):
+        check(w in legend_text, "legend lacks tag explanation %r" % w)
+    # The held deny carries its positive control; the held allow says UDP wasn't probed.
+    held_deny = page.locator('.row[data-test="%s"][data-from="laptop"][data-to="server"]' % D)
+    expect(held_deny).to_contain_text("The block held.")
+    expect(held_deny).to_contain_text("server was up (it answered itself)")
+    held_allow = page.locator('.row[data-test="%s"][data-from="laptop"][data-to="server"]' % E)
+    expect(held_allow).to_contain_text("The allow held.")
+    expect(held_allow).to_contain_text("UDP wasn't probed")
+    failed = page.locator('.row[data-test="%s"]' % B)
+    expect(failed).to_contain_text("The block failed.")
+    expect(failed).to_contain_text("laptop connected to db on TCP 5432")
+    # The piles: failed, couldn't be tested (grouped by cause), held, policy only.
+    udp = page.locator(".A-group").filter(has_text="tailsuite can't probe UDP yet")
+    expect(udp).to_have_count(1)
+    expect(udp).to_contain_text("The test covers TCP and UDP.")
+    expect(udp).to_contain_text("UDP couldn't be probed")
+    expect(udp).to_contain_text("Waits on #56")
+    eng = page.locator(".A-group").filter(has_text="headscale can't copy grant 3")
+    expect(eng).to_have_count(1)
+    expect(eng).to_contain_text("an IP set")
+    expect(eng).to_contain_text("2 intents")
+    skip = page.locator(".A-group").filter(has_text="Left out of this run")
+    expect(skip).to_contain_text("skipped")
+    expect(skip).to_contain_text("labelled slow (the pr profile)")
+    nodev = page.locator(".A-group").filter(has_text="No device for carol@example.com in this lab")
+    expect(nodev).to_contain_text("Add a device for carol@example.com to lab.yaml")
+    notrun = page.locator(".A-group").filter(has_text="Not in the last run")
+    expect(notrun).to_contain_text(H)
+    hrow = page.locator('.row[data-test="%s"]' % H)
+    expect(hrow).to_contain_text("not in the last run")
+    hrow.locator("summary").click()
+    expect(hrow).to_contain_text("The laptop's admin port is for Alice only.")
+
+    # Map: shape is the intent, tone is the verdict, chips match rows.
+    check(page.locator(".line-arrow").count() > 0 and page.locator(".line-wall").count() > 0,
+          "the map doesn't use arrows and walls for the intent")
+    check(page.locator(".line.tone-held").count() > 0, "no held line")
+    check(page.locator(".line.tone-failed").count() > 0, "no failed line")
+    check(page.locator(".line.tone-untested").count() > 0, "no not-tested line")
+    check(page.locator(".line.tone-idle").count() == 0, "an idle line after the run")
+    check(page.locator(".chip[data-chip-count='2']").count() >= 1, "two rows on one port weren't grouped ×2")
+    # After a run an unresolved ghost is still dashed amber.
+    ghost_after = page.evaluate("""() => {
+        const g = document.querySelector('.ghost.ghost-untested');
+        if (!g) return null;
+        const s = getComputedStyle(g);
+        return {style: s.borderTopStyle, color: s.borderTopColor};
+    }""")
+    check(ghost_after is not None and ghost_after["style"] == "dashed"
+          and ghost_after["color"] == "rgb(138, 90, 0)",
+          "an unresolved ghost isn't dashed amber: %s" % ghost_after)
+
+    # The map's lines and nodes are keyboard operable: Enter and Space
+    # pick them, as a click does.
+    line_el = page.locator('.line[data-line="laptop>server>may"]')
+    check(line_el.get_attribute("tabindex") == "0" and line_el.get_attribute("role") == "button",
+          "a map line isn't keyboard focusable as a button")
+    line_el.focus()
+    page.keyboard.press("Enter")
+    expect(page.locator(".A-pick")).to_contain_text("Showing 2 intents")
+    expect(page.locator(".A-pick")).to_contain_text("laptop should connect to server")
+    page.locator(".A-pick button").click()
+    expect(page.locator(".row")).to_have_count(10)
+    node_el = page.locator('.node[data-node="server"]')
+    check(node_el.get_attribute("tabindex") == "0" and node_el.get_attribute("role") == "button",
+          "a map node isn't keyboard focusable as a button")
+    node_el.focus()
+    page.keyboard.press("Space")
+    expect(page.locator(".A-pick")).to_contain_text("Showing 7 intents")
+    expect(page.locator(".A-pick b")).to_have_text("everything from or to server")
+    page.locator(".A-pick button").click()
+    expect(page.locator(".row")).to_have_count(10)
+
+    # Picking a line filters the piles and brings the Showing bar into view;
+    # then picking a device filters them again.
+    click_line(page, "laptop>server>may")
+    expect(page.locator(".A-pick")).to_contain_text("Showing 2 intents")
+    expect(page.locator(".A-pick")).to_contain_text("laptop should connect to server")
+    expect(page.locator(".row")).to_have_count(2)
+    page.locator('.node[data-node="server"]').scroll_into_view_if_needed()
+    page.locator('.node[data-node="server"]').click()
+    expect(page.locator(".A-pick")).to_contain_text("Showing 7 intents")
+    expect(page.locator(".A-pick b")).to_have_text("everything from or to server")
+    expect(page.locator(".row")).to_have_count(7)
+    in_view = page.evaluate("""() => {
+        const r = document.querySelector('.A-pick').getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= window.innerHeight;
+    }""")
+    check(in_view, "the Showing bar isn't in the viewport after picking a device")
+    page.locator(".A-pick button").click()
+    expect(page.locator(".row")).to_have_count(10)
+    # A ghost for a test with no device in this lab filters to its one intent.
+    page.locator(".ghost").first.click()
+    expect(page.locator(".A-pick")).to_contain_text("Showing 1 intent")
+    expect(page.locator(".row")).to_have_count(1)
+    page.locator(".A-pick button").click()
+    expect(page.locator(".row")).to_have_count(10)
+
+    # Pointing at a row lights its line.
+    row = page.locator('.row[data-test="%s"]' % B)
+    row.scroll_into_view_if_needed()
+    row.hover()
+    try:
+        page.wait_for_function("""() => {
+            const el = document.querySelector('.line[data-from="laptop"][data-to="db"][data-deny="true"]');
+            return el && el.classList.contains('on');
+        }""", timeout=5000)
+    except Exception:
+        failures.append("hovering a row didn't light its line")
+    page.mouse.move(2, 2)
+    time.sleep(0.1)
+
+    # The layout is cycle-safe and returns finite positions for 2- and 3-cycles.
+    lay = page.evaluate("""async () => {
+        const { layout } = await import('/map.mjs');
+        const finite = (r) => Object.values(r.at).every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite));
+        const d2 = [{name: 'a'}, {name: 'b'}];
+        const l2 = [
+            {from: 'a', to: 'b', deny: false, chips: []},
+            {from: 'b', to: 'a', deny: true, chips: []},
+        ];
+        const d3 = [{name: 'a'}, {name: 'b'}, {name: 'c'}];
+        const l3 = [
+            {from: 'a', to: 'b', deny: false, chips: []},
+            {from: 'b', to: 'c', deny: false, chips: []},
+            {from: 'c', to: 'a', deny: false, chips: []},
+            {from: 'a', to: 'c', deny: true, chips: []},
+        ];
+        const r2 = layout(d2, l2, false), r2d = layout(d2, l2, true);
+        const r3 = layout(d3, l3, false), r3d = layout(d3, l3, true);
+        const across = Math.abs(r2.at.b[0] - r2.at.a[0]) > Math.abs(r2.at.b[1] - r2.at.a[1]);
+        const downward = Math.abs(r2d.at.b[1] - r2d.at.a[1]) > Math.abs(r2d.at.b[0] - r2d.at.a[0]);
+        return {two: finite(r2), three: finite(r3), threeDown: finite(r3d), across, downward};
+    }""")
+    check(lay["two"] and lay["three"] and lay["threeDown"], "layout returned a non-finite position: %s" % lay)
+    check(lay["across"] and lay["downward"], "layout didn't switch orientation: %s" % lay)
+
+    # The page's model: policy-only coverage respects a bare port's protocols,
+    # policy chips ride an existing allow line, and an old result without a
+    # cause falls back to the runner's own words.
+    model = page.evaluate("""async () => {
+        const { rows, policyOnly } = await import('/model.mjs');
+        const { lines } = await import('/map.mjs');
+        const view = {
+            devices: [{name: 'a'}, {name: 'b'}],
+            paths: [{from: 'a', to: 'b', ports: ['80', 'tcp:443', '*'], rules: ['grant 1']}],
+            rules: [{id: 'grant 1', src: ['a'], dst: ['b'], ports: ['80', 'tcp:443', '*']}],
+            tests: [],
+        };
+        const r = {loose: false, from: 'a', to: 'b', deny: false, test: {port: 80, protocols: ['tcp']},
+                   testId: 't0', state: 'held', verdict: 'held'};
+        const p = policyOnly(view, [r]);
+        const ls = lines(view, [r], p);
+        const old = rows({devices: [{name: 'a'}, {name: 'b'}], tests: []}, {tests: [
+            {name: 'old', source: 'tests', where: 't', expect: 'allow', port: 1, result: 'UNKNOWN',
+             from: 'a', to: 'b', pairs: [{from: 'a', to: 'b', probe: 'tcp', result: 'UNKNOWN',
+                                          reason: 'the lab lost its mind'}]},
+        ]});
+        return {
+            ports: p.map(x => x.port),
+            oneLine: ls.length === 1 && ls[0].claims.length === 1,
+            tone: ls[0].tone,
+            chips: ls[0].chips.map(c => [c.port, c.policy]),
+            oldText: old[0] && old[0].why && old[0].why.text,
+            oldFrom: old[0] && old[0].from,
+        };
+    }""")
+    check(len(model["ports"]) == 3, "policy-only ports = %s" % model["ports"])
+    check(any(x.get("except") == ["tcp"] for x in model["ports"] if isinstance(x, dict)),
+          "a bare port left TCP covered only: %s" % model["ports"])
+    check(model["oneLine"] and len(model["chips"]) == 4 and sum(1 for c in model["chips"] if c[1]) == 3,
+          "policy chips didn't ride the allow line: %s" % model)
+    check(model["tone"] == "untested", "a policy-only chip let its line look held: %s" % model)
+    check(model["oldFrom"] == "a" and model["oldText"] == "The lab lost its mind.",
+          "an old result's free text fallback = %s" % model)
+
+    # The model's edge cases: ACL ports on a failed deny, port 0, a test
+    # unresolved on `to`, and several refusal reasons in one group.
+    edges = page.evaluate("""async () => {
+        const { rows, groups, ruleCoversTest } = await import('/model.mjs');
+        const { sentence } = await import('/model.mjs');
+        const { sideSelector } = await import('/words.mjs');
+        const { picked, lines } = await import('/map.mjs');
+        const aclView = {
+            devices: [{name: 'a'}, {name: 'b'}],
+            rules: [
+                {id: 'acl 1', pointer: '/acls/0', src: ['a'], dst: ['tag:b:8000-9000']},
+                {id: 'acl 2', pointer: '/acls/1', src: ['a'], dst: ['tag:b:80']},
+            ],
+            paths: [
+                {from: 'a', to: 'b', ports: ['8000-9000', '80'], rules: ['acl 1', 'acl 2']},
+            ],
+            tests: [],
+        };
+        const aclRun = (port, expect = 'deny') => ({profile: 'default', tests: [{
+            name: 'acl ' + expect, from: 'a', to: 'b', port, protocols: ['tcp'], expect,
+            source: 'tests', where: 't', result: expect === 'deny' ? 'FAIL' : 'PASS',
+            pairs: [{from: 'a', to: 'b', probe: 'tcp', result: expect === 'deny' ? 'FAIL' : 'PASS',
+                     cause: 'halves', halves: [{protocol: 'tcp', saw: 'reached'}]}],
+        }]});
+        const rangeSay = rows(aclView, aclRun(8080))[0].says;
+        const exactSay = rows(aclView, aclRun(80))[0].says;
+        const aclDenyRules = rows(aclView, aclRun(8080))[0].rules;
+        const aclAllowRules = rows(aclView, aclRun(8080, 'allow'))[0].rules;
+        const aclAllow80Rules = rows(aclView, aclRun(80, 'allow'))[0].rules;
+        const coversBare = ruleCoversTest({id: 'acl 2', dst: ['tag:b:80']}, {port: 80, protocols: ['udp']});
+        const coversRange = ruleCoversTest({id: 'acl 1', dst: ['tag:b:8000-9000']}, {port: 8080, protocols: ['tcp']});
+        const coversOutside = ruleCoversTest({id: 'acl 1', dst: ['tag:b:8000-9000']}, {port: 7999, protocols: ['tcp']});
+        const coversIdentity = ruleCoversTest({id: 'g', dst: ['tag:db'], ports: []}, {port: 5432, protocols: ['tcp']});
+
+        const zeroRows = rows({devices: [{name: 'a'}, {name: 'b'}], tests: [{
+            name: 'z', from: 'a', to: 'b', port: 0, protocols: ['tcp', 'udp'], expect: 'allow',
+            source: 'policy', where: '/tests/0/accept/0',
+        }]}, null);
+        const zeroTcp = rows({devices: [{name: 'a'}, {name: 'b'}], tests: [{
+            name: 'z', from: 'a', to: 'b', port: 0, protocols: ['tcp'], expect: 'allow',
+            source: 'policy', where: '/tests/0/accept/0',
+        }]}, null)[0];
+        const zeroMapView = {devices: [{name: 'a'}, {name: 'b'}], tests: [{
+            name: 'z', from: 'a', to: 'b', port: 0, protocols: ['tcp', 'udp'], expect: 'allow',
+            source: 'policy', where: '/tests/0/accept/0', pairs: [{from: 'a', to: 'b'}],
+        }]};
+        const zeroChip = lines(zeroMapView, rows(zeroMapView, null), []).flatMap(l => l.chips.map(c => c.port));
+
+        const toPlan = {
+            name: 'to-unresolved', from: 'laptop', to: 'tag:db', port: 80, protocols: ['tcp'],
+            expect: 'allow', source: 'policy', where: '/tests/0/accept/0',
+            cause: 'unresolved', identity: 'no-device', side: 'to',
+        };
+        const toRow = rows({devices: [{name: 'laptop'}], tests: []}, {profile: 'default', tests: [{
+            ...toPlan, result: 'UNKNOWN', reason: 'to tag:db: matches no device in the lab',
+        }]})[0];
+        const who = sideSelector(toRow);
+
+        const refView = {
+            devices: [], paths: [], tests: [],
+            rules: [
+                {id: 'grant 2', pointer: '/grants/1', src: ['a'], dst: ['b'], ports: ['tcp:1']},
+                {id: 'acl 3', pointer: '/acls/2', src: ['a'], dst: ['c:2']},
+            ],
+        };
+        const refTest = (name, refusals) => ({
+            name, from: 'a', to: 'b', port: 1, protocols: ['tcp'], expect: 'allow',
+            source: 'tests', where: 't', result: 'REFUSED',
+            pairs: [{from: 'a', to: 'b', probe: 'tcp', result: 'REFUSED', cause: 'engine', refusals}],
+        });
+        const two = [
+            {engine: 'headscale', capability: 'ip-sets', rule: '/grants/1', change: 'leaves out'},
+            {engine: 'headscale', capability: 'ssh-check', rule: '/acls/2'},
+        ];
+        const refRows = rows(refView, {profile: 'default', tests: [
+            refTest('two reasons', two),
+            refTest('one reason', [two[0]]),
+        ]});
+        const gs = groups(refRows);
+        return {
+            rangeSay, exactSay, aclDenyRules, aclAllowRules, aclAllow80Rules,
+            coversBare, coversRange, coversOutside, coversIdentity,
+            zeroOn: zeroRows[0].on, zeroSentence: sentence(zeroRows[0]),
+            zeroTcpOn: zeroTcp.on, zeroChip,
+            toTitle: toRow.why.title, toText: toRow.why.text, toProve: toRow.why.prove,
+            toWho: who, toPick: picked({intent: 't', who}),
+            groupCount: gs.length,
+            groupTitles: gs.map(g => g.why.title),
+            groupTexts: gs.map(g => g.why.text),
+            groupKeys: gs.map(g => g.key),
+        };
+    }""")
+    check("acl 1 allows it" in edges["rangeSay"].lower(),
+          "an ACL range failed deny didn't name its rule: %s" % edges["rangeSay"])
+    check("acl 2 allows it" in edges["exactSay"].lower(),
+          "an ACL port failed deny didn't name its rule: %s" % edges["exactSay"])
+    check(edges["aclDenyRules"] == [], "deny row rules = %s" % edges["aclDenyRules"])
+    check(edges["aclAllowRules"] == ["acl 1"], "allow range row rules = %s" % edges["aclAllowRules"])
+    check(edges["aclAllow80Rules"] == ["acl 2"], "allow port row rules = %s" % edges["aclAllow80Rules"])
+    check(edges["coversBare"] and edges["coversRange"] and not edges["coversOutside"] and not edges["coversIdentity"],
+          "ACL port coverage = %s" % edges)
+    check("port 0" not in edges["zeroSentence"] and "TCP 0" not in edges["zeroSentence"]
+          and "can't be probed" in edges["zeroSentence"], "port 0 sentence = %s" % edges["zeroSentence"])
+    check("TCP 0" not in edges["zeroTcpOn"] and "port 0" not in edges["zeroTcpOn"],
+          "port 0 onWords = %s" % edges["zeroTcpOn"])
+    check(edges["zeroChip"] == ["no port"], "port 0 map chip = %s" % edges["zeroChip"])
+    check(edges["toWho"] == "tag:db" and edges["toTitle"] == "No device for tag:db in this lab"
+          and "nowhere for this traffic to go" in edges["toText"]
+          and "fix the test's to" in edges["toProve"]
+          and edges["toPick"].startswith("tag:db, which has no device"),
+          "unresolved-on-to explanation = %s" % edges)
+    check(edges["groupCount"] == 2 and len(set(edges["groupKeys"])) == 2,
+          "distinct refusal reason sets merged or split: %s" % edges)
+    both = [t for t in edges["groupTexts"] if "grant 2" in t and "acl 3" in t]
+    check(len(both) == 1 and "an IP set" in both[0] and "SSH check mode" in both[0],
+          "a pair's refusal reasons weren't all shown: %s" % edges["groupTexts"])
+    check(any("grant 2" in t and "acl 3" not in t for t in edges["groupTitles"]),
+          "single-reason group title wrong: %s" % edges["groupTitles"])
+
+    # Light and dark, at desktop and phone widths; no sideways scroll.
+    shots_by = [("light", 1280, "desktop-light"), ("dark", 1280, "desktop-dark"),
+                ("light", 390, "phone-light"), ("dark", 390, "phone-dark")]
+    for scheme, width, name in shots_by:
+        page.set_viewport_size({"width": width, "height": 800})
+        page.emulate_media(color_scheme=scheme)
+        time.sleep(0.25)
+        check(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"),
+              "the page scrolls sideways at %dpx (%s)" % (width, scheme))
+        if scheme == "dark":
+            bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
+            check(bg == "rgb(21, 25, 29)", "dark mode background at %dpx is %s" % (width, bg))
+        check(page.evaluate("""() => [...document.querySelectorAll('.line-way')].every(p => {
+            const m = p.getTotalLength(); const q = p.getPointAtLength(m / 2);
+            return Number.isFinite(q.x) && Number.isFinite(q.y);
+        })"""), "a line has a non-finite point at %s" % name)
         if shots:
-            page.screenshot(path=shots + "/desktop-light.png", full_page=True)
-        # A reload keeps the session, without trading again.
-        page.reload()
-        expect(page.locator(".tests li")).to_have_count(2, timeout=10000)
-        # A fresh link pasted into the open tab is traded, and leaves the
-        # address bar.
-        page.goto(link2)
-        page.wait_for_function("location.hash === ''", timeout=10000)
-        expect(page.locator(".tests li")).to_have_count(2, timeout=10000)
-        check(not page.locator("[role=alert]").is_visible(), "an error after pasting a fresh link")
-        # Phone width, dark: no sideways scroll.
-        page.set_viewport_size({"width": 390, "height": 800})
-        page.emulate_media(color_scheme="dark")
-        time.sleep(0.3)
-        check(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "the page scrolls sideways at 390px")
-        if shots:
-            page.screenshot(path=shots + "/phone-dark.png", full_page=True)
-        bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
-        check(bg == "rgb(21, 25, 29)", "dark mode background is " + bg)
-        check(not external, "requests outside the UI: %s" % external)
-        check(not errors, "console errors: %s" % errors)
-        ctx.close()
+            page.screenshot(path=shots + "/" + name + ".png", full_page=True)
+
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.emulate_media(color_scheme="light")
+    page.evaluate("scrollTo(0, 0)")
+    # A reload keeps the session, without trading again.
+    page.reload()
+    expect(page.locator(".row")).to_have_count(10, timeout=10000)
+    expect(page.locator(".A-head h1")).to_have_text("1 intent failed.", timeout=10000)
+    # A fresh link pasted into the open tab is traded, and leaves the address bar.
+    page.goto(link2)
+    page.wait_for_function("location.hash === ''", timeout=10000)
+    expect(page.locator(".row")).to_have_count(10, timeout=10000)
+    check(not page.locator("[role=alert]").is_visible(), "an error after pasting a fresh link")
+    check(not external, "requests outside the UI: %s" % external)
+    check(not errors, "console errors: %s" % errors)
+    ctx.close()
+
+    # A fresh tab without the link says how to get one.
+    ctx2 = browser.new_context(viewport={"width": 390, "height": 800}, color_scheme="dark")
+    page2 = ctx2.new_page()
+    page2.goto(origin.scheme + "://" + origin.netloc + "/")
+    expect(page2.get_by_role("alert")).to_contain_text("Open the link tailsuite up printed")
+    ctx2.close()
     browser.close()
 
 if failures:

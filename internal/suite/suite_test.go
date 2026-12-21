@@ -206,8 +206,23 @@ func TestOptionsAndSelect(t *testing.T) {
 	if err != nil || len(warn) != 0 {
 		t.Fatal(err, warn)
 	}
-	if s := byName(t, planned, "the web tier reaches the database").Skipped; s != "skip slow" {
-		t.Errorf("skipped %q", s)
+	if p := byName(t, planned, "the web tier reaches the database"); p.Skipped != "skip slow" ||
+		p.SkippedBy == nil || p.SkippedBy.Flag != "skip" || p.SkippedBy.Value != "slow" {
+		t.Errorf("skipped %q by %+v", p.Skipped, p.SkippedBy)
+	}
+	planned = build(t)
+	if _, err := Select(planned, Options{Only: []string{"smoke"}}); err != nil {
+		t.Fatal(err)
+	}
+	if p := byName(t, planned, "the web tier reaches the database"); p.SkippedBy == nil || p.SkippedBy.Flag != "only" || !strings.Contains(p.SkippedBy.Value, "smoke") {
+		t.Errorf("only skippedBy %+v", p.SkippedBy)
+	}
+	planned = build(t)
+	if _, err := Select(planned, Options{Run: "^engineers"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := byName(t, planned, "the web tier reaches the database"); p.SkippedBy == nil || p.SkippedBy.Flag != "run" || p.SkippedBy.Value != "^engineers" {
+		t.Errorf("run skippedBy %+v", p.SkippedBy)
 	}
 
 	planned = build(t)
@@ -281,6 +296,10 @@ func TestNeedsRefuseWhatTheLoweringChanged(t *testing.T) {
 	if len(n.Refused) != 1 || !strings.Contains(n.Refused[0], "leaves out") {
 		t.Errorf("%+v", n)
 	}
+	// The same reason as fields, for the UI.
+	if len(n.Refusals) != 1 || n.Refusals[0].Rule != low.Changes[0].Pointer || n.Refusals[0].Change != "leaves out" || n.Refusals[0].Engine != low.Engine {
+		t.Errorf("refusals = %+v", n.Refusals)
+	}
 	// A pair the removed rule can't touch still runs.
 	n = pl.Needs(Test{Name: "y", From: "server", To: "db", Port: 9000, Expect: Allow}, Pair{From: "server", To: "db"})
 	if len(n.Refused) != 0 {
@@ -293,6 +312,177 @@ func TestSSHPortDefaultsTo22(t *testing.T) {
 	ts, err := ReadFile([]byte("version: 1\ntests:\n  - {name: root on prod, from: group:eng, to: tag:prod, ssh: root, expect: check}\n"), "tests/x.yaml")
 	if err != nil || ts[0].Port != 22 {
 		t.Fatalf("%+v %v", ts, err)
+	}
+}
+
+func TestTestComments(t *testing.T) {
+	entry := `version: 1
+tests:
+  # Above the entry.
+  - name: a
+    from: x
+    to: y
+    port: 1
+    expect: allow
+`
+	key := `version: 1
+tests:
+  -
+    # Above the first key.
+    name: a
+    from: x
+    to: y
+    port: 1
+    expect: allow
+`
+	cut := `version: 1
+tests:
+  # An older block.
+
+  # The last block counts.
+  - name: a
+    from: x
+    to: y
+    port: 1
+    expect: allow
+`
+	for name, c := range map[string]struct{ src, want string }{
+		"above the entry": {entry, "Above the entry."},
+		"above the key":   {key, "Above the first key."},
+		"blank line cuts": {cut, "The last block counts."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ts, err := ReadFile([]byte(c.src), "tests/x.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ts) != 1 || ts[0].Comment != c.want {
+				t.Fatalf("comment = %q, want %q", ts[0].Comment, c.want)
+			}
+		})
+	}
+}
+
+func TestPolicyTestComments(t *testing.T) {
+	f, err := policy.Parse([]byte(`{
+		"tests": [
+			// Above the test object.
+			{
+				"src": "alice@example.com",
+				"accept": [
+					// Above the entry.
+					"tag:prod:80"
+				],
+				"deny": [
+					"tag:db:5432"
+				]
+			},
+			{"src": "bob@example.com", "accept": ["tag:prod:80"]}
+		],
+		"sshTests": [
+			// Above the SSH test.
+			{"src": "alice@example.com", "dst": ["tag:prod"], "accept": ["root"]}
+		]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := PolicyTests(f)
+	if len(ts) != 4 {
+		t.Fatalf("%d tests: %+v", len(ts), ts)
+	}
+	by := func(where string) Test {
+		for _, x := range ts {
+			if x.Where == where {
+				return x
+			}
+		}
+		t.Fatalf("no test at %s", where)
+		return Test{}
+	}
+	if c := by("/tests/0/accept/0").Comment; c != "Above the entry." {
+		t.Errorf("entry comment = %q", c)
+	}
+	if c := by("/tests/0/deny/0").Comment; c != "Above the test object." {
+		t.Errorf("test object comment fallback = %q", c)
+	}
+	if c := by("/tests/1/accept/0").Comment; c != "" {
+		t.Errorf("a test without a comment = %q", c)
+	}
+	if c := by("/sshTests/0/dst/0").Comment; c != "Above the SSH test." {
+		t.Errorf("ssh comment fallback = %q", c)
+	}
+}
+
+func TestResolveKinds(t *testing.T) {
+	p, _ := startup(t)
+	r := NewResolver(p.Tailnet)
+	for id, want := range map[string]string{
+		"carol@example.com":  ResolveNoDevice,
+		"group:ops":          ResolveNotAGroup,
+		"autogroup:internet": ResolveUnbuildable,
+		"ipset:office":       ResolveUnbuildable,
+		"somewhere":          ResolveUnknownIdentity,
+	} {
+		var re *ResolveError
+		if _, err := r.Resolve(id); !errors.As(err, &re) || re.Kind != want {
+			t.Errorf("%s: %v, want kind %s", id, err, want)
+		}
+	}
+}
+
+func TestBuildCauses(t *testing.T) {
+	p, low := startup(t)
+	caps := headscale.New(headscale.Config{}).Capabilities()
+	base := Test{Source: SourcePolicy, Protocols: []string{"tcp"}}
+	tests := []Test{
+		func() Test {
+			x := base
+			x.Name, x.From, x.To, x.Port, x.Expect = "no device", "carol@example.com", "db", 5432, Deny
+			return x
+		}(),
+		func() Test {
+			x := base
+			x.Name, x.From, x.To, x.Port, x.Expect = "no group", "laptop", "group:ops", 5432, Deny
+			return x
+		}(),
+		func() Test {
+			x := base
+			x.Name, x.From, x.To, x.Port, x.Expect = "unbuildable", "autogroup:internet", "db", 5432, Deny
+			return x
+		}(),
+		func() Test { x := base; x.Name, x.From, x.To, x.Expect = "no port", "laptop", "db", Deny; return x }(),
+		func() Test {
+			x := base
+			x.Name, x.From, x.To, x.Port, x.Expect = "same", "db", "tag:db", 5432, Deny
+			return x
+		}(),
+		func() Test {
+			x := base
+			x.Name, x.From, x.To, x.Port, x.Expect = "no listener", "laptop", "db", 6543, Deny
+			return x
+		}(),
+	}
+	planned, err := Build(p, tests, caps, low)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]struct{ cause, identity, side string }{
+		"no device":   {"unresolved", ResolveNoDevice, "from"},
+		"no group":    {"unresolved", ResolveNotAGroup, "to"},
+		"unbuildable": {"unresolved", ResolveUnbuildable, "from"},
+		"no port":     {"no-port", "", ""},
+		"same":        {"same-device", "", ""},
+		"no listener": {"no-listener", "", ""},
+	}
+	for _, pt := range planned {
+		w := want[pt.Name]
+		if pt.Cause != w.cause || pt.Identity != w.identity || pt.Side != w.side {
+			t.Errorf("%s: cause %q identity %q side %q, want %+v", pt.Name, pt.Cause, pt.Identity, pt.Side, w)
+		}
+		if pt.Unknown == "" {
+			t.Errorf("%s: a policy test with a problem has no Unknown text", pt.Name)
+		}
 	}
 }
 

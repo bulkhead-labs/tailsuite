@@ -27,6 +27,14 @@ func PolicyTests(f *policy.File) []Test {
 		}
 		return canonical
 	}
+	// A test's comment is its own: the entry's, or else the test
+	// object's. It's never a rule's.
+	comment := func(base, parent string) string {
+		if c := f.Comment(ptr(base)); c != "" {
+			return c
+		}
+		return f.Comment(ptr(parent))
+	}
 	var out []Test
 	for i, pt := range f.Policy.Tests {
 		src := pt.Src
@@ -48,6 +56,7 @@ func PolicyTests(f *policy.File) []Test {
 					When:      when,
 					Source:    SourcePolicy,
 					Where:     ptr(base),
+					Comment:   comment(base, fmt.Sprintf("/tests/%d", i)),
 					Protocols: protos,
 				})
 			}
@@ -74,6 +83,7 @@ func PolicyTests(f *policy.File) []Test {
 						When:      when,
 						Source:    SourcePolicy,
 						Where:     ptr(fmt.Sprintf("/sshTests/%d/dst/%d", i, j)),
+						Comment:   comment(fmt.Sprintf("/sshTests/%d/dst/%d", i, j), fmt.Sprintf("/sshTests/%d", i)),
 						Protocols: []string{"tcp"},
 					})
 				}

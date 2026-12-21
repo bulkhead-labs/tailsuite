@@ -42,10 +42,24 @@ type PortRange struct {
 type Netmap struct {
 	// Self are the node's own tailnet addresses.
 	Self []netip.Addr
-	// Peers are the addresses of each peer the node has.
-	Peers [][]netip.Addr
+	// SelfHomeDERP is the DERP region the node uses; zero until headscale
+	// has learned it from the node.
+	SelfHomeDERP int
+	// Peers are the peers the node has.
+	Peers []Peer
 	// Filter is the node's compiled filter.
 	Filter Filter
+}
+
+// Peer is one peer in a node's network map.
+type Peer struct {
+	// Addrs are the peer's tailnet addresses.
+	Addrs []netip.Addr
+	// Online says whether control reports the peer connected.
+	Online bool
+	// HomeDERP is the DERP region the peer uses; zero until control has
+	// learned it.
+	HomeDERP int
 }
 
 // ParseNetmap reads the JSON `tailscale debug netmap` prints.
@@ -53,9 +67,12 @@ func ParseNetmap(b []byte) (Netmap, error) {
 	var raw struct {
 		SelfNode struct {
 			Addresses []string
+			HomeDERP  int
 		}
 		Peers []struct {
 			Addresses []string
+			Online    bool
+			HomeDERP  int
 		}
 		PacketFilterRules []struct {
 			SrcIPs   []string
@@ -74,12 +91,13 @@ func ParseNetmap(b []byte) (Netmap, error) {
 	if nm.Self, err = prefixAddrs(raw.SelfNode.Addresses); err != nil {
 		return Netmap{}, err
 	}
+	nm.SelfHomeDERP = raw.SelfNode.HomeDERP
 	for _, p := range raw.Peers {
 		addrs, err := prefixAddrs(p.Addresses)
 		if err != nil {
 			return Netmap{}, err
 		}
-		nm.Peers = append(nm.Peers, addrs)
+		nm.Peers = append(nm.Peers, Peer{Addrs: addrs, Online: p.Online, HomeDERP: p.HomeDERP})
 	}
 	nm.Filter.Rules = []FilterRule{}
 	for _, r := range raw.PacketFilterRules {

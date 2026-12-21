@@ -179,6 +179,21 @@ func TestStartAndProbe(t *testing.T) {
 		if len(ops) != 1 || !strings.Contains(string(applied), engine.MarkerSource) {
 			t.Fatalf("applied %s with %+v", applied, ops)
 		}
+		// And every node knows its DERP region and has online peers that
+		// know theirs: without this, a first probe can wait for the
+		// WireGuard rekey timeout.
+		nm, err := l.Netmap(context.Background(), n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if nm.SelfHomeDERP == 0 || len(nm.Peers) == 0 {
+			t.Errorf("%s: no path readiness: self home %d, peers %+v", name, nm.SelfHomeDERP, nm.Peers)
+		}
+		for _, p := range nm.Peers {
+			if !p.Online || p.HomeDERP == 0 {
+				t.Errorf("%s: unreachable peer %+v", name, p)
+			}
+		}
 	}
 	l.listen("server", 80)
 	l.listen("db", 5432)

@@ -32,9 +32,9 @@ const Name = "headscale"
 // The pinned images. headscale 0.29.6 was released 2026-10-24. Its
 // fixes are security fixes that don't apply to a lab (its TLS chain is a
 // per-run lab CA, and its networks are internal), so the two-week rule
-// applied: it was pinned from 2026-11-07. It keeps the two fixes a lab
-// relies on: a rejected policy no longer leaves its filter active, and
-// clients no longer upload logs while logtail is off.
+// allowed it from 2026-11-07; it was pinned on 2026-12-20 (#68). It keeps
+// the two fixes a lab relies on: a rejected policy no longer leaves its
+// filter active, and clients no longer upload logs while logtail is off.
 const (
 	HeadscaleVersion = "0.29.6"
 	HeadscaleImage   = "headscale/headscale:0.29.6@sha256:cabe84f0699913dbca9320f0883dca7565dd08df3c5be29edfabbebeff763966"
@@ -590,7 +590,7 @@ func (l *Lab) StillHolds(ctx context.Context) error {
 }
 
 // WaitReady waits, bounded, for every node to show the apply whose marker
-// is on port.
+// is on port and for every expected peer to be reachable.
 func (l *Lab) WaitReady(ctx context.Context, port uint16) error {
 	names := make([]string, len(l.nodes))
 	for i, n := range l.nodes {

@@ -152,13 +152,18 @@ type Wait struct {
 // marker is on port (0016):
 //
 //   - its compiled filter holds the marker;
+//   - its network map knows the node's DERP region;
 //   - its peers include every node it should have: those its filter
-//     admits traffic from, and those whose filters admit traffic from it.
+//     admits traffic from, and those whose filters admit traffic from it;
+//   - those peers are online and have a DERP region.
 //
-// The peers are judged from the filters, once every filter shows this
-// apply. Peers it has beyond those, such as through SSH rules, are fine.
-// read returns a node's netmap; names are for errors. At the bound it
-// returns a *NotReadyError.
+// A peer in the list before headscale has learned its DERP region (or
+// while it's offline) is not reachable: on 0.29.6 a first probe could
+// start then, fail its WireGuard handshake, and wait for the rekey
+// timeout, past the probe's own. The peers are judged from the filters,
+// once every filter shows this apply. Peers it has beyond those, such as
+// through SSH rules, are fine. read returns a node's netmap; names are
+// for errors. At the bound it returns a *NotReadyError.
 func WaitReady(ctx context.Context, names []string, read func(ctx context.Context, i int) (Netmap, error), port uint16, w Wait) error {
 	ctx, cancel := context.WithTimeout(ctx, w.Bound)
 	defer cancel()
@@ -173,6 +178,8 @@ func WaitReady(ctx context.Context, names []string, read func(ctx context.Contex
 				last = &NotReadyError{Node: names[i], Reason: err.Error()}
 			case !m.Filter.HasMarker(port):
 				last = &NotReadyError{Node: names[i], Reason: fmt.Sprintf("its filter doesn't hold the marker on port %d yet", port)}
+			case m.SelfHomeDERP == 0:
+				last = &NotReadyError{Node: names[i], Reason: "its network map doesn't know its DERP region yet"}
 			}
 			if last != nil {
 				break
@@ -197,7 +204,8 @@ func WaitReady(ctx context.Context, names []string, read func(ctx context.Contex
 	}
 }
 
-// missingPeer finds a node missing a peer its filters say it should have.
+// missingPeer finds a node missing a peer its filters say it should have,
+// or a peer that isn't online with a DERP region yet.
 func missingPeer(names []string, nm []Netmap) *NotReadyError {
 	admits := func(f Filter, addrs []netip.Addr) bool {
 		return slices.ContainsFunc(f.Rules, func(r FilterRule) bool {
@@ -212,13 +220,25 @@ func missingPeer(names []string, nm []Netmap) *NotReadyError {
 			if !admits(nm[i].Filter, nm[j].Self) && !admits(nm[j].Filter, nm[i].Self) {
 				continue
 			}
-			has := slices.ContainsFunc(nm[i].Peers, func(p []netip.Addr) bool {
-				return slices.ContainsFunc(p, func(a netip.Addr) bool { return slices.Contains(nm[j].Self, a) })
-			})
-			if !has {
+			peer, has := findPeer(nm[i], nm[j].Self)
+			switch {
+			case !has:
 				return &NotReadyError{Node: names[i], Reason: "its peers don't include " + names[j] + " yet"}
+			case !peer.Online:
+				return &NotReadyError{Node: names[i], Reason: "its peer " + names[j] + " isn't online yet"}
+			case peer.HomeDERP == 0:
+				return &NotReadyError{Node: names[i], Reason: "its peer " + names[j] + " has no DERP region yet"}
 			}
 		}
 	}
 	return nil
+}
+
+func findPeer(nm Netmap, addrs []netip.Addr) (Peer, bool) {
+	for _, p := range nm.Peers {
+		if slices.ContainsFunc(p.Addrs, func(a netip.Addr) bool { return slices.Contains(addrs, a) }) {
+			return p, true
+		}
+	}
+	return Peer{}, false
 }

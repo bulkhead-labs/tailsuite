@@ -42,8 +42,9 @@ the CI/dev shell has Node as a test runner only. Adds a step to the CI in
 - **The tests are `tests/statuspage/plan.test.cjs`.** They use Node's
   built-in `node:test` and `node:assert`, require `docs/assets/plan.js`,
   and need no browser, package.json, npm install or build. They cover:
-  - a wrapped current-milestone line, including the real
-    `docs/plan.md` (`M1, in progress.`);
+  - a wrapped current-milestone line (synthetic), plus generic parsing
+    invariants on the real `docs/plan.md` so plan updates don't break
+    the test;
   - each `disagrees` rule, agreement, precedence and case;
   - a milestone on only one side: GitHub-only through `disagrees`, and
     plan-only through `onlyInPlan` in numeric order (M2 before M10);

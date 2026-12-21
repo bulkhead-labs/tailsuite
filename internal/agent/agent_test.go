@@ -742,7 +742,9 @@ func TestSocketDirectory(t *testing.T) {
 			}
 		}
 		stop()
-		<-ran
+		if err := <-ran; err != nil {
+			t.Errorf("Run = %v, want nil when stopped", err)
+		}
 	})
 	t.Run("an open one refused, and left alone", func(t *testing.T) {
 		socket := socketPath(t)

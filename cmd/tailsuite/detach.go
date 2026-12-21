@@ -108,7 +108,7 @@ func spawnHolder(ctx context.Context, dir, abs, profile, engineName string, brow
 			// made (on Unix; on Windows it's killed). Check, rather than
 			// assume.
 			_ = interrupt(cmd.Process)
-			<-exited
+			<-exited //nolint:errcheck // waiting only; the exit status doesn't change the outcome
 			if st, ok, err := readState(dir); err == nil && ok && st.Token == token {
 				if alive, aerr := runAlive(context.WithoutCancel(ctx), st.Run); aerr != nil || alive {
 					return fail(stderr, fmt.Errorf("interrupted; run %s may still be partly up: %s", st.Run, leftoverHint(engineName, st.Run, false)))

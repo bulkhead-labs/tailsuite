@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -411,5 +412,101 @@ func TestLabNetmapWaitReadyAndStillHolds(t *testing.T) {
 	if err := lab.StillHolds(context.Background()); err != nil {
 		// StillHolds checks only the marker, which remains; this is fine.
 		t.Logf("StillHolds after ready reset: %v", err)
+	}
+}
+
+func TestVerifyTags(t *testing.T) {
+	cases := map[string]struct {
+		devices []map[string]any
+		wantErr string
+	}{
+		"matching tags": {
+			devices: []map[string]any{{"id": "d1", "nodeId": "n-1", "tags": []string{"tag:prod"}}},
+		},
+		"different tags": {
+			devices: []map[string]any{{"id": "d1", "nodeId": "n-1", "tags": []string{"tag:other"}}},
+			wantErr: "has tags [tag:other], want [tag:prod]",
+		},
+		"missing device": {
+			devices: []map[string]any{{"id": "d2", "nodeId": "n-2", "tags": []string{"tag:prod"}}},
+			wantErr: "isn't in the API's list",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+				switch {
+				case r.URL.Path == "/api/v2/oauth/token":
+					writeToken(w, "tok", 3600)
+					return true
+				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/devices"):
+					_ = json.NewEncoder(w).Encode(map[string]any{"devices": tc.devices})
+					return true
+				}
+				return false
+			})
+			org, err := NewOrgAPI(f.srv.URL, f.srv.Client(), OAuthClient{ID: "id", Secret: "secret"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			client, err := org.TailnetClient(OAuthClient{ID: "id2", Secret: "secret2"}, "T1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			lab := &Lab{client: client, deviceIDs: map[string]string{"server": "n-1"}}
+			plan := engine.LabPlan{Devices: []engine.PlanDevice{{Name: "server", Tags: []string{"tag:prod"}}}}
+			err = lab.verifyTags(context.Background(), plan)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("verifyTags = %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("verifyTags = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestAttachRefusesMissingMarkerAndUnknownNodes(t *testing.T) {
+	fs := &fakeSandbox{runID: "0123abcd"}
+	e := New(Config{Sandbox: fs, Agent: []byte("agent")})
+	if _, err := e.Attach(context.Background(), nil, nil, 0); err == nil || !strings.Contains(err.Error(), "no recorded readiness marker") {
+		t.Errorf("Attach without a marker = %v", err)
+	}
+	nodes := []sandbox.Node{{Name: "a", Role: sandbox.RoleTailnetNode}}
+	if _, err := e.Attach(context.Background(), nodes, []string{"b"}, 41000); err == nil || !strings.Contains(err.Error(), "has no node b") {
+		t.Errorf("Attach with unknown planned node = %v", err)
+	}
+	if _, err := e.Attach(context.Background(), nodes, nil, 41000); err == nil || !strings.Contains(err.Error(), "has a node a the plan doesn't") {
+		t.Errorf("Attach with extra node = %v", err)
+	}
+}
+
+func TestAttachReadsAddressesAndStillHolds(t *testing.T) {
+	marker := uint16(41000)
+	fs := &fakeSandbox{runID: "0123abcd", exec: func(_ context.Context, node sandbox.Node, spec sandbox.ExecSpec) (int, error) {
+		if strings.Join(spec.Cmd, " ") != "tailscale debug netmap" {
+			return 0, nil
+		}
+		_, _ = io.WriteString(spec.Stdout, `{"SelfNode": {"Addresses": ["100.64.0.1/32", "fd7a:115c:a1e0::1/128"], "HomeDERP": 999}, "Peers": [], "PacketFilterRules": [{"SrcIPs": ["192.0.2.77"], "DstPorts": [{"IP": "*", "Ports": {"First": `+fmt.Sprint(marker)+`, "Last": `+fmt.Sprint(marker)+`}}], "IPProto": [6]}]}`)
+		return 0, nil
+	}}
+	e := New(Config{Sandbox: fs, Agent: []byte("agent")})
+	nodes := []sandbox.Node{{Name: "a", Role: sandbox.RoleTailnetNode}}
+	lab, err := e.Attach(context.Background(), nodes, []string{"a"}, marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lab.nodes) != 1 || lab.nodes[0].IPv4.String() != "100.64.0.1" || lab.nodes[0].IPv6.String() != "fd7a:115c:a1e0::1" {
+		t.Errorf("attached nodes = %+v", lab.nodes)
+	}
+	if err := lab.StillHolds(context.Background()); err != nil {
+		t.Errorf("StillHolds with matching marker = %v", err)
+	}
+	lab.marker = 41999
+	if err := lab.StillHolds(context.Background()); err == nil || !strings.Contains(err.Error(), "no longer holds") {
+		t.Errorf("StillHolds with another marker = %v", err)
 	}
 }

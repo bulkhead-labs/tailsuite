@@ -66,14 +66,21 @@ func Lower(t model.Tailnet) (engine.Lowering, error) {
 		l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: l.ptr("/defaultSrcPosture"), Was: "defaultSrcPosture: []", Now: "(removed)", Reason: "an empty list changes nothing, and headscale doesn't read the key"})
 		l.remove("/defaultSrcPosture", "an empty list changes nothing")
 	}
-	// A section written as null: headscale reads it as absent, so a policy
-	// with no other section allows everything there. Tailscale's reading
-	// isn't checked, and the marker would make the lab deny everything.
-	if l.has("/acls") && l.p.ACLs == nil {
-		l.refuse("", l.ptr("/acls"), "acls is null, which no engine's reading has been checked for; write it as a list, or leave it out")
-	}
-	if l.has("/grants") && l.p.Grants == nil {
-		l.refuse("", l.ptr("/grants"), "grants is null, which no engine's reading has been checked for; write it as a list, or leave it out")
+	// A section written as null: headscale reads it as absent (a policy with
+	// no other section would allow everything and the marker would make the
+	// lab deny everything), and no engine's reading of a null is checked.
+	// Refusing every known null section also keeps a patch from failing on
+	// one or leaving a null the API may read differently.
+	for _, sec := range []string{
+		"/acls", "/grants", "/ssh", "/groups", "/tagOwners", "/hosts", "/ipsets",
+		"/postures", "/defaultSrcPosture", "/autoApprovers", "/autoApprovers/routes",
+		"/autoApprovers/exitNode", "/autoApprovers/services", "/nodeAttrs", "/tests",
+		"/sshTests", "/attrConfig", "/externalTailnets", "/derpMap", "/disableIPv4",
+		"/oneCGNATRoute", "/randomizeClientPort",
+	} {
+		if l.f.IsNull(sec) {
+			l.refuse("", l.ptr(sec), sec[1:]+" is null, which no engine's reading has been checked for; write it as a list or object, or leave it out")
+		}
 	}
 	l.markerSource()
 	if l.p.DisableIPv4 {

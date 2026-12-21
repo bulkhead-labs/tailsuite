@@ -213,8 +213,13 @@ func TestLowerRefuses(t *testing.T) {
 		"users and src":   `{"acls": [{"action": "accept", "src": ["*"], "users": ["*"], "dst": ["*:*"]}]}`,
 		// headscale reads null as absent (allow-all); the marker would
 		// make the lab deny everything.
-		"null acls":   `{"acls": null}`,
-		"null grants": `{"grants": null, "acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}]}`,
+		"null acls":          `{"acls": null}`,
+		"null grants":        `{"grants": null, "acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}]}`,
+		"null tagOwners":     `{"tagOwners": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`,
+		"null hosts":         `{"hosts": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`,
+		"null ssh":           `{"ssh": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`,
+		"null tests":         `{"tests": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`,
+		"null autoApprovers": `{"autoApprovers": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`,
 		// The wait couldn't tell this rule from the marker.
 		"marker address": `{"hosts": {"doc": "192.0.2.77"}, "grants": [{"src": ["doc"], "dst": ["*"], "ip": ["*"]}]}`,
 		"marker as /32":  `{"grants": [{"src": ["192.0.2.77/32"], "dst": ["*"], "ip": ["*"]}]}`,

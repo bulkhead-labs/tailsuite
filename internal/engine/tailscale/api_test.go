@@ -464,3 +464,73 @@ func TestValidatePolicyAnswers(t *testing.T) {
 		})
 	}
 }
+
+func TestTokenEndpointErrorRedactsSecretInMessage(t *testing.T) {
+	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+		if r.URL.Path != "/api/v2/oauth/token" {
+			return false
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"message":"bad client secret-x tskey-auth-synthetic"}`))
+		return true
+	})
+	org, err := NewOrgAPI(f.srv.URL, f.srv.Client(), OAuthClient{ID: "id", Secret: "secret-x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = org.ListTailnets(context.Background())
+	if err == nil {
+		t.Fatal("token error was swallowed")
+	}
+	var ae *APIError
+	if !errors.As(err, &ae) {
+		t.Fatalf("error = %v, want *APIError", err)
+	}
+	for _, s := range []string{ae.Error(), ae.Message, ae.Body} {
+		if strings.Contains(s, "secret-x") || strings.Contains(s, "tskey-auth-synthetic") {
+			t.Errorf("token error leaks a secret: %q", s)
+		}
+	}
+	if !strings.Contains(ae.Message, "[REDACTED]") || !strings.Contains(ae.Body, "[REDACTED]") {
+		t.Errorf("token error wasn't redacted: %+v", ae)
+	}
+}
+
+func TestValidatePolicyRedactsSecrets(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+	}{
+		"unrecognized 200": {http.StatusOK, "not json secret-2 tskey-auth-synthetic"},
+		"rejected 400":     {http.StatusBadRequest, `{"message":"bad secret-2 tskey-auth-synthetic"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
+				if r.URL.Path == "/api/v2/oauth/token" {
+					writeToken(w, "tok", 3600)
+					return true
+				}
+				if strings.HasSuffix(r.URL.Path, "/acl/validate") {
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(tc.body))
+					return true
+				}
+				return false
+			})
+			org, _ := NewOrgAPI(f.srv.URL, f.srv.Client(), OAuthClient{ID: "id", Secret: "secret"})
+			client, _ := org.TailnetClient(OAuthClient{ID: "id2", Secret: "secret-2"}, "T1")
+			v, err := client.ValidatePolicy(context.Background(), []byte(`{"tagOwners":{},"acls":[],"tests":[]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range []string{v.Message, v.Body, v.String()} {
+				if strings.Contains(s, "secret-2") || strings.Contains(s, "tskey-auth-synthetic") {
+					t.Errorf("validation leaks a secret: %+v (%q)", v, s)
+				}
+			}
+			if !strings.Contains(v.Message, "[REDACTED]") {
+				t.Errorf("validation message wasn't redacted: %+v", v)
+			}
+		})
+	}
+}

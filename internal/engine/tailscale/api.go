@@ -168,7 +168,8 @@ func (s *tokenSource) Token(ctx context.Context) (string, error) {
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", &APIError{Method: http.MethodPost, Path: "/api/v2/oauth/token", Status: resp.StatusCode,
-			Message: apiMessage(body), Body: truncate(redact(string(body), s.client.Secret), maxErrorBody)}
+			Message: redact(apiMessage(body), s.client.Secret),
+			Body:    truncate(redact(string(body), s.client.Secret), maxErrorBody)}
 	}
 	var tok struct {
 		AccessToken string `json:"access_token"`
@@ -276,7 +277,8 @@ func do(ctx context.Context, baseURL string, hc *http.Client, auth *tokenSource,
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			auth.Invalidate(tok)
 			lastErr = &APIError{Method: method, Path: path, Status: resp.StatusCode,
-				Message: apiMessage(raw), Body: truncate(redact(string(raw), auth.secrets(tok)...), maxErrorBody)}
+				Message: redact(apiMessage(raw), auth.secrets(tok)...),
+				Body:    truncate(redact(string(raw), auth.secrets(tok)...), maxErrorBody)}
 			continue
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -497,7 +499,7 @@ func (a *TailnetAPI) ValidatePolicy(ctx context.Context, pol []byte) (Validation
 		Message string `json:"message"`
 	}
 	if err := json.Unmarshal(trimmed, &resp); err != nil {
-		v.Message = "unrecognized response: " + truncate(string(trimmed), 512)
+		v.Message = "unrecognized response: " + truncate(redact(string(trimmed), a.auth.client.Secret), 512)
 		return v, nil
 	}
 	v.Message = redact(resp.Message, a.auth.client.Secret)

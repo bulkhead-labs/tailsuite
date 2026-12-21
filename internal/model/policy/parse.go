@@ -333,3 +333,19 @@ func (f *File) FilePointer(canonical string) (string, bool) {
 	ptr, ok := f.canon[canonical]
 	return ptr, ok
 }
+
+// IsNull reports whether a place the typed copy knows is written as JSON
+// null in the file. It's false when the place is absent or has another
+// value.
+func (f *File) IsNull(canonical string) bool {
+	ptr, ok := f.canon[canonical]
+	if !ok {
+		return false
+	}
+	v := f.tree.Find(ptr)
+	if v == nil {
+		return false
+	}
+	lit, ok := v.Value.(hujson.Literal)
+	return ok && string(lit) == "null"
+}

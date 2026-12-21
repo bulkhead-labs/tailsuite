@@ -348,7 +348,7 @@ func TestCleanupDeletesCreatedTailnet(t *testing.T) {
 	time.Sleep(2 * time.Second) // the API's createdAt has second precision
 	res, err := (&cleanup.Cleaner{
 		API:            cleanupAPIAdapter{org: cleanupOrg},
-		MaxRunAge:      time.Nanosecond,
+		MinAge:         time.Nanosecond,
 		ProtectedIDs:   protectedIDs,
 		ProtectedNames: protectedNames,
 	}).Run(ctx)

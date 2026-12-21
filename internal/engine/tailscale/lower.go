@@ -94,11 +94,19 @@ func Lower(t model.Tailnet) (engine.Lowering, error) {
 		l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: l.ptr("/defaultSrcPosture"), Was: "defaultSrcPosture: []", Now: "(removed)", Reason: "an empty list changes nothing"})
 		l.remove("/defaultSrcPosture", "an empty list changes nothing")
 	}
-	if l.has("/acls") && l.p.ACLs == nil {
-		l.refuse("", l.ptr("/acls"), "acls is null, which no engine's reading has been checked for; write it as a list, or leave it out")
-	}
-	if l.has("/grants") && l.p.Grants == nil {
-		l.refuse("", l.ptr("/grants"), "grants is null, which no engine's reading has been checked for; write it as a list, or leave it out")
+	// A section written as null: no engine's reading has been checked for
+	// it, and a later patch into a null value would fail or leave a null
+	// the API may read differently. Refuse it like a null acls or grants.
+	for _, sec := range []string{
+		"/acls", "/grants", "/ssh", "/groups", "/tagOwners", "/hosts", "/ipsets",
+		"/postures", "/defaultSrcPosture", "/autoApprovers", "/autoApprovers/routes",
+		"/autoApprovers/exitNode", "/autoApprovers/services", "/nodeAttrs", "/tests",
+		"/sshTests", "/attrConfig", "/externalTailnets", "/derpMap", "/disableIPv4",
+		"/oneCGNATRoute", "/randomizeClientPort",
+	} {
+		if l.f.IsNull(sec) {
+			l.refuse("", l.ptr(sec), sec[1:]+" is null, which no engine's reading has been checked for; write it as a list or object, or leave it out")
+		}
 	}
 	l.markerSource()
 	if l.p.DisableIPv4 {

@@ -42,15 +42,14 @@ test("readPlan parses a wrapped current-milestone line", () => {
   });
 });
 
-test("readPlan parses the real docs/plan.md wrapped current-milestone line", () => {
+test("readPlan parses the real docs/plan.md plan without pinning a snapshot", () => {
   const md = fs.readFileSync(path.join(ROOT, "docs/plan.md"), "utf8");
-  assert.match(md, /Current milestone:\s*\*\*M1, in\nprogress\.\*\*/);
   const plan = Plan.readPlan(md);
   assert.equal(plan.loaded, true);
-  assert.equal(plan.currentId, "M1");
-  assert.equal(plan.current, "M1, in progress");
-  assert.equal(plan.status.M1, "In progress");
-  assert.equal(plan.status.M2, "Not started");
+  assert.match(plan.currentId, /^M\d+$/);
+  assert.equal(plan.current.includes("\n"), false);
+  assert.equal(plan.current.startsWith(plan.currentId), true);
+  assert.ok(plan.status[plan.currentId], "the current milestone has a status");
   assert.match(plan.checked, /^\d{4}-\d{2}-\d{2}$/);
 });
 

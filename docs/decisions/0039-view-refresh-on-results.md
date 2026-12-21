@@ -33,8 +33,10 @@ before a new results file's results are sent, not only after a page run.
   and a connect or reload with unseen results refreshes before its first
   `view`.
 - **A page run keeps its own view.** `RunFunc` returns the view built from
-  the project it loaded; the server associates it with the results file
-  version it saved, so the stream doesn't rebuild it from disk and can't
+  the project it loaded together with the version of the results write it
+  saved; the server associates the view with that carried version rather
+  than re-reading `results.json` later, so an overlapping terminal run
+  can't relabel the view and the stream doesn't rebuild it from disk or
   disagree with the policy the run applied.
 - **A suite that can't be planned is a view problem, not a failure.** The
   same `suiteView` path puts problems in `view.problems`; the page stays
@@ -63,13 +65,18 @@ before a new results file's results are sent, not only after a page run.
 - `internal/ui` tests cover a terminal results write rebuilding and
   sending the view before results, a reload doing the same on connect, a
   rewritten identical results file still refreshing, one rebuild per
-  write across polls and tabs, and a failed rebuild holding results back
-  until the next pass.
+  write across polls and tabs, a failed rebuild holding results back
+  until the next pass, a page run whose saved write is overwritten by a
+  terminal run before the server records its view keeping the view on
+  the page write's version and refreshing for the terminal results, and
+  a stale refresh waiter not pairing old results with a newer view or
+  rebuilding twice.
 - `cmd/tailsuite` tests cover the refresher rebuilding the view from an
   edited policy (rules and paths), a broken suite surfacing as problems
-  while results still flow, and a broken policy returning an error; the
-  integration test checks the view after a terminal test on an edited
-  policy.
+  while results still flow, a broken policy returning an error, and the
+  saved results version naming its own write even after another write
+  replaces the file; the integration test checks the view after a
+  terminal test on an edited policy.
 
 ## Given up
 

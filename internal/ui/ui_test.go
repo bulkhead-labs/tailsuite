@@ -416,6 +416,95 @@ func TestFailedRefreshHoldsNewResultsUntilItWorks(t *testing.T) {
 	}
 }
 
+func TestStaleRefreshWaiterDoesNotPairOldResultsWithNewerView(t *testing.T) {
+	results := filepath.Join(t.TempDir(), "results.json")
+	c := &clock{t: time.Now()}
+	var calls atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	s, err := Start(Options{
+		View:    View{Project: "initial"},
+		Results: results,
+		RefreshView: func() (View, error) {
+			n := calls.Add(1)
+			if n == 1 {
+				close(entered)
+				<-release
+			}
+			return View{Project: fmt.Sprintf("refreshed %d", n)}, nil
+		},
+		now: c.now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	oldData := []byte(`{"version":"old","exit":0}`)
+	newData := []byte(`{"version":"new","exit":0}`)
+	if _, err := writeResults(results, oldData); err != nil {
+		t.Fatal(err)
+	}
+	oldRf, ok := s.readResults(s.started)
+	if !ok {
+		t.Fatal("old results not readable")
+	}
+	if _, err := writeResults(results, newData); err != nil {
+		t.Fatal(err)
+	}
+	newRf, ok := s.readResults(s.started)
+	if !ok {
+		t.Fatal("new results not readable")
+	}
+	if oldRf.version == newRf.version {
+		t.Fatal("the old and new writes have the same version")
+	}
+
+	type ensureResult struct {
+		view View
+		ok   bool
+	}
+	newDone := make(chan ensureResult, 1)
+	go func() {
+		v, ok := s.ensureViewFor(newRf)
+		newDone <- ensureResult{v, ok}
+	}()
+	<-entered
+	// This caller read oldRf before the new write. It waits on refreshMu
+	// behind the new refresh, which advances the view to newRf; it must not
+	// rebuild from the newer disk and stamp the view with oldRf's version.
+	oldDone := make(chan ensureResult, 1)
+	go func() {
+		v, ok := s.ensureViewFor(oldRf)
+		oldDone <- ensureResult{v, ok}
+	}()
+	close(release)
+	gotNew := <-newDone
+	if !gotNew.ok || gotNew.view.Project != "refreshed 1" {
+		t.Fatalf("new refresh = %+v ok %v, want refreshed 1", gotNew.view, gotNew.ok)
+	}
+	gotOld := <-oldDone
+	if gotOld.ok {
+		t.Fatalf("stale ensureViewFor succeeded with view %+v, want false", gotOld.view)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("RefreshView called %d times, want 1", got)
+	}
+	s.mu.Lock()
+	viewFor, view := s.viewFor, s.view
+	s.mu.Unlock()
+	if viewFor != newRf.version || view.Project != "refreshed 1" {
+		t.Fatalf("view association = %q %+v, want new version %q", viewFor, view, newRf.version)
+	}
+	// The stream's next pass gets the exact new pair without rebuilding.
+	v, _, rf, ok := s.resultsView()
+	if !ok || rf.version != newRf.version || v.Project != "refreshed 1" {
+		t.Fatalf("resultsView = %+v %q ok %v, want the new view and version", v, rf.version, ok)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("RefreshView called %d times after resultsView, want 1", got)
+	}
+}
+
 func TestNoDirectoryListings(t *testing.T) {
 	s, _, _ := start(t)
 	for _, p := range []string{"/vendor/", "/fonts/"} {

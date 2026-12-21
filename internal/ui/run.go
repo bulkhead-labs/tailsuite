@@ -49,10 +49,21 @@ type RunState struct {
 	Ended   time.Time `json:"ended,omitzero"`
 }
 
+// RunResult is what a page run returns to the server: the view rebuilt
+// from the project it loaded, if any, and the version of the results file
+// write it saved before returning (decision 0039). Carrying the version
+// from the save keeps the association exact even if a terminal run
+// overwrites results.json before the server records the outcome (#99).
+type RunResult struct {
+	View         *View
+	SavedVersion string
+}
+
 // RunFunc runs the project's suite on the lab up holds, through the CLI's
-// own path. It saves the results before it returns. The returned view, if
-// any, replaces the page's (decision 0038).
-type RunFunc func(ctx context.Context, r RunRequest, progress func(done, total int)) (*View, error)
+// own path. It saves the results before it returns, and returns the
+// version of that write with any view. The returned view, if any,
+// replaces the page's (decision 0038).
+type RunFunc func(ctx context.Context, r RunRequest, progress func(done, total int)) (*RunResult, error)
 
 func (s *Server) active() bool {
 	return s.run.Status == runRunning || s.run.Status == runStopping
@@ -241,7 +252,7 @@ func (s *Server) executeRun(ctx context.Context, cancel context.CancelFunc, id i
 		s.mu.Unlock()
 		s.notify()
 	}
-	var view *View
+	var res *RunResult
 	var err error
 	func() {
 		defer func() {
@@ -249,17 +260,11 @@ func (s *Server) executeRun(ctx context.Context, cancel context.CancelFunc, id i
 				err = fmt.Errorf("the run panicked: %v", p)
 			}
 		}()
-		view, err = s.opts.Run(ctx, req, progress)
+		res, err = s.opts.Run(ctx, req, progress)
 	}()
 	// A nil return means RunFunc saved the results before it returned. If a
 	// Stop or timeout arrived after that save, the run is still done: its
 	// outcome and results.json must never disagree.
-	var savedVersion string
-	if view != nil {
-		if rf, ok := s.readResults(s.started); ok {
-			savedVersion = rf.version
-		}
-	}
 	now := s.opts.now()
 	s.mu.Lock()
 	if s.run.ID != id {
@@ -278,16 +283,16 @@ func (s *Server) executeRun(ctx context.Context, cancel context.CancelFunc, id i
 			status = runFailed
 			errText = err.Error()
 		}
-	} else if view != nil {
-		v := *view
+	} else if res != nil && res.View != nil {
+		v := *res.View
 		v.CanRun = s.opts.Run != nil
 		s.view = v
 		s.viewGen++
-		// The view is from the project the run loaded, so its saved
-		// results need no second rebuild (#99).
-		if savedVersion != "" {
-			s.viewFor = savedVersion
-		}
+		// The view is from the project the run loaded and was saved as
+		// res.SavedVersion, so its results need no second rebuild (#99).
+		// Use the version the run carried back, not whatever results.json
+		// holds now: a terminal run can overwrite it in this window.
+		s.viewFor = res.SavedVersion
 	}
 	s.run.Status = status
 	s.run.Error = errText

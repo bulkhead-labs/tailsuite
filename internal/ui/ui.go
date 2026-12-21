@@ -344,18 +344,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		}
 		return b, send(event, b)
 	}
-	started := s.started
 	// On connect: view, run, then results if there are any. Any newer
 	// results rebuild the view before either event is sent.
-	view, run := s.snapshot()
-	rf, hasResults := s.readResults(started)
-	if hasResults {
-		if v, ok := s.ensureViewFor(rf); ok {
-			view = v
-		} else {
-			hasResults = false
-		}
-	}
+	view, run, rf, hasResults := s.resultsView()
 	lastView, okV := sendValue("view", view)
 	if !okV {
 		return
@@ -379,16 +370,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		// Copy the state first, then read the file, so done never arrives
 		// before its results. Rebuild the view for new results before
 		// sending them, or hold the results back until a rebuild works.
-		view, run := s.snapshot()
-		rf, has := s.readResults(started)
-		sendResults := has
-		if has {
-			if v, ok := s.ensureViewFor(rf); ok {
-				view = v
-			} else {
-				sendResults = false
-			}
-		}
+		view, run, rf, sendResults := s.resultsView()
 		viewJSON, err := json.Marshal(view)
 		if err != nil {
 			return
@@ -437,6 +419,14 @@ type resultsFile struct {
 	version string
 }
 
+// ResultsVersion names one write of a results file by its mtime, size and
+// SHA-256. The stream and saveResults use the same name so a page run's
+// saved view stays associated with the write it produced (#99).
+func ResultsVersion(mod time.Time, data []byte) string {
+	sum := sha256.Sum256(data)
+	return fmt.Sprintf("%d:%d:%x", mod.UnixNano(), len(data), sum)
+}
+
 // readResults reads the results file, if it's whole and was written at or
 // after since, compacted onto one line for an SSE data field.
 func (s *Server) readResults(since time.Time) (resultsFile, bool) {
@@ -457,18 +447,45 @@ func (s *Server) readResults(since time.Time) (resultsFile, bool) {
 	if err := json.Compact(&out, b); err != nil {
 		return resultsFile{}, false
 	}
-	sum := sha256.Sum256(b)
 	return resultsFile{
 		data:    out.Bytes(),
-		version: fmt.Sprintf("%d:%d:%x", fi.ModTime().UnixNano(), fi.Size(), sum),
+		version: ResultsVersion(fi.ModTime(), b),
 	}, true
+}
+
+// resultsView copies the run state, reads the current results file and
+// makes sure the view describes the project behind that exact write (#99).
+// If a newer write overtook the one it read while it waited or rebuilt, it
+// re-reads instead of labelling the newer project with the older version.
+// If the project can't be loaded for the current write, has is false so
+// the caller holds the results back until a later pass.
+func (s *Server) resultsView() (View, RunState, resultsFile, bool) {
+	for {
+		view, run := s.snapshot()
+		rf, has := s.readResults(s.started)
+		if !has {
+			return view, run, resultsFile{}, false
+		}
+		if v, ok := s.ensureViewFor(rf); ok {
+			return v, run, rf, true
+		}
+		// A broken project leaves the same write unexplained: hold the
+		// results. If a newer write replaced it, re-read and try again.
+		cur, still := s.readResults(s.started)
+		if still && cur.version == rf.version {
+			return view, run, rf, false
+		}
+	}
 }
 
 // ensureViewFor makes sure the view describes the project behind rf
 // before results are sent (decision 0039). Without a RefreshView hook it
 // leaves the view alone. A hook that can't load the project keeps the
 // last good view and returns ok false, so the new results wait for a
-// later pass rather than being explained by old rules.
+// later pass rather than being explained by old rules. If another write
+// overtook rf while this caller waited or rebuilt, it returns ok false
+// without associating the view with rf; the caller re-reads the current
+// results and retries, so old results never pair with a newer view.
 func (s *Server) ensureViewFor(rf resultsFile) (View, bool) {
 	if s.opts.RefreshView == nil {
 		v, _ := s.snapshot()
@@ -484,7 +501,19 @@ func (s *Server) ensureViewFor(rf resultsFile) (View, bool) {
 	}
 	gen := s.viewGen
 	s.mu.Unlock()
+	// Re-check the results file now that this caller holds refreshMu:
+	// while it waited, another write may have replaced rf and advanced
+	// the project on disk. Rebuilding now would load that newer project
+	// and wrongly stamp it with rf's older version.
+	if cur, ok := s.readResults(s.started); !ok || cur.version != rf.version {
+		return View{}, false
+	}
 	v, err := s.opts.RefreshView()
+	// Re-check after the rebuild too: a write that landed during it means
+	// the view may not describe rf's project, so don't associate it.
+	if cur, ok := s.readResults(s.started); !ok || cur.version != rf.version {
+		return View{}, false
+	}
 	s.mu.Lock()
 	if s.viewGen == gen {
 		if err == nil {

@@ -21,10 +21,10 @@ type fakeRunner struct {
 	mu   sync.Mutex
 	n    int
 	reqs []RunRequest
-	fn   func(ctx context.Context, req RunRequest, progress func(done, total int)) (*View, error)
+	fn   func(ctx context.Context, req RunRequest, progress func(done, total int)) (*RunResult, error)
 }
 
-func (f *fakeRunner) run(ctx context.Context, req RunRequest, progress func(done, total int)) (*View, error) {
+func (f *fakeRunner) run(ctx context.Context, req RunRequest, progress func(done, total int)) (*RunResult, error) {
 	f.mu.Lock()
 	f.n++
 	f.reqs = append(f.reqs, req)
@@ -46,6 +46,19 @@ func (f *fakeRunner) last() RunRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.reqs[len(f.reqs)-1]
+}
+
+// writeResults writes a results file and returns the version naming that
+// write, matching what saveResults and readResults use.
+func writeResults(path string, data []byte) (string, error) {
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return "", err
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	return ResultsVersion(fi.ModTime(), data), nil
 }
 
 func startWithRun(t *testing.T, f *fakeRunner, tweak ...func(*Options)) (*Server, *clock, string) {
@@ -224,7 +237,7 @@ func TestRunWithoutRunFuncIsUnavailable(t *testing.T) {
 func TestRunStartsOneAtATimeAndAfterIsCompareAndSet(t *testing.T) {
 	release := make(chan struct{})
 	started := make(chan struct{}, 4)
-	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*RunResult, error) {
 		started <- struct{}{}
 		select {
 		case <-release:
@@ -301,7 +314,7 @@ func mustPost(t *testing.T, s *Server, hdr map[string]string, path, body string,
 
 func TestRunAfterCompareAndSetWithConcurrentPosts(t *testing.T) {
 	release := make(chan struct{})
-	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*RunResult, error) {
 		select {
 		case <-release:
 			return nil, nil
@@ -360,7 +373,7 @@ func TestRunStop(t *testing.T) {
 	started := make(chan struct{}, 1)
 	stopped := make(chan struct{}, 1)
 	var calls atomic.Int32
-	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*RunResult, error) {
 		if calls.Add(1) == 1 {
 			started <- struct{}{}
 			<-ctx.Done()
@@ -430,7 +443,7 @@ func TestRunStopWhenIdleConflicts(t *testing.T) {
 
 func TestRunStopWrongIDLeavesTheRunAlone(t *testing.T) {
 	release := make(chan struct{})
-	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*RunResult, error) {
 		<-release
 		return nil, ctx.Err()
 	}}
@@ -465,7 +478,7 @@ func TestRunStopWrongIDLeavesTheRunAlone(t *testing.T) {
 func TestRunFailurePanicAndTimeLimitLeaveTheServerUsable(t *testing.T) {
 	var calls atomic.Int32
 	release := make(chan struct{})
-	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*RunResult, error) {
 		switch calls.Add(1) {
 		case 1:
 			return nil, errors.New("the suite didn't load")
@@ -475,7 +488,7 @@ func TestRunFailurePanicAndTimeLimitLeaveTheServerUsable(t *testing.T) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		default:
-			return &View{Project: "after"}, nil
+			return &RunResult{View: &View{Project: "after"}}, nil
 		}
 	}}
 	s, _, _ := startWithRun(t, f, func(o *Options) {
@@ -526,7 +539,7 @@ func TestRunFailurePanicAndTimeLimitLeaveTheServerUsable(t *testing.T) {
 
 func TestCloseCancelsAndWaitsForTheRun(t *testing.T) {
 	returned := make(chan struct{})
-	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*RunResult, error) {
 		<-ctx.Done()
 		time.Sleep(120 * time.Millisecond)
 		close(returned)
@@ -549,7 +562,7 @@ func TestCloseCancelsAndWaitsForTheRun(t *testing.T) {
 
 func TestCloseGivesUpAfterItsWait(t *testing.T) {
 	release := make(chan struct{})
-	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*RunResult, error) {
 		<-release
 		return nil, ctx.Err()
 	}}
@@ -571,13 +584,14 @@ func TestRunStopAfterSaveIsRecordedDone(t *testing.T) {
 	results := filepath.Join(dir, "results.json")
 	wrote := make(chan struct{})
 	release := make(chan struct{})
-	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
-		if err := os.WriteFile(results, []byte(`{"version":"saved","exit":0}`), 0o600); err != nil {
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*RunResult, error) {
+		version, err := writeResults(results, []byte(`{"version":"saved","exit":0}`))
+		if err != nil {
 			return nil, err
 		}
 		close(wrote)
 		<-release
-		return &View{Project: "saved", CanRun: true}, nil
+		return &RunResult{View: &View{Project: "saved", CanRun: true}, SavedVersion: version}, nil
 	}}
 	c := &clock{t: time.Now()}
 	s, err := Start(Options{View: View{Project: "synthetic"}, Results: results, Run: f.run, now: c.now})
@@ -610,12 +624,13 @@ func TestRunStopAfterSaveIsRecordedDone(t *testing.T) {
 func TestRunTimeLimitAfterSaveIsRecordedDone(t *testing.T) {
 	dir := t.TempDir()
 	results := filepath.Join(dir, "results.json")
-	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
-		if err := os.WriteFile(results, []byte(`{"version":"saved","exit":0}`), 0o600); err != nil {
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*RunResult, error) {
+		version, err := writeResults(results, []byte(`{"version":"saved","exit":0}`))
+		if err != nil {
 			return nil, err
 		}
 		<-ctx.Done()
-		return &View{Project: "saved", CanRun: true}, nil
+		return &RunResult{View: &View{Project: "saved", CanRun: true}, SavedVersion: version}, nil
 	}}
 	c := &clock{t: time.Now()}
 	s, err := Start(Options{View: View{Project: "synthetic"}, Results: results, Run: f.run, now: c.now, runTimeout: 40 * time.Millisecond})
@@ -636,7 +651,7 @@ func TestRunTimeLimitAfterSaveIsRecordedDone(t *testing.T) {
 func TestRunPostWhileClosingIsUnavailable(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
-	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*RunResult, error) {
 		close(started)
 		<-release
 		return nil, ctx.Err()
@@ -685,7 +700,7 @@ func TestRunProgressSeparatesStartingFromZeroPairs(t *testing.T) {
 	goAhead := make(chan struct{})
 	progressed := make(chan struct{})
 	release := make(chan struct{})
-	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*RunResult, error) {
 		close(started)
 		<-goAhead
 		progress(0, 0)
@@ -728,14 +743,15 @@ func TestEventsMidRunShowRunningResultsBeforeDoneAndResendView(t *testing.T) {
 	results := filepath.Join(dir, "results.json")
 	release := make(chan struct{})
 	started := make(chan struct{})
-	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*RunResult, error) {
 		progress(1, 2)
 		close(started)
 		<-release
-		if err := os.WriteFile(results, []byte(`{"version":"new","exit":0}`), 0o600); err != nil {
+		version, err := writeResults(results, []byte(`{"version":"new","exit":0}`))
+		if err != nil {
 			return nil, err
 		}
-		return &View{Project: "rebuilt", CanRun: true}, nil
+		return &RunResult{View: &View{Project: "rebuilt", CanRun: true}, SavedVersion: version}, nil
 	}}
 	c := &clock{t: time.Now()}
 	s, err := Start(Options{View: View{Project: "synthetic"}, Results: results, Run: f.run, now: c.now})
@@ -786,5 +802,82 @@ func TestEventsMidRunShowRunningResultsBeforeDoneAndResendView(t *testing.T) {
 	want := []string{"view", "results", "run"}
 	if strings.Join(order, ",") != strings.Join(want, ",") {
 		t.Errorf("event order %v, want %v", order, want)
+	}
+}
+
+func TestRunViewUsesItsSavedVersionWhenATerminalRunOverwrites(t *testing.T) {
+	dir := t.TempDir()
+	results := filepath.Join(dir, "results.json")
+	pageData := []byte(`{"version":"page","exit":0}`)
+	terminalData := []byte(`{"version":"terminal","exit":0}`)
+	pageVersions := make(chan string, 1)
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*RunResult, error) {
+		pageVersion, err := writeResults(results, pageData)
+		if err != nil {
+			return nil, err
+		}
+		pageVersions <- pageVersion
+		// An overlapping terminal `tailsuite test` replaces results.json
+		// between this run's save and executeRun finishing (#99).
+		if _, err := writeResults(results, terminalData); err != nil {
+			return nil, err
+		}
+		return &RunResult{View: &View{Project: "page"}, SavedVersion: pageVersion}, nil
+	}}
+	c := &clock{t: time.Now()}
+	var refreshed atomic.Int32
+	s, err := Start(Options{
+		View:    View{Project: "old"},
+		Results: results,
+		Run:     f.run,
+		RefreshView: func() (View, error) {
+			refreshed.Add(1)
+			return View{Project: "terminal"}, nil
+		},
+		now: c.now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	hdr := apiHeaders(t, s)
+	code, b := requestBody(t, s, http.MethodPost, "/api/run", `{"after":0}`, hdr)
+	if code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", code, b)
+	}
+	waitRunStatus(t, s, runDone)
+	pageVersion := <-pageVersions
+	fi, err := os.Stat(results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminalVersion := ResultsVersion(fi.ModTime(), terminalData)
+	if pageVersion == terminalVersion {
+		t.Fatal("the page and terminal writes have the same version")
+	}
+	s.mu.Lock()
+	viewFor, view := s.viewFor, s.view
+	s.mu.Unlock()
+	if view.Project != "page" {
+		t.Fatalf("view after page run = %+v, want the page run's view", view)
+	}
+	if viewFor != pageVersion {
+		t.Fatalf("viewFor = %q, want the page run's saved version %q (terminal is %q)", viewFor, pageVersion, terminalVersion)
+	}
+	// The stream sees the terminal write is not the version the page view
+	// was built for, so it refreshes before sending the terminal results.
+	hdr = map[string]string{"Sec-Fetch-Site": "same-origin", headerSession: hdr[headerSession]}
+	res := do(t, s, "GET", "/api/events", hdr)
+	if ev, data := readEvent(t, res.Body); ev != "view" || !strings.Contains(data, `"project":"terminal"`) {
+		t.Fatalf("connect view %s %s, want the refreshed terminal view", ev, data)
+	}
+	if ev, _ := readEvent(t, res.Body); ev != "run" {
+		t.Fatalf("connect event = %s, want run", ev)
+	}
+	if ev, data := readEvent(t, res.Body); ev != "results" || !strings.Contains(data, `"terminal"`) {
+		t.Fatalf("connect results %s %s, want the terminal results", ev, data)
+	}
+	if got := refreshed.Load(); got != 1 {
+		t.Errorf("RefreshView called %d times, want 1", got)
 	}
 }

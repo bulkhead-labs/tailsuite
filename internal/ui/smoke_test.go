@@ -84,7 +84,7 @@ func TestSmoke(t *testing.T) {
 	// "ok" copies ctl/next-results.json into results.json; "error:…" fails.
 	// Stop cancels the context.
 	var runs atomic.Int32
-	fakeRun := func(ctx context.Context, _ RunRequest, progress func(done, total int)) (*View, error) {
+	fakeRun := func(ctx context.Context, _ RunRequest, progress func(done, total int)) (*RunResult, error) {
 		n := runs.Add(1)
 		progress(0, 7)
 		select {

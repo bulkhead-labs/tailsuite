@@ -44,8 +44,9 @@ func runOnHeld(ctx context.Context, dir, runID string, p *project.Project, o sui
 
 // runFromPage runs the suite for the page through the CLI's own path,
 // saves the results before returning, and rebuilds the view from the
-// project the run loaded.
-func runFromPage(ctx context.Context, dir string, flags suite.Options, labEngine string, on labFunc) (*ui.View, *runner.Run, error) {
+// project the run loaded. The result carries the saved write's version so
+// the server can associate the view with it exactly (#99).
+func runFromPage(ctx context.Context, dir string, flags suite.Options, labEngine string, on labFunc) (*ui.RunResult, *runner.Run, error) {
 	sr, err := runSuite(ctx, dir, flags, on)
 	if err != nil {
 		return nil, nil, err
@@ -55,17 +56,18 @@ func runFromPage(ctx context.Context, dir string, flags suite.Options, labEngine
 	if ctx.Err() != nil {
 		return nil, nil, fmt.Errorf("interrupted: %w", ctx.Err())
 	}
-	if err := saveResults(dir, sr.Run); err != nil {
+	version, err := saveResults(dir, sr.Run)
+	if err != nil {
 		return nil, sr.Run, fmt.Errorf("saving the results: %w", err)
 	}
 	v := viewFor(sr.Project, sr.Suite, nil, labEngine)
-	return &v, sr.Run, nil
+	return &ui.RunResult{View: &v, SavedVersion: version}, sr.Run, nil
 }
 
 // pageRunner is the UI's RunFunc: it logs one line when a page run starts
 // and one when it ends (names %q-quoted), and runs on the lab up holds.
 func pageRunner(dir, runID, labEngine string, logf func(string, ...any)) ui.RunFunc {
-	return func(ctx context.Context, req ui.RunRequest, progress func(done, total int)) (*ui.View, error) {
+	return func(ctx context.Context, req ui.RunRequest, progress func(done, total int)) (*ui.RunResult, error) {
 		name := req.Profile
 		if name == "" {
 			name = "default"
@@ -78,13 +80,13 @@ func pageRunner(dir, runID, labEngine string, logf func(string, ...any)) ui.RunF
 		on := func(ctx context.Context, dir string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned) (*runner.Run, error) {
 			return runOnHeld(ctx, dir, runID, p, o, low, planned, progress)
 		}
-		v, r, err := runFromPage(ctx, dir, suite.Options{Profile: req.Profile, Test: req.Test}, labEngine, on)
+		res, r, err := runFromPage(ctx, dir, suite.Options{Profile: req.Profile, Test: req.Test}, labEngine, on)
 		if err != nil {
 			logf("The page run ended: %s: failed.\n", label)
 			return nil, err
 		}
 		logf("The page run ended: %s: exit %d.\n", label, r.Exit)
-		return v, nil
+		return res, nil
 	}
 }
 

@@ -132,9 +132,10 @@ run at a time: the event stream sends `view`, then `run`, then `results`
 on connect, and each pass copies the state first, then reads the results
 file, and sends `view`, `results`, `run` so `done` never arrives before
 its results. Runs started by the page rebuild the view from the project
-they loaded; a terminal `test` that writes a new results file rebuilds
-the view from the project on disk before the stream sends the results
-([0039](decisions/0039-view-refresh-on-results.md)).
+they loaded and carry back the version of the results write they saved,
+so the view stays associated with that exact write; a terminal `test`
+that writes a new results file rebuilds the view from the project on disk
+before the stream sends the results ([0039](decisions/0039-view-refresh-on-results.md)).
 
 **In CI** ([0015](decisions/0015-test-file-labels-profiles.md)), a FAIL
 always fails the run. UNKNOWN and REFUSED are listed separately, with where

@@ -1,9 +1,10 @@
 # 0043: The Tailscale throwaway-tailnet engine and its cleanup job
 
 Status: **accepted** (2026-12-21). Settles the engine design for #6 and
-amends [0016](0016-engine-interface-capabilities.md) and
-[0032](0032-the-opentofu-module.md). Builds on
-[0021](0021-empty-grants-and-the-marker-on-tailscale.md) and
+amends [0016](0016-engine-interface-capabilities.md),
+[0021](0021-empty-grants-and-the-marker-on-tailscale.md),
+[0030](0030-the-cli.md), [0032](0032-the-opentofu-module.md) and
+[0038](0038-page-runs.md). Builds on
 [research 0006](../research/0006-throwaway-tailnets-spike.md).
 
 ## Context
@@ -183,15 +184,29 @@ policy's own tests. A capability with no row is refused.
 
 ### Cleanup (`internal/cleanup`, `cmd/tailsuite-cleanup`)
 
-- **Only `TS_CLEANUP_OAUTH_CLIENT_ID` and `TS_CLEANUP_OAUTH_CLIENT_SECRET`**
-  are read, from the nightly environment. The client is the second OAuth
-  client in the organization's original tailnet, with `all` scope (and
-  `tailnets:read` for the list).
+- **Environment, from the nightly environment only:**
+  `TS_CLEANUP_OAUTH_CLIENT_ID` and `TS_CLEANUP_OAUTH_CLIENT_SECRET` for
+  the second OAuth client in the organization's original tailnet, with
+  `all` scope (and `tailnets:read` for the list);
+  `TS_CLEANUP_PROTECTED_TAILNET_ID` and/or
+  `TS_CLEANUP_PROTECTED_TAILNET_NAME` naming the organization's original
+  tailnet (comma-separated lists allowed), at least one of which is
+  required so cleanup refuses to run (exit 3) rather than rely on the
+  name prefix alone; and optionally `TS_CLEANUP_MIN_AGE`, a positive
+  duration (default **6 hours**, `DefaultMinAge`).
 - **Candidates** must match the strict name `^tailsuite-[0-9a-f]{8}$`,
-  have a parseable non-zero `createdAt`, be older than **6 hours**
-  (`DefaultMaxRunAge`, longer than any lab run allows), and not be a
-  protected original tailnet by ID or name. The original tailnet also
-  never matches the strict prefix.
+  have a parseable non-zero `createdAt`, be older than the minimum age
+  (6 h by default), and not be protected by ID or name from the required
+  environment configuration. The original tailnet also normally never
+  matches the strict prefix, but explicit ID/name protection is the
+  guard.
+- **The minimum age is not a bound on lab lifetime.** `up` holds a lab
+  until Ctrl-C and can run indefinitely, and the organization API gives
+  no reliable active-lab signal. A live lab's tailnet older than the
+  minimum age can therefore be deleted by a cleanup run unless its ID or
+  name is protected or `TS_CLEANUP_MIN_AGE` is raised. The default of
+  6 hours is a trade-off that cleans leaked nightly/CI tailnets the same
+  day; it is not claimed to outlast every lab run.
 - **Before each delete**, the cleaner re-lists tailnets, requires the
   candidate to still be present and unchanged, gets a token for it from
   the organization's all-scope client through the token endpoint's
@@ -205,8 +220,10 @@ policy's own tests. A capability with no row is refused.
   `workflow_dispatch` (no inputs), only on `refs/heads/main`, in the
   `nightly` environment, with `contents: read` and SHA-pinned actions. It
   runs `nix develop .#ci --command go run ./cmd/tailsuite-cleanup` with
-  only the two cleanup secrets in the step environment; no event text
-  reaches `run:`. Only this job holds the cleanup client.
+  only the two cleanup-client secrets and the two protected-tailnet
+  values (stored as secrets, since jobs with an environment never read
+  `vars`, 0013) in the step environment; no event text reaches `run:`.
+  Only this job holds the cleanup client and the protection values.
 
 ### CLI wiring
 
@@ -218,8 +235,12 @@ policy's own tests. A capability with no row is refused.
   `tofu` binary, and create the run directory. `test` on an existing
   Tailscale lab attaches read-only without credentials, refusing a
   different policy with exit 3 and down/up instructions. Profiles keep
-  choosing the engine; per-PR profiles stay on headscale. The UI's view
-  and page runs use the selected engine.
+  choosing the engine on the CLI; per-PR profiles stay on headscale. The
+  UI's view and page runs use the held lab's engine: a page run overrides
+  the profile's engine with the lab's (as `--engine` does on the CLI),
+  profiles whose declared engine differs stay disabled unless no profile
+  names the lab's engine (`up --engine`), when all are offered on the lab's
+  engine (amends 0038).
 
 ### Given up
 
@@ -231,7 +252,14 @@ policy's own tests. A capability with no row is refused.
   environment.** It reaches only the dedicated test organization, whose
   original tailnet holds nothing; `branch-run`, PR jobs and agents other
   than the nightly cleanup job don't get it. The maintainer creates the
-  client and stores the secrets.
+  client and stores it, and the original tailnet's ID/name protection, as
+  secrets in `nightly`.
+- **Cleanup uses age, not liveness.** The organization API gives no
+  reliable active-lab signal, and credentials never touch disk; a live
+  lab older than the minimum age (6 h default) can be deleted by a
+  cleanup run unless its tailnet is protected (`TS_CLEANUP_PROTECTED_TAILNET_ID/NAME`)
+  or the age is raised (`TS_CLEANUP_MIN_AGE`). `up` is not capped in
+  lifetime.
 - **Lowered users lose login semantics.** One user is one tag, so rules
   depending on login, `autogroup:member/self/tagged`, role autogroups and
   SSH check/localpart are refused until #21. Users are not reproduced,
@@ -265,12 +293,20 @@ policy's own tests. A capability with no row is refused.
     copy, capability rows, entrypoint and join arguments, the 60 s
     readiness default, and netmap/wait/DERP/marker/StillHolds behaviour
     over a fake sandbox;
-  - `internal/cleanup/tailnets_test.go` covers strict prefix, 6 h age,
-    original-tailnet protection, re-list/change/lag, 404 and continuing
-    after errors; `cmd/tailsuite-cleanup/main_test.go` runs the command
-    against a fake API server;
-  - CLI tests cover engine selection, unknown-engine errors and both
-    capability matrices; `internal/tofu` checks `lab.tf`'s import block.
+  - `internal/cleanup/tailnets_test.go` covers strict prefix, minimum
+    age, original-tailnet protection, re-list/change/lag, 404 and
+    continuing after errors; `cmd/tailsuite-cleanup/main_test.go` runs
+    the command against a fake API server and covers the required
+    protected-tailnet env wiring, comma-separated protection and
+    `TS_CLEANUP_MIN_AGE`;
+  - CLI tests cover engine selection, unknown-engine errors, both
+    capability matrices, Tailscale attach's recorded policy-hash and
+    marker refusal, teardown guidance, and page runs using the held lab's
+    engine; `internal/tofu` checks `lab.tf`'s import block;
+  - `tailscale_test.go` also covers `verifyTags` mismatches, `Attach`
+    marker/node refusals and netmap attach; lowers on null sections in
+    both engines refuse; API tests cover token-endpoint and
+    `/acl/validate` redaction.
 - **What is not proven here:** this development VM has no Tailscale test
   organization credentials, so the real alpha API, `/acl/validate`,
   auth keys, IPv4 pinning, the provider's import/apply with the real
@@ -279,10 +315,11 @@ policy's own tests. A capability with no row is refused.
   the build-tagged `tailscale` integration tests
   (`internal/engine/tailscale/integration_test.go`), which skip when
   `TAILSCALE_OAUTH_CLIENT_ID/SECRET` (or, for cleanup,
-  `TS_CLEANUP_OAUTH_CLIENT_ID/SECRET`) are absent. Research 0006 is the
-  evidence for the real API flow; a credentialed run needs a
-  `branch-run` approval or the nightly tier (#13), and the cleanup
-  workflow needs the maintainer's second OAuth client and secrets.
+  `TS_CLEANUP_OAUTH_CLIENT_ID/SECRET`; cleanup also needs the protected
+  original tailnet values) are absent. Research 0006 is the evidence for
+  the real API flow; a credentialed run needs a `branch-run` approval or
+  the nightly tier (#13), and the cleanup workflow needs the maintainer's
+  second OAuth client, protected-tailnet values and secrets.
 - **Provider import ID:** `terraform-provider-tailscale` v0.29.2 docs
   for `tailscale_acl` say "ID doesn't matter" for import and the import
   reads the current policy; `lab.tf` uses `id = "acl"`.
@@ -308,16 +345,27 @@ policy's own tests. A capability with no row is refused.
   exists gets 500; unique names are required and the run ID is the safe
   cleanup key.
 - **Deleting every old tailnet in the organization.** Strict
-  `tailsuite-<8 hex>` filtering, the 6 h age and explicit protection keep
-  the original tailnet and unrelated tailnets out of reach.
+  `tailsuite-<8 hex>` filtering, the minimum age and required explicit
+  protection keep the original tailnet and unrelated tailnets out of
+  reach; this favors never deleting the original over deleting every
+  possible leak immediately.
 
 ## Amends
 
 - **[0016](0016-engine-interface-capabilities.md):** the Tailscale
   engine is built with the M1 capability rows below; `down` after a crash
   can't delete a leaked Tailscale tailnet, which the cleanup job handles.
+- **[0021](0021-empty-grants-and-the-marker-on-tailscale.md):** the
+  cleanup question it left open is settled by the scheduled cleanup job;
+  `down` after a crash still can't delete a Tailscale tailnet.
+- **[0030](0030-the-cli.md):** both engines are built; Tailscale
+  `test`/page runs attach read-only by recorded hash and marker; `down`
+  can't delete a leaked Tailscale tailnet, and failure guidance points at
+  the cleanup job.
 - **[0032](0032-the-opentofu-module.md):** the run directory is now
   applied by the Tailscale engine; `lab.tf` carries an import for
   `tailscale_acl.policy`.
+- **[0038](0038-page-runs.md):** page runs use the held lab's engine and
+  offer all profiles on it when no profile names that engine.
 - **[0019](0019-docker-sandbox.md):** both engines call
   `CheckKernelTUN` on every tailnet node, as 0019 required.

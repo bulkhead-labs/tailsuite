@@ -106,7 +106,7 @@ this list, and the `pr-ready` skill checks it before review
 | Integration | Every push to a ready PR | The lab on headscale |
 | **User journey** | When a PR is marked ready, on every push to a ready PR, on demand for any branch | Installs the binary **from the built artifacts**, the way a user would: `init --template startup` → `up` headless, in the background → `test` → `import` from a recorded "prod" → `tofu plan` shows zero changes → a scripted policy change → `test` shows the blast-radius diff → `deploy` to a second headscale → re-import → zero changes → teardown. Plus a Playwright smoke test of the UI. Steps that land in later milestones are stubbed until then |
 | Real Tailscale | Nightly, and on demand: on a branch, through `branch-run`, with the maintainer's approval each run | The same journey with "prod" as a throwaway Tailscale tailnet and import over the real API. It re-records the API fixtures the per-PR run uses |
-| Cleanup | Nightly on `main`, and by hand | Deletes leaked `tailsuite-<runID>` tailnets older than 6 h with the nightly-only all-scope OAuth client (0043) |
+| Cleanup | Nightly on `main`, and by hand | Deletes leaked `tailsuite-<runID>` tailnets older than 6 h by default (`TS_CLEANUP_MIN_AGE` can raise it), never the explicitly protected original tailnet (`TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` required), with the nightly-only all-scope OAuth client (0043). Age isn't a lab-lifetime bound: `up` can run longer; protect long-lived labs or raise the age. |
 | Upstream canary | Nightly | Latest headscale and Tailscale client images |
 | Release | On a tag | All tiers, then install from the **published** channels (Homebrew, script, container) on Linux and macOS runners, with signatures verified |
 
@@ -117,7 +117,8 @@ yet:** integration and the user journey, which arrive with #13; the
 `tailscale`-tagged integration tests skip without the test
 organization's credentials, and the cleanup workflow
 (`.github/workflows/cleanup.yml`, 0043) needs the maintainer's second
-OAuth client and secrets in `nightly`. Until #13, the `pr-ready` skill
+OAuth client and secrets, plus the original tailnet's ID/name protection
+secrets, in `nightly`. Until #13, the `pr-ready` skill
 and the reviewer agent are those checks.
 
 **PRs open as drafts.** Drafts get lint and unit tests and the DCO check
@@ -142,7 +143,7 @@ by hand (`workflow_dispatch`) before it's ready
 |---|---|
 | **Done (2026-10-24):** the CI trust model's settings (#39, [0013](decisions/0013-ci-trust-model.md)) | CI in #1; #2, #13, #14; #30's CI step |
 | **Done (2026-10-25):** a dedicated Tailscale test organization, and an OAuth client with only the `tailnets` scope, stored in the `nightly` and `branch-run` environments | #3, #6, #13's nightly tier |
-| **Needed for #6's real-credential proof and cleanup:** a second OAuth client (`all` and `tailnets:read` scope) in the test organization's original tailnet, stored as `TS_CLEANUP_OAUTH_CLIENT_ID/SECRET` only in `nightly`; a `branch-run` approval for the `tailscale`-tagged integration run | #6's real-API proof, #13's nightly tier |
+| **Needed for #6's real-credential proof and cleanup:** a second OAuth client (`all` and `tailnets:read` scope) in the test organization's original tailnet, stored as `TS_CLEANUP_OAUTH_CLIENT_ID/SECRET` only in `nightly`, plus the original tailnet's ID and/or name stored as `TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` secrets in `nightly` (required so cleanup never relies on the name prefix alone); a `branch-run` approval for the `tailscale`-tagged integration run | #6's real-API proof, #13's nightly tier |
 | `bulkhead-labs/homebrew-tap` and the container package, created by the maintainer, and the credentials goreleaser publishes with, stored in the `release` environment | #2 |
 
 **Order:**
@@ -228,11 +229,14 @@ by hand (`workflow_dispatch`) before it's ready
    pinned IPv4, `CheckKernelTUN` on every node, OpenTofu apply from
    tailsuite's run directory, and a bounded 60 s readiness wait; the
    hard cases are #21, on M3. The scheduled cleanup job
-   (`.github/workflows/cleanup.yml`, 6 h age, strict prefix) deletes
-   leaked tailnets with the second all-scope OAuth client held only in
-   `nightly`. Structural tests run per PR; the `tailscale`-tagged
-   integration tests skip without the test organization's credentials
-   and await the maintainer prerequisites and #13's CI tier.
+   (`.github/workflows/cleanup.yml`, 6 h default minimum age configurable
+   by `TS_CLEANUP_MIN_AGE`, strict prefix, original tailnet protected
+   explicitly by required ID/name) deletes leaked tailnets with the
+   second all-scope OAuth client held only in `nightly`; age is not a
+   lab-lifetime bound, since `up` can run indefinitely (0043). Structural
+   tests run per PR; the `tailscale`-tagged integration tests skip without
+   the test organization's credentials and await the maintainer
+   prerequisites and #13's CI tier.
 5. **#2 and #13** (releases and the journey suite).
 6. **#31**, the status page's DOMPurify bump to 3.4.17: done.
 

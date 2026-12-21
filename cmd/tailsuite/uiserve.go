@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/ui"
 )
@@ -49,7 +50,7 @@ type uiRun struct {
 //     linkGrace; with no browser, it prints the link at once. Enter, on a
 //     terminal, prints a fresh one-time link.
 func startUI(ctx context.Context, dir string, p *project.Project, holder, browser, noRedirect bool, stdin io.Reader, out io.Writer) (*uiRun, error) {
-	srv, err := ui.Start(ui.Options{View: ui.NewView(p), Results: filepath.Join(dir, stateDir, "results.json")})
+	srv, err := ui.Start(ui.Options{View: suiteView(p), Results: filepath.Join(dir, stateDir, "results.json")})
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +107,23 @@ func startUI(ctx context.Context, dir string, p *project.Project, holder, browse
 		go u.freshLinks(stdin)
 	}
 	return u, nil
+}
+
+// suiteView builds the page's view once, at up: the policy's map and the
+// planned suite. A suite that can't be planned is a problem on the page,
+// never a reason to fail to serve it.
+func suiteView(p *project.Project) ui.View {
+	v := ui.NewView(p)
+	e := headscale.New(headscale.Config{})
+	low, err := e.Lower(p.Tailnet)
+	if err == nil {
+		err = low.Err()
+	}
+	if err != nil {
+		return *v.WithSuite(nil, err)
+	}
+	planned, err := buildSuite(p, e.Capabilities(), low)
+	return *v.WithSuite(planned, err)
 }
 
 // freshLinks prints a fresh one-time link for every line read.

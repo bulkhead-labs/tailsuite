@@ -19,8 +19,9 @@
   `capabilities` ([0030](decisions/0030-the-cli.md),
   [0033](decisions/0033-up-start-and-stop-options.md));
 - the local UI, `internal/ui`
-  ([0031](decisions/0031-the-local-ui-built.md)), which `tailsuite up`
-  serves while it holds the lab;
+  ([0031](decisions/0031-the-local-ui-built.md),
+  [0036](decisions/0036-intents-first-verdict-and-map.md)), which
+  `tailsuite up` serves while it holds the lab;
 - tailsuite's OpenTofu module, the allow-list over `tofu/`, the
   Tailscale engine's run directory, and editing the values,
   `internal/tofu` and `internal/project`
@@ -71,22 +72,49 @@ where they apply. Update it in the same pull request as any change to it.
 | **Sandbox** | `CreateNetwork`, `StartNode`, `Exec`, `Teardown`; `sandbox.Run` tears down however a run ends. Docker's `Attach` and `Nodes` reopen a running run | **Built:** Docker, through the official client (Podman through the same API). Every resource is named and labelled with its run's ID, so teardown works after a crash. Lab networks are internal unless an engine needs the internet: no route out, though a node can still reach the host through the network's gateway (#54). Docker Engines whose internal networks leak DNS (CVE-2024-29018) are refused; Podman isn't checked. Tailnet nodes get a kernel TUN device. Userspace mode is refused before start, and `CheckKernelTUN` catches it on a running node; engines call it on every tailnet node (the headscale engine does; #6). Later: a VM driver (Lima) and real macOS or Windows nodes for verify runs | [0003](decisions/0003-docker-one-container-per-node.md), [0009](decisions/0009-os-mimicry.md), [0019](decisions/0019-docker-sandbox.md) |
 | **Node agent** | Each tailsuite process opens its own sessions through the sandbox's exec channel (newline-delimited JSON), never over a network, so never the tailnet. `set_listeners` declares a node's whole set of listeners | **Built:** `tailsuite-agent`, a small stdlib-only binary and each node's entrypoint, running the node's own command under it. It owns the node's listeners, so they outlive sessions, and `up` and `test` share them. TCP and HTTP listeners name their node; TCP and HTTP probes have four outcomes that are never merged: success, refused, timeout (what a filter drop looks like), error | [0019](decisions/0019-docker-sandbox.md), [0020](decisions/0020-node-agent.md) |
 | **Tests** | YAML files in `tests/`, plus the policy's own `tests` and `sshTests` | **Built** (`internal/suite`, `internal/runner`, [0026](decisions/0026-test-runner.md)), run by `tailsuite test`. A test names devices or identities (every matching device), probes the real protocol, and expects allow, deny or, for SSH, check. The planner computes each test's needs, and turns a missing capability into REFUSED or UNKNOWN before anything runs. Every deny gets a positive control. Labels and profiles choose what runs where | [0015](decisions/0015-test-file-labels-profiles.md), [0016](decisions/0016-engine-interface-capabilities.md), [0026](decisions/0026-test-runner.md) |
-| **Outputs** | Reporters and writers | **Built:** text, JSON and JUnit (`internal/runner`), through `tailsuite test --json` and `--junit`. The local UI (`internal/ui`, [0031](decisions/0031-the-local-ui-built.md)): a map of the lab drawn from the policy, unverified, then each run's results over Server-Sent Events, the same JSON as `tailsuite test --json`. Later: a PR comment; a policy file, a checklist, OpenTofu | [0015](decisions/0015-test-file-labels-profiles.md), [0017](decisions/0017-local-ui.md) |
+| **Outputs** | Reporters and writers | **Built:** text, JSON and JUnit (`internal/runner`), through `tailsuite test --json` and `--junit`. The local UI (`internal/ui`, [0031](decisions/0031-the-local-ui-built.md), [0036](decisions/0036-intents-first-verdict-and-map.md)) leads with the verdict: the headline and tally of intents (one row per test and device pair on one port), Failed, "Couldn't be tested here" grouped by cause with what would prove each, Held, then "In the policy, with no test". Each row's plain sentence leads ("laptop should not connect to db on TCP 5432"); its verdict is "The block held / failed" or "The allow held / failed", with PASS, FAIL, UNKNOWN and REFUSED only as small grey tags that are keyboard-focusable and explain themselves on hover or focus. The view carries the planned suite and the policy's rules and paths; results merge by test name and arrive over Server-Sent Events, the same JSON as `tailsuite test --json`. The page lists the policy's rules in plain words with their comments and "Not in this lab" notes for entries it can't draw, includes undrawn or Missing rules in "In the policy, with no test", and lets picking a rule light its lines; rows and picked lines name their rules. The map sits beside the list (under the headline when narrow): arrows where devices should connect, walls where they should not in shape; color and stroke are only the verdict (solid green held, solid red failed, dashed amber not tested, dotted grey policy-only or before a run). Chips are one per port and verdict, with ×n when rows share one; policy-only ports ride as grey chips; picking a line or device filters the piles, lines and devices are keyboard buttons (Enter or Space), and hovering a row lights its line. The map lays itself out deterministically with cycles broken for ranking only, and has no drag or zoom. Rules, refusals and test comments say what they mean in plain words; causes come from structured fields, never parsed prose, and a pair with several refusal reasons lists all of them in its group. Later: a PR comment; a policy file, a checklist, OpenTofu | [0015](decisions/0015-test-file-labels-profiles.md), [0017](decisions/0017-local-ui.md), [0036](decisions/0036-intents-first-verdict-and-map.md) |
 
 ## Results
 
 Every test ends in one of four results:
 
-- **PASS**: the traffic did what the test expected.
-- **FAIL**: it didn't.
-- **UNKNOWN**: the lab can't reproduce a condition the result depends on.
-  For example, a posture rule on the device's country (`ip:country`), or
-  completing an SSH check, which needs a person.
-- **REFUSED**: the engine doesn't support a feature the test needs, such as
-  posture on headscale.
+- **PASS**: the traffic did what the test expects, whether that's getting
+  through or being blocked.
+- **FAIL**: it didn't: the policy and the test disagree.
+- **UNKNOWN**: the lab can't set up something the result depends on. For
+  example, a device the test names that isn't in the lab, a posture rule on
+  the device's country (`ip:country`), or completing an SSH check, which
+  needs a person.
+- **REFUSED**: not run, because the engine can't do something the test
+  depends on: copy a rule of the policy, such as posture or an IP set on
+  headscale, or a feature the test itself uses, such as an SSH check; a
+  result could be wrong.
 
 UNKNOWN and REFUSED are never shown as a pass or a deny. A test that a
 profile or flag leaves out is counted as skipped, never dropped silently.
+The local UI says the same thing in its own words: a row is one device
+pair on one port, its plain sentence leads ("laptop should not connect to
+db on TCP 5432"), and its verdict is "The block held" or "The block
+failed", or "The allow held" or "The allow failed". PASS, FAIL, UNKNOWN
+and REFUSED stay as small grey tags, each explaining what it means on
+hover or keyboard focus. Nothing unproven ever looks held:
+UNKNOWN, REFUSED, skipped and not-run rows are dashed amber or dotted
+grey, never green, and a test's result never rounds a pair up. A
+protocol-allow that passed on one protocol while the other couldn't be
+probed stays held, with a note that the other protocol wasn't probed; a
+deny with the same halves stays UNKNOWN. A path the local UI draws from
+the policy before any traffic is **unverified**: its rules allow it, but
+no test has proven it yet.
+
+The UI's words live in one place, `internal/ui/assets/words.mjs`: what
+each result means, what each capability is called, the rule sentences and
+the cause table keyed by cause code. The view carries the planned suite
+and its problems; each run carries `from`, `to`, `comment`, `cause`,
+`identity`, `side` and `skippedBy` on tests, a `cause` on pairs, and a
+`cause` and `issue` on protocol halves, all additive to the JSON. The page
+explains a cause from those fields and only falls back to the runner's
+free text for an old or unknown one; it never parses `reason` with a
+regular expression.
 
 **In CI** ([0015](decisions/0015-test-file-labels-profiles.md)), a FAIL
 always fails the run. UNKNOWN and REFUSED are listed separately, with where

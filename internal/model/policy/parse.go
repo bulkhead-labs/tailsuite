@@ -287,6 +287,45 @@ func (f *File) Span(pointer string) (start, end int, ok bool) {
 	return v.StartOffset, v.EndOffset, true
 }
 
+// Comment returns the comment written just above the value a pointer
+// names, in the file's own spelling, without its markers: the author's
+// own words for a rule, for the UI. Only the last block counts, so a
+// blank line cuts off what came before, and so does a commented-out
+// value ({ or " after the marker); "" if there's none.
+func (f *File) Comment(pointer string) string {
+	v := f.tree.Find(pointer)
+	if v == nil {
+		return ""
+	}
+	// The first line is the rest of the line before, such as a comment
+	// on the rule above; the last is the value's own indentation.
+	lines := strings.Split(string(v.BeforeExtra), "\n")
+	if len(lines) < 3 {
+		return ""
+	}
+	var block []string
+	for _, line := range lines[1 : len(lines)-1] {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "":
+			block = nil
+		case strings.HasPrefix(line, "//"):
+			if text := strings.TrimSpace(strings.TrimPrefix(line, "//")); strings.HasPrefix(text, "{") || strings.HasPrefix(text, `"`) {
+				block = nil
+			} else {
+				block = append(block, text)
+			}
+		default:
+			// A /* */ comment, a line at a time.
+			line = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(line, "/*"), "*"), "*/"))
+			if line != "" {
+				block = append(block, line)
+			}
+		}
+	}
+	return strings.Join(block, " ")
+}
+
 // FilePointer turns a pointer in the typed copy's spelling (/acls/0/src)
 // into the file's own (/ACLs/0/src), so a patch names what the file says.
 // ok is false if the typed copy took nothing from that place.

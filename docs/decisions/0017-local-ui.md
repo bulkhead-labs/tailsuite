@@ -2,7 +2,8 @@
 
 Status: **accepted** (2026-10-25). Settles #19. The maintainer settled
 what users see on 2026-10-25. The stack and the safety measures are this
-record's.
+record's. Its map-first screen and Cytoscape.js in the stack are amended
+by [0036](0036-intents-first-verdict-and-map.md).
 
 ## Context
 

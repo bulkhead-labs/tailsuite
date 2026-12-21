@@ -35,9 +35,20 @@ type Match struct {
 	Self    bool
 }
 
+// Kinds of ResolveError, for the page's plain words: the Reason stays the
+// runner's own text.
+const (
+	ResolveConflict        = "conflict"
+	ResolveNotAGroup       = "not-a-group"
+	ResolveUnbuildable     = "unbuildable"
+	ResolveUnknownIdentity = "unknown-identity"
+	ResolveNoDevice        = "no-device"
+)
+
 // ResolveError says why an identity names no lab device.
 type ResolveError struct {
 	Identity string
+	Kind     string
 	Reason   string
 }
 
@@ -54,7 +65,7 @@ func (r *Resolver) Resolve(id string) (Match, error) {
 	}
 	if d, ok := t.Device(id); ok {
 		if a, isHost := hosts[id]; isHost && a != d.IPv4 {
-			return Match{}, &ResolveError{id, fmt.Sprintf("is both a device and a host (%s) whose address isn't the device's", a)}
+			return Match{}, &ResolveError{Identity: id, Kind: ResolveConflict, Reason: fmt.Sprintf("is both a device and a host (%s) whose address isn't the device's", a)}
 		}
 		return Match{Devices: []string{d.Name}}, nil
 	}
@@ -78,7 +89,7 @@ func (r *Resolver) Resolve(id string) (Match, error) {
 	case strings.HasPrefix(id, "group:"):
 		members, ok := groups[id]
 		if !ok {
-			return Match{}, &ResolveError{id, "isn't a group in the policy"}
+			return Match{}, &ResolveError{Identity: id, Kind: ResolveNotAGroup, Reason: "isn't a group in the policy"}
 		}
 		m = pick(ownedBy(members...))
 	case strings.HasPrefix(id, "tag:"):
@@ -99,7 +110,7 @@ func (r *Resolver) Resolve(id string) (Match, error) {
 		}
 		m = pick(ownedBy(logins...))
 	case strings.HasPrefix(id, "autogroup:"):
-		return Match{}, &ResolveError{id, "names no device the lab can build"}
+		return Match{}, &ResolveError{Identity: id, Kind: ResolveUnbuildable, Reason: "names no device the lab can build"}
 	case strings.Contains(id, "@"):
 		m = pick(ownedBy(id))
 	default:
@@ -109,7 +120,11 @@ func (r *Resolver) Resolve(id string) (Match, error) {
 		}
 		p, ok := asPrefix(addr)
 		if !ok {
-			return Match{}, &ResolveError{id, "isn't a device in lab.yaml, or an identity the policy uses"}
+			kind := ResolveUnknownIdentity
+			if strings.HasPrefix(id, "ipset:") {
+				kind = ResolveUnbuildable
+			}
+			return Match{}, &ResolveError{Identity: id, Kind: kind, Reason: "isn't a device in lab.yaml, or an identity the policy uses"}
 		}
 		m = pick(func(d model.Device) bool {
 			a, err := netip.ParseAddr(d.IPv4)
@@ -117,7 +132,7 @@ func (r *Resolver) Resolve(id string) (Match, error) {
 		})
 	}
 	if len(m.Devices) == 0 {
-		return Match{}, &ResolveError{id, "matches no device in the lab"}
+		return Match{}, &ResolveError{Identity: id, Kind: ResolveNoDevice, Reason: "matches no device in the lab"}
 	}
 	return m, nil
 }

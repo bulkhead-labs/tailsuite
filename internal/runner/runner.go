@@ -86,34 +86,53 @@ type Summary struct {
 
 // TestResult is one test's result.
 type TestResult struct {
-	Name    string       `json:"name"`
-	Source  string       `json:"source"`
-	Where   string       `json:"where"`
-	Labels  []string     `json:"labels"`
-	Expect  string       `json:"expect"`
-	Port    int          `json:"port,omitempty"`
-	Result  Result       `json:"result,omitempty"`
-	Reason  string       `json:"reason,omitempty"`
-	Skipped string       `json:"skipped,omitempty"`
-	Pairs   []PairResult `json:"pairs,omitempty"`
+	Name      string      `json:"name"`
+	Source    string      `json:"source"`
+	Where     string      `json:"where"`
+	Labels    []string    `json:"labels"`
+	Expect    string      `json:"expect"`
+	Port      int         `json:"port,omitempty"`
+	From      string      `json:"from,omitempty"`
+	To        string      `json:"to,omitempty"`
+	Comment   string      `json:"comment,omitempty"`
+	Cause     string      `json:"cause,omitempty"`
+	Identity  string      `json:"identity,omitempty"`
+	Side      string      `json:"side,omitempty"`
+	Skipped   string      `json:"skipped,omitempty"`
+	SkippedBy *suite.Skip `json:"skippedBy,omitempty"`
+	// Protocols are what the test asserts on the port, "tcp" and "udp".
+	Protocols []string     `json:"protocols,omitempty"`
+	Result    Result       `json:"result,omitempty"`
+	Reason    string       `json:"reason,omitempty"`
+	Pairs     []PairResult `json:"pairs,omitempty"`
 }
 
 // PairResult is one device pair's result.
 type PairResult struct {
-	From   string       `json:"from"`
-	To     string       `json:"to"`
-	Probe  string       `json:"probe"`
-	Result Result       `json:"result"`
-	Reason string       `json:"reason,omitempty"`
-	Halves []HalfResult `json:"halves,omitempty"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Probe  string `json:"probe"`
+	Result Result `json:"result"`
+	// Cause is why a pair isn't PASS or FAIL: engine, moved, unproved,
+	// needs-ssh or halves. The Reason stays the runner's own text.
+	Cause  string `json:"cause,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// Refusals are a REFUSED pair's reasons as fields, for the UI.
+	Refusals []suite.Refusal `json:"refusals,omitempty"`
+	Halves   []HalfResult    `json:"halves,omitempty"`
 }
 
 // HalfResult is what one protocol of a pair saw.
 type HalfResult struct {
 	Protocol string `json:"protocol"`
 	// Saw is reached, blocked or unknown.
-	Saw     string             `json:"saw"`
-	Reason  string             `json:"reason,omitempty"`
+	Saw    string `json:"saw"`
+	Reason string `json:"reason,omitempty"`
+	// Cause is why an unknown half is unknown: no-probe (with Issue),
+	// probe-error, other-peer, silent, target-refused, filter-may-admit,
+	// filter-unreadable or control-dead.
+	Cause   string             `json:"cause,omitempty"`
+	Issue   int                `json:"issue,omitempty"`
 	Outcome *agent.ProbeResult `json:"outcome,omitempty"`
 	// Control is the positive control behind a blocked half.
 	Control *Control `json:"control,omitempty"`
@@ -175,7 +194,7 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	type job struct{ ti, pi int }
 	var jobs []job
 	for ti, pt := range planned {
-		results[ti] = TestResult{Name: pt.Name, Source: pt.Source, Where: pt.Where, Labels: pt.AllLabels, Expect: pt.Expect, Port: pt.Port, Skipped: pt.Skipped}
+		results[ti] = resultFor(pt)
 		if pt.Skipped != "" || pt.Unknown != "" {
 			continue
 		}
@@ -202,12 +221,12 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 		for pi := range results[ti].Pairs {
 			pr := &results[ti].Pairs[pi]
 			if why, ok := moved[pr.To]; ok && pr.Result != Refused {
-				pr.Result, pr.Reason = Unknown, why
+				pr.Result, pr.Reason, pr.Cause = Unknown, why, "moved"
 			}
 			for hi := range pr.Halves {
 				if c := pr.Halves[hi].Control; c != nil {
 					if why, ok := moved[c.From]; ok && pr.Result != Refused {
-						pr.Result, pr.Reason = Unknown, why
+						pr.Result, pr.Reason, pr.Cause = Unknown, why, "moved"
 					}
 				}
 			}
@@ -241,6 +260,17 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	return run, nil
 }
 
+// resultFor copies a planned test's fields onto its result, so Execute
+// and RefuseAll keep the page's cause, identity, side, comment and
+// skippedBy alongside the runner's own report.
+func resultFor(pt suite.Planned) TestResult {
+	return TestResult{
+		Name: pt.Name, Source: pt.Source, Where: pt.Where, Labels: pt.AllLabels, Expect: pt.Expect, Port: pt.Port,
+		From: pt.From, To: pt.To, Comment: pt.Comment, Cause: pt.Cause, Identity: pt.Identity, Side: pt.Side,
+		Skipped: pt.Skipped, SkippedBy: pt.SkippedBy, Protocols: pt.Protocols,
+	}
+}
+
 // RefuseAll is a run in which nothing could be proven at all: every test
 // the options select is REFUSED, with the reason, and no lab is touched.
 // It's for a project the lab can't stand in for, such as one whose tofu/
@@ -248,9 +278,9 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 func RefuseAll(engine, version string, o suite.Options, planned []suite.Planned, reason string) *Run {
 	run := &Run{Engine: engine, Version: version, Profile: o.Profile, Strict: o.Strict}
 	for _, pt := range planned {
-		tr := TestResult{Name: pt.Name, Source: pt.Source, Where: pt.Where, Labels: pt.AllLabels, Expect: pt.Expect, Port: pt.Port, Skipped: pt.Skipped}
+		tr := resultFor(pt)
 		if pt.Skipped == "" {
-			tr.Result, tr.Reason = Refused, reason
+			tr.Result, tr.Reason, tr.Cause = Refused, reason, "tofu"
 		}
 		run.Tests = append(run.Tests, tr)
 	}
@@ -267,10 +297,10 @@ func (run *Run) Unprove(reason string) {
 	for i := range run.Tests {
 		t := &run.Tests[i]
 		if t.Result == Pass || t.Result == Fail {
-			t.Result, t.Reason = Unknown, reason
+			t.Result, t.Reason, t.Cause = Unknown, reason, "unproved"
 			for j := range t.Pairs {
 				if p := &t.Pairs[j]; p.Result == Pass || p.Result == Fail {
-					p.Result, p.Reason = Unknown, reason
+					p.Result, p.Reason, p.Cause = Unknown, reason, "unproved"
 				}
 			}
 		}
@@ -342,47 +372,47 @@ func (r *runner) moved(ctx context.Context) map[string]string {
 func (r *runner) pair(ctx context.Context, pt suite.Planned, pp suite.PlannedPair) PairResult {
 	pr := PairResult{From: pp.From, To: pp.To, Probe: pp.Probe}
 	if len(pp.Needs.Refused) > 0 {
-		pr.Result, pr.Reason = Refused, strings.Join(pp.Needs.Refused, "; ")
+		pr.Result, pr.Reason, pr.Refusals, pr.Cause = Refused, strings.Join(pp.Needs.Refused, "; "), pp.Needs.Refusals, "engine"
 		return pr
 	}
 	for _, proto := range pt.Protocols {
 		pr.Halves = append(pr.Halves, r.half(ctx, pt, pp, proto))
 	}
-	pr.Result, pr.Reason = judge(pt.Expect, pr.Halves)
+	pr.Result, pr.Reason, pr.Cause = judge(pt.Expect, pr.Halves)
 	return pr
 }
 
 func (r *runner) half(ctx context.Context, pt suite.Planned, pp suite.PlannedPair, proto string) HalfResult {
 	h := HalfResult{Protocol: proto}
 	if pp.Probe == "ssh" {
-		h.Saw, h.Reason = sawUnknown, "there's no SSH probe yet (#59)"
+		h.Saw, h.Reason, h.Cause, h.Issue = sawUnknown, "there's no SSH probe yet (#59)", "no-probe", 59
 		return h
 	}
 	if proto != "tcp" {
-		h.Saw, h.Reason = sawUnknown, fmt.Sprintf("there's no %s probe yet (#56)", proto)
+		h.Saw, h.Reason, h.Cause, h.Issue = sawUnknown, fmt.Sprintf("there's no %s probe yet (#56)", proto), "no-probe", 56
 		return h
 	}
 	res, err := r.probe(ctx, pp.From, pp.To, pt.Port, pp.Probe)
 	if err != nil {
-		h.Saw, h.Reason = sawUnknown, err.Error()
+		h.Saw, h.Reason, h.Cause = sawUnknown, err.Error(), "probe-error"
 		return h
 	}
 	h.Outcome = &res
-	h.Saw, h.Reason = read(res, pp.To)
+	h.Saw, h.Reason, h.Cause = read(res, pp.To)
 	// A block the target's own filter says shouldn't happen isn't the
 	// policy's: it's the lab (a peer not yet set up, a lost packet). It
 	// can't be a proven deny.
 	if h.Saw == sawBlocked {
 		f, err := r.filter(ctx, pp.To)
-		if why := labsFault(f, err, uint16(pt.Port), r.nodes[pp.From].IPv4, r.nodes[pp.To].IPv4); why != "" { //nolint:gosec // G115: checked when the suite loaded
-			h.Saw, h.Reason = sawUnknown, "blocked, but "+why+", so the block may not be the policy's"
+		if cause, why := labsFault(f, err, uint16(pt.Port), r.nodes[pp.From].IPv4, r.nodes[pp.To].IPv4); why != "" { //nolint:gosec // G115: checked when the suite loaded
+			h.Saw, h.Reason, h.Cause = sawUnknown, "blocked, but "+why+", so the block may not be the policy's", cause
 		}
 	}
 	if h.Saw == sawBlocked {
 		c := r.control(ctx, pp, pt.Port)
 		h.Control = c
 		if !c.Alive {
-			h.Saw, h.Reason = sawUnknown, "blocked, but the positive control couldn't show "+pp.To+" alive on that port, so a dead service can't be ruled out"
+			h.Saw, h.Reason, h.Cause = sawUnknown, "blocked, but the positive control couldn't show "+pp.To+" alive on that port, so a dead service can't be ruled out", "control-dead"
 		}
 	}
 	return h
@@ -404,25 +434,26 @@ func (r *runner) probe(ctx context.Context, from, to string, port int, proto str
 	return src.Probe(ctx, spec)
 }
 
-// read turns an agent's outcome into what the traffic did. A deny has two
-// forms (0025): a drop between peers is a timeout; between nodes the
-// policy gives no path, there's no route at all.
-func read(res agent.ProbeResult, to string) (saw, reason string) {
+// read turns an agent's outcome into what the traffic did, and a cause
+// when it's unknown. A deny has two forms (0025): a drop between peers is
+// a timeout; between nodes the policy gives no path, there's no route at
+// all.
+func read(res agent.ProbeResult, to string) (saw, reason, cause string) {
 	switch {
 	case res.Outcome == agent.Success && res.Peer == to:
-		return sawReached, ""
+		return sawReached, "", ""
 	case res.Outcome == agent.Success:
-		return sawUnknown, fmt.Sprintf("something answered, but not %s (peer %q)", to, res.Peer)
+		return sawUnknown, fmt.Sprintf("something answered, but not %s (peer %q)", to, res.Peer), "other-peer"
 	case res.Outcome == agent.Timeout && !res.Connected:
-		return sawBlocked, "dropped: no answer"
+		return sawBlocked, "dropped: no answer", ""
 	case res.Outcome == agent.Timeout:
-		return sawUnknown, "the connection opened, then nothing answered"
+		return sawUnknown, "the connection opened, then nothing answered", "silent"
 	case res.Outcome == agent.Error && strings.Contains(res.Detail, "network is unreachable"):
-		return sawBlocked, "no route: the policy gives the two devices no path, so they aren't peers"
+		return sawBlocked, "no route: the policy gives the two devices no path, so they aren't peers", ""
 	case res.Outcome == agent.Refused:
-		return sawUnknown, "the target refused the connection: nothing listened, though lab.yaml declares a listener there"
+		return sawUnknown, "the target refused the connection: nothing listened, though lab.yaml declares a listener there", "target-refused"
 	default:
-		return sawUnknown, "the probe failed: " + res.Detail
+		return sawUnknown, "the probe failed: " + res.Detail, "probe-error"
 	}
 }
 
@@ -446,7 +477,7 @@ func (r *runner) control(ctx context.Context, pp suite.PlannedPair, port int) *C
 			return false
 		}
 		c.From, c.Outcome = from, &res
-		saw, _ := read(res, pp.To)
+		saw, _, _ := read(res, pp.To)
 		c.Alive = saw == sawReached
 		return c.Alive
 	}
@@ -505,9 +536,9 @@ func (r *runner) filter(ctx context.Context, name string) (engine.Filter, error)
 // that might admit the source (a source or destination it can't parse),
 // is enough. A deny is proven only when the filter shows nothing that
 // could have let the probe in.
-func labsFault(f engine.Filter, err error, port uint16, from, to netip.Addr) string {
+func labsFault(f engine.Filter, err error, port uint16, from, to netip.Addr) (cause, why string) {
 	if err != nil {
-		return "the target's compiled filter couldn't be read"
+		return "filter-unreadable", "the target's compiled filter couldn't be read"
 	}
 	for _, fr := range f.Rules {
 		if len(fr.IPProto) > 0 && !slices.Contains(fr.IPProto, 6) {
@@ -521,11 +552,11 @@ func labsFault(f engine.Filter, err error, port uint16, from, to netip.Addr) str
 				continue
 			}
 			if d.IP == "*" || (engine.FilterRule{SrcIPs: []string{d.IP}}).SrcAdmits(to) {
-				return "the target's compiled filter may admit the source on that port"
+				return "filter-may-admit", "the target's compiled filter may admit the source on that port"
 			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // filterAdmits lists, by name, the nodes a filter certainly admits on a
@@ -584,11 +615,11 @@ func admitsOnly(fr engine.FilterRule, a netip.Addr) bool {
 	return false
 }
 
-// judge turns a pair's halves into its result (0015). For a test with two
-// protocols, an allow passes when either half got through and fails when
-// both were blocked; a deny passes when both were blocked and fails when
-// either got through. Anything between is UNKNOWN.
-func judge(expect string, halves []HalfResult) (Result, string) {
+// judge turns a pair's halves into its result (0015) and its cause. For a
+// test with two protocols, an allow passes when either half got through
+// and fails when both were blocked; a deny passes when both were blocked
+// and fails when either got through. Anything between is UNKNOWN.
+func judge(expect string, halves []HalfResult) (Result, string, string) {
 	count := func(saw string) int {
 		n := 0
 		for _, h := range halves {
@@ -612,21 +643,21 @@ func judge(expect string, halves []HalfResult) (Result, string) {
 	case suite.Allow:
 		switch {
 		case reached > 0:
-			return Pass, ""
+			return Pass, "", "halves"
 		case blocked == len(halves):
-			return Fail, "expected allow, and the traffic was blocked: " + reasons()
+			return Fail, "expected allow, and the traffic was blocked: " + reasons(), "halves"
 		}
 	case suite.Deny:
 		switch {
 		case reached > 0:
-			return Fail, "expected deny, and the traffic got through"
+			return Fail, "expected deny, and the traffic got through", "halves"
 		case blocked == len(halves):
-			return Pass, ""
+			return Pass, "", "halves"
 		}
 	default:
-		return Refused, "expect " + expect + " needs SSH (M3)"
+		return Refused, "expect " + expect + " needs SSH (M3)", "needs-ssh"
 	}
-	return Unknown, reasons()
+	return Unknown, reasons(), "halves"
 }
 
 // combine turns a test's pairs into its result (0015): any FAIL makes it a

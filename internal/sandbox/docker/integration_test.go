@@ -209,7 +209,7 @@ func TestInternalNetworkIsolatedFromHostGateway(t *testing.T) {
 		wanGateway = wanGateway.Next()
 	}
 
-	ln, err := net.Listen("tcp4", "0.0.0.0:0")
+	ln, err := net.Listen("tcp4", "0.0.0.0:0") //nolint:gosec // G102: a lab node on the bridge must reach the host listener
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestInternalNetworkIsolatedFromHostGateway(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 
 	// Positive control: the same listener answers the host.
-	conn, err := net.DialTimeout("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 5*time.Second)
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(context.Background(), "tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		t.Fatalf("positive control: the host couldn't reach its listener on 127.0.0.1:%d: %v", port, err)
 	}

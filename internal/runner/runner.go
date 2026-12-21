@@ -49,6 +49,10 @@ type Config struct {
 	ProbeTimeout time.Duration
 	// Parallel bounds probes in flight; zero means DefaultParallel.
 	Parallel int
+	// Progress, if set, is told (0, total) once the listeners are declared
+	// and after each pair completes, never with a result. It is for the
+	// page's count while a run is on.
+	Progress func(done, total int)
 
 	// afterDeclare, for tests, runs once the listeners are declared.
 	afterDeclare func()
@@ -203,6 +207,8 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 			jobs = append(jobs, job{ti, pi})
 		}
 	}
+	prog := newProgress(cfg.Progress)
+	prog.start(len(jobs))
 	sem := make(chan struct{}, cfg.Parallel)
 	var wg sync.WaitGroup
 	for _, j := range jobs {
@@ -210,6 +216,7 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 		wg.Go(func() {
 			defer func() { <-sem }()
 			results[j.ti].Pairs[j.pi] = r.pair(ctx, planned[j.ti], planned[j.ti].Pairs[j.pi])
+			prog.one()
 		})
 	}
 	wg.Wait()
@@ -258,6 +265,44 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	run.Tests = results
 	run.Exit = exitCode(run.Summary, run.Strict)
 	return run, nil
+}
+
+// progress reports how many of a run's pairs are done, monotonically, to
+// the page's count. Callbacks are serialised so they never go backwards.
+type progress struct {
+	mu     sync.Mutex
+	done   int
+	total  int
+	report func(done, total int)
+}
+
+func newProgress(report func(done, total int)) *progress {
+	if report == nil {
+		return nil
+	}
+	return &progress{report: report}
+}
+
+func (p *progress) start(total int) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.done, p.total = 0, total
+	p.report(0, total)
+}
+
+func (p *progress) one() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.done < p.total {
+		p.done++
+	}
+	p.report(p.done, p.total)
 }
 
 // resultFor copies a planned test's fields onto its result, so Execute

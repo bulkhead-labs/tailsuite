@@ -173,11 +173,16 @@ func labels(pt Planned) []string {
 
 // Options choose what runs (0015). Flags override the profile.
 type Options struct {
-	Profile  string
-	Engine   string
-	Only     []string
-	Skip     []string
-	Run      string
+	Profile string
+	Engine  string
+	Only    []string
+	Skip    []string
+	Run     string
+	// Test selects one test by exact name, alone; the page's "Run this test".
+	// There is no CLI flag for it. It ignores only, skip and run so a
+	// profile's skip can't turn a one-test run into a run of nothing; the
+	// profile still sets the engine and strictness.
+	Test     string
 	Strict   bool
 	Unproven string // report or fail
 }
@@ -206,6 +211,7 @@ func Resolve(lab project.Lab, flags Options) (Options, error) {
 		o.Skip = flags.Skip
 	}
 	o.Run = flags.Run
+	o.Test = flags.Test
 	if o.Engine == "" {
 		o.Engine = "headscale"
 	}
@@ -220,6 +226,19 @@ func Resolve(lab project.Lab, flags Options) (Options, error) {
 // pattern that matches no test is an error (exit 3): a typo would
 // otherwise run nothing. A --skip label no test has is only a warning.
 func Select(tests []Planned, o Options) (warnings []string, err error) {
+	if o.Test != "" {
+		if !slices.ContainsFunc(tests, func(t Planned) bool { return t.Name == o.Test }) {
+			return nil, &LoadError{Problems: []error{fmt.Errorf("test %q matches no test in the suite", o.Test)}}
+		}
+		for i := range tests {
+			t := &tests[i]
+			if t.Name != o.Test {
+				t.Skipped = "test " + o.Test
+				t.SkippedBy = &Skip{Flag: "test", Value: o.Test}
+			}
+		}
+		return nil, nil
+	}
 	var re *regexp.Regexp
 	if o.Run != "" {
 		if re, err = regexp.Compile(o.Run); err != nil {

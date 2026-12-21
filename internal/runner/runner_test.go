@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
@@ -240,6 +241,44 @@ func TestLabsFault(t *testing.T) {
 			t.Errorf("%s: cause %q why %q, want %q", name, cause, why, c.fault)
 		}
 	}
+}
+
+func TestProgressIsMonotonicAndReachesTheTotal(t *testing.T) {
+	var mu sync.Mutex
+	var seen [][2]int
+	p := newProgress(func(done, total int) {
+		mu.Lock()
+		seen = append(seen, [2]int{done, total})
+		mu.Unlock()
+	})
+	p.start(12)
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Go(func() { p.one() })
+	}
+	wg.Wait()
+	if len(seen) != 13 {
+		t.Fatalf("got %d progress calls, want 13: %v", len(seen), seen)
+	}
+	if seen[0] != [2]int{0, 12} {
+		t.Errorf("first progress %v, want [0 12]", seen[0])
+	}
+	for i := 1; i < len(seen); i++ {
+		if seen[i][1] != 12 || seen[i][0] != seen[i-1][0]+1 {
+			t.Errorf("progress went from %v to %v", seen[i-1], seen[i])
+		}
+	}
+	if seen[len(seen)-1] != [2]int{12, 12} {
+		t.Errorf("last progress %v, want [12 12]", seen[len(seen)-1])
+	}
+	// A run with no pairs still starts and ends at zero, and a nil reporter
+	// is a no-op.
+	p.start(0)
+	if last := seen[len(seen)-1]; last != [2]int{0, 0} {
+		t.Errorf("zero-pair progress %v", last)
+	}
+	newProgress(nil).start(1)
+	newProgress(nil).one()
 }
 
 func TestUnprove(t *testing.T) {

@@ -14,8 +14,8 @@ import (
 // A netmap as headscale 0.29.5 and tailscale v1.102.5 printed it, cut
 // down, with an allow-all rule and two markers (spike, 2026-10-26).
 const netmapJSON = `{
-	"SelfNode": {"Addresses": ["100.64.0.2/32", "fd7a:115c:a1e0::2/128"]},
-	"Peers": [{"Name": "a", "Addresses": ["100.64.0.1/32", "fd7a:115c:a1e0::1/128"]}],
+	"SelfNode": {"Addresses": ["100.64.0.2/32", "fd7a:115c:a1e0::2/128"], "HomeDERP": 999},
+	"Peers": [{"Name": "a", "Addresses": ["100.64.0.1/32", "fd7a:115c:a1e0::1/128"], "Online": true, "HomeDERP": 999}],
 	"PacketFilterRules": [
 		{"DstPorts": [{"IP": "*", "Ports": {"First": 0, "Last": 65535}}], "SrcIPs": ["100.64.0.0-100.115.91.255", "100.115.94.0-100.127.255.255", "fd7a:115c:a1e0::/48"]},
 		{"DstPorts": [{"IP": "*", "Ports": {"First": 41997, "Last": 41997}}], "IPProto": [6], "SrcIPs": ["192.0.2.77"]},
@@ -30,6 +30,9 @@ func TestParseNetmap(t *testing.T) {
 	}
 	if len(nm.Self) != 2 || nm.Self[0] != netip.MustParseAddr("100.64.0.2") || len(nm.Peers) != 1 || len(nm.Filter.Rules) != 3 {
 		t.Fatalf("got %+v", nm)
+	}
+	if nm.SelfHomeDERP != 999 || !nm.Peers[0].Online || nm.Peers[0].HomeDERP != 999 || len(nm.Peers[0].Addrs) != 2 {
+		t.Errorf("reachability: self home %d, peer %+v", nm.SelfHomeDERP, nm.Peers[0])
 	}
 	if !nm.Filter.HasMarker(41997) || nm.Filter.HasMarker(41996) || nm.Filter.HasMarker(41998) {
 		t.Error("marker: want 41997 only (41996's source isn't the marker's)")
@@ -146,16 +149,16 @@ func TestWaitReady(t *testing.T) {
 
 	// a may reach b, so a and b are each other's peers; c is no one's.
 	nets := func(bHasA bool, cMarked bool) []Netmap {
-		bm := Netmap{Self: []netip.Addr{b}, Filter: Filter{Rules: []FilterRule{fromA, marker}}}
+		bm := Netmap{Self: []netip.Addr{b}, SelfHomeDERP: 999, Filter: Filter{Rules: []FilterRule{fromA, marker}}}
 		if bHasA {
-			bm.Peers = [][]netip.Addr{{a}}
+			bm.Peers = []Peer{{Addrs: []netip.Addr{a}, Online: true, HomeDERP: 999}}
 		}
-		cm := Netmap{Self: []netip.Addr{c}, Filter: Filter{Rules: []FilterRule{}}}
+		cm := Netmap{Self: []netip.Addr{c}, SelfHomeDERP: 999, Filter: Filter{Rules: []FilterRule{}}}
 		if cMarked {
 			cm.Filter.Rules = append(cm.Filter.Rules, marker)
 		}
 		return []Netmap{
-			{Self: []netip.Addr{a}, Peers: [][]netip.Addr{{b}}, Filter: Filter{Rules: []FilterRule{marker}}},
+			{Self: []netip.Addr{a}, SelfHomeDERP: 999, Peers: []Peer{{Addrs: []netip.Addr{b}, Online: true, HomeDERP: 999}}, Filter: Filter{Rules: []FilterRule{marker}}},
 			bm, cm,
 		}
 	}
@@ -165,9 +168,20 @@ func TestWaitReady(t *testing.T) {
 	if err := WaitReady(context.Background(), names, read(nets(true, true)), 41000, w); err != nil {
 		t.Errorf("ready lab: %v", err)
 	}
+	missingPeer := nets(true, true)
+	missingPeer[0].Peers = nil
+	noSelfHome := nets(true, true)
+	noSelfHome[0].SelfHomeDERP = 0
+	offline := nets(true, true)
+	offline[0].Peers[0].Online = false
+	noPeerHome := nets(true, true)
+	noPeerHome[0].Peers[0].HomeDERP = 0
 	for name, nm := range map[string][]Netmap{
-		"a peer missing": nets(false, true),
-		"no marker":      nets(true, false),
+		"a peer missing":        missingPeer,
+		"this node has no DERP": noSelfHome,
+		"a peer is offline":     offline,
+		"a peer has no DERP":    noPeerHome,
+		"no marker":             nets(true, false),
 	} {
 		err := WaitReady(context.Background(), names, read(nm), 41000, w)
 		var nr *NotReadyError
@@ -175,15 +189,35 @@ func TestWaitReady(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// Ready on a later poll.
-	polls := 0
-	err := WaitReady(context.Background(), names, func(ctx context.Context, i int) (Netmap, error) {
-		if i == 0 {
-			polls++
+	// Ready on a later poll: the peer first appears, then comes online,
+	// then learns its DERP region.
+	for name, late := range map[string]func(int) []Netmap{
+		"late peer": func(polls int) []Netmap { return nets(polls > 3, true) },
+		"late peer online and DERP": func(polls int) []Netmap {
+			nm := nets(true, true)
+			if polls <= 3 {
+				nm[0].Peers[0].Online = false
+				nm[0].Peers[0].HomeDERP = 0
+			}
+			return nm
+		},
+		"late self DERP": func(polls int) []Netmap {
+			nm := nets(true, true)
+			if polls <= 3 {
+				nm[1].SelfHomeDERP = 0
+			}
+			return nm
+		},
+	} {
+		polls := 0
+		err := WaitReady(context.Background(), names, func(ctx context.Context, i int) (Netmap, error) {
+			if i == 0 {
+				polls++
+			}
+			return late(polls)[i], nil
+		}, 41000, w)
+		if err != nil || polls < 4 {
+			t.Errorf("%s: %v after %d polls", name, err, polls)
 		}
-		return nets(polls > 3, true)[i], nil
-	}, 41000, w)
-	if err != nil || polls < 4 {
-		t.Errorf("late peer: %v after %d polls", err, polls)
 	}
 }

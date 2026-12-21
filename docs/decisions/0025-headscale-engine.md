@@ -25,8 +25,9 @@ It also settles 0021's open point: the readiness marker's source is
   checks 0021 left to headscale.
 - **headscale rejects a whole policy** over any key or feature it lacks,
   one error at a time ([research 0005](../research/0005-tailnet-model-trial.md)).
-- **What headscale 0.29.5 offers** (its source at the `v0.29.5` tag,
-  checked 2026-10-26):
+- **What headscale 0.29.6 offers** (its source at the `v0.29.6` tag,
+  checked 2026-12-20; its policy schema and capabilities are the same as
+  0.29.5's, checked 2026-10-26 at the `v0.29.5` tag):
   - a policy schema that's a subset of Tailscale's: groups, hosts,
     `tagOwners`, `acls`, `grants` (with `app` and `via`), `nodeAttrs`,
     `autoApprovers` (routes and exit nodes), `ssh`, `tests`, `sshTests`
@@ -68,13 +69,18 @@ code:
 
 ### The lab
 
-- **headscale 0.29.5, pinned by digest**, one day short of the two-week
-  rule, because two of its fixes apply to a lab:
+- **headscale 0.29.6, pinned by digest** (2026-12-20; #68). It was
+  released 2026-10-24, so the two-week rule allowed it from 2026-11-07.
+  It's a security release: built with Go 1.27.3 to reject certificate
+  chains with the compromised eMudhra intermediates, container bases
+  whose CA bundles drop `emSign ECC Root CA - G3`, and updated
+  `golang.org/x/net`, `x/text` and gRPC. None of those fixes applies to
+  a lab, whose TLS chain is its own CA and whose networks are internal.
+  It keeps the two 0.29.5 fixes a lab relies on (0.29.5 was pinned a day
+  early, on 2026-10-26, for them):
   - "a rejected policy leaving its packet filter active";
   - "clients uploading logs to Tailscale Inc. while `logtail.enabled` is
     `false`" (CLAUDE.md rule 3).
-
-  It turns two weeks old on 2026-10-27. 0.29.6 is #68.
 - **One internal network.** The control plane is the node
   `tailsuite-headscale`, which no device may be named.
 - **TLS from the run's own CA** (0003):
@@ -175,7 +181,7 @@ common policy can't run on headscale without them: headscale rejects
 ### Pinned addresses: refused on headscale (amends 0016)
 
 0016 called pinned IPv4 "native (allocation, #5)" on headscale. headscale
-0.29.5 can't do it: no API sets an address, and an edit to its database
+0.29.6 can't do it: no API sets an address, and an edit to its database
 needs a restart. So:
 
 - **pinned IPv4 is refused on headscale**, and a device's `ip:` in
@@ -203,14 +209,20 @@ needs a restart. So:
   (0016, 0021). `"grants": []` and `"acls": []` get the marker alone.
 - **`WaitReady` waits, bounded, until every node:**
   - has the marker in its compiled filter;
+  - knows its own DERP region (`HomeDERP` in its netmap is non-zero);
   - has every peer its filters call for: a node whose filter admits
-    traffic from another, or whose traffic another's filter admits.
+    traffic from another, or whose traffic another's filter admits;
+  - has each of those peers online with a DERP region.
 
   Peers are judged from the filters only once every filter shows this
   apply. Extra peers, such as through SSH rules, are fine. A filter
   source it can't read admits everything, so it expects more peers, never
   fewer: a wrongly expected peer stops the run at the bound (exit 3); a
   wrongly missing one could let a probe start before the path exists.
+  Knowing one's own DERP region, and seeing each expected peer online
+  with one, cover the path as well as the policy: a peer listed before
+  headscale has learned and propagated its preferred DERP region (or
+  while it's offline) isn't reachable yet (see Evidence, 2026-12-20).
 - **headscale's bound is 30 s**, polled every 250 ms. headscale took up to
   2.5 s for a policy to reach traffic ([research 0004](../research/0004-benchmark-2026-10-23.md)).
 
@@ -252,15 +264,43 @@ with its positive control (0001).
 - **Judging peers from the filters** works on both engines without a
   model of peer visibility of tailsuite's own.
 
-## Evidence (2026-10-26)
+## Evidence (2026-10-26, updated 2026-12-20)
 
+- **Pinned headscale 0.29.6 (2026-12-20, #68):** its multi-arch index
+  digest is
+  `sha256:cabe84f0699913dbca9320f0883dca7565dd08df3c5be29edfabbebeff763966`
+  (the `0.29.6` tag). Its policy schema and capabilities are unchanged
+  from 0.29.5.
+  - **Readiness flake found and fixed (2026-12-20).** On 0.29.6,
+    `TestHeadscaleTakesTheLoweredEverything` timed out on its first
+    probe (`laptop → web:443`) in 2 of 4 full-suite runs and 2 of 6
+    isolated runs, while 0.29.5 had 0 failures in 29 runs. Diagnostics
+    showed the sender's netmap listed the target peer with its address
+    but `HomeDERP` 0, while the target's own netmap also had
+    `HomeDERP` 0; after a few hundred milliseconds headscale propagated
+    the preferred region and both showed 999. `WaitReady` had returned
+    as soon as the filter marker and peer addresses appeared, so the
+    first probe's WireGuard handshake ran before the peer's path was
+    known; the next initiation waited for the rekey timeout (~5 s),
+    beyond the probe's 3 s timeout, and a retry succeeded once the
+    region was set. `WaitReady` now also requires each node's
+    `HomeDERP` and each expected peer to be online with a `HomeDERP`;
+    unit tests cover missing and late reachability fields. On 0.29.6,
+    after the fix, the full integration suite passed 5 times
+    (`TestHeadscaleTakesTheLoweredEverything` 30 times, all seven
+    tests 5 times) and unit tests, build and vet pass; the tests ran
+    against Docker 26.1.5. `TestHeadscaleTakesTheLoweredEverything`
+    also passed 10 of 10 with the fix on 0.29.5 as a control.
+  - The integration tests first passed on 0.29.6 before the race was
+    found; the repeated runs above are the reliable result.
 - **A spike** (docker CLI, headscale 0.29.5 and tailscale v1.102.5, a
   throwaway lab, torn down): TLS from a lab CA, the embedded DERP, a
   user's node and a tagged node joining, the policy set from stdin, the
   markers beside an allow-all rule, and the bare `{"grants": []}`
   emptying the filter and closing the port.
-- **Integration tests** (`go test -tags integration
-  ./internal/engine/headscale/`), against Docker 26.1.5, all seven pass:
+- **Integration tests observed on 0.29.5 (2026-10-26)** (`go test -tags
+  integration ./internal/engine/headscale/`), against Docker 26.1.5,
+  all seven pass:
   - the startup lab (alice's laptop, a web server, a database): every
     node has its addresses and the marker; the allowed paths answer, each
     naming its peer; a port the policy doesn't allow between peers times

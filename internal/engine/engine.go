@@ -22,7 +22,7 @@ type Engine interface {
 	// tailscale.
 	Name() string
 	// Version names the control plane and its version, such as
-	// "headscale 0.29.5". It's part of every result.
+	// "headscale 0.29.6". It's part of every result.
 	Version() string
 	// Capabilities is what the engine does natively, after a rewrite, or
 	// refuses. It's data, per engine version.
@@ -34,7 +34,9 @@ type Engine interface {
 	Lower(t model.Tailnet) (Lowering, error)
 	// Start brings up the lab and returns only when it's ready: the
 	// control plane is up, the nodes have joined, the policy is applied,
-	// and every node's packet filter and peer list show it. A Lowering
+	// and every node's packet filter and peer list show it, each node
+	// knows its own DERP region, and every expected peer is online with
+	// one. A Lowering
 	// with refusals isn't started: Start returns a *Refusal.
 	Start(ctx context.Context, plan LabPlan, l Lowering) (Lab, error)
 }

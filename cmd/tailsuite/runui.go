@@ -50,6 +50,11 @@ func runFromPage(ctx context.Context, dir string, flags suite.Options, labEngine
 	if err != nil {
 		return nil, nil, err
 	}
+	// A stop or timeout that landed before the save drops the results: a
+	// stopped run must never leave results.json behind (decision 0038).
+	if ctx.Err() != nil {
+		return nil, nil, fmt.Errorf("interrupted: %w", ctx.Err())
+	}
 	if err := saveResults(dir, sr.Run); err != nil {
 		return nil, sr.Run, fmt.Errorf("saving the results: %w", err)
 	}

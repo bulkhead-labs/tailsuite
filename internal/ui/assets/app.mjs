@@ -7,7 +7,7 @@ import { h, render } from "./vendor/preact.mjs";
 import { useEffect, useMemo, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
 import { portLabel, ruleRef, ruleSays, MEANING } from "./words.mjs";
-import { rows as buildRows, groups as buildGroups, counts as countRows, policyOnly, undrawnRules, rulesFor, STATE_WORD } from "./model.mjs";
+import { rows as buildRows, groups as buildGroups, counts as countRows, policyOnly, undrawnRules, rulesFor, STATE_WORD, mergeJob, pickProfile, runPhase, runAnnounce } from "./model.mjs";
 import { LabMap, matches, matchesPolicy, matchesRule, picked } from "./map.mjs";
 
 const html = htm.bind(h);
@@ -74,23 +74,6 @@ async function stream(sess, on, signal) {
 }
 
 const WORD = { held: "Held", failed: "Failed", untested: "Not tested", skipped: "Left out", waiting: "Not run yet", notest: "No test" };
-const JOB_RANK = { idle: 0, running: 1, stopping: 2, done: 3, stopped: 3, failed: 3 };
-
-// mergeJob keeps the newest state of one run: a response can arrive after
-// a stream event for the same run, so never move a run backwards.
-function mergeJob(prev, next) {
-  if (!next || !next.status) return prev;
-  if (!prev) return next;
-  if (next.id < prev.id) return prev;
-  if (next.id > prev.id) return next;
-  const p = JOB_RANK[prev.status] || 0, n = JOB_RANK[next.status] || 0;
-  if (n < p) return prev;
-  if (n === p && next.status === prev.status) {
-    if (next.done < prev.done || next.total < prev.total) return prev;
-    if (n === 3) return prev;
-  }
-  return next;
-}
 
 const PATH = { held: "M4 10.5l4 4 8-9", failed: "M5 5l10 10M15 5L5 15" };
 const GLYPH = { untested: "?", skipped: "–", waiting: "·", notest: "·" };
@@ -232,35 +215,6 @@ function Legend() {
   </dl>`;
 }
 
-// runPhase is what the Run bar says while a run is on. Results still
-// arrive a whole run at a time (0031, 0038).
-function runPhase(job) {
-  if (!job) return "";
-  switch (job.status) {
-    case "running":
-      if (!job.total) return "Getting the lab ready";
-      if (job.done >= job.total) return "Checking the results still hold";
-      return `Probing ${job.done} of ${job.total}`;
-    case "stopping": return "Stopping…";
-    default: return "";
-  }
-}
-
-// runAnnounce is the phase-only text for role=status, so a screen reader
-// hears phase changes and not every count.
-function runAnnounce(job) {
-  if (!job) return "";
-  switch (job.status) {
-    case "running":
-      if (!job.total) return "Getting the lab ready";
-      if (job.done >= job.total) return "Checking the results still hold";
-      return "Probing the tests";
-    case "stopping": return "Stopping the run";
-    case "done": return "The run finished";
-    default: return "";
-  }
-}
-
 // RunBar starts and stops runs on the lab up holds (decision 0038). One
 // button is Run the tests, then Stop, so focus stays put across the
 // change.
@@ -269,7 +223,8 @@ function RunBar({ job, canRun, busy, offline, profiles, chosen, onProfile, onRun
   const running = st === "running";
   const stopping = st === "stopping";
   const label = running ? "Stop" : stopping ? "Stopping…" : "Run the tests";
-  const disable = offline || (!running && !stopping && (!canRun || busy));
+  const runnable = profiles.some((p) => p.runnable);
+  const disable = offline || (!running && !stopping && (!canRun || busy || !runnable));
   const phase = runPhase(job);
   const live = runAnnounce(job);
   return html`<div class="A-run" data-run-status=${st}>
@@ -370,22 +325,25 @@ function App() {
   const status = job ? job.status : "idle";
   const busy = status === "running" || status === "stopping";
   const offline = !!error;
-  const locked = busy || offline || !canRun;
   const profiles = (view && view.profiles) || [];
   const runnable = profiles.filter((p) => p.runnable);
-  const defaultProfile = runnable.some((p) => p.name === "default")
-    ? "default" : (runnable.length > 0 ? runnable[0].name : "");
-  const chosen = profiles.some((p) => p.name === profile && p.runnable) ? profile : defaultProfile;
+  const chosen = pickProfile(profiles, profile);
+  const noRunnable = runnable.length === 0;
+  const locked = busy || offline || !canRun || noRunnable;
   const older = !!(run && job && ["running", "stopping", "failed", "stopped"].includes(job.status));
 
   // Runs start only from a click handler, never on load, reconnect or an
   // event; after is the last run ID this page has seen.
   const startRun = async (test) => {
-    if (busy || !canRun || offline) return;
+    if (busy || !canRun || offline || noRunnable) return;
     setActionError("");
     const body = { after: job ? job.id : 0 };
-    if (test) body.test = test;
-    else if (profiles.length > 1 && chosen) body.profile = chosen;
+    if (test) {
+      body.test = test;
+      if (chosen) body.profile = chosen;
+    } else if (profiles.length > 1 && chosen) {
+      body.profile = chosen;
+    }
     try {
       const s = await session();
       const res = await fetch("/api/run", {

@@ -199,6 +199,19 @@ func TestOptionsAndSelect(t *testing.T) {
 	if _, err := Resolve(p.Lab, Options{Profile: "nightlee"}); err == nil {
 		t.Error("a misspelt profile ran")
 	}
+	// A lab that defines profiles but no default still has the implicit
+	// default, whether named or omitted.
+	noDefault := project.Lab{Profiles: map[string]project.Profile{"pr": {Engine: "headscale", Skip: []string{"slow"}}}}
+	for _, opts := range []Options{{}, {Profile: "default"}} {
+		o, err := Resolve(noDefault, opts)
+		if err != nil || o.Profile != "default" || o.Engine != "headscale" || o.Unproven != "report" || o.Strict {
+			t.Errorf("implicit default with %+v: %+v %v", opts, o, err)
+		}
+	}
+	o, err = Resolve(project.Lab{}, Options{Profile: "default"})
+	if err != nil || o.Profile != "default" || o.Engine != "headscale" {
+		t.Errorf("explicit default with no profiles: %+v %v", o, err)
+	}
 
 	planned := build(t)
 	o, _ = Resolve(p.Lab, Options{Profile: "pr"})

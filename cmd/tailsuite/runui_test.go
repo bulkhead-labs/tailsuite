@@ -1,13 +1,18 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
@@ -145,6 +150,37 @@ func TestRunFromPageUnknownProfileAndTestFailAsRuns(t *testing.T) {
 	}
 }
 
+func TestRunFromPageCancelledBeforeSaveDropsResults(t *testing.T) {
+	dir := initProject(t)
+	extra := filepath.Join(dir, "tofu", "extra.tf")
+	if err := os.WriteFile(extra, []byte(`resource "tailscale_dns_nameservers" "x" { nameservers = ["192.0.2.1"] }`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, stateDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := []byte(`{"version":"keep"}`)
+	results := filepath.Join(dir, stateDir, "results.json")
+	if err := os.WriteFile(results, sentinel, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	v, r, err := runFromPage(ctx, dir, suite.Options{}, "headscale", func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned) (*runner.Run, error) {
+		t.Error("a cancelled run reached the lab")
+		return nil, nil
+	})
+	if err == nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled run: %v, want context.Canceled", err)
+	}
+	if v != nil || r != nil {
+		t.Errorf("cancelled run returned view %v, run %v", v, r)
+	}
+	if b, _ := os.ReadFile(results); string(b) != string(sentinel) {
+		t.Errorf("a cancelled run saved results %q", b)
+	}
+}
+
 func TestRunFromPageSaveFailureFailsTheRun(t *testing.T) {
 	dir := initProject(t)
 	if err := os.WriteFile(filepath.Join(dir, stateDir), []byte("not a directory"), 0o600); err != nil {
@@ -228,6 +264,118 @@ func TestProfilesForLab(t *testing.T) {
 	got = profilesFor(lab, "headscale")
 	if len(got) != 3 || got[0].Name != "default" || got[1].Name != "nightly" || got[1].Runnable || got[2].Name != "webserver" || !got[2].Runnable || got[2].Engine != "headscale" {
 		t.Errorf("profiles with implicit default = %+v", got)
+	}
+}
+
+func TestPageRunDefaultProfileWithNoDefaultInLab(t *testing.T) {
+	dir := initProject(t)
+	labPath := filepath.Join(dir, "lab.yaml")
+	labYAML, err := os.ReadFile(labPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const def = "  default: { engine: headscale }\n"
+	if !strings.Contains(string(labYAML), def) {
+		t.Fatalf("the template lab.yaml has no %q", def)
+	}
+	if err := os.WriteFile(labPath, []byte(strings.Replace(string(labYAML), def, "", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := project.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotProfile := make(chan string, 1)
+	run := func(ctx context.Context, req ui.RunRequest, progress func(int, int)) (*ui.View, error) {
+		v, _, err := runFromPage(ctx, dir, suite.Options{Profile: req.Profile, Test: req.Test}, "headscale",
+			func(_ context.Context, _ string, _ *project.Project, o suite.Options, _ engine.Lowering, _ []suite.Planned) (*runner.Run, error) {
+				gotProfile <- o.Profile
+				return &runner.Run{Engine: "headscale", Profile: o.Profile, Exit: 0}, nil
+			})
+		return v, err
+	}
+	results := filepath.Join(dir, stateDir, "results.json")
+	srv, err := ui.Start(ui.Options{
+		View:    ui.View{Project: "synthetic", Profiles: profilesFor(p.Lab, "headscale")},
+		Results: results,
+		Run:     run,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+
+	link, _, err := srv.NewLink()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, secret, ok := strings.Cut(link, "/#")
+	if !ok {
+		t.Fatalf("link %q", link)
+	}
+	trade := httptest.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/session", nil)
+	trade.Header.Set("Origin", base)
+	trade.Header.Set("X-Tailsuite-Link", secret)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, trade)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("trade: %d %s", rec.Code, rec.Body.Bytes())
+	}
+	var traded struct{ Session string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &traded); err != nil || traded.Session == "" {
+		t.Fatalf("trade response: %s (%v)", rec.Body.Bytes(), err)
+	}
+	post := httptest.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/run", strings.NewReader(`{"after":0,"profile":"default"}`))
+	post.Header.Set("Origin", base)
+	post.Header.Set("X-Tailsuite-Session", traded.Session)
+	post.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST /api/run with profile default: %d %s", rec.Code, rec.Body.Bytes())
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", base)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("X-Tailsuite-Session", traded.Session)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	sc := bufio.NewScanner(res.Body)
+	event, data := "", ""
+	for sc.Scan() {
+		line := sc.Text()
+		if e, ok := strings.CutPrefix(line, "event: "); ok {
+			event = e
+		}
+		if d, ok := strings.CutPrefix(line, "data: "); ok && event == "run" {
+			data = d
+			var st ui.RunState
+			if err := json.Unmarshal([]byte(d), &st); err == nil && (st.Status == "done" || st.Status == "failed") {
+				break
+			}
+		}
+	}
+	var st ui.RunState
+	if err := json.Unmarshal([]byte(data), &st); err != nil {
+		t.Fatalf("run event %q: %v", data, err)
+	}
+	if st.Status != "done" || st.Error != "" {
+		t.Fatalf("page run with profiles and no default = %+v, want done", st)
+	}
+	if got := <-gotProfile; got != "default" {
+		t.Errorf("the run resolved profile %q, want default", got)
+	}
+	if _, err := os.Stat(results); err != nil {
+		t.Errorf("the successful page run saved no results: %v", err)
 	}
 }
 

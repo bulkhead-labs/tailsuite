@@ -1,6 +1,6 @@
 # The UI's Playwright smoke test (#11, #93). smoke_test.go runs it in the
 # pinned Playwright image, against a server it started, as:
-#   python3 smoke.py <link> <a second link> <results file> [screenshots folder]
+#   python3 smoke.py <link> <a second link> <no-profile link> <results file> [screenshots folder]
 # Synthetic data only.
 import copy
 import json
@@ -11,8 +11,8 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
-link, link2, results = sys.argv[1], sys.argv[2], sys.argv[3]
-shots = sys.argv[4] if len(sys.argv) > 4 else ""  # a folder for screenshots, to look at by hand
+link, link2, link3, results = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+shots = sys.argv[5] if len(sys.argv) > 5 else ""  # a folder for screenshots, to look at by hand
 origin = urlparse(link)
 failures = []
 
@@ -116,7 +116,7 @@ RUN_PAGE["exit"] = 0
 RUN_PAGE["warnings"] = ['skip "slwo" matches no test']
 
 ONE = copy.deepcopy(RUN)
-ONE["profile"] = "default"
+ONE["profile"] = "pr"
 ONE["strict"] = False
 ONE["exit"] = 0
 ONE["warnings"] = []
@@ -478,6 +478,46 @@ with sync_playwright() as p:
     check(model["oldFrom"] == "a" and model["oldText"] == "The lab lost its mind.",
           "an old result's free text fallback = %s" % model)
 
+    # Stale POST responses never move a run backwards, zero-pair runs leave
+    # "Getting the lab ready", and no runnable profile leaves no choice.
+    helpers = page.evaluate("""async () => {
+        const { mergeJob, pickProfile, runPhase, runAnnounce } = await import('/model.mjs');
+        const running = {id: 1, status: 'running', done: 3, total: 7};
+        const stopped = {id: 1, status: 'stopped'};
+        return {
+            staleProgress: mergeJob(running, {id: 1, status: 'running', done: 0, total: 0}),
+            staleStatus: mergeJob({id: 1, status: 'done', done: 7, total: 7}, running),
+            staleStop: mergeJob(stopped, running),
+            newer: mergeJob(running, {id: 2, status: 'running', done: 0, total: -1}),
+            pickUser: pickProfile([{name: 'default', runnable: true}, {name: 'pr', runnable: true}], 'pr'),
+            pickDefault: pickProfile([{name: 'pr', runnable: true}, {name: 'default', runnable: true}], ''),
+            pickFirst: pickProfile([{name: 'nightly', runnable: true}, {name: 'pr', runnable: true}], 'default'),
+            pickNone: pickProfile([{name: 'nightly', runnable: false}], 'default'),
+            phaseStarting: runPhase({status: 'running', total: -1}),
+            phaseZero: runPhase({status: 'running', done: 0, total: 0}),
+            phaseProbing: runPhase({status: 'running', done: 3, total: 7}),
+            phaseHolding: runPhase({status: 'running', done: 7, total: 7}),
+            announceStarting: runAnnounce({status: 'running', total: -1}),
+            announceZero: runAnnounce({status: 'running', done: 0, total: 0}),
+        };
+    }""")
+    check(helpers["staleProgress"]["done"] == 3 and helpers["staleProgress"]["total"] == 7,
+          "a stale POST response moved progress backwards: %s" % helpers["staleProgress"])
+    check(helpers["staleStatus"]["status"] == "done" and helpers["staleStop"]["status"] == "stopped",
+          "a stale running state overwrote a finished run: %s %s" % (helpers["staleStatus"], helpers["staleStop"]))
+    check(helpers["newer"]["id"] == 2 and helpers["newer"]["total"] == -1,
+          "a newer run didn't replace the old one: %s" % helpers["newer"])
+    check(helpers["pickUser"] == "pr" and helpers["pickDefault"] == "default"
+          and helpers["pickFirst"] == "nightly" and helpers["pickNone"] == "",
+          "profile choice = %s" % helpers)
+    check(helpers["phaseStarting"] == "Getting the lab ready"
+          and helpers["phaseZero"] == "Checking the results still hold"
+          and helpers["phaseProbing"] == "Probing 3 of 7"
+          and helpers["phaseHolding"] == "Checking the results still hold"
+          and helpers["announceStarting"] == "Getting the lab ready"
+          and helpers["announceZero"] == "Checking the results still hold",
+          "run phases = %s" % helpers)
+
     # The model's edge cases: ACL ports on a failed deny, port 0, a test
     # unresolved on `to`, and several refusal reasons in one group.
     edges = page.evaluate("""async () => {
@@ -708,8 +748,11 @@ with sync_playwright() as p:
     check(len(run_dels) == 1 and json.loads(run_dels[0]["body"]).get("id") == 3,
           "the Stop DELETE: %s" % run_dels)
 
-    # Run this test: opens from the row, posts its exact name, and shows
-    # that run only with the rest left out and Run all one click away.
+    # Run this test: opens from the row, posts its exact name with the
+    # chosen profile, and shows that run only with the rest left out and
+    # Run all one click away.
+    prof.select_option("pr")
+    expect(prof).to_have_value("pr")
     row_b = page.locator('.row[data-test="%s"]' % B)
     row_b.locator("summary").click()
     test_btn = row_b.locator(".run-test")
@@ -721,7 +764,7 @@ with sync_playwright() as p:
     expect(page.locator(".A-run .run-now")).to_contain_text("Probing 3 of 7", timeout=5000)
     expect(test_btn).to_be_disabled()
     body3 = json.loads(run_posts[-1]["body"])
-    check(body3.get("test") == ONE_TEST and body3.get("after") == 3 and "profile" not in body3,
+    check(body3.get("test") == ONE_TEST and body3.get("after") == 3 and body3.get("profile") == "pr",
           "the Run this test POST body = %s" % body3)
     check(len(run_posts) == 4, "Run this test sent %d POSTs" % len(run_posts))
     write_ctl("4.release", "ok")
@@ -744,6 +787,16 @@ with sync_playwright() as p:
     page2.goto(origin.scheme + "://" + origin.netloc + "/")
     expect(page2.get_by_role("alert")).to_contain_text("Open the link tailsuite up printed")
     ctx2.close()
+
+    # With no runnable profile for this lab, Run and every "Run this test"
+    # are disabled.
+    ctx3 = browser.new_context(viewport={"width": 1280, "height": 800})
+    page3 = ctx3.new_page()
+    page3.goto(link3)
+    expect(page3.locator(".A-run .run-btn")).to_be_disabled()
+    page3.locator(".row summary").first.click()
+    expect(page3.locator(".run-test").first).to_be_disabled()
+    ctx3.close()
     browser.close()
 
 if failures:

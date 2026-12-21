@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -85,6 +86,7 @@ func TestInitUpTestDown(t *testing.T) {
 	// the same lab, never a second lab, and a second POST while busy is a
 	// 409 carrying the current state.
 	labsBefore := dockerRuns(t)
+	goroutinesBefore, socketsBefore := runtime.NumGoroutine(), openSocketFDs()
 	code, body := uiCall(t, http.MethodPost, base, sess, "/api/run", `{"after":0}`)
 	if code != http.StatusAccepted {
 		t.Fatalf("page run: %d %s", code, body)
@@ -158,6 +160,10 @@ func TestInitUpTestDown(t *testing.T) {
 	if done := waitUIRunStatus(t, base, sess, "done"); done.ID != 4 {
 		t.Errorf("clean run after stop id = %d, want 4", done.ID)
 	}
+	// Several page runs in one up must not leak goroutines or sockets;
+	// each page run opens a Docker client and must close it (0038 risks).
+	waitGoroutinesAtMost(t, goroutinesBefore+2)
+	waitSocketFDsAtMost(t, socketsBefore)
 
 	// A device whose tags change needs a new lab: its node keeps the tags
 	// it joined with.
@@ -425,6 +431,27 @@ func TestDetachAndClean(t *testing.T) {
 		t.Errorf("test on the detached lab: exit %d, %q", code, errOut)
 	}
 
+	// A page run on the detached lab works, and the detached holder logs
+	// its start and end lines with quoted names.
+	base, session := uiAuth(t, out)
+	const detachedTest = "the web tier reaches the database"
+	code, body := uiCall(t, http.MethodPost, base, session, "/api/run", `{"after":0,"profile":"pr","test":"`+detachedTest+`"}`)
+	if code != http.StatusAccepted {
+		t.Fatalf("detached page run: %d %s", code, body)
+	}
+	if done := waitUIRunStatus(t, base, session, "done"); done.ID != 1 || done.Profile != "pr" || done.Test != detachedTest {
+		t.Errorf("detached page run state = %+v", done)
+	}
+	holderLog, _ := os.ReadFile(logPath(dir, st.Token))
+	for _, want := range []string{
+		`Starting a page run: profile "pr", test "the web tier reaches the database".`,
+		`The page run ended: profile "pr", test "the web tier reaches the database": exit`,
+	} {
+		if !strings.Contains(string(holderLog), want) {
+			t.Errorf("the detached holder's log lacks %q:\n%s", want, holderLog)
+		}
+	}
+
 	// --clean over a detached lab replaces it, and the new up's output
 	// is its own: the old holder, exiting, writes into its old log only.
 	code, out, errOut = runCmd(t, "up", "--dir", dir, "--detach", "--clean")
@@ -493,7 +520,10 @@ func uiAuth(t *testing.T, upOut string) (base, session string) {
 	}
 	var secret string
 	base, secret, _ = strings.Cut(link, "/#")
-	req, _ := http.NewRequest(http.MethodPost, base+"/api/session", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/session", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	req.Header.Set("Origin", base)
 	req.Header.Set("X-Tailsuite-Link", secret)
 	res, err := uiHTTP.Do(req)
@@ -606,6 +636,65 @@ func savedResults(t *testing.T, dir string) runner.Run {
 	return r
 }
 
+// waitGoroutinesAtMost waits briefly for run cleanup to settle, then
+// fails if the process still holds more than atMost goroutines.
+func waitGoroutinesAtMost(t *testing.T, atMost int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		runtime.GC()
+		n := runtime.NumGoroutine()
+		if n <= atMost {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("goroutines settled at %d after page runs, want at most %d", n, atMost)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// openSocketFDs counts this process's open socket file descriptors,
+// including Docker client connections, which live on the same socket.
+// It returns -1 where /proc isn't available.
+func openSocketFDs() int {
+	if runtime.GOOS != "linux" {
+		return -1
+	}
+	fds, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return -1
+	}
+	count := 0
+	for _, e := range fds {
+		target, err := os.Readlink(filepath.Join("/proc/self/fd", e.Name()))
+		if err == nil && strings.HasPrefix(target, "socket:[") {
+			count++
+		}
+	}
+	return count
+}
+
+// waitSocketFDsAtMost waits briefly for closed connections and streams to
+// drop, then fails if the process holds more sockets than atMost.
+func waitSocketFDsAtMost(t *testing.T, atMost int) {
+	t.Helper()
+	if atMost < 0 {
+		return
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		n := openSocketFDs()
+		if n <= atMost {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sockets settled at %d after page runs, want at most %d", n, atMost)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func dockerRuns(t *testing.T) []string {
 	t.Helper()
 	ctx := context.Background()
@@ -628,7 +717,10 @@ func dockerRuns(t *testing.T) []string {
 func checkUI(t *testing.T, upOut string) (base, session string) {
 	t.Helper()
 	base, session = uiAuth(t, upOut)
-	req, _ := http.NewRequest(http.MethodGet, base+"/api/events", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.Header.Set("X-Tailsuite-Session", session)
 	res, err := uiHTTP.Do(req)

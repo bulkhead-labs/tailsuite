@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -356,10 +357,12 @@ func TestRunAfterCompareAndSetWithConcurrentPosts(t *testing.T) {
 }
 
 func TestRunStop(t *testing.T) {
+	started := make(chan struct{}, 1)
 	stopped := make(chan struct{}, 1)
 	var calls atomic.Int32
 	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
 		if calls.Add(1) == 1 {
+			started <- struct{}{}
 			<-ctx.Done()
 			stopped <- struct{}{}
 			return nil, ctx.Err()
@@ -371,11 +374,7 @@ func TestRunStop(t *testing.T) {
 	if code, b := requestBody(t, s, http.MethodPost, "/api/run", `{"after":0}`, hdr); code != http.StatusAccepted {
 		t.Fatalf("start: %d %s", code, b)
 	}
-	// Stop before any run exists is a 409; here the run exists and ID 1 is
-	// the current run, so it's a 202 stopping.
-	select {
-	case <-time.After(50 * time.Millisecond):
-	}
+	<-started
 	code, b := requestBody(t, s, http.MethodDelete, "/api/run", `{"id":1}`, hdr)
 	if code != http.StatusAccepted {
 		t.Fatalf("stop: %d %s", code, b)
@@ -411,11 +410,29 @@ func TestRunStop(t *testing.T) {
 	waitRunStatus(t, s, runDone)
 }
 
+func TestRunStopWhenIdleConflicts(t *testing.T) {
+	f := &fakeRunner{}
+	s, _, _ := startWithRun(t, f)
+	hdr := apiHeaders(t, s)
+	for _, id := range []string{`{"id":0}`, `{"id":1}`} {
+		code, b := requestBody(t, s, http.MethodDelete, "/api/run", id, hdr)
+		if code != http.StatusConflict {
+			t.Errorf("stop %s with no run: %d %s, want 409", id, code, b)
+		}
+		if st := decodeRunState(t, b); st.ID != 0 || st.Status != runIdle {
+			t.Errorf("stop %s state = %+v", id, st)
+		}
+	}
+	if f.calls() != 0 {
+		t.Errorf("idle Stop called the fake %d times", f.calls())
+	}
+}
+
 func TestRunStopWrongIDLeavesTheRunAlone(t *testing.T) {
 	release := make(chan struct{})
 	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
 		<-release
-		return nil, nil
+		return nil, ctx.Err()
 	}}
 	s, _, _ := startWithRun(t, f)
 	hdr := apiHeaders(t, s)
@@ -547,6 +564,163 @@ func TestCloseGivesUpAfterItsWait(t *testing.T) {
 		t.Errorf("Close took %v with a stuck run", d)
 	}
 	close(release)
+}
+
+func TestRunStopAfterSaveIsRecordedDone(t *testing.T) {
+	dir := t.TempDir()
+	results := filepath.Join(dir, "results.json")
+	wrote := make(chan struct{})
+	release := make(chan struct{})
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
+		if err := os.WriteFile(results, []byte(`{"version":"saved","exit":0}`), 0o600); err != nil {
+			return nil, err
+		}
+		close(wrote)
+		<-release
+		return &View{Project: "saved", CanRun: true}, nil
+	}}
+	c := &clock{t: time.Now()}
+	s, err := Start(Options{View: View{Project: "synthetic"}, Results: results, Run: f.run, now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	hdr := apiHeaders(t, s)
+	if code, b := requestBody(t, s, http.MethodPost, "/api/run", `{"after":0}`, hdr); code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", code, b)
+	}
+	<-wrote
+	code, b := requestBody(t, s, http.MethodDelete, "/api/run", `{"id":1}`, hdr)
+	if code != http.StatusAccepted || decodeRunState(t, b).Status != runStopping {
+		t.Fatalf("stop after save: %d %s", code, b)
+	}
+	close(release)
+	st := waitRunStatus(t, s, runDone)
+	if st.Status != runDone || st.Error != "" || st.Ended.IsZero() {
+		t.Errorf("state after a saved run's late Stop = %+v, want done", st)
+	}
+	if v, _ := s.snapshot(); v.Project != "saved" {
+		t.Errorf("view = %+v, want the saved run's rebuilt view", v)
+	}
+	if got, err := os.ReadFile(results); err != nil || string(got) != `{"version":"saved","exit":0}` {
+		t.Errorf("results = %q (%v)", got, err)
+	}
+}
+
+func TestRunTimeLimitAfterSaveIsRecordedDone(t *testing.T) {
+	dir := t.TempDir()
+	results := filepath.Join(dir, "results.json")
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
+		if err := os.WriteFile(results, []byte(`{"version":"saved","exit":0}`), 0o600); err != nil {
+			return nil, err
+		}
+		<-ctx.Done()
+		return &View{Project: "saved", CanRun: true}, nil
+	}}
+	c := &clock{t: time.Now()}
+	s, err := Start(Options{View: View{Project: "synthetic"}, Results: results, Run: f.run, now: c.now, runTimeout: 40 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	hdr := apiHeaders(t, s)
+	if code, b := requestBody(t, s, http.MethodPost, "/api/run", `{"after":0}`, hdr); code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", code, b)
+	}
+	st := waitRunStatus(t, s, runDone)
+	if st.Status != runDone || st.Error != "" {
+		t.Errorf("state after a saved run hit the time limit = %+v, want done", st)
+	}
+}
+
+func TestRunPostWhileClosingIsUnavailable(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
+		close(started)
+		<-release
+		return nil, ctx.Err()
+	}}
+	s, _, _ := startWithRun(t, f, func(o *Options) { o.closeWait = 2 * time.Second })
+	hdr := apiHeaders(t, s)
+	if code, b := requestBody(t, s, http.MethodPost, "/api/run", `{"after":0}`, hdr); code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", code, b)
+	}
+	<-started
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close() }()
+	deadline := time.Now().Add(time.Second)
+	for {
+		s.mu.Lock()
+		isClosed := s.closed
+		s.mu.Unlock()
+		if isClosed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Close didn't begin within a second")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	req := httptest.NewRequest(http.MethodPost, s.origin()+"/api/run", strings.NewReader(`{"after":1}`))
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("POST while closing: %d %s, want 503", rec.Code, rec.Body.Bytes())
+	}
+	if f.calls() != 1 {
+		t.Errorf("a POST while closing called the fake: %d calls", f.calls())
+	}
+	close(release)
+	if err := <-closed; err != nil {
+		t.Errorf("Close: %v", err)
+	}
+}
+
+func TestRunProgressSeparatesStartingFromZeroPairs(t *testing.T) {
+	started := make(chan struct{})
+	goAhead := make(chan struct{})
+	progressed := make(chan struct{})
+	release := make(chan struct{})
+	f := &fakeRunner{fn: func(ctx context.Context, req RunRequest, progress func(int, int)) (*View, error) {
+		close(started)
+		<-goAhead
+		progress(0, 0)
+		close(progressed)
+		<-release
+		return nil, nil
+	}}
+	s, _, _ := startWithRun(t, f)
+	hdr := apiHeaders(t, s)
+	code, b := requestBody(t, s, http.MethodPost, "/api/run", `{"after":0}`, hdr)
+	if code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", code, b)
+	}
+	if st := decodeRunState(t, b); st.Status != runRunning || st.Total != -1 {
+		t.Errorf("started state = %+v, want running with total -1 before listeners are declared", st)
+	}
+	<-started
+	if _, st := s.snapshot(); st.Total != -1 {
+		t.Errorf("before progress: state = %+v, want total -1", st)
+	}
+	close(goAhead)
+	<-progressed
+	deadline := time.Now().Add(time.Second)
+	for {
+		_, st := s.snapshot()
+		if st.Total == 0 && st.Done == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after zero-pair progress: state = %+v, want total 0 done 0", st)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+	waitRunStatus(t, s, runDone)
 }
 
 func TestEventsMidRunShowRunningResultsBeforeDoneAndResendView(t *testing.T) {

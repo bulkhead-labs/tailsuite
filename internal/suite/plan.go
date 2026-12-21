@@ -37,7 +37,7 @@ type Planned struct {
 
 // Skip is the profile or flag that left a test out.
 type Skip struct {
-	Flag  string `json:"flag"` // run, only or skip
+	Flag  string `json:"flag"` // run, only, skip or test
 	Value string `json:"value"`
 }
 
@@ -188,16 +188,15 @@ type Options struct {
 }
 
 // Resolve applies a profile from lab.yaml under flags. With no profile
-// named, the one called default applies; with none, headscale, every
-// test, and unproven: report.
+// named, or one named default that lab.yaml doesn't define, the implicit
+// default applies: headscale, every test, and unproven: report.
 func Resolve(lab project.Lab, flags Options) (Options, error) {
 	name := flags.Profile
-	prof, ok := lab.Profiles[name]
-	switch {
-	case name == "":
+	if name == "" {
 		name = "default"
-		prof = lab.Profiles["default"]
-	case !ok:
+	}
+	prof, ok := lab.Profiles[name]
+	if !ok && name != "default" {
 		return Options{}, fmt.Errorf("no profile %q in lab.yaml", name)
 	}
 	o := Options{Profile: name, Engine: prof.Engine, Only: prof.Only, Skip: prof.Skip, Unproven: prof.Unproven}

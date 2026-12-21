@@ -150,6 +150,19 @@ func TestSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A second server whose page has no runnable profile: Run and every
+	// "Run this test" stay disabled.
+	vNoProfile := v
+	vNoProfile.Profiles = []Profile{{Name: "nightly", Engine: "tailscale", Runnable: false}}
+	s2, err := Start(Options{View: vNoProfile, Results: resultsPath, Run: fakeRun})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s2.Close() }()
+	link3, _, err := s2.NewLink()
+	if err != nil {
+		t.Fatal(err)
+	}
 	script, err := filepath.Abs("testdata/smoke.py")
 	if err != nil {
 		t.Fatal(err)
@@ -173,8 +186,8 @@ func TestSmoke(t *testing.T) {
 		args = append(args, "-v", os.Getenv("TAILSUITE_SMOKE_SHOTS")+":/shots")
 	}
 	args = append(args, playwrightImage, "sh", "-c",
-		`pip install -q --break-system-packages --require-hashes --no-deps -r /smoke/requirements.txt && exec python3 /smoke/smoke.py "$0" "$1" /out/results.json "$2"`,
-		link, link2, shots)
+		`pip install -q --break-system-packages --require-hashes --no-deps -r /smoke/requirements.txt && exec python3 /smoke/smoke.py "$0" "$1" "$2" /out/results.json "$3"`,
+		link, link2, link3, shots)
 	cmd := exec.Command("docker", args...) //nolint:gosec,noctx // G204: fixed arguments and this test's own paths
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)

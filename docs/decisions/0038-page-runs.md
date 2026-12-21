@@ -27,7 +27,7 @@ once, and the page gains a Run bar and a per-test button.
   (`moved`, and `StillHolds` when another process applied a policy). A
   row that went green and then back to UNKNOWN is what 0001 exists to
   prevent.
-- **The maintainer's answers** on #90 (2026-12-20):
+- **The maintainer's answers** on #90 (2026-12-21):
   1. no per-row fill during a run: a count ("Probing 3 of 7"), no
      verdicts;
   2. after "Run this test", the page shows that run only, and Run all is
@@ -125,6 +125,13 @@ the current run is a 409, so a late Stop can't hit another tab's run.
   an edited policy explains new results with the new rules. A run that
   fails to load leaves the view alone.
 - **Results that can't be saved fail the run:** nobody saw them.
+- **Stop and the time limit drop the results, and the outcome agrees
+  with `results.json`:** a cancellation that lands before the save
+  leaves the previous results alone and records the run `stopped` (or
+  `failed` for the time limit). A run that returns without error has
+  already saved its results and is recorded `done`, even if Stop arrived
+  as it returned, so a run recorded stopped never leaves its results
+  behind.
 
 ### The stream (amends 0031)
 
@@ -186,8 +193,8 @@ the current run is a 409, so a late Stop can't hit another tab's run.
 
 ## Evidence (2026-12-21)
 
-- The accepted plan on #90 (2026-12-20), with the maintainer's three
-  answers above.
+- The accepted plan and the maintainer's three answers on #90
+  (2026-12-21), above.
 - 0031's runner turns results UNKNOWN at the end (`moved`, `StillHolds`),
   so filling rows during a run could show a verdict later withdrawn.
 - The built page and server are covered by Go tests (auth, CSRF, body

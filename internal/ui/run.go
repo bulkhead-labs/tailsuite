@@ -42,7 +42,7 @@ type RunState struct {
 	Profile string `json:"profile,omitempty"`
 	Test    string `json:"test,omitempty"`
 	Done    int    `json:"done"`
-	Total   int    `json:"total"` // Total 0: the lab is being made ready
+	Total   int    `json:"total"` // -1: the lab is being made ready; 0: ready, no pairs
 	Error   string `json:"error,omitempty"`
 
 	Started time.Time `json:"started,omitzero"`
@@ -175,7 +175,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	id := s.run.ID + 1
 	ctx, cancel := context.WithTimeout(s.base, s.limit)
 	done := make(chan struct{})
-	s.run = RunState{ID: id, Status: runRunning, Profile: req.Profile, Test: req.Test, Started: now}
+	s.run = RunState{ID: id, Status: runRunning, Profile: req.Profile, Test: req.Test, Total: -1, Started: now}
 	s.cancelRun = cancel
 	s.runDone = done
 	started := s.run
@@ -251,9 +251,9 @@ func (s *Server) executeRun(ctx context.Context, cancel context.CancelFunc, id i
 		}()
 		view, err = s.opts.Run(ctx, req, progress)
 	}()
-	if err == nil && ctx.Err() != nil {
-		err = ctx.Err()
-	}
+	// A nil return means RunFunc saved the results before it returned. If a
+	// Stop or timeout arrived after that save, the run is still done: its
+	// outcome and results.json must never disagree.
 	now := s.opts.now()
 	s.mu.Lock()
 	if s.run.ID != id {

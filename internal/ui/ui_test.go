@@ -262,6 +262,41 @@ func TestEventsStreamTheViewThenNewResults(t *testing.T) {
 	}
 }
 
+func TestResultsFreshnessAllowsMtimeLagAcrossSecondBoundary(t *testing.T) {
+	results := filepath.Join(t.TempDir(), "results.json")
+	// Start in the first milliseconds of a second, where an mtime a few ms
+	// behind the wall clock lands in the previous second.
+	started := time.Unix(1_700_000_000, 2*int64(time.Millisecond))
+	c := &clock{t: started}
+	s, err := Start(Options{View: View{Project: "synthetic"}, Results: results, now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if err := os.WriteFile(results, []byte(`{"version":"fresh","exit":0}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A run written just after Start, with the filesystem's mtime 5.6ms
+	// behind the wall clock, crossing into the prior second.
+	mtime := started.Add(-5600 * time.Microsecond)
+	if err := os.Chtimes(results, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	if rf, ok := s.readResults(s.started); !ok || !strings.Contains(string(rf.data), `"fresh"`) {
+		t.Fatalf("fresh results = %q ok %v, want the fresh run", rf.data, ok)
+	}
+	// A file from before the UI started is still another lab's.
+	for _, d := range []time.Duration{500 * time.Millisecond, time.Hour} {
+		old := started.Add(-d)
+		if err := os.Chtimes(results, old, old); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := s.readResults(s.started); ok {
+			t.Errorf("results %v before Start were shown", d)
+		}
+	}
+}
+
 func TestEventsRefreshViewBeforeNewResults(t *testing.T) {
 	results := filepath.Join(t.TempDir(), "results.json")
 	c := &clock{t: time.Now()}

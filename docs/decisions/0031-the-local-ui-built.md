@@ -42,8 +42,8 @@ Records the implementation choices 0017 left open.
   file and sends each new run whole. It never sends a test's result
   before the run has finished, because the runner turns results UNKNOWN
   at the end when listeners moved under them (0020).
-- **Only runs written after the UI started are shown.** An older file is
-  another lab's.
+- **Only runs written after the UI started are shown** (within a bounded
+  100 ms filesystem mtime lag, #104). An older file is another lab's.
 - **Links and sessions** follow 0017: a 32-byte secret in the link's
   fragment, traded once for a 32-byte session secret sent as a header;
   secrets are kept as their SHA-256; an unused link expires after five

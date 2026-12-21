@@ -161,6 +161,11 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.opts.now()
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		apiError(w, http.StatusServiceUnavailable, errors.New("the UI is closing"))
+		return
+	}
 	if s.active() || *req.After != s.run.ID {
 		st := s.run
 		s.mu.Unlock()

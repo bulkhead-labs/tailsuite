@@ -77,6 +77,7 @@ type Server struct {
 	run       RunState
 	cancelRun context.CancelFunc
 	runDone   chan struct{}
+	closed    bool
 
 	wakeMu sync.Mutex
 	wake   chan struct{}
@@ -154,15 +155,15 @@ func noIPv6(err error) bool {
 // Close stops serving. Open streams end, a run is cancelled, and Close
 // waits up to 10 s for it to end before up tears down its lab.
 func (s *Server) Close() error {
-	s.stop()
-	s.mu.Lock()
-	done := s.runDone
-	s.mu.Unlock()
 	wait := closeWait
 	if s.opts.closeWait > 0 {
 		wait = s.opts.closeWait
 	}
 	deadline := time.Now().Add(wait)
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	s.stop()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	err := s.srv.Shutdown(ctx)
@@ -170,6 +171,9 @@ func (s *Server) Close() error {
 		err = s.srv.Close()
 	}
 	s.wg.Wait()
+	s.mu.Lock()
+	done := s.runDone
+	s.mu.Unlock()
 	if done != nil {
 		left := time.Until(deadline)
 		if left < 0 {
@@ -397,7 +401,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 }
 
 // results reads the results file, if it's whole and was written at or
-// after since.
+// after since, compacted onto one line for an SSE data field.
 func (s *Server) results(since time.Time) ([]byte, bool) {
 	fi, err := os.Stat(s.opts.Results)
 	if err != nil || fi.ModTime().Before(since.Truncate(time.Second)) {
@@ -407,5 +411,9 @@ func (s *Server) results(since time.Time) ([]byte, bool) {
 	if err != nil || !json.Valid(b) {
 		return nil, false
 	}
-	return bytes.TrimSpace(b), true
+	var out bytes.Buffer
+	if err := json.Compact(&out, b); err != nil {
+		return nil, false
+	}
+	return out.Bytes(), true
 }

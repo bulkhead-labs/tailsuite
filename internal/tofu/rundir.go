@@ -16,7 +16,7 @@ import (
 
 // Lab is where a run directory's module applies: a throwaway tailnet.
 type Lab struct {
-	// Tailnet is the throwaway tailnet's name, and BaseURL its API.
+	// Tailnet is the throwaway tailnet's ID (or name), and BaseURL its API.
 	Tailnet string
 	BaseURL string
 }
@@ -35,6 +35,14 @@ terraform {
 provider "tailscale" {
   tailnet  = ` + hclString(l.Tailnet) + `
   base_url = ` + hclString(l.BaseURL) + `
+}
+
+# The engine sets a minimal deny-all policy, with tag owners, before nodes
+# join; importing the ACL lets this apply overwrite it with the lowered
+# policy plus the readiness marker. The provider uses no specific import ID.
+import {
+  to = tailscale_acl.policy
+  id = "acl"
 }
 `
 }

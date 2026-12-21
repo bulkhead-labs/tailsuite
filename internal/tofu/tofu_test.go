@@ -148,8 +148,10 @@ func TestPrepareRun(t *testing.T) {
 		t.Errorf("run directory holds %q, want %q (never the project's main.tf, with production's backend)", got, want)
 	}
 	lab, _ := os.ReadFile(filepath.Join(r.Dir, "tofu", "lab.tf"))
-	if !strings.Contains(string(lab), `tailnet  = "lab-1.example"`) || !strings.Contains(string(lab), `backend "local"`) {
-		t.Errorf("lab.tf:\n%s", lab)
+	for _, want := range []string{`tailnet  = "lab-1.example"`, `backend "local"`, `import {`, `to = tailscale_acl.policy`, `id = "acl"`} {
+		if !strings.Contains(string(lab), want) {
+			t.Errorf("lab.tf lacks %q:\n%s", want, lab)
+		}
 	}
 	if err := r.Remove(); err != nil {
 		t.Fatal(err)

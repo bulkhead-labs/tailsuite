@@ -87,7 +87,7 @@ func currentDockerContext(configDir string) (string, error) {
 		return "", nil
 	}
 	path := filepath.Join(configDir, "config.json")
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // G304: the user's Docker config
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
@@ -124,7 +124,7 @@ func dockerContextHost(configDir, name string) (string, error) {
 		return "", fmt.Errorf("docker: Docker context %q not found: no Docker config directory", name)
 	}
 	metaPath := filepath.Join(configDir, "contexts", "meta", contextDigest(name), "meta.json")
-	data, err := os.ReadFile(metaPath)
+	data, err := os.ReadFile(metaPath) //nolint:gosec // G304: the user's Docker config
 	if errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("docker: Docker context %q not found (no %s)", name, metaPath)
 	}

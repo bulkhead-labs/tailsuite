@@ -178,9 +178,24 @@ func TestInternalNetworkIsolatedFromHostGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A network with Internet keeps its gateway on Docker 28+. It gives
+	// the node probe a positive control: the same node must reach the
+	// same host listener through a gateway that has an address on the host.
+	wan, err := sb.CreateNetwork(ctx, sandbox.NetworkSpec{Name: "wan", Internet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanInspected, err := sb.cli.NetworkInspect(ctx, wan.ID, client.NetworkInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanGateway, err := networkGatewayAddr(wanInspected.Network.Network)
+	if err != nil {
+		t.Fatal(err)
+	}
 	node, err := sb.StartNode(ctx, sandbox.NodeSpec{
 		Name: "box", Role: sandbox.RoleService, Image: tailscaleImage,
-		Networks: []sandbox.Network{lan}, Entrypoint: []string{"sleep", "infinity"},
+		Networks: []sandbox.Network{lan, wan}, Entrypoint: []string{"sleep", "infinity"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -189,6 +204,9 @@ func TestInternalNetworkIsolatedFromHostGateway(t *testing.T) {
 	// address; the host listener isn't there, so pick the next one.
 	if node.Addrs["lan"] == gateway {
 		gateway = gateway.Next()
+	}
+	if node.Addrs["wan"] == wanGateway {
+		wanGateway = wanGateway.Next()
 	}
 
 	ln, err := net.Listen("tcp4", "0.0.0.0:0")
@@ -220,23 +238,53 @@ func TestInternalNetworkIsolatedFromHostGateway(t *testing.T) {
 		t.Fatalf("positive control: listener answered %q, %v; want %q", hostLine, err, "host\n")
 	}
 
-	// From the node, try the gateway address Docker would give an internal
-	// bridge: on an engine without isolated mode the bridge has it, so the
-	// same wildcard listener answers there.
-	cmd := fmt.Sprintf("out=$(timeout 3 nc -w 2 %s %d </dev/null 2>/dev/null); code=$?; printf '%%d %%s' \"$code\" \"$out\"", gateway, port)
-	var out bytes.Buffer
-	code, err := sb.Exec(ctx, node, sandbox.ExecSpec{Cmd: []string{"sh", "-c", cmd}, Stdout: &out})
+	// A missing probe tool exits 127 (or 125/126 when timeout can't run
+	// it); those must fail the test, not look like a deny. Check first.
+	var tools bytes.Buffer
+	code, err := sb.Exec(ctx, node, sandbox.ExecSpec{
+		Cmd:    []string{"sh", "-c", "command -v nc >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1"},
+		Stdout: &tools,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if code != 0 {
-		t.Fatalf("node probe exited %d: %s", code, out.String())
+		t.Fatalf("the node lacks nc or timeout, so the probe can't run (exit %d)", code)
 	}
-	if strings.Contains(out.String(), "host") {
-		t.Errorf("a node reached the host listener through the gateway %s:%d: %s", gateway, port, out.String())
+
+	probe := func(target netip.Addr) (string, bool) {
+		t.Helper()
+		cmd := fmt.Sprintf("out=$(timeout 3 nc -w 2 %s %d </dev/null 2>/dev/null); code=$?; printf '%%d %%s' \"$code\" \"$out\"", target, port)
+		var out bytes.Buffer
+		code, err := sb.Exec(ctx, node, sandbox.ExecSpec{Cmd: []string{"sh", "-c", cmd}, Stdout: &out})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if code != 0 {
+			t.Fatalf("node probe exited %d: %s", code, out.String())
+		}
+		fields := strings.Fields(out.String())
+		if len(fields) == 0 {
+			t.Fatalf("node probe to %s:%d printed nothing", target, port)
+		}
+		switch fields[0] {
+		case "125", "126", "127":
+			t.Fatalf("node probe to %s:%d couldn't run the probe (status %s): %q", target, port, fields[0], out.String())
+		}
+		return out.String(), fields[0] == "0"
 	}
-	if fields := strings.Fields(out.String()); len(fields) == 0 || fields[0] == "0" {
-		t.Errorf("node probe to %s:%d = %q, want a failed connection", gateway, port, out.String())
+
+	// Positive control: through a gateway with an address on the host,
+	// the same node reaches the same listener.
+	if out, reached := probe(wanGateway); !reached || !strings.Contains(out, "host") {
+		t.Fatalf("positive control: node probe to non-isolated gateway %s:%d didn't reach the host listener: %q", wanGateway, port, out)
+	}
+
+	// From the node, try the gateway address Docker would give an internal
+	// bridge: on an engine without isolated mode the bridge has it, so the
+	// same wildcard listener answers there.
+	if out, reached := probe(gateway); reached || strings.Contains(out, "host") {
+		t.Errorf("a node reached the host listener through the isolated gateway %s:%d: %q", gateway, port, out)
 	}
 }
 

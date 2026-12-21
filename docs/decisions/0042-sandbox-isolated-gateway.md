@@ -60,6 +60,10 @@ Status: **accepted** (2026-12-21). Settles #54. Amends
   - The warning is on stderr, not part of the run's results: stdout and
     `tailsuite test --json` keep their shape. `test` attaching to `up`'s
     lab doesn't repeat it; that lab's start warned already.
+  - With `up --detach` the detached holder records the warning in the lab
+    state instead of its log, and the `up` that started it prints it once
+    on its own stderr. The holder's log is copied to that `up`'s stdout,
+    so keeping the warning out of the log preserves stdout's shape.
 - **Decision 0019 is amended, not rewritten:** its "Given up" and
   "one way out" now point here.
 
@@ -92,17 +96,26 @@ Status: **accepted** (2026-12-21). Settles #54. Amends
 - **Unit tests** cover the support boundaries: Docker 26/27/28 and
   28 prereleases, API 1.47/1.48/1.49/1.48.0/2.0, the API version taking
   precedence with version fallback, Podman with API 1.48 and 1.56, the
-  option set only on internal networks of supporting engines, and the
-  warning text and stderr helper.
+  option set only on internal networks of supporting engines, the
+  warning text, its stderr helper, the detached holder leaving it to the
+  starting `up` once through the lab state, and the state round-trip.
 - **Integration test**
   `TestInternalNetworkIsolatedFromHostGateway`, in
   `internal/sandbox/docker/integration_test.go`: on Docker 28+ it creates
-  an internal lab network and checks the option, starts a node, listens on
-  the host on all interfaces, proves the same listener answers the host
-  (the positive control), and checks the node can't reach it through the
-  network's gateway address. On an engine without isolated gateway mode
-  it skips with the warning as its reason. Against local Docker 26.1.5
-  (API 1.45) it skips as intended; CI's runners have Docker 28+.
+  an internal lab network and checks the option, starts a node on it and
+  on a network with Internet, listens on the host on all interfaces,
+  proves the same listener answers the host and that the node reaches it
+  through the non-isolated network's gateway (the positive control), and
+  checks the node can't reach it through the internal network's gateway
+  address. It fails, rather than passing as a deny, if the node lacks
+  `nc` or `timeout` or the probe can't run (status 125-127). On an engine
+  without isolated gateway mode it skips with the warning as its reason.
+  Against local Docker 26.1.5 (API 1.45) it skips as intended; CI's
+  runners have Docker 28+.
+- **CLI integration tests** check the warning streams on older engines:
+  `test`'s own lab and `up` (foreground and `--detach`) print the
+  warning once on stderr, never on stdout, and `test` attaching to a lab
+  doesn't repeat it; a detached holder's log stays clean.
 
 ## Alternatives
 

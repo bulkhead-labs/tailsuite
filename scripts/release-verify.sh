@@ -2,8 +2,11 @@
 # Verify a published release from the public channels (decision 0045).
 # Runs in the verify job with only contents: read and no secrets. It checks
 # every signature and attestation against the exact release-workflow
-# identity, the checksums, provenance, the container digest and image,
-# the downloaded binary, the install script for real, and the tap formula.
+# identity, decodes each attestation's DSSE predicate and matches its
+# provenance/SBOM fields (tag, ref, commit, run, subject digest) against
+# the signed provenance and SBOM files, checks the checksums, container
+# digest and image, the downloaded binary, the install script for real,
+# and the tap formula.
 set -eu
 PATH="$PATH:/usr/local/bin:/usr/bin:/bin"
 
@@ -91,6 +94,67 @@ verify_attestation() {
     "$blob" >/dev/null 2>&1 || fail "${type} attestation verification failed for ${blob}"
 }
 
+sha256_of() {
+  sha256sum "$1" | awk '{print $1}'
+}
+
+checksum_from_list() {
+  name=$1
+  value=$(awk -v name="$name" '$2 == name { n++; h=$1 } END { if (n == 1) print h; else if (n > 1) print "duplicate" }' "${dir}/checksums.txt")
+  case "$value" in
+    duplicate) fail "checksums.txt lists ${name} more than once" ;;
+    "") fail "checksums.txt has no entry for ${name}" ;;
+  esac
+  printf '%s' "$value"
+}
+
+decode_attestation() {
+  bundle=$1
+  out=$2
+  payload=$(jq -r '.dsseEnvelope.payload // empty' "$bundle") || fail "could not read the DSSE payload from ${bundle}"
+  [ -n "$payload" ] || fail "attestation bundle ${bundle} has no DSSE payload"
+  printf '%s' "$payload" | base64 -d > "$out" || fail "could not decode the DSSE payload from ${bundle}"
+  jq -e 'type == "object" and (.predicateType | type) == "string" and (.predicate | type) == "object" and (.subject | type) == "array"' "$out" >/dev/null \
+    || fail "attestation bundle ${bundle} has no in-toto statement"
+}
+
+check_blob_provenance() {
+  blob=$1
+  bundle=$2
+  sum=$3
+  name=$(basename "$blob")
+  decode_attestation "$bundle" "$work/attestation-statement.json"
+  jq -e --slurpfile p "${dir}/provenance.json" --arg sum "$sum" \
+    --arg uri "https://github.com/${repo}/releases/download/${tag}/${name}" '
+    .predicateType == "https://slsa.dev/provenance/v1" and
+    ((.subject // []) | length == 1) and
+    .subject[0].digest.sha256 == $sum and
+    .predicate.buildDefinition.buildType == $p[0].buildDefinition.buildType and
+    .predicate.buildDefinition.externalParameters == $p[0].buildDefinition.externalParameters and
+    .predicate.buildDefinition.internalParameters == $p[0].buildDefinition.internalParameters and
+    .predicate.runDetails == $p[0].runDetails and
+    (.predicate.buildDefinition.resolvedDependencies | length == 2) and
+    (.predicate.buildDefinition.resolvedDependencies | any(.uri == $uri and .digest.sha256 == $sum)) and
+    (.predicate.buildDefinition.resolvedDependencies | any(.digest.gitCommit? == $p[0].buildDefinition.resolvedDependencies[0].digest.gitCommit))
+  ' "$work/attestation-statement.json" >/dev/null \
+    || fail "SLSA provenance attestation for ${blob} does not match the signed provenance and checksums"
+}
+
+check_blob_cyclonedx() {
+  blob=$1
+  bundle=$2
+  sum=$3
+  sbom=$4
+  decode_attestation "$bundle" "$work/attestation-statement.json"
+  jq -e --slurpfile s "$sbom" --arg sum "$sum" '
+    .predicateType == "https://cyclonedx.org/bom" and
+    ((.subject // []) | length == 1) and
+    .subject[0].digest.sha256 == $sum and
+    .predicate == $s[0]
+  ' "$work/attestation-statement.json" >/dev/null \
+    || fail "CycloneDX attestation for ${blob} does not match its signed SBOM"
+}
+
 (cd "$dir" && sha256sum -c checksums.txt >/dev/null) || fail "checksums.txt does not match the downloaded files"
 
 for blob in "${dir}/checksums.txt" "${dir}"/tailsuite_"${version}"_*.tar.gz "${dir}"/tailsuite_"${version}"_*.sbom.json \
@@ -102,10 +166,15 @@ done
 
 for archive in "${dir}"/tailsuite_"${version}"_*.tar.gz; do
   [ -f "$archive" ] || fail "no archive found at ${archive}"
+  archive_sum=$(checksum_from_list "$(basename "$archive")")
   verify_attestation "$archive" slsaprovenance1 "${archive}.slsaprovenance1.sigstore.json"
+  check_blob_provenance "$archive" "${archive}.slsaprovenance1.sigstore.json" "$archive_sum"
   verify_attestation "$archive" cyclonedx "${archive}.cyclonedx.sigstore.json"
+  check_blob_cyclonedx "$archive" "${archive}.cyclonedx.sigstore.json" "$archive_sum" "${archive}.sbom.json"
 done
+checksums_sum=$(sha256_of "${dir}/checksums.txt")
 verify_attestation "${dir}/checksums.txt" slsaprovenance1 "${dir}/checksums.txt.slsaprovenance1.sigstore.json"
+check_blob_provenance "${dir}/checksums.txt" "${dir}/checksums.txt.slsaprovenance1.sigstore.json" "$checksums_sum"
 
 # The release-level provenance names the tag, commit, run and every
 # checksummed subject.
@@ -149,6 +218,7 @@ cosign verify \
   --certificate-github-workflow-ref "refs/tags/${tag}" \
   --certificate-github-workflow-trigger push \
   "$image_ref" >/dev/null 2>&1 || fail "image signature verification failed for ${image_ref}"
+image_slsa="$work/image-slsa-attestations.jsonl"
 cosign verify-attestation \
   --type slsaprovenance1 \
   --certificate-identity "$identity" \
@@ -156,7 +226,17 @@ cosign verify-attestation \
   --certificate-github-workflow-repository "$repo" \
   --certificate-github-workflow-ref "refs/tags/${tag}" \
   --certificate-github-workflow-trigger push \
-  "$image_ref" >/dev/null 2>&1 || fail "image SLSA attestation verification failed for ${image_ref}"
+  "$image_ref" > "$image_slsa" 2>/dev/null || fail "image SLSA attestation verification failed for ${image_ref}"
+jq -e -s --slurpfile pred "${dir}/image.provenance.json" --arg digest "${digest#sha256:}" '
+  map(.payload | @base64d | fromjson) |
+  map(select(
+    .predicateType == "https://slsa.dev/provenance/v1" and
+    ((.subject // []) | any(.digest.sha256 == $digest)) and
+    .predicate == $pred[0]
+  )) | length >= 1
+' "$image_slsa" >/dev/null || fail "image SLSA attestation predicate does not match the signed image provenance"
+
+image_cdx="$work/image-cdx-attestations.jsonl"
 cosign verify-attestation \
   --type cyclonedx \
   --certificate-identity "$identity" \
@@ -164,7 +244,15 @@ cosign verify-attestation \
   --certificate-github-workflow-repository "$repo" \
   --certificate-github-workflow-ref "refs/tags/${tag}" \
   --certificate-github-workflow-trigger push \
-  "$image_ref" >/dev/null 2>&1 || fail "image CycloneDX attestation verification failed for ${image_ref}"
+  "$image_ref" > "$image_cdx" 2>/dev/null || fail "image CycloneDX attestation verification failed for ${image_ref}"
+jq -e -s --slurpfile sbom "${dir}/image.sbom.json" --arg digest "${digest#sha256:}" '
+  map(.payload | @base64d | fromjson) |
+  map(select(
+    .predicateType == "https://cyclonedx.org/bom" and
+    ((.subject // []) | any(.digest.sha256 == $digest)) and
+    .predicate == $sbom[0]
+  )) | length >= 1
+' "$image_cdx" >/dev/null || fail "image CycloneDX attestation predicate does not match the signed image SBOM"
 
 jq -e --arg uri "$image_ref" --arg sum "${digest#sha256:}" --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" '
   .buildDefinition.internalParameters.github.sha == $sha and

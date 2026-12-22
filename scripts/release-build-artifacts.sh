@@ -20,6 +20,11 @@ run_id=${GITHUB_RUN_ID:-}
 [ -n "$commit" ] || fail "GITHUB_SHA is not set"
 [ -n "$run_id" ] || fail "GITHUB_RUN_ID is not set"
 
+if docker buildx imagetools inspect "ghcr.io/bulkhead-labs/tailsuite:${tag}" >/dev/null 2>&1; then
+  fail "ghcr.io/bulkhead-labs/tailsuite:${tag} already exists"
+fi
+(cd dist && sha256sum -c checksums.txt >/dev/null) || fail "checksums.txt does not match the built artifacts"
+
 [ -x .tmp/tailsuite-release ] || sh scripts/build-helper.sh
 helper=.tmp/tailsuite-release
 

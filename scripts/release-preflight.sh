@@ -37,6 +37,9 @@ push=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api "repos/bulkhead-labs/homebrew-tap" 
 
 printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null || fail "GHCR login failed"
 docker buildx version >/dev/null 2>&1 || fail "docker buildx is not available"
+if docker buildx imagetools inspect "ghcr.io/bulkhead-labs/tailsuite:${tag}" >/dev/null 2>&1; then
+  fail "ghcr.io/bulkhead-labs/tailsuite:${tag} already exists"
+fi
 goreleaser check >/dev/null || fail "goreleaser check failed"
 
 printf 'Preflight passed for tailsuite %s\n' "$tag"

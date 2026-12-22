@@ -77,6 +77,7 @@ jobs:
           set -euo pipefail
           version=$(nix develop .#release --command jq -r .version dist/metadata.json)
           test -n "$version"
+          (cd dist && sha256sum -c checksums.txt)
           nix develop .#release --command .tmp/tailsuite-release check-dist --version "$version" --dist dist
           tmp=$(mktemp -d "$RUNNER_TEMP/tailsuite-snapshot.XXXXXX")
           trap 'rm -rf "$tmp"' EXIT

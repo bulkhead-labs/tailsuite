@@ -251,7 +251,7 @@ run by the maintainer.
      the read-back, a headscale integration test rebuilds a fresh project
      and compares structured results with `runner.Compare`, and the
      `tailscale`-tagged round trip skips without credentials. The
-     user-journey step is defined in 0044 and wired by #13
+     user-journey step is defined in 0044 and wired in #117
      ([0046](decisions/0046-journey-suite-and-ci-triggers.md)); the real
      Tailscale credential proof remains with #110 and the nightly tier.
 4. **#6**, the Tailscale engine: done (2026-12-21,
@@ -275,15 +275,15 @@ run by the maintainer.
    container image, keyless signatures/attestations and the verify job;
    [0045](decisions/0045-release-pipeline.md)). It waits on the
    maintainer's tap, package, `release` secrets, branch `packages: write`
-   refusal test and first version tag; #13 follows.
-6. **#13**, the user-journey suite and CI triggers: built (2026-12-22,
-   [0046](decisions/0046-journey-suite-and-ci-triggers.md)). The
-   GoReleaser snapshot archive is verified (checksums, snapshot version,
-   both embedded agents) and the headscale journey passes locally; the
-   ready-PR `journey.yml` (integration, user journey, UI smoke), the
-   snapshot `published` job in `release.yml`, and the `tailscale.yml`
-   nightly/`branch-run` jobs (sanitized fixture recording and
-   `TestBareGrantsCompiledFilter`) are wired and lint in CI. Real
+   refusal test and first version tag.
+6. **#13**, the user-journey suite and CI triggers: merged in #117
+   (2026-12-22, [0046](decisions/0046-journey-suite-and-ci-triggers.md)).
+   The GoReleaser snapshot archive is verified (checksums, snapshot
+   version, both embedded agents) and the headscale journey passes; the
+   ready-PR `journey.yml` (integration, user journey, UI smoke) passed on
+   #117, the snapshot `published` job in `release.yml` and the
+   `tailscale.yml` nightly/`branch-run` jobs (sanitized fixture recording
+   and `TestBareGrantsCompiledFilter`) are wired and lint in CI. Real
    Tailscale proof, the first sanitized fixture commit and the release
    matrix remain with #110, the maintainer's credentials and the first
    tag; import/deploy steps stay explicit unproven SKIPPED stubs tied to

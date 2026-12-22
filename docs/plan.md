@@ -108,7 +108,7 @@ this list, and the `pr-ready` skill checks it before review
 | Real Tailscale | Nightly, and on demand: on a branch, through `branch-run`, with the maintainer's approval each run | The same journey with "prod" as a throwaway Tailscale tailnet and import over the real API. It re-records the API fixtures the per-PR run uses |
 | Cleanup | Nightly on `main`, and by hand | Deletes leaked `tailsuite-<runID>` tailnets older than 6 h by default (`TS_CLEANUP_MIN_AGE` can raise it), never the explicitly protected original tailnet (`TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` required), with the nightly-only all-scope OAuth client (0043). Age isn't a lab-lifetime bound: `up` can run longer; protect long-lived labs or raise the age. |
 | Upstream canary | Nightly | Latest headscale and Tailscale client images |
-| Release | On a tag | `release.yml` in the approved `release` environment builds, signs and publishes the release (binaries, install script, Homebrew formula, container image, SBOMs, provenance); its secret-free `verify` job checks the published artifacts, container digest and image, install script and formula. The full published-channel matrix on Linux and macOS runners is #13's release tier |
+| Release | On a tag | `release.yml` in the approved `release` environment builds, signs and publishes the release artifacts (binaries, install script, container image, SBOMs, provenance) and pushes the Homebrew formula; its secret-free `verify` job checks the published artifacts, container digest and image, install script and formula. The full published-channel matrix on Linux and macOS runners is #13's release tier |
 
 **Running:** lint and unit, including the release snapshot build and
 checks, on every push to a PR or to `main`

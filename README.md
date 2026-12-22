@@ -55,8 +55,9 @@ tailsuite deploy                    # lab tests → tofu plan → blast-radius d
 
 Once a release is tagged (for example `v0.1.0`), it ships linux and darwin
 amd64/arm64 binaries, an install script, a Homebrew formula and a
-multi-arch container image, all signed keyless with cosign and pinned to
-the release workflow's exact identity. Nothing here looks up "latest".
+multi-arch container image. The release artifacts are signed keyless with
+cosign and pinned to the release workflow's exact identity; the formula is
+pushed to the tap. Nothing here looks up "latest".
 
 - **Homebrew:**
   `brew install bulkhead-labs/tap/tailsuite` (the formula installs the
@@ -71,8 +72,15 @@ the release workflow's exact identity. Nothing here looks up "latest".
   nonroot distroless, no shell and no OpenTofu); verify its digest against
   the release's `digests.txt` and its cosign signature/attestations before
   use.
-- **Verification:** every blob has a cosign bundle and provenance/SBOM
-  attestations pinned to
+- **Verification:** every signed release file has a cosign
+  `.sigstore.json` signature bundle: `checksums.txt`, the four archives and
+  their SBOMs, `install.sh`, `provenance.json`, `digests.txt`,
+  `image.sbom.json` and `image.provenance.json`. Attestations are bound to
+  each archive (SLSA provenance and CycloneDX), `checksums.txt` (SLSA
+  provenance), and the container image by digest (SLSA provenance and
+  CycloneDX). The Homebrew formula is rendered and pushed to the tap
+  separately, not signed or uploaded as a release asset. Everything is
+  pinned to
   `https://github.com/bulkhead-labs/tailsuite/.github/workflows/release.yml@refs/tags/vX.Y.Z`,
   issuer `https://token.actions.githubusercontent.com`, workflow
   repository `bulkhead-labs/tailsuite`, ref `refs/tags/vX.Y.Z` and trigger

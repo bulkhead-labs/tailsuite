@@ -163,11 +163,12 @@ without the maintainer; merges follow 0013 and its amendment
   identity.
 - **A release is one approved job that publishes last**
   ([0045](decisions/0045-release-pipeline.md)): on a `v*` tag, `release.yml`
-  enters the `release` environment (the maintainer approves it), validates
-  the tag and absence of an existing release, builds and signs with
-  GoReleaser (`--skip=publish`), builds and pushes the container image,
-  drafts the release, checks the asset list, pushes the Homebrew formula,
-  and publishes the release last. Its only credentials are the job token
+  (serialized workflow-wide by its `release` concurrency group) enters the
+  `release` environment (the maintainer approves it), validates the tag,
+  the absence of an existing release and of an existing GHCR tag, builds
+  and signs with GoReleaser (`--skip=publish`), builds and pushes the
+  container image, drafts the release, checks the asset list, pushes the
+  Homebrew formula, and publishes the release last. Its only credentials are the job token
   and, in per-step environments, `HOMEBREW_TAP_TOKEN` and `GHCR_TOKEN`
   from `release`; no job has `packages: write`, no cache is restored, and
   no event text enters `run:`. The `verify` job runs with `contents: read`

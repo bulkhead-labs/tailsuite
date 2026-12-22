@@ -180,7 +180,10 @@ and macOS stays with #13.
   `ghcr.io/bulkhead-labs/tailsuite@sha256:...`. The job runs
   `cosign sign` on that reference, makes `image.sbom.json` with syft and
   attests the image by digest with both `cyclonedx` and `slsaprovenance1`
-  (`image.provenance.json`), and signs those generated files too.
+  (`image.provenance.json`). It signs `install.sh`, `provenance.json`,
+  `digests.txt`, `image.sbom.json` and `image.provenance.json` with
+  `.sigstore.json` bundles; the formula is rendered and pushed to the tap,
+  not signed as an asset.
 - **Trade-off:** the distroless image has no OpenTofu. `init`, `export`,
   headscale labs and version work; the Tailscale engine's `tofu` work
   needs a pinned OpenTofu binary mounted or on `PATH`. A container lab
@@ -195,18 +198,21 @@ and macOS stays with #13.
   pinned checkout (`persist-credentials: false`) and pinned Nix action,
   no caches. It runs `goreleaser check` and
   `goreleaser release --snapshot --clean --skip=publish,sign` in
-  `.#release`, checks the four archives, `checksums.txt` and four SBOMs
-  with the helper (`check-dist`), extracts and runs the linux/amd64
-  binary's `version` (snapshot version and both agents), asserts
-  `init --nix` refuses the snapshot, and builds and runs a linux/amd64
-  image locally with `docker buildx --load` (no push). The `check` job
+  `.#release`, verifies `checksums.txt` with `sha256sum -c`, checks the
+  four archives, `checksums.txt` and four SBOMs with the helper
+  (`check-dist`), extracts and runs the linux/amd64 binary's `version`
+  (snapshot version and both agents), asserts `init --nix` refuses the
+  snapshot, and builds and runs a linux/amd64 image locally with
+  `docker buildx --load` (no push). The `check` job
   audits `release.yml` with actionlint and zizmor, adds shellcheck over
   `scripts/*.sh` and `scripts/install.sh.in`, and runs the helper tests
   with the rest of `go test ./...`.
 - **`release.yml` triggers only on `push` tags `v*`.** No
   `workflow_call`, `workflow_dispatch`, `pull_request_target` or
-  `workflow_run`; top-level `permissions: contents: read`; a single
-  `release` job in `environment: release` with only
+  `workflow_run`; top-level `permissions: contents: read`; workflow-wide
+  `concurrency` group `release` with `cancel-in-progress: false`
+  serializes releases so two tags cannot race the tap formula or verify;
+  a single `release` job in `environment: release` with only
   `contents: write` and `id-token: write` (no `packages: write`, no
   caches, no `vars`), pinned checkout with `fetch-depth: 0` and
   `persist-credentials: false`, pinned Nix action, and no event text in
@@ -215,16 +221,20 @@ and macOS stays with #13.
      `refs/tags/vX.Y.Z` in `bulkhead-labs/tailsuite`, HEAD is the tag
      commit, no release or draft exists for the tag, both environment
      secrets are non-empty (never printed), the tap token can push, GHCR
-     login succeeds, buildx exists and `goreleaser check` passes. Nothing
-     publishes before it passes.
+     login succeeds, buildx exists, the GHCR tag
+     `ghcr.io/bulkhead-labs/tailsuite:vX.Y.Z` does not already resolve,
+     and `goreleaser check` passes. Nothing publishes before it passes.
   2. **GoReleaser** `release --clean --skip=publish` with the job token
      only; the runner's OIDC token (from `id-token: write`) supplies
      keyless signing.
-  3. **`scripts/release-build-artifacts.sh`:** renders and signs
-     `install.sh`, `provenance.json`, `digests.txt`, `Formula/tailsuite.rb`
-     and the image SBOM/provenance; builds and pushes the multi-arch image
-     with buildx; signs and attests the image by digest; checks the
-     signed dist file list.
+  3. **`scripts/release-build-artifacts.sh`:** rejects an already
+     resolving GHCR tag `ghcr.io/bulkhead-labs/tailsuite:vX.Y.Z`, verifies
+     `checksums.txt` with `sha256sum -c`, renders `Formula/tailsuite.rb`
+     (pushed later, not signed or uploaded), renders and signs
+     `install.sh`, `provenance.json`, `digests.txt`, `image.sbom.json` and
+     `image.provenance.json`; builds and pushes the multi-arch image with
+     buildx; signs and attests the image by digest; checks the signed dist
+     file list.
   4. **`scripts/release-publish.sh`:** creates the draft release with all
      37 assets, asserts the uploaded asset list matches, pushes the
      formula, and only then publishes the release
@@ -236,15 +246,17 @@ and macOS stays with #13.
   tap through curl/GitHub's public API, checks the release is published
   with exactly the expected assets, downloads every asset, verifies every
   cosign blob signature and blob attestation against the exact identity
-  (repository, ref, trigger pinned), checks `checksums.txt`, checks
-  `provenance.json`'s tag/commit/run and every subject hash, checks the
-  registry tag resolves to `digests.txt`'s digest via
-  `docker buildx imagetools inspect --raw`, verifies the image signature
-  and both image attestations by digest, runs the downloaded linux/amd64
-  binary's `version`, runs `install.sh` for real into a temp directory,
-  and compares the tap formula with this release's checksums. It checks
-  linux/amd64 only; the Linux and macOS channel matrix is #13's release
-  tier.
+  (repository, ref, trigger pinned), decodes every attestation's DSSE
+  predicate and matches its tag/ref/commit/run/subject-digest/SBOM fields
+  against the signed `provenance.json` and `image.provenance.json` and
+  `image.sbom.json`, checks `checksums.txt`, checks `provenance.json`'s
+  tag/commit/run and every subject hash, checks the registry tag resolves
+  to `digests.txt`'s digest via `docker buildx imagetools inspect --raw`,
+  verifies the image signature and both image attestations by digest,
+  runs the downloaded linux/amd64 binary's `version`, runs `install.sh`
+  for real into a temp directory, and compares the tap formula with this
+  release's checksums. It checks linux/amd64 only; the Linux and macOS
+  channel matrix is #13's release tier.
 - **Secrets stay exactly where 0013 put them:** only
   `HOMEBREW_TAP_TOKEN` and `GHCR_TOKEN` in the `release` environment, and
   no repo/org secrets or variables. The GitHub release and keyless
@@ -301,9 +313,11 @@ Checked locally (no tag or release created, no secrets touched):
   local image built with `docker buildx --load` and printed the same. A
   two-platform OCI build with the pinned BuildKit container driver
   succeeded (linux/amd64 and linux/arm64).
-- `cosign attest-blob --type slsaprovenance1` accepts the helper's
-  predicate and `verify-blob-attestation` verifies it (tested offline with
-  a local key; keyless signing needs the real tag run).
+- `cosign attest-blob --type slsaprovenance1` and `cyclonedx` accept the
+  helper's predicates and `verify-blob-attestation` verifies them (tested
+  offline with a local key; keyless signing needs the real tag run). The
+  verify script's DSSE predicate decoding and field matching were tested
+  against cosign-generated bundles offline.
 - `shellcheck` 0.12.0 is clean on `scripts/*.sh` and
   `scripts/install.sh.in`; actionlint 1.7.12 and zizmor 1.33.1
   (`--offline`) are clean on the workflows; lychee 0.24.2 passes the

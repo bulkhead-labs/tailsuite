@@ -240,18 +240,25 @@ One signed Go binary, built by GoReleaser ([0005](decisions/0005-go-single-binar
   arm64, an install script, a Homebrew formula in
   `bulkhead-labs/homebrew-tap`, and a multi-arch container image. `go
   install github.com/bulkhead-labs/tailsuite/cmd/tailsuite@vX.Y.Z` works
-  from the tag; a GitHub Action is still to come (#30).
+  from the tag as a source build without the embedded node agents, so it
+  cannot run `up`; the release archives embed them. A GitHub Action is
+  still to come (#30).
 - **Release assets** for tag `vX.Y.Z` (37 files): the four
   `tailsuite_<version>_<os>_<arch>.tar.gz` archives, each containing
   `tailsuite`, `LICENSE` and `README.md`; `checksums.txt`; a CycloneDX
   `...tar.gz.sbom.json` per archive; `install.sh` (version-stamped, never a
   "latest" lookup); `provenance.json` (SLSA v1 predicate naming the tag,
   commit, run and subject hashes); `digests.txt` (the container's
-  digest-only reference); `image.sbom.json` and `image.provenance.json`;
-  and cosign keyless `.sigstore.json` bundles for every blob, with
-  `.slsaprovenance1.sigstore.json` attestations on each archive and
-  `checksums.txt` and `.cyclonedx.sigstore.json` attestations on each
-  archive.
+  digest-only reference); `image.sbom.json` and `image.provenance.json`.
+  Each signed release file — `checksums.txt`, each archive, each archive
+  SBOM, `install.sh`, `provenance.json`, `digests.txt`, `image.sbom.json`
+  and `image.provenance.json` — has a keyless cosign `.sigstore.json`
+  signature bundle. Attestations are bound to each archive
+  (`.slsaprovenance1.sigstore.json` and `.cyclonedx.sigstore.json`),
+  `checksums.txt` (`.slsaprovenance1.sigstore.json`), and the container
+  image by digest (SLSA provenance and CycloneDX). The Homebrew formula is
+  rendered and pushed to the tap separately; it is not a release asset
+  and is not signed.
 - **Verification:** every signature and attestation is pinned to the
   exact identity
   `https://github.com/bulkhead-labs/tailsuite/.github/workflows/release.yml@refs/tags/vX.Y.Z`,

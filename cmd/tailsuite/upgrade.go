@@ -26,9 +26,10 @@ func refusedTofu(problems []string) string {
 	return msg
 }
 
-// cmdUpgrade is `tailsuite upgrade tofu` (0014, 0032): it puts this
-// release's tailsuite.tf in tofu/, and leaves the values alone. A copy
-// no release shipped, an edited one, is replaced only with --force.
+// cmdUpgrade is `tailsuite upgrade tofu` (0014, 0032, 0045): it puts this
+// release's tailsuite.tf and shipped .terraform.lock.hcl in tofu/, and
+// leaves the values alone. A module no release shipped, an edited one, is
+// replaced only with --force.
 func cmdUpgrade(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "tofu" {
 		return fail(stderr, errors.New("upgrade: say what to upgrade: tailsuite upgrade tofu"))
@@ -44,8 +45,10 @@ func cmdUpgrade(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, fmt.Errorf("%s isn't a tailsuite project (no %s): tailsuite init makes one", *dir, project.LabFile))
 	}
 	path := filepath.Join(*dir, "tofu", tofu.ModuleFile)
+	lockPath := filepath.Join(*dir, "tofu", tofu.LockFile)
 	cur := tofu.Current()
 	old, err := os.ReadFile(path) //nolint:gosec // G304: the user's own project
+	needModule := true
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // G301: a project folder the user commits
@@ -54,7 +57,7 @@ func cmdUpgrade(args []string, stdout, stderr io.Writer) int {
 	case err != nil:
 		return fail(stderr, err)
 	case bytes.Equal(old, cur.Module):
-		return wrote(fmt.Fprintf(stdout, "%s is already this release's.\n", path))
+		needModule = false
 	default:
 		if r, ok := tofu.Shipped(old); !ok && !*force {
 			return fail(stderr, fmt.Errorf("%s isn't one a tailsuite release shipped (edited?); --force replaces it, and your edits go", path))
@@ -62,8 +65,27 @@ func cmdUpgrade(args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintf(stdout, "Replacing the module from release %s.\n", r.Name)
 		}
 	}
-	if err := os.WriteFile(path, cur.Module, 0o644); err != nil { //nolint:gosec // G306: a project file the user commits
-		return fail(stderr, err)
+	oldLock, lockErr := os.ReadFile(lockPath) //nolint:gosec // G304: the user's own project
+	needLock := true
+	switch {
+	case errors.Is(lockErr, fs.ErrNotExist):
+	case lockErr != nil:
+		return fail(stderr, lockErr)
+	case bytes.Equal(oldLock, cur.Lock):
+		needLock = false
 	}
-	return wrote(fmt.Fprintf(stdout, "Wrote this release's %s (Tailscale provider %s); tailnet.auto.tfvars is unchanged.\n", path, tofu.ProviderVersion))
+	if !needModule && !needLock {
+		return wrote(fmt.Fprintf(stdout, "%s is already this release's.\n", path))
+	}
+	if needModule {
+		if err := os.WriteFile(path, cur.Module, 0o644); err != nil { //nolint:gosec // G306: a project file the user commits
+			return fail(stderr, err)
+		}
+	}
+	if needLock {
+		if err := os.WriteFile(lockPath, cur.Lock, 0o644); err != nil { //nolint:gosec // G306: a project file the user commits
+			return fail(stderr, err)
+		}
+	}
+	return wrote(fmt.Fprintf(stdout, "Wrote this release's %s and %s (Tailscale provider %s); tailnet.auto.tfvars is unchanged.\n", path, lockPath, tofu.ProviderVersion))
 }

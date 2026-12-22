@@ -101,6 +101,19 @@
           packages = ciTools pkgs;
           env.CGO_ENABLED = "0";
         };
+        # What the snapshot job and the release workflow run (0045): Go,
+        # GoReleaser, cosign, syft, gh and jq, all from the locked nixpkgs.
+        release = pkgs.mkShell {
+          packages = with pkgs; [
+            go_1_27
+            goreleaser
+            cosign
+            syft
+            gh
+            jq
+          ];
+          env.CGO_ENABLED = "0";
+        };
       });
 
       checks = forAllSystems (pkgs: {

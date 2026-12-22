@@ -498,7 +498,7 @@ func TestExportedProjectPreparesRun(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(r.Dir, "tofu", ValuesFile)); err != nil || !bytes.Equal(b, values) {
 		t.Errorf("run directory values differ: %v", err)
 	}
-	for _, name := range []string{"lab.tf", lockFile} {
+	for _, name := range []string{"lab.tf", LockFile} {
 		if _, err := os.Stat(filepath.Join(r.Dir, "tofu", name)); err != nil {
 			t.Errorf("run directory has no %s: %v", name, err)
 		}

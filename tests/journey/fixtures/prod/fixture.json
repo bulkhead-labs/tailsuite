@@ -1,0 +1,64 @@
+{
+  "schema": "tailsuite.journey.fixture",
+  "version": 1,
+  "provenance": {
+    "recorded": false,
+    "source": "synthetic-seed",
+    "sanitizer": "synthetic-v1",
+    "note": "Unrecorded synthetic seed (decision 0046). Never used to claim real proof; the first credentialed branch-run records the real sanitized fixture and commits the candidate artifact in a PR."
+  },
+  "policy": "// Synthetic fixture seed.\n{\n\t\"tagOwners\": {\"tag:group-01\": [], \"tag:group-02\": []},\n\t\"grants\": [\n\t\t{\"src\": [\"user01@example.com\"], \"dst\": [\"tag:group-01\"], \"ip\": [\"tcp:80\"]},\n\t\t{\"src\": [\"tag:group-01\"], \"dst\": [\"tag:group-02\"], \"ip\": [\"tcp:5432\"]},\n\t],\n}\n",
+  "devices": [
+    {
+      "id": "device-0001",
+      "nodeId": "node-00000001",
+      "name": "node-01",
+      "hostname": "node-01",
+      "addresses": ["100.64.0.11"],
+      "tags": [],
+      "user": "user01@example.com",
+      "authorized": true,
+      "created": "2026-01-01T00:00:00Z"
+    },
+    {
+      "id": "device-0002",
+      "nodeId": "node-00000002",
+      "name": "node-02",
+      "hostname": "node-02",
+      "addresses": ["100.64.0.12"],
+      "tags": ["tag:group-01"],
+      "user": "tagged-devices",
+      "authorized": true,
+      "created": "2026-01-01T00:00:00Z"
+    },
+    {
+      "id": "device-0003",
+      "nodeId": "node-00000003",
+      "name": "node-03",
+      "hostname": "node-03",
+      "addresses": ["100.64.0.13"],
+      "tags": ["tag:group-02"],
+      "user": "tagged-devices",
+      "authorized": true,
+      "created": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "users": [
+    {
+      "id": "user-0001",
+      "loginName": "user01@example.com",
+      "displayName": "User 1",
+      "role": "admin"
+    },
+    {
+      "id": "user-0002",
+      "loginName": "user02@example.com",
+      "displayName": "User 2",
+      "role": "member"
+    }
+  ],
+  "settings": {
+    "dnsName": "fixture.tailnet.example",
+    "devicesApproval": false
+  }
+}

@@ -137,6 +137,14 @@ func TestOrgAPIRequestShapes(t *testing.T) {
 				{"id": "node-1", "nodeId": "n-1", "name": "server.tail123.ts.net", "hostname": "server", "addresses": []string{"100.64.0.5"}, "tags": []string{"tag:prod"}},
 			}})
 			return true
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/users"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"users": []map[string]any{
+				{"id": "u-1", "loginName": "alice@example.com", "displayName": "Alice", "role": "admin"},
+			}})
+			return true
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/settings"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"dnsName": "tail123.ts.net", "devicesApproval": false})
+			return true
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/ip"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"nodeId": "n-1"})
 			return true
@@ -184,6 +192,14 @@ func TestOrgAPIRequestShapes(t *testing.T) {
 	if err != nil || len(devices) != 1 || devices[0].NodeID != "n-1" || devices[0].Hostname != "server" {
 		t.Fatalf("devices = %+v, %v", devices, err)
 	}
+	users, err := client.ListUsers(ctx)
+	if err != nil || len(users) != 1 || users[0].LoginName != "alice@example.com" || users[0].Role != "admin" {
+		t.Fatalf("users = %+v, %v", users, err)
+	}
+	settings, err := client.GetSettings(ctx)
+	if err != nil || settings["dnsName"] != "tail123.ts.net" {
+		t.Fatalf("settings = %+v, %v", settings, err)
+	}
 	if err := client.SetDeviceIPv4(ctx, "n-1", "100.64.0.10"); err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +218,7 @@ func TestOrgAPIRequestShapes(t *testing.T) {
 
 	reqs := f.requests()
 	var tokenReq *recordedRequest
-	var createReq, getPolicy, setPolicy, validateReq, keyReq, listDev, ipReq, tagsReq, delOwn, delOrg *recordedRequest
+	var createReq, getPolicy, setPolicy, validateReq, keyReq, listDev, listUsers, getSettings, ipReq, tagsReq, delOwn, delOrg *recordedRequest
 	for i := range reqs {
 		r := &reqs[i]
 		switch {
@@ -222,6 +238,10 @@ func TestOrgAPIRequestShapes(t *testing.T) {
 			keyReq = r
 		case strings.HasSuffix(r.path, "/devices"):
 			listDev = r
+		case strings.HasSuffix(r.path, "/users"):
+			listUsers = r
+		case strings.HasSuffix(r.path, "/settings"):
+			getSettings = r
 		case strings.HasSuffix(r.path, "/ip"):
 			ipReq = r
 		case strings.HasSuffix(r.path, "/tags"):
@@ -259,6 +279,12 @@ func TestOrgAPIRequestShapes(t *testing.T) {
 	}
 	if listDev == nil || listDev.auth != "Bearer tok-new" {
 		t.Errorf("list devices = %+v", listDev)
+	}
+	if listUsers == nil || listUsers.path != "/api/v2/tailnet/T123/users" || listUsers.auth != "Bearer tok-new" {
+		t.Errorf("list users = %+v", listUsers)
+	}
+	if getSettings == nil || getSettings.path != "/api/v2/tailnet/T123/settings" || getSettings.auth != "Bearer tok-new" {
+		t.Errorf("get settings = %+v", getSettings)
 	}
 	if ipReq == nil || ipReq.path != "/api/v2/device/n-1/ip" || !strings.Contains(ipReq.body, `"ipv4":"100.64.0.10"`) {
 		t.Errorf("ip request = %+v", ipReq)

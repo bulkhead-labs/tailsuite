@@ -1,0 +1,249 @@
+package journey
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func sampleRaw() RawFixture {
+	return RawFixture{
+		OrgID:          "org-real-1234567890",
+		OrgName:        "Acme Example Networks",
+		TailnetID:      "tailnet-real-999999",
+		TailnetDNSName: "acme-example.ts.net",
+		Policy: []byte(`// Synthetic test policy for sanitizer.
+{
+  "groups": {"group:engineering": ["alice@acme-example.com", "bob@acme-example.com"]},
+  "tagOwners": {"tag:prod": [], "tag:db": []},
+  "grants": [
+    {"src": ["group:engineering"], "dst": ["tag:prod"], "ip": ["tcp:80"]},
+    {"src": ["tag:prod"], "dst": ["tag:db"], "ip": ["tcp:5432"]},
+    {"src": ["alice@acme-example.com"], "dst": ["100.77.0.5"], "ip": ["*"]}
+  ]
+}
+`),
+		Devices: []RawDevice{
+			{
+				ID: "dev-real-0001", NodeID: "n-real-0001", Name: "real-laptop", Hostname: "real-laptop",
+				Addresses: []string{"100.77.0.5", "fd7a:115c:a1e0::99"},
+				Tags:      []string{"tag:prod"}, User: "alice@acme-example.com", Authorized: true,
+				Created: "2026-12-20T10:11:12Z",
+			},
+			{
+				ID: "dev-real-0002", NodeID: "n-real-0002", Name: "real-db", Hostname: "real-db",
+				Addresses: []string{"100.77.0.9"},
+				Tags:      []string{"tag:db"}, User: "tagged-devices", Authorized: true,
+				Created: "2026-12-20T10:12:12Z",
+			},
+		},
+		Users: []RawUser{
+			{ID: "usr-real-1", LoginName: "alice@acme-example.com", DisplayName: "Alice Realname", Role: "admin"},
+			{ID: "usr-real-2", LoginName: "bob@acme-example.com", DisplayName: "Bob Realname", Role: "member"},
+		},
+		Settings: map[string]any{
+			"dnsName": "acme-example.ts.net",
+			"owner":   "alice@acme-example.com",
+			"nested":  map[string]any{"address": "100.77.0.5", "count": 2},
+		},
+	}
+}
+
+func TestSanitizeReplacesEverythingDeterministically(t *testing.T) {
+	opts := SanitizeOptions{
+		Recorded: true,
+		Source:   FixtureAPISource,
+		Secrets:  []string{"super-secret-oauth-value"},
+	}
+	a, err := Sanitize(sampleRaw(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Sanitize(sampleRaw(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aj, _ := json.Marshal(a)
+	bj, _ := json.Marshal(b)
+	if string(aj) != string(bj) {
+		t.Errorf("sanitize isn't deterministic:\n%s\n%s", aj, bj)
+	}
+	out := string(aj)
+	for _, real := range []string{
+		"org-real-1234567890", "Acme Example", "tailnet-real-999999", "acme-example.ts.net",
+		"alice@acme-example.com", "bob@acme-example.com", "real-laptop", "real-db",
+		"dev-real-0001", "n-real-0001", "100.77.0.5", "100.77.0.9", "fd7a:115c:a1e0::99",
+		"Alice Realname", "2026-12-20T10:11:12Z",
+	} {
+		if strings.Contains(out, real) {
+			t.Errorf("sanitized output still contains %q:\n%s", real, out)
+		}
+	}
+	for _, want := range []string{
+		"tag:group-01", "group:group-01", "user01@example.com", "100.64.0.11",
+		"node-01", "device-0001", "fixture.tailnet.example",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("sanitized output lacks %q:\n%s", want, out)
+		}
+	}
+	if a.Devices[0].User != "tagged-devices" && a.Devices[0].User == "" {
+		t.Errorf("device user = %q", a.Devices[0].User)
+	}
+}
+
+func TestSanitizeRejectsSecretsAndRealValues(t *testing.T) {
+	cases := map[string]func(*RawFixture, *SanitizeOptions){
+		"auth key in policy": func(r *RawFixture, _ *SanitizeOptions) {
+			r.Policy = []byte(`{"grants": [], "note": "tskey-auth-k1234567890"}`)
+		},
+		"secret field": func(r *RawFixture, _ *SanitizeOptions) {
+			r.Settings["client_secret"] = "abc"
+		},
+		"known secret": func(r *RawFixture, o *SanitizeOptions) {
+			o.Secrets = []string{"oauth-secret-xyz"}
+			r.Policy = []byte(`{"grants": [], "note": "oauth-secret-xyz"}`)
+		},
+		"surviving real org value": func(r *RawFixture, o *SanitizeOptions) {
+			o.ExtraRealValues = []string{"Another Real Org Name"}
+			r.Settings["org"] = "Another Real Org Name"
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			raw := sampleRaw()
+			opts := SanitizeOptions{Recorded: true, Source: FixtureAPISource}
+			mutate(&raw, &opts)
+			if _, err := Sanitize(raw, opts); err == nil {
+				t.Fatal("sanitize accepted forbidden input")
+			} else {
+				for _, real := range []string{"tskey-auth-k1234567890", "oauth-secret-xyz", "Another Real Org Name"} {
+					if strings.Contains(err.Error(), real) {
+						t.Errorf("error leaks raw value: %v", err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestCommittedSeedFixture(t *testing.T) {
+	dir := filepath.Join("..", "..", "tests", "journey", "fixtures", "prod")
+	f, err := LoadFixture(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Provenance.Recorded || f.Provenance.Source != FixtureSeedSource {
+		t.Errorf("committed fixture provenance = %+v, want unrecorded synthetic seed", f.Provenance)
+	}
+	if !strings.Contains(f.Provenance.Note, "Never used to claim real proof") {
+		t.Errorf("seed note = %q", f.Provenance.Note)
+	}
+	if len(f.Devices) == 0 || len(f.Users) == 0 || len(f.Settings) == 0 {
+		t.Errorf("seed fixture is missing sections: %+v", f)
+	}
+	if _, err := NormalizedJSON(f); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type fakeSource struct {
+	meta     FixtureMeta
+	policy   []byte
+	devices  []RawDevice
+	users    []RawUser
+	settings map[string]any
+}
+
+func (f fakeSource) Meta() FixtureMeta                                { return f.meta }
+func (f fakeSource) Policy(context.Context) ([]byte, error)           { return f.policy, nil }
+func (f fakeSource) Devices(context.Context) ([]RawDevice, error)     { return f.devices, nil }
+func (f fakeSource) Users(context.Context) ([]RawUser, error)         { return f.users, nil }
+func (f fakeSource) Settings(context.Context) (map[string]any, error) { return f.settings, nil }
+
+func newFakeSource() fakeSource {
+	raw := sampleRaw()
+	return fakeSource{
+		meta: FixtureMeta{
+			OrgID: raw.OrgID, OrgName: raw.OrgName,
+			TailnetID: raw.TailnetID, TailnetDNSName: raw.TailnetDNSName,
+			Secrets: []string{"super-secret-oauth-value"},
+		},
+		policy: raw.Policy, devices: raw.Devices, users: raw.Users, settings: raw.Settings,
+	}
+}
+
+func writeFixtureDir(t *testing.T, f Fixture) string {
+	t.Helper()
+	dir := t.TempDir()
+	b, err := NormalizedJSON(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, FixtureFileName), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestRecordFromSourceSeedCandidateAndCompare(t *testing.T) {
+	seedDir := filepath.Join("..", "..", "tests", "journey", "fixtures", "prod")
+	reportDir := t.TempDir()
+	src := newFakeSource()
+	candidate, err := RecordFromSource(context.Background(), src, seedDir, reportDir)
+	if err == nil || !strings.Contains(err.Error(), "first recording needed") {
+		t.Fatalf("recording against seed = %v", err)
+	}
+	if !candidate.Provenance.Recorded {
+		t.Error("candidate is not marked recorded")
+	}
+	cb, err := os.ReadFile(filepath.Join(reportDir, FixtureCandidate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, real := range []string{"Acme Example", "alice@acme-example.com", "super-secret-oauth-value"} {
+		if strings.Contains(string(cb), real) {
+			t.Errorf("candidate artifact contains %q", real)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(reportDir, FixtureDiffFile)); err != nil {
+		t.Errorf("seed recording wrote no diff: %v", err)
+	}
+	// Only the sanitized candidate is in the report dir, never raw data.
+	entries, _ := os.ReadDir(reportDir)
+	for _, e := range entries {
+		if strings.Contains(e.Name(), "raw") {
+			t.Errorf("raw artifact %q written", e.Name())
+		}
+	}
+
+	// Commit the candidate as a recorded fixture; the same recording passes.
+	committedDir := writeFixtureDir(t, candidate)
+	reportDir2 := t.TempDir()
+	if _, err := RecordFromSource(context.Background(), src, committedDir, reportDir2); err != nil {
+		t.Fatalf("identical recording = %v", err)
+	}
+
+	// A changed raw shape fails naming the diff and writes only the sanitized candidate.
+	changed := newFakeSource()
+	changed.devices = append(changed.devices, RawDevice{
+		ID: "dev-real-0003", NodeID: "n-real-0003", Name: "real-cache", Hostname: "real-cache",
+		Addresses: []string{"100.77.0.14"}, Tags: []string{"tag:prod"}, User: "tagged-devices",
+		Authorized: true, Created: "2026-12-20T10:13:12Z",
+	})
+	reportDir3 := t.TempDir()
+	if _, err := RecordFromSource(context.Background(), changed, committedDir, reportDir3); err == nil || !strings.Contains(err.Error(), "differs") {
+		t.Fatalf("changed recording = %v", err)
+	}
+	diff, err := os.ReadFile(filepath.Join(reportDir3, FixtureDiffFile))
+	if err != nil || !strings.Contains(string(diff), "+") {
+		t.Errorf("diff file = %q, %v", diff, err)
+	}
+	cand, err := os.ReadFile(filepath.Join(reportDir3, FixtureCandidate))
+	if err != nil || strings.Contains(string(cand), "real-cache") || strings.Contains(string(cand), "Acme Example") {
+		t.Errorf("changed candidate = %q, %v", cand, err)
+	}
+}

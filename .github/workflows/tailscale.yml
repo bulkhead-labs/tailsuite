@@ -1,0 +1,95 @@
+# Real Tailscale tiers (issue #13, decision 0046): nightly on main in the
+# `nightly` environment, and on-demand branch runs in `branch-run`, which
+# the maintainer approves each time after reading the run's headSha diff
+# (0013). No workflow_dispatch inputs, no event text in run:, no vars.
+# Only the test organization's OAuth client secrets are passed, to the
+# steps that need them; cleanup secrets stay in cleanup.yml.
+name: tailscale
+
+on:
+  # After cleanup.yml's 03:17 UTC run.
+  schedule:
+    - cron: "47 4 * * *"
+  # No inputs: a branch run selects the dispatched ref's code only.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tailscale
+  cancel-in-progress: false
+
+jobs:
+  nightly-journey:
+    name: Nightly Tailscale journey and fixture recording
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: nightly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs Nix 2.35.2 (same pinned action as ci.yml).
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - name: Tailscale journey and sanitized fixture recording
+        env:
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
+        run: nix develop .#default --command sh scripts/journey.sh --engine tailscale --record-fixtures
+      - name: Upload sanitized journey results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-tailscale-journey
+          path: .tmp/journey
+          if-no-files-found: ignore
+          retention-days: 7
+
+  nightly-bare-grants:
+    name: Nightly bare-grants compiled filter
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: nightly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - name: Run the bare-grants compiled-filter check
+        env:
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
+        run: nix develop .#default --command go test -count=1 -tags tailscale ./internal/engine/tailscale -run TestBareGrantsCompiledFilter -v
+
+  branch-run:
+    name: Branch Tailscale journey and bare-grants check
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    environment: branch-run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - name: Tailscale journey and sanitized fixture recording
+        env:
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
+        run: nix develop .#default --command sh scripts/journey.sh --engine tailscale --record-fixtures
+      - name: Upload sanitized journey results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: branch-run-tailscale-journey
+          path: .tmp/journey
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Run the bare-grants compiled-filter check
+        env:
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
+        run: nix develop .#default --command go test -count=1 -tags tailscale ./internal/engine/tailscale -run TestBareGrantsCompiledFilter -v

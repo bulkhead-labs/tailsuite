@@ -109,11 +109,8 @@ jobs:
           test -f "$work/exported/tofu/tailsuite.tf"
           test -f "$work/exported/tofu/tailnet.auto.tfvars"
           if [ "$RUNNER_OS" = "Linux" ]; then
-            export TAILSUITE_BIN="$work/bin/tailsuite"
-            export TAILSUITE_ENGINE=headscale
-            export TAILSUITE_REPO_ROOT="$PWD"
             export TAILSUITE_JOURNEY_REPORT_DIR="$work/journey"
-            nix develop .#default --command go test -count=1 -tags journey ./internal/journey/
+            nix develop .#default --command sh scripts/journey.sh --installed-bin "$work/bin/tailsuite"
             curl -fsSL --proto '=https' --tlsv1.2 --retry 2 \
               "https://github.com/bulkhead-labs/tailsuite/releases/download/${tag}/digests.txt" -o "$work/digests.txt"
             digest_ref=$(grep -Ex 'ghcr\.io/bulkhead-labs/tailsuite@sha256:[0-9a-f]{64}' "$work/digests.txt" || true)

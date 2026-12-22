@@ -66,8 +66,9 @@ if [ "$record" = 1 ] && [ "$engine" != tailscale ]; then
   fail "--record-fixtures is for --engine tailscale"
 fi
 if [ "$engine" = tailscale ]; then
-  [ -n "${TAILSCALE_OAUTH_CLIENT_ID:-}" ] && [ -n "${TAILSCALE_OAUTH_CLIENT_SECRET:-}" ] \
-    || fail "the tailscale engine needs TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET"
+  if [ -z "${TAILSCALE_OAUTH_CLIENT_ID:-}" ] || [ -z "${TAILSCALE_OAUTH_CLIENT_SECRET:-}" ]; then
+    fail "the tailscale engine needs TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET"
+  fi
 fi
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
@@ -83,7 +84,9 @@ export TMPDIR
 
 bin=""
 if [ -n "$installed_bin" ]; then
-  [ -f "$installed_bin" ] && [ -x "$installed_bin" ] || fail "--installed-bin ${installed_bin} is not an executable file"
+  if [ ! -f "$installed_bin" ] || [ ! -x "$installed_bin" ]; then
+    fail "--installed-bin ${installed_bin} is not an executable file"
+  fi
   bin=$installed_bin
   case "$bin" in
     /*) ;;
@@ -101,8 +104,12 @@ else
   goreleaser check >/dev/null || fail "goreleaser check failed"
   goreleaser release --snapshot --clean --skip=publish,sign >/dev/null || fail "goreleaser snapshot build failed"
   version=$(jq -r .version dist/metadata.json) || fail "could not read dist/metadata.json"
-  [ -n "$version" ] && [ "$version" != null ] || fail "dist/metadata.json has no version"
-  (cd dist && sha256sum -c checksums.txt >/dev/null) || fail "dist/checksums.txt verification failed"
+  if [ -z "$version" ] || [ "$version" = null ]; then
+    fail "dist/metadata.json has no version"
+  fi
+  if ! (cd dist && sha256sum -c checksums.txt >/dev/null); then
+    fail "dist/checksums.txt verification failed"
+  fi
   archive="dist/tailsuite_${version}_linux_amd64.tar.gz"
   [ -f "$archive" ] || fail "snapshot archive ${archive} is missing"
   tar -xzf "$archive" -C "$tmp/bin" || fail "could not extract ${archive}"

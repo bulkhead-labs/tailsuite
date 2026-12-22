@@ -76,13 +76,19 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   sanitized schema/version/provenance seed marked `recorded: false` and
   "Never used to claim real proof". `internal/journey` has the sanitizer
   and recorder: deterministic synthetic IDs, names, domains, IPs, tags,
-  groups and users; secret/credential patterns and keys rejected; surviving
-  real-org values rejected without echoing them. The recorder uses the
-  engine's API client (`GetPolicy`, `ListDevices`, `ListUsers`,
-  `GetSettings`) against its own throwaway `tailsuite-<runID>` tailnet,
-  always deletes it, writes only the sanitized candidate and normalized
-  diff to the report artifact, and never auto-commits or writes raw API
-  responses. Comparing with the committed fixture fails with "first
+  groups and users; every email found anywhere (policy, settings, users,
+  devices, metadata, extra values) is mapped to `userNN@example.com`, and
+  the output is rejected if any email is not synthetic or any
+  secret/credential pattern, sensitive key or real-org value survives;
+  arbitrary settings strings are replaced with deterministic synthetic
+  placeholders because the tailnet create response carries `orgId` but
+  not the organization display name, so settings/org fields fail closed.
+  The recorder passes the real `orgId` and throwaway tailnet display name
+  from the API, uses the engine's API client (`GetPolicy`, `ListDevices`,
+  `ListUsers`, `GetSettings`) against its own `tailsuite-<runID>`
+  tailnet, always deletes it, writes only the sanitized candidate and
+  normalized diff to the report artifact, and never auto-commits or
+  writes raw API responses. Comparing with the committed fixture fails with "first
   recording needed — commit fixture-candidate.json in a PR" while it is
   still the seed, and otherwise fails naming the diff so the sanitized
   candidate can be opened as a PR.
@@ -90,8 +96,8 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   The journey and the lint-tier unit test parse it with known required
   step names and issue URLs (not PR or foreign URLs). A quarantined step
   reports `SKIPPED` with the issue and never runs or retries silently.
-  Issue openness is checked by the reviewer/pr-ready flow, not by the
-  offline parser.
+  Issue openness is a manual check; the offline parser validates only the
+  URL shape and does not call GitHub.
 
 ### PR tiers: `.github/workflows/journey.yml`
 
@@ -165,9 +171,11 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
 - It downloads the published `install.sh`, runs it with
   `TAILSUITE_INSTALL_DIR`, asserts `version` (tag and both Linux node
   agents), `init --template startup` and `export tofu`; on Linux it runs
-  the headscale journey from the installed binary and pulls/runs the
-  published container digest from `digests.txt`; on macOS, where Homebrew
-  is present, it installs and checks `bulkhead-labs/tap/tailsuite`.
+  `scripts/journey.sh --installed-bin "$work/bin/tailsuite"` (headscale
+  journey from the installed binary, with the script's own temp/cleanup)
+  and pulls/runs the published container digest from `digests.txt`; on
+  macOS, where Homebrew is present, it installs and checks
+  `bulkhead-labs/tap/tailsuite`.
 - **Unexercised until the first tag** (#2/#110): written and linted now,
   proven only by the maintainer's first release.
 
@@ -196,8 +204,10 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   `-p 2` ran two integration packages at once).
 - Local unit tests (no Docker or credentials):
   `go test ./...` passed, including `internal/journey` framework/stub,
-  quarantine parser, fixture sanitizer/recorder and `internal/engine/tailscale`
-  API structural tests.
+  quarantine parser, fixture sanitizer/recorder (including settings-only
+  emails and org names not in users/devices/policy, with only synthetic
+  `@example.com` emails in output) and `internal/engine/tailscale` API
+  structural tests; `golangci-lint` 2.15.0 reports 0 issues.
 - Local headscale journey (no credentials): built the binary with both
   embedded node agents and ran `TestUserJourney` against it: all 7
   required steps passed (35.8 s), the template recorded 3 PASS, 2
@@ -252,8 +262,8 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
 - **Release tier and fixture recording are unverified until the
   maintainer's credentials and first tag**; the real import/deploy proof
   waits #36/#34/#110.
-- **Quarantine issue openness is a human/review check**, not an offline
-  HTTP check.
+- **Quarantine issue openness is a manual check**, not an offline HTTP
+  check.
 
 ## Amends
 

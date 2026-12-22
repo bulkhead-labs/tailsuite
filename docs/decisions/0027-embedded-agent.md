@@ -1,6 +1,6 @@
 # 0027: The tailsuite binary carries the node agent
 
-Status: **accepted** (2026-10-26). Built in #52. Follows
+Status: **accepted** (2026-10-26). Built in #52. Built into releases by [0045](0045-release-pipeline.md): GoReleaser runs `go generate ./internal/agentbin` and the release tests require both agents. Follows
 [0020](0020-node-agent.md), which left it to #52, and
 [0005](0005-go-single-binary-nix.md) ("Embedded: the UI and the node
 agent").

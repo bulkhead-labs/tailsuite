@@ -47,6 +47,8 @@ jobs:
         run: nix develop .#ci --command lychee --config lychee.toml .
       - name: Workflows
         run: nix develop .#ci --command sh -c 'actionlint && zizmor --offline .github/workflows'
+      - name: Release scripts
+        run: nix develop .#ci --command shellcheck scripts/*.sh scripts/install.sh.in
       - name: flake.nix is formatted
         run: nix develop .#ci --command nixfmt --check flake.nix
       - name: nix build
@@ -54,6 +56,52 @@ jobs:
           nix flake check --print-build-logs
           nix build .#tailsuite --print-build-logs
           ./result/bin/tailsuite version
+
+  snapshot:
+    name: Release snapshot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs Nix 2.35.2 (same pinned action as release.yml).
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - name: GoReleaser config
+        run: nix develop .#release --command goreleaser check
+      - name: Build snapshot artifacts
+        run: nix develop .#release --command goreleaser release --snapshot --clean --skip=publish,sign
+      - name: Check snapshot artifacts and run the binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(nix develop .#release --command jq -r .version dist/metadata.json)
+          test -n "$version"
+          (cd dist && sha256sum -c checksums.txt)
+          nix develop .#release --command .tmp/tailsuite-release check-dist --version "$version" --dist dist
+          tmp=$(mktemp -d "$RUNNER_TEMP/tailsuite-snapshot.XXXXXX")
+          trap 'rm -rf "$tmp"' EXIT
+          tar -xzf "dist/tailsuite_${version}_linux_amd64.tar.gz" -C "$tmp"
+          out=$("$tmp/tailsuite" version)
+          grep -Fq "tailsuite v${version} " <<<"$out"
+          grep -Fqx 'node agent: linux/amd64, linux/arm64' <<<"$out"
+          if "$tmp/tailsuite" init --nix "$tmp/project" >/dev/null 2>&1; then
+            echo "snapshot version was accepted by init --nix" >&2
+            exit 1
+          fi
+      - name: Build and run the container image
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(nix develop .#release --command jq -r .version dist/metadata.json)
+          docker buildx build --load --platform linux/amd64 \
+            --build-arg "VERSION=v${version}" \
+            --build-arg "REVISION=$GITHUB_SHA" \
+            --tag tailsuite:snapshot .
+          out=$(docker run --rm tailsuite:snapshot version)
+          docker image rm tailsuite:snapshot >/dev/null
+          grep -Fq "tailsuite v${version} " <<<"$out"
+          grep -Fqx 'node agent: linux/amd64, linux/arm64' <<<"$out"
 
   dco:
     name: DCO sign-off

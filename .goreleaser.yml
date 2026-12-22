@@ -1,0 +1,136 @@
+# GoReleaser builds, checksums, SBOMs and signs tailsuite's release blobs
+# (decision 0045). GoReleaser never publishes: the release job uploads the
+# draft release, pushes the formula and publishes last after verification.
+version: 2
+
+project_name: tailsuite
+
+# Snapshots are built on every PR and main push; their version is not a
+# release tag, so `tailsuite init --nix` refuses it.
+snapshot:
+  version_template: "0.0.0-snapshot-{{ .ShortCommit }}"
+
+before:
+  hooks:
+    - go generate ./internal/agentbin
+    - sh scripts/shipped-tofu.sh "{{ .IsSnapshot }}" "{{ .Tag }}"
+    - env TAILSUITE_REQUIRE_AGENT=1 go test ./...
+    - sh scripts/build-helper.sh
+
+builds:
+  - id: tailsuite
+    main: ./cmd/tailsuite
+    binary: tailsuite
+    env:
+      - CGO_ENABLED=0
+      - GOAMD64=v1
+      - GOARM64=v8.0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s
+      - -w
+      - -X github.com/bulkhead-labs/tailsuite/internal/version.version={{ if .IsSnapshot }}v{{ .Version }}{{ else }}{{ .Tag }}{{ end }}
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - id: tailsuite
+    ids:
+      - tailsuite
+    formats:
+      - tar.gz
+    name_template: "tailsuite_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+sboms:
+  - id: cyclonedx
+    artifacts: archive
+    cmd: syft
+    args:
+      - "$artifact"
+      - "--output"
+      - "cyclonedx-json=$document"
+    documents:
+      - "{{ .ArtifactName }}.sbom.json"
+
+# Keyless cosign signatures and attestations (decision 0045). Snapshots pass
+# --skip=sign and never sign or attest. The release job's id-token: write
+# supplies the OIDC token; GITHUB_RUN_ID names the run in provenance.
+signs:
+  - id: checksums-signature
+    cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    output: true
+    args:
+      - sign-blob
+      - --yes
+      - --bundle=${signature}
+      - ${artifact}
+  - id: archives-signature
+    cmd: cosign
+    artifacts: archive
+    signature: "${artifact}.sigstore.json"
+    output: true
+    args:
+      - sign-blob
+      - --yes
+      - --bundle=${signature}
+      - ${artifact}
+  - id: sboms-signature
+    cmd: cosign
+    artifacts: sbom
+    signature: "${artifact}.sigstore.json"
+    output: true
+    args:
+      - sign-blob
+      - --yes
+      - --bundle=${signature}
+      - ${artifact}
+  - id: archive-provenance
+    cmd: sh
+    artifacts: archive
+    signature: "${artifact}.slsaprovenance1.sigstore.json"
+    output: true
+    args:
+      - scripts/cosign-attest.sh
+      - slsaprovenance1
+      - ${artifact}
+      - ${signature}
+      - "{{ .Tag }}"
+      - "{{ .FullCommit }}"
+  - id: checksum-provenance
+    cmd: sh
+    artifacts: checksum
+    signature: "${artifact}.slsaprovenance1.sigstore.json"
+    output: true
+    args:
+      - scripts/cosign-attest.sh
+      - slsaprovenance1
+      - ${artifact}
+      - ${signature}
+      - "{{ .Tag }}"
+      - "{{ .FullCommit }}"
+  - id: archive-cyclonedx
+    cmd: sh
+    artifacts: archive
+    signature: "${artifact}.cyclonedx.sigstore.json"
+    output: true
+    args:
+      - scripts/cosign-attest.sh
+      - cyclonedx
+      - ${artifact}
+      - ${signature}
+      - "{{ .Tag }}"
+      - "{{ .FullCommit }}"

@@ -1,6 +1,6 @@
 # Plan
 
-**Last checked against the repo: 2026-12-21.** Current milestone: **M1, in
+**Last checked against the repo: 2026-12-22.** Current milestone: **M1, in
 progress.**
 
 This file is the plan of record. It changes in the same pull request as the
@@ -102,21 +102,30 @@ this list, and the `pr-ready` skill checks it before review
 
 | Tier | When | What |
 |---|---|---|
-| Lint and unit | Every push to a PR or to `main` | Go tests, linters, the status page tests (`node --test`), the docs link check, the workflow audit, the Nix build; also a plain `go build` without Nix; the DCO sign-off check on PRs |
+| Lint and unit | Every push to a PR or to `main` | Go tests, linters, the release helper and install-script tests, shellcheck on the release scripts, the status page tests (`node --test`), the docs link check, the workflow audit, the Nix build, the release snapshot build and its artifact checks; also a plain `go build` without Nix; the DCO sign-off check on PRs |
 | Integration | Every push to a ready PR | The lab on headscale |
 | **User journey** | When a PR is marked ready, on every push to a ready PR, on demand for any branch | Installs the binary **from the built artifacts**, the way a user would: `init --template startup` → `up` headless, in the background → `test` → `export tofu` into a fresh copy of the project → `test` there → same results → `import` from a recorded "prod" → `tofu plan` shows zero changes → a scripted policy change → `test` shows the blast-radius diff → `deploy` to a second headscale → re-import → zero changes → teardown. Plus a Playwright smoke test of the UI. Steps that land in later milestones are stubbed until then |
 | Real Tailscale | Nightly, and on demand: on a branch, through `branch-run`, with the maintainer's approval each run | The same journey with "prod" as a throwaway Tailscale tailnet and import over the real API. It re-records the API fixtures the per-PR run uses |
 | Cleanup | Nightly on `main`, and by hand | Deletes leaked `tailsuite-<runID>` tailnets older than 6 h by default (`TS_CLEANUP_MIN_AGE` can raise it), never the explicitly protected original tailnet (`TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` required), with the nightly-only all-scope OAuth client (0043). Age isn't a lab-lifetime bound: `up` can run longer; protect long-lived labs or raise the age. |
 | Upstream canary | Nightly | Latest headscale and Tailscale client images |
-| Release | On a tag | All tiers, then install from the **published** channels (Homebrew, script, container) on Linux and macOS runners, with signatures verified |
+| Release | On a tag | `release.yml` in the approved `release` environment builds, signs and publishes the release artifacts (binaries, install script, container image, SBOMs, provenance) and pushes the Homebrew formula; its secret-free `verify` job checks the published artifacts, container digest and image, install script and formula. The full published-channel matrix on Linux and macOS runners is #13's release tier |
 
-**Running:** lint and unit, on every push to a PR or to `main`
-([0018](decisions/0018-go-toolchain-flake-ci.md)), and the DCO sign-off
-check on PRs ([0040](decisions/0040-dco-check-in-ci.md)). **Not running
-yet:** integration and the user journey, which arrive with #13; the
-headscale round-trip integration test runs manually with Docker now, and
-the `tailscale`-tagged engine and round-trip tests skip without the test
-organization's credentials. The cleanup workflow
+**Running:** lint and unit, including the release snapshot build and
+checks, on every push to a PR or to `main`
+([0018](decisions/0018-go-toolchain-flake-ci.md),
+[0045](decisions/0045-release-pipeline.md)), and the DCO sign-off check
+on PRs ([0040](decisions/0040-dco-check-in-ci.md)).
+**Built, waiting on the maintainer's prerequisites:** the release
+workflow (`.github/workflows/release.yml`, 0045) runs only on a `v*` tag
+pushed by the maintainer and approved in the `release` environment; the
+tap, GHCR package and two environment secrets must exist first, and the
+branch `packages: write` refusal test is pending on #2. Its `verify` job
+checks linux/amd64, the container, install script and formula; the full
+Linux and macOS published-channel matrix is #13's release tier.
+**Not running yet:** integration and the user journey, which arrive with
+#13; the headscale round-trip integration test runs manually with Docker
+now, and the `tailscale`-tagged engine and round-trip tests skip without
+the test organization's credentials. The cleanup workflow
 (`.github/workflows/cleanup.yml`, 0043) needs the maintainer's second
 OAuth client and secrets, plus the original tailnet's ID/name protection
 secrets, in `nightly`. Until #13, the `pr-ready` skill
@@ -145,7 +154,7 @@ by hand (`workflow_dispatch`) before it's ready
 | **Done (2026-10-24):** the CI trust model's settings (#39, [0013](decisions/0013-ci-trust-model.md)) | CI in #1; #2, #13, #14; #30's CI step |
 | **Done (2026-10-25):** a dedicated Tailscale test organization, and an OAuth client with only the `tailnets` scope, stored in the `nightly` and `branch-run` environments | #3, #6, #13's nightly tier |
 | **Needed for #6's real-credential proof and cleanup:** a second OAuth client (`all` and `tailnets:read` scope) in the test organization's original tailnet, stored as `TS_CLEANUP_OAUTH_CLIENT_ID/SECRET` only in `nightly`, plus the original tailnet's ID and/or name stored as `TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` secrets in `nightly` (required so cleanup never relies on the name prefix alone); a `branch-run` approval for the `tailscale`-tagged integration run | #6's real-API proof, #10's real Tailscale round-trip proof (#110), #13's nightly tier |
-| `bulkhead-labs/homebrew-tap` and the container package, created by the maintainer, and the credentials goreleaser publishes with, stored in the `release` environment | #2 |
+| `bulkhead-labs/homebrew-tap` (default-branch ruleset) and the public `ghcr.io/bulkhead-labs/tailsuite` container package, created by the maintainer, and exactly `HOMEBREW_TAP_TOKEN` (Contents write on the tap) and `GHCR_TOKEN` (classic PAT, `write:packages`/`read:packages`) in the `release` environment; then a branch `packages: write` refusal test | #2 (the pipeline can merge before these exist; the first `v*` tag needs them) |
 
 **Order:**
 
@@ -246,7 +255,12 @@ by hand (`workflow_dispatch`) before it's ready
    tests run per PR; the `tailscale`-tagged integration tests skip without
    the test organization's credentials and await the maintainer
    prerequisites and #13's CI tier.
-5. **#2 and #13** (releases and the journey suite).
+5. **#2, release pipeline:** built in the #2 PR (GoReleaser snapshot and
+   release build, release helper, install script, Homebrew formula,
+   container image, keyless signatures/attestations and the verify job;
+   [0045](decisions/0045-release-pipeline.md)). It waits on the
+   maintainer's tap, package, `release` secrets, branch `packages: write`
+   refusal test and first version tag; #13 (the journey suite) follows.
 6. **#31**, the status page's DOMPurify bump to 3.4.17: done.
 
 Issues say "Depends on #n" where an order matters.

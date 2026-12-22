@@ -1,0 +1,72 @@
+# Release a tags-only, approved build: GoReleaser builds, checksums, SBOMs,
+# signs and attests the blobs; the release job builds and pushes the
+# multi-arch container, renders the install script and formula, drafts the
+# release, pushes the formula and publishes last; the verify job checks the
+# published channels with no secrets (decisions 0013, 0045).
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: release
+    # The job token writes the draft release and signs keyless; the tap and
+    # registry tokens come from the release environment. No packages: write
+    # (the image uses GHCR_TOKEN), no cache restores, no vars.
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Installs Nix 2.35.2 (same pinned action as ci.yml).
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - name: Preflight
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+        run: nix develop .#release --command sh scripts/release-preflight.sh
+      - name: Build, checksum, SBOM, sign and attest
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: nix develop .#release --command goreleaser release --clean --skip=publish
+      - name: Container, install script, formula and provenance
+        run: nix develop .#release --command sh scripts/release-build-artifacts.sh
+      - name: Publish draft, formula and release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: nix develop .#release --command sh scripts/release-publish.sh
+
+  verify:
+    name: Verify release
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Installs Nix 2.35.2 (same pinned action as ci.yml).
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - name: Verify published artifacts, image, install script and formula
+        run: nix develop .#release --command sh scripts/release-verify.sh

@@ -1,6 +1,6 @@
 # 0032: The OpenTofu module, the allow-list, and the run directory
 
-Status: **accepted** (2026-10-26). Builds
+Status: **accepted** (2026-10-26). Amended by [0045](0045-release-pipeline.md): a release tag copies `shipped/current/` to `shipped/<tag>/` and `upgrade tofu` writes the shipped `.terraform.lock.hcl` too. Builds
 [0014](0014-tailnet-model-and-project-layout.md)'s "How tailsuite reads
 the module" for #9, and amends its allow-list: an `import` block may
 target only the policy, and more sources are refused. Amends

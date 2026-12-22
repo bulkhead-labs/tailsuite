@@ -101,7 +101,7 @@ func PrepareRun(projectDir, runID string, policy []byte, l Lab) (*Run, error) {
 		"tofu/" + ModuleFile: rel.Module,
 		"tofu/" + ValuesFile: values,
 		"tofu/lab.tf":        []byte(labTF(l)),
-		"tofu/" + lockFile:   rel.Lock,
+		"tofu/" + LockFile:   rel.Lock,
 	}
 	if err := os.Mkdir(filepath.Join(dir, "tofu"), 0o700); err != nil {
 		return nil, errors.Join(err, r.Remove())

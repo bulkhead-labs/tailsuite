@@ -17,7 +17,7 @@ import (
 const (
 	ModuleFile = "tailsuite.tf"
 	ValuesFile = "tailnet.auto.tfvars"
-	lockFile   = ".terraform.lock.hcl"
+	LockFile   = ".terraform.lock.hcl"
 )
 
 // OpenTofuVersion is the OpenTofu whose file rules CheckProject follows,
@@ -56,7 +56,7 @@ func release(name string) (Release, bool) {
 	if err != nil {
 		return Release{}, false
 	}
-	lock, err := shipped.ReadFile(path.Join("shipped", name, lockFile))
+	lock, err := shipped.ReadFile(path.Join("shipped", name, LockFile))
 	if err != nil {
 		return Release{}, false
 	}

@@ -185,6 +185,97 @@ func TestSanitizeSettingsOnlyEmailAndOrgName(t *testing.T) {
 	}
 }
 
+func TestSanitizeExtraEmailUsesUserMapping(t *testing.T) {
+	raw := RawFixture{
+		Policy: []byte(`{"tagOwners": {}, "grants": []}`),
+		Settings: map[string]any{
+			"alpha":   "alpha@acme-example.com",
+			"middle":  "extra@acme-example.com",
+			"zeta":    "zeta@acme-example.com",
+			"spaces":  "   ",
+			"slash":   "/",
+			"dash":    "-",
+			"punct":   " ,;: - ",
+			"nothing": "",
+		},
+	}
+	opts := SanitizeOptions{Recorded: true, Source: FixtureAPISource, ExtraRealValues: []string{"extra@acme-example.com"}}
+	a, err := Sanitize(raw, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Sanitize(raw, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aj, _ := json.Marshal(a)
+	bj, _ := json.Marshal(b)
+	if string(aj) != string(bj) {
+		t.Fatalf("sanitize extra email not deterministic:\n%s\n%s", aj, bj)
+	}
+	settings := a.Settings
+	for key, want := range map[string]string{
+		"alpha":  "user01@example.com",
+		"middle": "user02@example.com",
+		"zeta":   "user03@example.com",
+	} {
+		if got, _ := settings[key].(string); got != want {
+			t.Errorf("settings[%s] = %q, want %q (no userNN index may be consumed by identities)", key, got, want)
+		}
+	}
+	for key, got := range settings {
+		if key == "alpha" || key == "middle" || key == "zeta" {
+			continue
+		}
+		switch key {
+		case "nothing":
+			if got != "" {
+				t.Errorf("settings[%s] = %q, want empty string kept", key, got)
+			}
+		default:
+			text, _ := got.(string)
+			if !strings.HasPrefix(text, "synthetic-setting-") {
+				t.Errorf("settings[%s] = %q, want a synthetic placeholder", key, got)
+			}
+		}
+	}
+	out := string(aj)
+	if strings.Contains(out, "synthetic-identity-") {
+		t.Errorf("extra email was mapped as an identity instead of a user: %s", out)
+	}
+	for _, email := range emailRE.FindAllString(out, -1) {
+		if !syntheticEmailRE.MatchString(email) {
+			t.Errorf("non-synthetic email in output: %q", email)
+		}
+	}
+}
+
+func TestSanitizeFailsClosedOnSurvivingRealValue(t *testing.T) {
+	raw := RawFixture{
+		OrgID:    "org-real-synthetic-check",
+		OrgName:  "Example Corp",
+		Policy:   []byte(`{"tagOwners": {}, "grants": []}`),
+		Settings: map[string]any{"owner": "outsider@acme-example.com"},
+	}
+	// The literal "user01" is an extra real value that is a substring of the
+	// synthetic output email user01@example.com; the final fail-closed check
+	// must reject it rather than emit output.
+	_, err := Sanitize(raw, SanitizeOptions{
+		Recorded:        true,
+		Source:          FixtureAPISource,
+		ExtraRealValues: []string{"user01"},
+	})
+	if err == nil {
+		t.Fatal("Sanitize accepted output containing a surviving real-org value")
+	}
+	if !strings.Contains(err.Error(), "real-org value") {
+		t.Errorf("error = %v, want fail-closed real-org value rejection", err)
+	}
+	if strings.Contains(err.Error(), "user01") {
+		t.Errorf("error leaks the raw real value: %v", err)
+	}
+}
+
 func TestValidateFixtureRejectsNonSyntheticEmail(t *testing.T) {
 	f := Fixture{
 		Schema:     FixtureSchema,

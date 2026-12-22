@@ -120,6 +120,9 @@ func collectSettingStrings(v any, out map[string]bool) {
 }
 
 func onlyEmailsAndPunctuation(s string) bool {
+	if !emailRE.MatchString(s) {
+		return false
+	}
 	rest := emailRE.ReplaceAllString(s, "")
 	return strings.Trim(rest, settingsSeparators) == ""
 }
@@ -297,7 +300,10 @@ func Sanitize(raw RawFixture, opts SanitizeOptions) (Fixture, error) {
 	}
 	extraN := 0
 	for _, v := range extras {
-		if v == "" {
+		if v == "" || emailRE.MatchString(v) {
+			// Emails in extras are mapped only by the users loop below, so
+			// they get userNN@example.com and don't consume an identity/user
+			// index here.
 			continue
 		}
 		addUnique(v, func(n int) string { return fmt.Sprintf("synthetic-identity-%02d", n) }, &extraN)

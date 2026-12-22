@@ -119,9 +119,10 @@ on PRs ([0040](decisions/0040-dco-check-in-ci.md)).
 workflow (`.github/workflows/release.yml`, 0045) runs only on a `v*` tag
 pushed by the maintainer and approved in the `release` environment; the
 tap, GHCR package and two environment secrets must exist first, and the
-branch `packages: write` refusal test is pending on #2. Its `verify` job
-checks linux/amd64, the container, install script and formula; the full
-Linux and macOS published-channel matrix is #13's release tier.
+branch `packages: write` refusal test is pending the maintainer's package
+and secrets. Its `verify` job checks linux/amd64, the container, install
+script and formula; the full Linux and macOS published-channel matrix
+is #13's release tier.
 **Not running yet:** integration and the user journey, which arrive with
 #13; the headscale round-trip integration test runs manually with Docker
 now, and the `tailscale`-tagged engine and round-trip tests skip without
@@ -154,7 +155,7 @@ by hand (`workflow_dispatch`) before it's ready
 | **Done (2026-10-24):** the CI trust model's settings (#39, [0013](decisions/0013-ci-trust-model.md)) | CI in #1; #2, #13, #14; #30's CI step |
 | **Done (2026-10-25):** a dedicated Tailscale test organization, and an OAuth client with only the `tailnets` scope, stored in the `nightly` and `branch-run` environments | #3, #6, #13's nightly tier |
 | **Needed for #6's real-credential proof and cleanup:** a second OAuth client (`all` and `tailnets:read` scope) in the test organization's original tailnet, stored as `TS_CLEANUP_OAUTH_CLIENT_ID/SECRET` only in `nightly`, plus the original tailnet's ID and/or name stored as `TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` secrets in `nightly` (required so cleanup never relies on the name prefix alone); a `branch-run` approval for the `tailscale`-tagged integration run | #6's real-API proof, #10's real Tailscale round-trip proof (#110), #13's nightly tier |
-| `bulkhead-labs/homebrew-tap` (default-branch ruleset) and the public `ghcr.io/bulkhead-labs/tailsuite` container package, created by the maintainer, and exactly `HOMEBREW_TAP_TOKEN` (Contents write on the tap) and `GHCR_TOKEN` (classic PAT, `write:packages`/`read:packages`) in the `release` environment; then a branch `packages: write` refusal test | #2 (the pipeline can merge before these exist; the first `v*` tag needs them) |
+| `bulkhead-labs/homebrew-tap` (default-branch ruleset) and the public `ghcr.io/bulkhead-labs/tailsuite` container package, created by the maintainer, and exactly `HOMEBREW_TAP_TOKEN` (Contents write on the tap) and `GHCR_TOKEN` (classic PAT, `write:packages`/`read:packages`) in the `release` environment; then a branch `packages: write` refusal test | #2 (pipeline merged in #115; the first `v*` tag and the pending refusal test need these) |
 
 **Order:**
 
@@ -255,7 +256,7 @@ by hand (`workflow_dispatch`) before it's ready
    tests run per PR; the `tailscale`-tagged integration tests skip without
    the test organization's credentials and await the maintainer
    prerequisites and #13's CI tier.
-5. **#2, release pipeline:** built in the #2 PR (GoReleaser snapshot and
+5. **#2, release pipeline:** merged in #115 (GoReleaser snapshot and
    release build, release helper, install script, Homebrew formula,
    container image, keyless signatures/attestations and the verify job;
    [0045](decisions/0045-release-pipeline.md)). It waits on the

@@ -1,0 +1,118 @@
+#!/bin/sh
+# Install tailsuite from one GitHub release (decision 0045).
+# Generated from scripts/install.sh.in: VERSION is stamped into this file,
+# so it never looks up "latest".
+set -eu
+
+VERSION="@TAILSUITE_VERSION@"
+REPOSITORY="bulkhead-labs/tailsuite"
+WORKFLOW="release.yml"
+ISSUER="https://token.actions.githubusercontent.com"
+COSIGN_VERSION="v3.1.6"
+BASE_URL="https://github.com/${REPOSITORY}/releases/download/${VERSION}"
+INSTALL_DIR="${TAILSUITE_INSTALL_DIR:-${HOME}/.local/bin}"
+
+fail() {
+  printf 'tailsuite install: %s\n' "$*" >&2
+  exit 1
+}
+
+case "$VERSION" in
+  v[0-9]*.[0-9]*.[0-9]*) ;;
+  *) fail "bad version in install script: $VERSION" ;;
+esac
+
+uname_s=$(uname -s 2>/dev/null || true)
+case "$uname_s" in
+  Linux) os=linux ;;
+  Darwin) os=darwin ;;
+  *) fail "unsupported operating system: ${uname_s:-unknown} (supported: Linux, Darwin)" ;;
+esac
+
+uname_m=$(uname -m 2>/dev/null || true)
+case "$uname_m" in
+  x86_64|amd64) arch=amd64 ;;
+  arm64|aarch64) arch=arm64 ;;
+  *) fail "unsupported architecture: ${uname_m:-unknown} (supported: x86_64, arm64)" ;;
+esac
+
+command -v curl >/dev/null 2>&1 || fail "curl is required"
+command -v tar >/dev/null 2>&1 || fail "tar is required"
+
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    fail "sha256sum or shasum is required"
+  fi
+}
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/tailsuite-install.XXXXXX") || fail "could not create a temporary directory"
+cleanup() { rm -rf "$tmp"; }
+trap cleanup 0 1 2 15
+
+fetch() {
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 2 -o "$2" "$1" || fail "download failed: $1"
+}
+
+cosign_bin=cosign
+if ! command -v cosign >/dev/null 2>&1; then
+  case "${os}/${arch}" in
+    linux/amd64) want_cosign=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 ;;
+    linux/arm64) want_cosign=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;;
+    darwin/amd64) want_cosign=a91eebd5824c1d40a2f3fb730a65f470ec0acf99e5c63dc7b79c322eeb9b5549 ;;
+    darwin/arm64) want_cosign=0ce6045c42e9f21427b3a8b70d54b130ca35cdd88a38358cc303fc6fec7366ba ;;
+    *) fail "no pinned cosign download for ${os}/${arch}" ;;
+  esac
+  cosign_bin="${tmp}/cosign"
+  fetch "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-${os}-${arch}" "$cosign_bin"
+  got_cosign=$(sha256_file "$cosign_bin")
+  [ "$got_cosign" = "$want_cosign" ] || fail "cosign download checksum mismatch: got $got_cosign, want $want_cosign"
+  chmod 0755 "$cosign_bin"
+fi
+
+fetch "${BASE_URL}/checksums.txt" "${tmp}/checksums.txt"
+fetch "${BASE_URL}/checksums.txt.sigstore.json" "${tmp}/checksums.txt.sigstore.json"
+identity="https://github.com/${REPOSITORY}/.github/workflows/${WORKFLOW}@refs/tags/${VERSION}"
+"$cosign_bin" verify-blob \
+  --bundle "${tmp}/checksums.txt.sigstore.json" \
+  --certificate-identity "$identity" \
+  --certificate-oidc-issuer "$ISSUER" \
+  --certificate-github-workflow-repository "$REPOSITORY" \
+  --certificate-github-workflow-ref "refs/tags/${VERSION}" \
+  --certificate-github-workflow-trigger "push" \
+  "${tmp}/checksums.txt" >/dev/null || fail "checksums.txt signature verification failed"
+
+archive="tailsuite_${VERSION#v}_${os}_${arch}.tar.gz"
+fetch "${BASE_URL}/${archive}" "${tmp}/${archive}"
+
+want=$(awk -v name="$archive" '$2 == name { n++; h=$1 } END { if (n == 1) print h; else if (n > 1) print "duplicate" }' "${tmp}/checksums.txt")
+case "$want" in
+  duplicate) fail "checksums.txt lists ${archive} more than once" ;;
+  "") fail "checksums.txt has no entry for ${archive}" ;;
+  *) ;;
+esac
+got=$(sha256_file "${tmp}/${archive}")
+[ "$got" = "$want" ] || fail "checksum mismatch for ${archive}: got $got, want $want"
+
+mkdir -p "${tmp}/extract" || fail "could not create extraction directory"
+tar -xzf "${tmp}/${archive}" -C "${tmp}/extract" || fail "could not extract ${archive}"
+[ -f "${tmp}/extract/tailsuite" ] || fail "archive ${archive} does not contain tailsuite"
+mkdir -p "$INSTALL_DIR" || fail "could not create ${INSTALL_DIR}"
+install -m 0755 "${tmp}/extract/tailsuite" "${INSTALL_DIR}/tailsuite" || fail "could not install into ${INSTALL_DIR}"
+
+version_output=$("${INSTALL_DIR}/tailsuite" version 2>&1) || fail "installed tailsuite did not run"
+first_line=$(printf '%s\n' "$version_output" | sed -n '1p')
+case "$first_line" in
+  "tailsuite ${VERSION} "*) ;;
+  *) fail "installed tailsuite reports '${first_line}', want tailsuite ${VERSION}" ;;
+esac
+printf '%s\n' "$version_output" | grep -Fqx 'node agent: linux/amd64, linux/arm64' >/dev/null 2>&1 || fail "installed tailsuite does not carry the node agent for both Linux architectures"
+
+printf 'Installed tailsuite %s to %s\n' "$VERSION" "${INSTALL_DIR}/tailsuite"
+case ":${PATH}:" in
+  *":${INSTALL_DIR}:"*) ;;
+  *) printf 'Add %s to your PATH to run it.\n' "$INSTALL_DIR" ;;
+esac

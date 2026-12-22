@@ -8,7 +8,7 @@ Status: **accepted** (2026-10-24). The maintainer's settings: **in place** (2026
 - **Refused when tried:** the fine-grained token's environment writes.
 - **Confirmed by the maintainer:** the bypass lists and the admin-only
   settings.
-- **Still to exercise:** the tag ruleset (#41).
+- **Exercised (2026-12-22, #41):** the tag ruleset refused the agent's tag pushes and release create; see item 7.
 - **With #2:** the Homebrew tap and the container package.
 
 Amends the context of [0012](0012-status-page-hosting.md): the agent's
@@ -142,8 +142,13 @@ reaches `main`, the secrets or users without the maintainer.**
      signing identity.
    - That holds while the maintainer is the only admin (organization owners
      aside).
-   - Read from the API (the agent can't bypass it). Exercising it with
-     `git push` and the Releases API is #41.
+   - Read from the API and exercised 2026-12-22 (#41): as the agent,
+     `git push origin evil` and `git push origin v0.0.0-test` were refused
+     ("Cannot create ref due to creations being restricted"), and
+     `POST /repos/bulkhead-labs/tailsuite/releases` with `tag_name:
+     v0.0.0-test` was refused (422 pre-receive repository rule
+     violations). No tags or releases were created; `git ls-remote
+     --tags` confirmed none.
 8. **Workflow rules** (CLAUDE.md rule 8):
    - every workflow declares least-privilege `permissions:`;
    - every action is pinned to a full commit SHA, which the repo's Actions

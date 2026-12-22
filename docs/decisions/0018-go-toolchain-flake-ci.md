@@ -1,6 +1,6 @@
 # 0018: The Go toolchain, the flake, and CI for lint and unit tests
 
-Status: **accepted** (2026-10-25). Built in #1. Refines
+Status: **accepted** (2026-10-25). Built in #1. Amended by [0045](0045-release-pipeline.md): a `release` devShell (Go, GoReleaser, cosign, syft, gh, jq) and a `snapshot` CI job build and check snapshot artifacts; the check job shellchecks the release scripts and audits the release workflow. Refines
 [0005](0005-go-single-binary-nix.md); follows
 [0008](0008-tests-and-pr-flow.md) and [0013](0013-ci-trust-model.md).
 Amended by [0024](0024-merge-commits.md): with merge commits, "every

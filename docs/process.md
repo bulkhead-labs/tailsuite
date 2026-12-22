@@ -39,8 +39,9 @@ and design questions live from GitHub, so it can't drift on its own.
 ## A pull request, start to finish
 
 Lint and unit tests (including the status page's Node-run plan tests,
-[0041](decisions/0041-status-page-plan-tests.md)) and the DCO sign-off
-check run on every push to a pull request
+[0041](decisions/0041-status-page-plan-tests.md)), the release snapshot
+build and its artifact checks ([0045](decisions/0045-release-pipeline.md)),
+and the DCO sign-off check run on every push to a pull request
 ([0018](decisions/0018-go-toolchain-flake-ci.md),
 [0040](decisions/0040-dco-check-in-ci.md)). The heavy tiers in steps 2 and
 4 arrive with #13. Until then, the `pr-ready` checklist and the reviewer
@@ -160,6 +161,25 @@ without the maintainer; merges follow 0013 and its amendment
 - **Every tag is the maintainer's.** Releases are immutable once
   published, and signatures are verified against the exact release-workflow
   identity.
+- **A release is one approved job that publishes last**
+  ([0045](decisions/0045-release-pipeline.md)): on a `v*` tag, `release.yml`
+  enters the `release` environment (the maintainer approves it), validates
+  the tag and absence of an existing release, builds and signs with
+  GoReleaser (`--skip=publish`), builds and pushes the container image,
+  drafts the release, checks the asset list, pushes the Homebrew formula,
+  and publishes the release last. Its only credentials are the job token
+  and, in per-step environments, `HOMEBREW_TAP_TOKEN` and `GHCR_TOKEN`
+  from `release`; no job has `packages: write`, no cache is restored, and
+  no event text enters `run:`. The `verify` job runs with `contents: read`
+  and no secrets and checks the published assets, exact cosign identity,
+  container digest, install script and tap formula.
+- **Maintainer prerequisites for the first tag:** create
+  `bulkhead-labs/homebrew-tap` and the public
+  `ghcr.io/bulkhead-labs/tailsuite` package themselves, confirm the agent
+  has no write on either, store only `HOMEBREW_TAP_TOKEN` (Contents write
+  on the tap) and `GHCR_TOKEN` (classic PAT with
+  `write:packages`/`read:packages`) in `release`, and prove a branch
+  workflow's `permissions: packages: write` push is refused (#2).
 
 See [decision 0013](decisions/0013-ci-trust-model.md).
 

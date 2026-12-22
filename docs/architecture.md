@@ -46,6 +46,13 @@
   `tests/` unchanged. Both engines read the export back through their
   existing paths, and `Compare` compares structured results while ignoring
   prose and probe detail.
+- the release pipeline (#2, [0045](decisions/0045-release-pipeline.md)):
+  `.goreleaser.yml`, `cmd/tailsuite-release` and `internal/release`,
+  `scripts/install.sh.in` and the release scripts, `Dockerfile`, the
+  `snapshot` job in `ci.yml`, and the tag-only `release.yml` with its
+  secret-free `verify` job. Snapshots build on every PR and main push;
+  a maintainer's `v*` tag in the approved `release` environment builds,
+  signs, publishes and verifies the release.
 
 The rest describes the intended design, and the open questions are linked
 where they apply. Update it in the same pull request as any change to it.
@@ -190,7 +197,7 @@ Built ([0030](decisions/0030-the-cli.md)); `up`, `test`, `down` and
 | `tailsuite test [--profile <name>] [--engine <name>] [--only <label>] [--skip <label>] [--run <regex>] [--strict] [--json] [--junit <file>]` | Runs the suite on the lab `up` holds, after applying the current policy, or on a lab of its own. The profile picks the engine, the tests and the strictness, and flags override it. The page's Run bar uses the same path ([0038](decisions/0038-page-runs.md)). Exit codes: 0 fine, 1 a FAIL, 2 nothing proven or unproven under strict, 3 couldn't run ([0015](decisions/0015-test-file-labels-profiles.md)) |
 | `tailsuite capabilities [--json]` | Prints what each engine does natively, after a rewrite, or refuses ([0016](decisions/0016-engine-interface-capabilities.md)) |
 | `tailsuite down [--run <id> \| --all]` | Tears down the project's lab (ending a detached `up`), a run by its ID, or every run |
-| `tailsuite upgrade tofu [--force]` | Writes this release's `tofu/tailsuite.tf`, leaving the values alone; an edited copy only with `--force` ([0032](decisions/0032-the-opentofu-module.md)) |
+| `tailsuite upgrade tofu [--force]` | Writes this release's `tofu/tailsuite.tf` and shipped `.terraform.lock.hcl`, leaving the values alone; an edited module only with `--force` ([0032](decisions/0032-the-opentofu-module.md), [0045](decisions/0045-release-pipeline.md)) |
 | `tailsuite export tofu [--dir <source>] [--force] [<dest>]` | Writes `<dest>/tofu/tailsuite.tf` (this release's shipped module) and `tofu/tailnet.auto.tfvars` (the declared model's tagged devices, sorted) from the source project; `<dest>` defaults to the source and must exist. Refuses existing files unless `--force` (which replaces only those two) and any other `tofu/` entry; validates with `CheckProject` in a temp directory before moving the files into place, and prints the files and device/tagged counts ([0044](decisions/0044-tofu-export-and-roundtrip.md)) |
 
 Outside a project, `up`, `test` and `export tofu` (and `down` when there's
@@ -199,6 +206,11 @@ folder, name it, and say to `cd` to the project, pass `--dir`, or run
 `tailsuite init`. A project missing `policy.hujson` or `lab.yaml` names the
 missing file.
 `down --run <id>` and `down --all` work anywhere.
+`init` writes the module but not the lock file. `upgrade tofu` writes both
+the shipped module and lock; if your project's own `tofu init` wrote a
+lock and the provider pin moved, run `tofu init -upgrade` too (or let
+`upgrade tofu` write the shipped lock; a refusal with `--force` needed
+changes neither file).
 
 On the Tailscale engine, the throwaway tailnet's credentials never touch
 disk: Ctrl-C, or `down` while `up` still holds the lab, deletes the
@@ -221,15 +233,64 @@ Planned:
 
 ## Distribution
 
-One signed Go binary, built by goreleaser
-([0005](decisions/0005-go-single-binary-nix.md)):
+One signed Go binary, built by GoReleaser ([0005](decisions/0005-go-single-binary-nix.md),
+[0045](decisions/0045-release-pipeline.md)):
 
-- **Channels:** Homebrew, an install script, `go install`, release
-  binaries, a container image and a GitHub Action.
-- **Signed** with cosign, with an SBOM and provenance.
-- **Embedded:** the UI and the node agent.
-- **Pinned:** lab images by digest.
-- **OpenTofu** is fetched pinned and checksummed if it isn't installed.
+- **Channels built:** release archives for linux and darwin on amd64 and
+  arm64, an install script, a Homebrew formula in
+  `bulkhead-labs/homebrew-tap`, and a multi-arch container image. `go
+  install github.com/bulkhead-labs/tailsuite/cmd/tailsuite@vX.Y.Z` works
+  from the tag; a GitHub Action is still to come (#30).
+- **Release assets** for tag `vX.Y.Z` (37 files): the four
+  `tailsuite_<version>_<os>_<arch>.tar.gz` archives, each containing
+  `tailsuite`, `LICENSE` and `README.md`; `checksums.txt`; a CycloneDX
+  `...tar.gz.sbom.json` per archive; `install.sh` (version-stamped, never a
+  "latest" lookup); `provenance.json` (SLSA v1 predicate naming the tag,
+  commit, run and subject hashes); `digests.txt` (the container's
+  digest-only reference); `image.sbom.json` and `image.provenance.json`;
+  and cosign keyless `.sigstore.json` bundles for every blob, with
+  `.slsaprovenance1.sigstore.json` attestations on each archive and
+  `checksums.txt` and `.cyclonedx.sigstore.json` attestations on each
+  archive.
+- **Verification:** every signature and attestation is pinned to the
+  exact identity
+  `https://github.com/bulkhead-labs/tailsuite/.github/workflows/release.yml@refs/tags/vX.Y.Z`,
+  issuer `https://token.actions.githubusercontent.com`, workflow
+  repository `bulkhead-labs/tailsuite`, ref `refs/tags/vX.Y.Z` and trigger
+  `push`; never "latest". For a downloaded blob:
+  `cosign verify-blob --bundle <blob>.sigstore.json --certificate-identity <identity> --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-github-workflow-repository bulkhead-labs/tailsuite --certificate-github-workflow-ref refs/tags/vX.Y.Z --certificate-github-workflow-trigger push <blob>`;
+  `cosign verify-blob-attestation --bundle <blob>.slsaprovenance1.sigstore.json --type slsaprovenance1 ... <blob>`
+  checks an attestation. The install script does the checksum verification
+  itself from the release's `install.sh` asset. The Homebrew formula
+  installs from the archives and does not verify cosign by itself; verify
+  a downloaded archive with the command above first.
+- **Install script:** download `install.sh` from the release page (it is
+  stamped with that tag) and run `sh install.sh`. It maps Linux/Darwin and
+  amd64/arm64, refuses other platforms, uses an existing `cosign` or
+  downloads pinned cosign v3.1.6 verified by the script's embedded
+  SHA-256, verifies `checksums.txt` against the exact identity, checks the
+  archive's SHA-256, installs `tailsuite` to `$TAILSUITE_INSTALL_DIR`
+  (default `$HOME/.local/bin`), and checks `tailsuite version` prints the
+  tag and both embedded agents.
+- **Container:** `ghcr.io/bulkhead-labs/tailsuite:vX.Y.Z` only (no
+  `latest`), multi-arch linux/amd64 and linux/arm64, from
+  `gcr.io/distroless/static-debian12:nonroot` pinned by digest, nonroot
+  with CA certificates, no shell and no OpenTofu. The binary embeds the
+  UI, templates, shipped tofu and both node agents. Verify the tag's
+  digest against `digests.txt`, then
+  `cosign verify <digest-reference> ...` and
+  `cosign verify-attestation --type slsaprovenance1 ...` /
+  `--type cyclonedx ...` with the same identity flags. Run it with the
+  project and Docker socket mounted, for example
+  `docker run --rm --user "$(id -u):$(id -g)" --group-add
+  "$(stat -c %g /var/run/docker.sock)" -v /var/run/docker.sock:/var/run/docker.sock
+  -v "$PWD:/work" -w /work ghcr.io/bulkhead-labs/tailsuite@sha256:... init
+  --template startup .`; `init`, `export`, headscale labs and `version`
+  work, while the Tailscale engine's OpenTofu work needs a pinned `tofu`
+  mounted or on `PATH`.
+- **Pinned:** lab images and the distroless base by digest; cosign's
+  download by version and SHA-256; tools through the locked flake.
+- **OpenTofu** is fetched pinned and checksummed when it isn't installed.
 
 Templates live in the binary. A public quick-start template repository is
 generated from the same source on each release, and is never edited by hand.

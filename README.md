@@ -5,7 +5,9 @@ local lab, on real Tailscale clients, sends real traffic between them, and
 shows what can actually reach what. Then it helps you lock it down, proves
 the lockdown works on every pull request, and deploys it through OpenTofu.
 
-> **Status: building the first milestone.** Nothing to install yet.
+> **Status: building the first milestone.** No release is published yet;
+> the release pipeline is built and waits on the Homebrew tap, the container
+> package and the first tag ([0045](docs/decisions/0045-release-pipeline.md)).
 > Built from source, `init`, `up` (with its local UI), `test`, `down` and
 > `export tofu` work on headscale and, with the test organization's OAuth
 > client in `TAILSCALE_OAUTH_CLIENT_ID/SECRET`, on Tailscale throwaway
@@ -48,6 +50,35 @@ tailsuite deploy                    # lab tests → tofu plan → blast-radius d
   gated step.
 - **Local first.** Your policy and your credentials stay on your machine or
   in your CI.
+
+## Install (when a release is published)
+
+Once a release is tagged (for example `v0.1.0`), it ships linux and darwin
+amd64/arm64 binaries, an install script, a Homebrew formula and a
+multi-arch container image, all signed keyless with cosign and pinned to
+the release workflow's exact identity. Nothing here looks up "latest".
+
+- **Homebrew:**
+  `brew install bulkhead-labs/tap/tailsuite` (the formula installs the
+  archive; it does not verify cosign by itself).
+- **Install script:** download `install.sh` from the
+  [release page](https://github.com/bulkhead-labs/tailsuite/releases) for
+  the tag you want and run `sh install.sh`. It verifies the release's
+  `checksums.txt` with cosign against the exact identity, verifies the
+  archive, installs to `$HOME/.local/bin` (or `$TAILSUITE_INSTALL_DIR`),
+  and checks `tailsuite version` and both embedded node agents.
+- **Container:** `ghcr.io/bulkhead-labs/tailsuite:vX.Y.Z` (multi-arch,
+  nonroot distroless, no shell and no OpenTofu); verify its digest against
+  the release's `digests.txt` and its cosign signature/attestations before
+  use.
+- **Verification:** every blob has a cosign bundle and provenance/SBOM
+  attestations pinned to
+  `https://github.com/bulkhead-labs/tailsuite/.github/workflows/release.yml@refs/tags/vX.Y.Z`,
+  issuer `https://token.actions.githubusercontent.com`, workflow
+  repository `bulkhead-labs/tailsuite`, ref `refs/tags/vX.Y.Z` and trigger
+  `push`. See the [architecture](docs/architecture.md#distribution) for
+  the exact `cosign verify-blob` / `cosign verify` commands and container
+  mounts.
 
 More in the [architecture](docs/architecture.md) and the
 [decisions](docs/decisions/README.md).

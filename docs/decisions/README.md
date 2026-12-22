@@ -11,7 +11,7 @@ table in the same PR.
 | [0002](0002-two-engines.md) | Two engines from M1: headscale and Tailscale throwaway tailnets | Accepted 2026-10-23; refined by 0016 |
 | [0003](0003-docker-one-container-per-node.md) | Docker, one container per node, kernel TUN, TLS in the lab | Accepted 2026-10-23; refined by 0016; amended by 0019 |
 | [0004](0004-opentofu-owns-config.md) | OpenTofu owns the tailnet config; tailsuite owns the machines | Accepted 2026-10-24; amended by 0014; built in 0032 |
-| [0005](0005-go-single-binary-nix.md) | Go, one signed binary, Nix for development | Accepted 2026-10-24 |
+| [0005](0005-go-single-binary-nix.md) | Go, one signed binary, Nix for development | Accepted 2026-10-24; amended by 0045 |
 | [0006](0006-apache-2-dco-open-core.md) | Apache-2.0, DCO sign-off, open core later | Accepted 2026-10-24; amended by 0024 |
 | [0007](0007-read-only-by-default.md) | Read-only by default; earn each permission; local first | Accepted 2026-10-24 |
 | [0008](0008-tests-and-pr-flow.md) | Test tiers, draft PRs, the user-journey suite | Accepted 2026-10-24 |
@@ -19,12 +19,12 @@ table in the same PR.
 | [0010](0010-public-tracking-in-issues.md) | All work tracked in public GitHub issues | Accepted 2026-10-24 |
 | [0011](0011-name-tailsuite.md) | The name is tailsuite | Accepted 2026-10-24 |
 | [0012](0012-status-page-hosting.md) | The status page: GitHub Pages from `docs/`, no build | Accepted 2026-10-24; context amended by 0013; amended by 0041 |
-| [0013](0013-ci-trust-model.md) | Agents write CI; nothing merges or ships without the maintainer | Accepted 2026-10-24; settings in place (#39); amended by 0037 |
+| [0013](0013-ci-trust-model.md) | Agents write CI; nothing merges or ships without the maintainer | Accepted 2026-10-24; settings in place (#39); amended by 0037 and 0045 |
 | [0014](0014-tailnet-model-and-project-layout.md) | The tailnet model, and which project file owns each fact | Accepted 2026-10-24; `lab.yaml` sketch refined by 0015 and 0016; allow-list amended by 0032; amended by 0044 |
 | [0015](0015-test-file-labels-profiles.md) | The test file, labels and profiles | Accepted 2026-10-25 |
 | [0016](0016-engine-interface-capabilities.md) | The engine interface and the capability matrix | Accepted 2026-10-25; amended by 0021, 0025 and 0043 |
 | [0017](0017-local-ui.md) | The local UI: the map first, localhost only, no build step | Accepted 2026-10-25; built and amended by 0031; amended by 0036, 0038 and 0041 |
-| [0018](0018-go-toolchain-flake-ci.md) | The Go toolchain, the flake, and CI for lint and unit tests | Accepted 2026-10-25; amended by 0024; extended by 0040; amended by 0041 |
+| [0018](0018-go-toolchain-flake-ci.md) | The Go toolchain, the flake, and CI for lint and unit tests | Accepted 2026-10-25; amended by 0024; extended by 0040; amended by 0041 and 0045 |
 | [0019](0019-docker-sandbox.md) | The Docker sandbox, and agents controlled through it | Accepted 2026-10-25; amended by 0030, 0042 and 0043 |
 | [0020](0020-node-agent.md) | The node agent: it lives with the node, and sessions come and go | Accepted 2026-10-25; amended by 0030 |
 | [0021](0021-empty-grants-and-the-marker-on-tailscale.md) | An empty `grants` section denies everything, and the marker holds on Tailscale | Accepted 2026-10-25; amended by 0043 |
@@ -33,12 +33,12 @@ table in the same PR.
 | [0024](0024-merge-commits.md) | Pull requests merge with merge commits, not squash | Accepted 2026-10-26; amended by 0029 |
 | [0025](0025-headscale-engine.md) | The headscale engine: its lab, its copy of the policy, and readiness | Accepted 2026-10-26 |
 | [0026](0026-test-runner.md) | The test runner: reading traffic into results | Accepted 2026-10-26 |
-| [0027](0027-embedded-agent.md) | The tailsuite binary carries the node agent | Accepted 2026-10-26 |
+| [0027](0027-embedded-agent.md) | The tailsuite binary carries the node agent | Accepted 2026-10-26; built into releases by 0045 |
 | [0028](0028-review-tiers.md) | Reviews are sized to the PR | Accepted 2026-10-26 |
 | [0029](0029-stacked-prs-need-reapproval.md) | A stacked pull request needs a fresh approval once the one below merges | Accepted 2026-10-26; amended by 0037 |
 | [0030](0030-the-cli.md) | The CLI, and how its commands share a lab | Accepted 2026-10-26; amended by 0033, 0032, 0038, 0043 and 0044 |
 | [0031](0031-the-local-ui-built.md) | The local UI, as built | Accepted 2026-10-26; amended by 0035, 0036, 0038 and 0041 |
-| [0032](0032-the-opentofu-module.md) | The OpenTofu module, the allow-list, and the run directory | Accepted 2026-10-26; amended by 0043 and 0044 |
+| [0032](0032-the-opentofu-module.md) | The OpenTofu module, the allow-list, and the run directory | Accepted 2026-10-26; amended by 0043, 0044 and 0045 |
 | [0033](0033-up-start-and-stop-options.md) | How `up` starts and stops: detach, clean, and lab.yaml's defaults | Accepted 2026-10-26 |
 | [0034](0034-token-economy.md) | Lean agent sessions: one per issue, short prompts and replies | Accepted 2026-10-26 |
 | [0035](0035-map-lines-rules-and-lock.md) | The map: one line per direction, rules in words, locked by default | Accepted 2026-11-08; amended in part by 0036 |
@@ -51,3 +51,4 @@ table in the same PR.
 | [0042](0042-sandbox-isolated-gateway.md) | Isolated lab networks from the host gateway on Docker 28+, with a warning on older engines | Accepted 2026-12-21; amends 0019 |
 | [0043](0043-tailscale-engine-and-cleanup.md) | The Tailscale throwaway-tailnet engine and its cleanup job | Accepted 2026-12-21; amends 0016, 0021, 0030, 0032 and 0038 |
 | [0044](0044-tofu-export-and-roundtrip.md) | Exporting tofu and the round-trip check | Accepted 2026-12-21; amends 0014, 0030 and 0032 |
+| [0045](0045-release-pipeline.md) | The release pipeline: GoReleaser, a helper, install script, formula, container, signatures and verification | Accepted 2026-12-22; amends 0005, 0013, 0018, 0027 and 0032 |

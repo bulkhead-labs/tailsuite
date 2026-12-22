@@ -1,6 +1,6 @@
 # 0013: Agents write CI; nothing merges or ships without the maintainer
 
-Status: **accepted** (2026-10-24). The maintainer's settings: **in place** (2026-10-24, #39). Amended by [0037](0037-standing-merge-approval.md): the agent's account may merge its own reviewed, CI-green PRs through the maintainer's ruleset bypass; the maintainer keeps rulesets, environments, secrets, tags and releases.
+Status: **accepted** (2026-10-24). The maintainer's settings: **in place** (2026-10-24, #39). Amended by [0037](0037-standing-merge-approval.md): the agent's account may merge its own reviewed, CI-green PRs through the maintainer's ruleset bypass; the maintainer keeps rulesets, environments, secrets, tags and releases. Amended by [0045](0045-release-pipeline.md): the release job builds and signs with GoReleaser (`--skip=publish`), drafts and uploads the release, pushes the formula and publishes last; the secret-free verify job checks the published channels; `HOMEBREW_TAP_TOKEN` and `GHCR_TOKEN` are the `release` environment's only credentials.
 
 - **Read from the API:** the rulesets, the environments, and that the agent
   can't bypass either ruleset.

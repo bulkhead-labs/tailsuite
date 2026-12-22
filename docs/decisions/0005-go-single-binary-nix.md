@@ -1,6 +1,6 @@
 # 0005: Go, one signed binary, Nix for development
 
-Status: **accepted** (2026-10-24).
+Status: **accepted** (2026-10-24). Amended by [0045](0045-release-pipeline.md): GoReleaser builds and signs the binary, archives, checksums and SBOMs; the release helper renders the install script, formula and provenance; buildx builds the container; the release job publishes.
 
 ## Decision
 

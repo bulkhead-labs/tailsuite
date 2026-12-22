@@ -6,8 +6,9 @@ sections for #10. Amends 0014 (the export details and compare projection),
 [0030](0030-the-cli.md) (`tailsuite export tofu` is built, with its flags
 and output) and [0032](0032-the-opentofu-module.md) (no change to the run
 directory; an exported project's module and values are checked and copied
-the same way). The "Runs in the user-journey suite" checkbox stays
-unticked until #13 wires the step defined below.
+the same way). The "Runs in the user-journey suite" checkbox is wired by
+[0046](0046-journey-suite-and-ci-triggers.md) (#13); the real Tailscale
+proof remains with #110 and the nightly tier.
 
 ## Context
 

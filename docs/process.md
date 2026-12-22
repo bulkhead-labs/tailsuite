@@ -43,15 +43,24 @@ Lint and unit tests (including the status page's Node-run plan tests,
 build and its artifact checks ([0045](decisions/0045-release-pipeline.md)),
 and the DCO sign-off check run on every push to a pull request
 ([0018](decisions/0018-go-toolchain-flake-ci.md),
-[0040](decisions/0040-dco-check-in-ci.md)). The heavy tiers in steps 2 and
-4 arrive with #13. Until then, the `pr-ready` checklist and the reviewer
-agent are those checks.
+[0040](decisions/0040-dco-check-in-ci.md)). On ready PRs, pushes to ready
+PRs and manual dispatch, `.github/workflows/journey.yml` runs integration
+on headscale, the built-artifact user journey and the Playwright UI smoke
+tier with no secrets; `.github/workflows/tailscale.yml` runs the real
+Tailscale journey/fixture recording and compiled-filter check nightly on
+`main`, and for a branch only in `branch-run` with the maintainer's
+approval each run. These checks are not ruleset-required while a job
+skipped by its `if:` can report success; the `pr-ready` checklist and the
+reviewer agent still check the run on the head commit
+([0046](decisions/0046-journey-suite-and-ci-triggers.md)).
 
 1. **Open it as a draft**, linked to its issue (`Closes #n`), using the
    [template](../.github/pull_request_template.md). Drafts run lint, unit
    tests and the DCO sign-off check only.
-2. **Need the heavy tests early?** Run the journey workflow by hand on the
-   branch (`workflow_dispatch`).
+2. **Need the heavy tests early?** Run `journey.yml` by hand on the
+   branch (`workflow_dispatch`, no inputs). Real Tailscale on a branch
+   runs `tailscale.yml` by `workflow_dispatch` in `branch-run`, which
+   needs the maintainer's approval of the run's `headSha` each time.
 3. **Before marking it ready, run the `pr-ready` skill**
    (`.claude/skills/pr-ready`). It walks the
    [definition of done](plan.md#definition-of-done) and updates the docs,
@@ -63,8 +72,8 @@ agent are those checks.
    the highest effort for design, and for review the effort of the PR's
    tier: `high`, or `xhigh` for critical paths
    ([0028](decisions/0028-review-tiers.md)).
-4. **Fix the findings, then mark it ready.** The integration and
-   user-journey tiers run, and must pass.
+4. **Fix the findings, then mark it ready.** The integration,
+   user-journey and UI smoke tiers run and must pass.
    When the last PR of a group is ready, the **`review-artifact` skill**
    builds one review page for a group of PRs that deliver one piece
    together, once all are ready: the scope against the issues, what it
@@ -154,7 +163,18 @@ without the maintainer; merges follow 0013 and its amendment
   - `branch-run` serves any branch, and the maintainer approves every run,
     after reading the run's own commit (`headSha`) against `main`,
     workflows first.
-- **PR tiers run on headscale**, with no secrets.
+- **PR tiers run on headscale**, with no secrets: `.github/workflows/journey.yml`
+  runs integration, the user journey from the GoReleaser snapshot
+  artifact, and the UI smoke test on ready PRs and dispatch
+  ([0046](decisions/0046-journey-suite-and-ci-triggers.md)).
+- **Real Tailscale tiers run only in `.github/workflows/tailscale.yml`:**
+  nightly on `main` in `nightly`, and on demand in `branch-run`, using
+  only the test organization's `TAILSCALE_OAUTH_CLIENT_ID/SECRET`; the
+  nightly fixture recording uploads only a sanitized candidate for a PR,
+  never raw API responses or logs, and never auto-commits. The release
+  workflow's secret-free `published` job checks the installed channels on
+  Linux and macOS once a tag exists, and stays unexercised until the
+  first tag.
 - **A branch workflow can raise its `GITHUB_TOKEN`.** A release is trusted
   because of its tag, immutability and signature, never because of a
   token's scope.

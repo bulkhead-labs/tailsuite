@@ -16,11 +16,12 @@ import (
 // FixtureMeta is the organization/tailnet metadata a recording source
 // supplies for real-value rejection and replacement.
 type FixtureMeta struct {
-	OrgID          string
-	OrgName        string
-	TailnetID      string
-	TailnetDNSName string
-	Secrets        []string
+	OrgID              string
+	OrgName            string
+	TailnetID          string
+	TailnetDNSName     string
+	TailnetDisplayName string
+	Secrets            []string
 }
 
 // FixtureSource is the API surface the recorder reads. In production it is
@@ -59,7 +60,8 @@ func RecordFromSource(ctx context.Context, src FixtureSource, committedDir, repo
 	raw := RawFixture{
 		OrgID: meta.OrgID, OrgName: meta.OrgName,
 		TailnetID: meta.TailnetID, TailnetDNSName: meta.TailnetDNSName,
-		Policy: pol, Devices: devices, Users: users, Settings: settings,
+		TailnetDisplayName: meta.TailnetDisplayName,
+		Policy:             pol, Devices: devices, Users: users, Settings: settings,
 	}
 	candidate, err := Sanitize(raw, SanitizeOptions{
 		Recorded:        true,
@@ -67,19 +69,19 @@ func RecordFromSource(ctx context.Context, src FixtureSource, committedDir, repo
 		Sanitizer:       FixtureSanitizer,
 		Note:            "Sanitized recording from a throwaway API-only tailnet; synthetic IDs, names, domains, IPs and users.",
 		Secrets:         meta.Secrets,
-		ExtraRealValues: []string{meta.OrgName, meta.OrgID, meta.TailnetDNSName},
+		ExtraRealValues: []string{meta.OrgName, meta.OrgID, meta.TailnetDNSName, meta.TailnetDisplayName},
 	})
 	if err != nil {
 		return Fixture{}, err
 	}
-	if err := os.MkdirAll(reportDir, 0o755); err != nil {
+	if err := os.MkdirAll(reportDir, 0o750); err != nil {
 		return Fixture{}, err
 	}
 	cb, err := NormalizedJSON(candidate)
 	if err != nil {
 		return Fixture{}, err
 	}
-	if err := os.WriteFile(filepath.Join(reportDir, FixtureCandidate), cb, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(reportDir, FixtureCandidate), cb, 0o600); err != nil {
 		return Fixture{}, err
 	}
 	committed, err := LoadFixture(committedDir)
@@ -91,7 +93,7 @@ func RecordFromSource(ctx context.Context, src FixtureSource, committedDir, repo
 		return Fixture{}, err
 	}
 	if diff != "" {
-		if err := os.WriteFile(filepath.Join(reportDir, FixtureDiffFile), []byte(diff), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(reportDir, FixtureDiffFile), []byte(diff), 0o600); err != nil {
 			return Fixture{}, err
 		}
 	}
@@ -195,11 +197,15 @@ func RecordAPI(ctx context.Context, creds tailscale.OAuthClient, baseURL, commit
 	}
 	src := tailnetFixtureSource{
 		meta: FixtureMeta{
-			OrgID:          tn.OrgID,
-			OrgName:        tn.DisplayName,
-			TailnetID:      tn.ID,
-			TailnetDNSName: tn.DNSName,
-			Secrets:        []string{creds.Secret, tn.OAuthClient.Secret},
+			// The tailnet create response carries the organization ID but
+			// not its display name. Leave OrgName empty and fail closed on
+			// settings/org strings rather than treating the throwaway
+			// tailnet display name as the organization's identity.
+			OrgID:              tn.OrgID,
+			TailnetID:          tn.ID,
+			TailnetDNSName:     tn.DNSName,
+			TailnetDisplayName: tn.DisplayName,
+			Secrets:            []string{creds.Secret, tn.OAuthClient.Secret},
 		},
 		client: client,
 	}

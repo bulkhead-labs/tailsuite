@@ -69,14 +69,15 @@ type FixtureUser struct {
 // RawFixture is the un-sanitized shape a recorder collects. It is never
 // marshaled to disk.
 type RawFixture struct {
-	OrgID          string
-	OrgName        string
-	TailnetID      string
-	TailnetDNSName string
-	Policy         []byte
-	Devices        []RawDevice
-	Users          []RawUser
-	Settings       map[string]any
+	OrgID              string
+	OrgName            string
+	TailnetID          string
+	TailnetDNSName     string
+	TailnetDisplayName string
+	Policy             []byte
+	Devices            []RawDevice
+	Users              []RawUser
+	Settings           map[string]any
 }
 
 // RawDevice is one device from the API before sanitization.
@@ -131,13 +132,16 @@ func ValidateFixture(f Fixture) error {
 	if err := rejectSecrets(string(b), nil); err != nil {
 		return fmt.Errorf("fixture: %w", err)
 	}
+	if err := checkSyntheticEmails(string(b)); err != nil {
+		return fmt.Errorf("fixture: %w", err)
+	}
 	return nil
 }
 
 // LoadFixture reads fixture.json from dir.
 func LoadFixture(dir string) (Fixture, error) {
 	path := filepath.Join(dir, FixtureFileName)
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // G304: path is the caller's fixture directory (repo fixture or test temp dir)
 	if err != nil {
 		return Fixture{}, err
 	}

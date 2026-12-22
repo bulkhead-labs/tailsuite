@@ -45,9 +45,12 @@ func sampleRaw() RawFixture {
 			{ID: "usr-real-2", LoginName: "bob@acme-example.com", DisplayName: "Bob Realname", Role: "member"},
 		},
 		Settings: map[string]any{
-			"dnsName": "acme-example.ts.net",
-			"owner":   "alice@acme-example.com",
-			"nested":  map[string]any{"address": "100.77.0.5", "count": 2},
+			"dnsName":  "acme-example.ts.net",
+			"owner":    "alice@acme-example.com",
+			"outsider": "outside-only@acme-example.com",
+			"org":      "Acme Example Networks",
+			"note":     "Reach outsidereview@acme-example.com for access",
+			"nested":   map[string]any{"address": "100.77.0.5", "count": 2},
 		},
 	}
 }
@@ -74,7 +77,8 @@ func TestSanitizeReplacesEverythingDeterministically(t *testing.T) {
 	out := string(aj)
 	for _, real := range []string{
 		"org-real-1234567890", "Acme Example", "tailnet-real-999999", "acme-example.ts.net",
-		"alice@acme-example.com", "bob@acme-example.com", "real-laptop", "real-db",
+		"alice@acme-example.com", "bob@acme-example.com", "outside-only@acme-example.com",
+		"outsidereview@acme-example.com", "real-laptop", "real-db",
 		"dev-real-0001", "n-real-0001", "100.77.0.5", "100.77.0.9", "fd7a:115c:a1e0::99",
 		"Alice Realname", "2026-12-20T10:11:12Z",
 	} {
@@ -88,6 +92,15 @@ func TestSanitizeReplacesEverythingDeterministically(t *testing.T) {
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("sanitized output lacks %q:\n%s", want, out)
+		}
+	}
+	emails := emailRE.FindAllString(out, -1)
+	if len(emails) == 0 {
+		t.Errorf("sanitized output has no synthetic emails: %s", out)
+	}
+	for _, e := range emails {
+		if !syntheticEmailRE.MatchString(e) {
+			t.Errorf("sanitized output contains non-synthetic email %q", e)
 		}
 	}
 	if a.Devices[0].User != "tagged-devices" && a.Devices[0].User == "" {
@@ -107,10 +120,6 @@ func TestSanitizeRejectsSecretsAndRealValues(t *testing.T) {
 			o.Secrets = []string{"oauth-secret-xyz"}
 			r.Policy = []byte(`{"grants": [], "note": "oauth-secret-xyz"}`)
 		},
-		"surviving real org value": func(r *RawFixture, o *SanitizeOptions) {
-			o.ExtraRealValues = []string{"Another Real Org Name"}
-			r.Settings["org"] = "Another Real Org Name"
-		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -120,13 +129,80 @@ func TestSanitizeRejectsSecretsAndRealValues(t *testing.T) {
 			if _, err := Sanitize(raw, opts); err == nil {
 				t.Fatal("sanitize accepted forbidden input")
 			} else {
-				for _, real := range []string{"tskey-auth-k1234567890", "oauth-secret-xyz", "Another Real Org Name"} {
+				for _, real := range []string{"tskey-auth-k1234567890", "oauth-secret-xyz"} {
 					if strings.Contains(err.Error(), real) {
 						t.Errorf("error leaks raw value: %v", err)
 					}
 				}
 			}
 		})
+	}
+}
+
+func TestSanitizeSettingsOnlyEmailAndOrgName(t *testing.T) {
+	raw := RawFixture{
+		OrgID:   "org-hidden-real-999",
+		OrgName: "Hidden Real Org Name 42",
+		Policy:  []byte(`{"tagOwners": {}, "grants": []}`),
+		Settings: map[string]any{
+			"owner":   "outsider@acme-example.com",
+			"contact": "Reach outsider@acme-example.com or Hidden Real Org Name 42",
+			"org":     "Hidden Real Org Name 42",
+			"nested": map[string]any{
+				"email": "second.Outsider@Acme-Example.com",
+				"note":  "arbitrary real organization text",
+			},
+			"items":         []any{"third@acme-example.com", "Hidden Real Org Name 42"},
+			"stringSlice":   []string{"fourth@acme-example.com", "plain text"},
+			"stringMapping": map[string]string{"org": "Hidden Real Org Name 42"},
+		},
+	}
+	out, err := Sanitize(raw, SanitizeOptions{Recorded: true, Source: FixtureAPISource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(out)
+	text := string(b)
+	for _, forbidden := range []string{
+		"acme-example.com", "outsider", "Hidden Real Org Name 42", "org-hidden-real-999",
+		"arbitrary real organization text", "second.Outsider", "third@", "fourth@",
+	} {
+		if strings.Contains(text, forbidden) {
+			t.Errorf("sanitized output still contains %q:\n%s", forbidden, text)
+		}
+	}
+	emails := emailRE.FindAllString(text, -1)
+	if len(emails) == 0 {
+		t.Fatalf("settings-only emails produced no synthetic emails: %s", text)
+	}
+	for _, e := range emails {
+		if !syntheticEmailRE.MatchString(e) {
+			t.Errorf("non-synthetic email in output: %q", e)
+		}
+	}
+	if !strings.Contains(text, "synthetic-setting-") {
+		t.Errorf("arbitrary settings strings weren't replaced: %s", text)
+	}
+}
+
+func TestValidateFixtureRejectsNonSyntheticEmail(t *testing.T) {
+	f := Fixture{
+		Schema:     FixtureSchema,
+		Version:    FixtureVersion,
+		Provenance: Provenance{Recorded: true, Source: FixtureAPISource, Sanitizer: FixtureSanitizer},
+		Policy:     `{"grants": []}`,
+		Devices:    []FixtureDevice{},
+		Users:      []FixtureUser{},
+		Settings:   map[string]any{"owner": "outsider@acme-example.com"},
+	}
+	if err := ValidateFixture(f); err == nil {
+		t.Fatal("ValidateFixture accepted a non-synthetic email")
+	}
+	if err := checkSyntheticEmails("user01@example.com"); err != nil {
+		t.Errorf("synthetic email rejected: %v", err)
+	}
+	if err := checkSyntheticEmails("outsider@acme-example.com"); err == nil {
+		t.Error("non-synthetic email accepted")
 	}
 }
 
@@ -204,9 +280,21 @@ func TestRecordFromSourceSeedCandidateAndCompare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, real := range []string{"Acme Example", "alice@acme-example.com", "super-secret-oauth-value"} {
+	for _, real := range []string{
+		"Acme Example", "alice@acme-example.com", "outside-only@acme-example.com",
+		"outsidereview@acme-example.com", "super-secret-oauth-value",
+	} {
 		if strings.Contains(string(cb), real) {
 			t.Errorf("candidate artifact contains %q", real)
+		}
+	}
+	emails := emailRE.FindAllString(string(cb), -1)
+	if len(emails) == 0 {
+		t.Errorf("candidate artifact has no synthetic emails")
+	}
+	for _, e := range emails {
+		if !syntheticEmailRE.MatchString(e) {
+			t.Errorf("candidate artifact contains non-synthetic email %q", e)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(reportDir, FixtureDiffFile)); err != nil {

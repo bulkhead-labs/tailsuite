@@ -388,7 +388,7 @@ func (r *Report) AddRecordingResult(status, detail string, err error) {
 // WriteArtifacts writes report.json, junit.xml and summary.txt into dir.
 // Only structured results and the summary are written; no raw logs.
 func WriteArtifacts(dir string, rep Report) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(rep, "", "  ")
@@ -396,17 +396,17 @@ func WriteArtifacts(dir string, rep Report) error {
 		return err
 	}
 	b = append(b, '\n')
-	if err := os.WriteFile(filepath.Join(dir, "report.json"), b, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "report.json"), b, 0o600); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "summary.txt"), []byte(rep.SummaryLine+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "summary.txt"), []byte(rep.SummaryLine+"\n"), 0o600); err != nil {
 		return err
 	}
 	var jb strings.Builder
 	if err := WriteJUnit(&jb, rep); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "junit.xml"), []byte(jb.String()), 0o644)
+	return os.WriteFile(filepath.Join(dir, "junit.xml"), []byte(jb.String()), 0o600)
 }
 
 // WriteJUnit writes the journey report as JUnit XML. A failed step is a

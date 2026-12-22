@@ -32,7 +32,7 @@ var issueURLRE = regexp.MustCompile(`^https://github\.com/bulkhead-labs/tailsuit
 // LoadQuarantine reads and validates a quarantine YAML file's shape. An
 // empty or absent quarantined list is allowed.
 func LoadQuarantine(path string) (*Quarantine, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // G304: path is the caller's quarantine file (tests/quarantine.yaml or test temp dir)
 	if err != nil {
 		return nil, err
 	}

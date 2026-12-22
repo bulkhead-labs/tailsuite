@@ -1,0 +1,13 @@
+# Quarantined user-journey steps (decision 0046).
+#
+# A flaky step goes here with an open issue, never silently retried. The
+# journey and the lint-tier unit test parse this file and require a known
+# step name and an issue URL; a quarantined step is reported SKIPPED with
+# the issue, never PASS.
+#
+# Entry shape:
+#   - test: <required step name, e.g. test_json>
+#     issue: https://github.com/bulkhead-labs/tailsuite/issues/<n>
+#     added: YYYY-MM-DD
+version: 1
+quarantined: []

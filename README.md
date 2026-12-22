@@ -11,8 +11,11 @@ the lockdown works on every pull request, and deploys it through OpenTofu.
 > Built from source, `init`, `up` (with its local UI), `test`, `down` and
 > `export tofu` work on headscale and, with the test organization's OAuth
 > client in `TAILSCALE_OAUTH_CLIENT_ID/SECRET`, on Tailscale throwaway
-> tailnets (`--engine tailscale` or a profile that names it). `import` and
-> `deploy` are still the plan. Follow along on the
+> tailnets (`--engine tailscale` or a profile that names it). The
+> user-journey suite and its CI tiers are built
+> ([0046](docs/decisions/0046-journey-suite-and-ci-triggers.md)); its
+> import and deploy steps remain explicitly unproven stubs until those
+> milestones land. Follow along on the
 > [status page](https://bulkhead-labs.github.io/tailsuite/), the
 > [plan](docs/plan.md) and the
 > [milestones](https://github.com/bulkhead-labs/tailsuite/milestones).
@@ -90,6 +93,35 @@ pushed to the tap. Nothing here looks up "latest".
 
 More in the [architecture](docs/architecture.md) and the
 [decisions](docs/decisions/README.md).
+
+## Testing
+
+The tiers are in [the plan](docs/plan.md#test-and-release-tiers) and
+[decision 0046](docs/decisions/0046-journey-suite-and-ci-triggers.md).
+
+- **Lint and unit:** `go test ./...` (or `nix develop .#ci --command go
+  test -race ./...`), plus `golangci-lint`, `lychee`, `actionlint`, `zizmor`,
+  `shellcheck`, `nixfmt` and the release scripts as CI runs them.
+- **Integration on headscale:** `nix develop .#ci --command sh -c 'go
+  generate ./internal/agentbin && go test -count=1 -p 1 -tags integration ./...'`
+  with Docker.
+- **User journey (headscale, no credentials):**
+  `nix develop .#default --command sh scripts/journey.sh` builds and
+  verifies the GoReleaser snapshot archive, then drives the extracted
+  binary through init, `up --detach`, `test --json`, the UI link, `export
+  tofu` into a fresh project with `runner.Compare`, a scripted change that
+  must FAIL the deny test, and teardown. Pending import/plan/diff/deploy
+  steps report `SKIPPED` and "not proven" until their issues land.
+- **Real Tailscale (nightly / branch-run):**
+  `scripts/journey.sh --engine tailscale --record-fixtures` and
+  `go test -count=1 -tags tailscale ./internal/engine/tailscale -run
+  TestBareGrantsCompiledFilter -v` need the test organization's
+  `TAILSCALE_OAUTH_CLIENT_ID/SECRET`; on a branch they run through
+  `.github/workflows/tailscale.yml` in `branch-run` with the maintainer's
+  approval each run. Fixtures are sanitized and compared, never
+  auto-committed.
+- **UI smoke:** `nix develop .#default --command go test -count=1 -tags ui
+  ./internal/ui/` (pinned Playwright image with Docker).
 
 ## Contributing
 

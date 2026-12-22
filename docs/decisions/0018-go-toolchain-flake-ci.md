@@ -69,7 +69,10 @@ runs `node --test tests/statuspage/plan.test.cjs`.
 - **Two dev shells, one lock:**
   - `ci` has what CI runs: Go, golangci-lint, lychee, actionlint (with
     shellcheck), zizmor and nixfmt;
-  - `default` adds gopls, goreleaser, OpenTofu, the Docker CLI, gh and jq.
+  - `default` adds gopls, goreleaser, OpenTofu, the Docker CLI, gh and jq
+    (amended by [0046](0046-journey-suite-and-ci-triggers.md): also
+    syft and cosign, so `scripts/journey.sh` builds and checks the
+    GoReleaser snapshot in `.#default`).
 - **The formatter is nixfmt**, nixpkgs' official one, in place of
   nixpkgs-fmt.
 

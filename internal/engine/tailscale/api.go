@@ -624,3 +624,48 @@ func (a *TailnetAPI) DeleteTailnet(ctx context.Context) error {
 	}
 	return nil
 }
+
+// User is one user as the API lists it.
+type User struct {
+	ID          string `json:"id"`
+	LoginName   string `json:"loginName"`
+	DisplayName string `json:"displayName"`
+	Role        string `json:"role,omitempty"`
+}
+
+// ListUsers lists the tailnet's users. API-only throwaway tailnets have no
+// human users, but the endpoint is recorded for #36's import fixture.
+func (a *TailnetAPI) ListUsers(ctx context.Context) ([]User, error) {
+	raw, err := do(ctx, a.baseURL, a.http, a.auth, http.MethodGet, a.tailnetPath("users"), nil, "", "application/json", requestTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("tailscale: listing users: %w", err)
+	}
+	var resp struct {
+		Users []User `json:"users"`
+	}
+	if err := json.Unmarshal(raw.body, &resp); err != nil {
+		return nil, fmt.Errorf("tailscale: reading the user list: %w", err)
+	}
+	if resp.Users == nil {
+		resp.Users = []User{}
+	}
+	return resp.Users, nil
+}
+
+// GetSettings returns the tailnet's settings object for the synthetic
+// recording fixture. The fixture recorder sanitizes every value before
+// writing; raw settings never reach an artifact.
+func (a *TailnetAPI) GetSettings(ctx context.Context) (map[string]any, error) {
+	raw, err := do(ctx, a.baseURL, a.http, a.auth, http.MethodGet, a.tailnetPath("settings"), nil, "", "application/json", requestTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("tailscale: reading settings: %w", err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw.body, &out); err != nil {
+		return nil, fmt.Errorf("tailscale: reading the settings response: %w", err)
+	}
+	if out == nil {
+		out = map[string]any{}
+	}
+	return out, nil
+}

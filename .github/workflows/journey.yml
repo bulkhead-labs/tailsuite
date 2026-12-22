@@ -1,0 +1,72 @@
+# Ready-PR and on-demand tiers (issue #13, decision 0046): integration on
+# headscale, the built-artifact user journey, and the UI smoke test. They
+# run only when a PR is marked ready or a push lands on a ready PR, and on
+# demand for any branch (no inputs, so dispatch selects the ref's code).
+# No secrets and no environment: least-privilege contents: read.
+name: journey
+
+# A job skipped by an `if:` reports success (0013/0018), so these checks
+# are not ruleset-required yet; the reviewer/pr-ready checklist treats a
+# skipped twin as not run.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Any branch, by hand, before it has a pull request. No inputs.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: journey-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  integration:
+    name: Integration
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs Nix 2.35.2 (same pinned action as ci.yml).
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - name: Integration tests on headscale
+        run: nix develop .#ci --command sh -c 'go generate ./internal/agentbin && go test -count=1 -p 1 -tags integration ./...'
+
+  user-journey:
+    name: User journey
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - name: Build, verify and run the user journey from the snapshot artifact
+        run: nix develop .#default --command sh scripts/journey.sh
+      # Only structured results and summary: no Docker logs, no raw API data.
+      - name: Upload journey results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: journey-results
+          path: .tmp/journey
+          if-no-files-found: ignore
+          retention-days: 7
+
+  ui-smoke:
+    name: UI smoke
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - name: Playwright UI smoke test
+        run: nix develop .#default --command go test -count=1 -tags ui ./internal/ui/

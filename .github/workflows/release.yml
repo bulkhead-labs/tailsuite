@@ -70,3 +70,63 @@ jobs:
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
       - name: Verify published artifacts, image, install script and formula
         run: nix develop .#release --command sh scripts/release-verify.sh
+
+  published:
+    name: Published channels (${{ matrix.os }})
+    needs: release
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs Nix 2.35.2 (same pinned action as ci.yml).
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - name: Install from install.sh, then exercise init, export and published channels
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME:?}"
+          work=$(mktemp -d "${RUNNER_TEMP:-/var/tmp}/tailsuite-release-tier.XXXXXX")
+          trap 'rm -rf "$work"' EXIT
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 2 \
+            "https://github.com/bulkhead-labs/tailsuite/releases/download/${tag}/install.sh" -o "$work/install.sh"
+          TAILSUITE_INSTALL_DIR="$work/bin" sh "$work/install.sh"
+          version_out=$("$work/bin/tailsuite" version)
+          printf '%s\n' "$version_out" | grep -Fq "tailsuite ${tag} " \
+            || { echo "installed tailsuite reported an unexpected version" >&2; exit 1; }
+          printf '%s\n' "$version_out" | grep -Fqx 'node agent: linux/amd64, linux/arm64' \
+            || { echo "installed tailsuite lacks both Linux node agents" >&2; exit 1; }
+          "$work/bin/tailsuite" init --template startup "$work/project" >/dev/null
+          mkdir -p "$work/exported"
+          "$work/bin/tailsuite" export tofu --dir "$work/project" "$work/exported" >/dev/null
+          test -f "$work/exported/tofu/tailsuite.tf"
+          test -f "$work/exported/tofu/tailnet.auto.tfvars"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            export TAILSUITE_JOURNEY_REPORT_DIR="$work/journey"
+            nix develop .#default --command sh scripts/journey.sh --installed-bin "$work/bin/tailsuite"
+            curl -fsSL --proto '=https' --tlsv1.2 --retry 2 \
+              "https://github.com/bulkhead-labs/tailsuite/releases/download/${tag}/digests.txt" -o "$work/digests.txt"
+            digest_ref=$(grep -Ex 'ghcr\.io/bulkhead-labs/tailsuite@sha256:[0-9a-f]{64}' "$work/digests.txt" || true)
+            [ -n "$digest_ref" ] || { echo "digests.txt has no single digest reference" >&2; exit 1; }
+            docker pull "$digest_ref"
+            container_out=$(docker run --rm "$digest_ref" version)
+            printf '%s\n' "$container_out" | grep -Fq "tailsuite ${tag} " \
+              || { echo "container reported an unexpected version" >&2; exit 1; }
+            printf '%s\n' "$container_out" | grep -Fqx 'node agent: linux/amd64, linux/arm64' \
+              || { echo "container lacks both Linux node agents" >&2; exit 1; }
+          fi
+          if [ "$RUNNER_OS" = "macOS" ] && command -v brew >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install bulkhead-labs/tap/tailsuite
+            brew_out=$("$(brew --prefix)/bin/tailsuite" version)
+            printf '%s\n' "$brew_out" | grep -Fq "tailsuite ${tag} " \
+              || { echo "Homebrew tailsuite reported an unexpected version" >&2; exit 1; }
+            printf '%s\n' "$brew_out" | grep -Fqx 'node agent: linux/amd64, linux/arm64' \
+              || { echo "Homebrew tailsuite lacks both Linux node agents" >&2; exit 1; }
+          fi

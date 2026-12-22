@@ -103,39 +103,51 @@ this list, and the `pr-ready` skill checks it before review
 | Tier | When | What |
 |---|---|---|
 | Lint and unit | Every push to a PR or to `main` | Go tests, linters, the release helper and install-script tests, shellcheck on the release scripts, the status page tests (`node --test`), the docs link check, the workflow audit, the Nix build, the release snapshot build and its artifact checks; also a plain `go build` without Nix; the DCO sign-off check on PRs |
-| Integration | Every push to a ready PR | The lab on headscale |
-| **User journey** | When a PR is marked ready, on every push to a ready PR, on demand for any branch | Installs the binary **from the built artifacts**, the way a user would: `init --template startup` → `up` headless, in the background → `test` → `export tofu` into a fresh copy of the project → `test` there → same results → `import` from a recorded "prod" → `tofu plan` shows zero changes → a scripted policy change → `test` shows the blast-radius diff → `deploy` to a second headscale → re-import → zero changes → teardown. Plus a Playwright smoke test of the UI. Steps that land in later milestones are stubbed until then |
-| Real Tailscale | Nightly, and on demand: on a branch, through `branch-run`, with the maintainer's approval each run | The same journey with "prod" as a throwaway Tailscale tailnet and import over the real API. It re-records the API fixtures the per-PR run uses |
+| Integration | Every push to a ready PR, and on demand (`workflow_dispatch`) | The lab on headscale/Docker/OpenTofu: `go test -p 1 -count=1 -tags integration ./...` (serialized so integration packages don't see each other's Docker labs), including 0021's headscale bare-grants test |
+| **User journey** | When a PR is marked ready, on every push to a ready PR, on demand for any branch (`journey.yml`, no secrets) | Installs the binary **from the GoReleaser snapshot archive**, whose checksums, snapshot version and both embedded node agents are verified: `init --template startup` → `up --detach` with the UI link answering → `test --json` (records the template's UNKNOWN/REFUSED) → `export tofu` into a fresh copy of the project → `test --json` there → `runner.Compare` agrees → a scripted change makes the deny test FAIL (exit 1) → `down` and no leftover labelled Docker resources. Pending steps (`import` #36/M5, `tofu plan` zero changes #36/#20, blast-radius `diff` #33/M2, `deploy` #34/M6, re-import #36/M5) are explicit SKIPPED stubs marked unproven; a pending command appearing fails until promoted. Plus a Playwright UI smoke test in the same workflow (0046) |
+| Real Tailscale | Nightly on `main`, and on demand on a branch through `branch-run` with the maintainer's approval each run (`tailscale.yml`) | The same journey on throwaway Tailscale tailnets, re-recording the sanitized API fixture the per-PR import step will use (compared, never auto-committed; the committed seed fails with "first recording needed" until a candidate is committed in a PR). Also `TestBareGrantsCompiledFilter`: two pinned-image nodes, a positive control (8080 allowed, 8081 denied), then bare `{"grants": []}` with no `acls` set directly through the API, bounded poll for an empty compiled filter and 8080 closed, always tearing down the tailnet (0021, 0046) |
 | Cleanup | Nightly on `main`, and by hand | Deletes leaked `tailsuite-<runID>` tailnets older than 6 h by default (`TS_CLEANUP_MIN_AGE` can raise it), never the explicitly protected original tailnet (`TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` required), with the nightly-only all-scope OAuth client (0043). Age isn't a lab-lifetime bound: `up` can run longer; protect long-lived labs or raise the age. |
 | Upstream canary | Nightly | Latest headscale and Tailscale client images |
-| Release | On a tag | `release.yml` in the approved `release` environment builds, signs and publishes the release artifacts (binaries, install script, container image, SBOMs, provenance) and pushes the Homebrew formula; its secret-free `verify` job checks the published artifacts, container digest and image, install script and formula. The full published-channel matrix on Linux and macOS runners is #13's release tier |
+| Release | On a tag | `release.yml` in the approved `release` environment builds, signs and publishes the release artifacts (binaries, install script, container image, SBOMs, provenance) and pushes the Homebrew formula; its secret-free `verify` job checks the published artifacts, container digest and image, install script and formula; its secret-free `published` matrix job installs from `install.sh` on Linux and macOS, runs `init` and `export tofu`, runs the headscale journey and container digest on Linux, and checks the Homebrew install on macOS when Homebrew is present. The `published` job is unexercised until the first tag (0045, 0046) |
 
 **Running:** lint and unit, including the release snapshot build and
 checks, on every push to a PR or to `main`
 ([0018](decisions/0018-go-toolchain-flake-ci.md),
 [0045](decisions/0045-release-pipeline.md)), and the DCO sign-off check
-on PRs ([0040](decisions/0040-dco-check-in-ci.md)).
+on PRs ([0040](decisions/0040-dco-check-in-ci.md)). On ready PRs and on
+demand, `.github/workflows/journey.yml` runs integration on headscale,
+the user journey from the snapshot artifact, and the Playwright UI smoke
+test with no secrets (0046). A job skipped by its `if:` reports success,
+so none of these is ruleset-required yet; the reviewer and `pr-ready`
+treat a skipped twin as not run.
 **Built, waiting on the maintainer's prerequisites:** the release
 workflow (`.github/workflows/release.yml`, 0045) runs only on a `v*` tag
 pushed by the maintainer and approved in the `release` environment; the
 tap, GHCR package and two environment secrets must exist first, and the
 branch `packages: write` refusal test is pending the maintainer's package
 and secrets. Its `verify` job checks linux/amd64, the container, install
-script and formula; the full Linux and macOS published-channel matrix
-is #13's release tier.
-**Not running yet:** integration and the user journey, which arrive with
-#13; the headscale round-trip integration test runs manually with Docker
-now, and the `tailscale`-tagged engine and round-trip tests skip without
-the test organization's credentials. The cleanup workflow
-(`.github/workflows/cleanup.yml`, 0043) needs the maintainer's second
-OAuth client and secrets, plus the original tailnet's ID/name protection
-secrets, in `nightly`. Until #13, the `pr-ready` skill
-and the reviewer agent are those checks.
+script and formula; its secret-free `published` matrix job (0046) checks
+the installed channels on Linux and macOS and stays unexercised until the
+first tag. The real Tailscale workflow
+(`.github/workflows/tailscale.yml`, 0046) needs the test organization's
+`TAILSCALE_OAUTH_CLIENT_ID/SECRET` in `nightly` and `branch-run`, plus a
+maintainer's `branch-run` approval for the first fixture recording (a
+nightly journey fails on the unrecorded seed until a sanitized candidate
+is committed in a PR) and for the `TestBareGrantsCompiledFilter` proof.
+The cleanup workflow (`.github/workflows/cleanup.yml`, 0043) needs the
+maintainer's second OAuth client and secrets, plus the original tailnet's
+ID/name protection secrets, in `nightly`.
+**Not running locally without credentials:** `tailscale`-tagged engine,
+round-trip and bare-grants tests skip without the test organization's
+credentials and run only in the nightly/branch-run workflow.
 
 **PRs open as drafts.** Drafts get lint and unit tests and the DCO check
-only. Marking a PR ready starts the heavy tiers. Any branch can run them
-by hand (`workflow_dispatch`) before it's ready
-([0008](decisions/0008-tests-and-pr-flow.md)).
+only. Marking a PR ready starts the heavy tiers; a draft needs them early
+by dispatching `journey.yml` on the branch. Any branch can run the PR
+tiers by hand (`workflow_dispatch`, no inputs) before it's ready
+([0008](decisions/0008-tests-and-pr-flow.md)); real Tailscale on a branch
+goes through `tailscale.yml`'s `branch-run` environment, approved each
+run by the maintainer.
 
 **Stability rules:**
 
@@ -239,7 +251,8 @@ by hand (`workflow_dispatch`) before it's ready
      the read-back, a headscale integration test rebuilds a fresh project
      and compares structured results with `runner.Compare`, and the
      `tailscale`-tagged round trip skips without credentials. The
-     user-journey step is defined in 0044 and wired by #13; the real
+     user-journey step is defined in 0044 and wired by #13
+     ([0046](decisions/0046-journey-suite-and-ci-triggers.md)); the real
      Tailscale credential proof remains with #110 and the nightly tier.
 4. **#6**, the Tailscale engine: done (2026-12-21,
    [0043](decisions/0043-tailscale-engine-and-cleanup.md)). One
@@ -255,14 +268,27 @@ by hand (`workflow_dispatch`) before it's ready
    lab-lifetime bound, since `up` can run indefinitely (0043). Structural
    tests run per PR; the `tailscale`-tagged integration tests skip without
    the test organization's credentials and await the maintainer
-   prerequisites and #13's CI tier.
+   prerequisites and #13's nightly/branch-run tier
+   ([0046](decisions/0046-journey-suite-and-ci-triggers.md)).
 5. **#2, release pipeline:** merged in #115 (GoReleaser snapshot and
    release build, release helper, install script, Homebrew formula,
    container image, keyless signatures/attestations and the verify job;
    [0045](decisions/0045-release-pipeline.md)). It waits on the
    maintainer's tap, package, `release` secrets, branch `packages: write`
-   refusal test and first version tag; #13 (the journey suite) follows.
-6. **#31**, the status page's DOMPurify bump to 3.4.17: done.
+   refusal test and first version tag; #13 follows.
+6. **#13**, the user-journey suite and CI triggers: built (2026-12-22,
+   [0046](decisions/0046-journey-suite-and-ci-triggers.md)). The
+   GoReleaser snapshot archive is verified (checksums, snapshot version,
+   both embedded agents) and the headscale journey passes locally; the
+   ready-PR `journey.yml` (integration, user journey, UI smoke), the
+   snapshot `published` job in `release.yml`, and the `tailscale.yml`
+   nightly/`branch-run` jobs (sanitized fixture recording and
+   `TestBareGrantsCompiledFilter`) are wired and lint in CI. Real
+   Tailscale proof, the first sanitized fixture commit and the release
+   matrix remain with #110, the maintainer's credentials and the first
+   tag; import/deploy steps stay explicit unproven SKIPPED stubs tied to
+   #36/#33/#34.
+7. **#31**, the status page's DOMPurify bump to 3.4.17: done.
 
 Issues say "Depends on #n" where an order matters.
 

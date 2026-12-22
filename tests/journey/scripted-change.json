@@ -1,0 +1,6 @@
+{
+  "description": "Synthetic scripted change: open Alice's laptop to the database on TCP 5432 so the deny test must FAIL.",
+  "file": "policy.hujson",
+  "anchor": "\t\"grants\": [\n",
+  "insert": "\t\t// Scripted change (synthetic): Alice's laptop may reach the database on TCP 5432.\n\t\t{\"src\": [\"alice@example.com\"], \"dst\": [\"tag:db\"], \"ip\": [\"tcp:5432\"]},\n"
+}

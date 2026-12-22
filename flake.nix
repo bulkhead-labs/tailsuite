@@ -90,6 +90,8 @@
             ++ (with pkgs; [
               gopls
               goreleaser
+              cosign # snapshot artifacts and journey builds (0046)
+              syft # snapshot SBOMs in scripts/journey.sh (0046)
               opentofu
               docker-client
               gh

@@ -548,16 +548,40 @@ func TestDownAllAndRunTogether(t *testing.T) {
 func TestUpgradeTofu(t *testing.T) {
 	dir := initProject(t)
 	mod := filepath.Join(dir, "tofu", tofu.ModuleFile)
+	lock := filepath.Join(dir, "tofu", tofu.LockFile)
 	vals := filepath.Join(dir, "tofu", tofu.ValuesFile)
 	before, _ := os.ReadFile(vals)
+	// init writes the module but not the shipped lock; upgrade writes both.
+	if code, out, errOut := runCmd(t, "upgrade", "tofu", "--dir", dir); code != 0 {
+		t.Fatalf("upgrade on a fresh project: exit %d, %q %q", code, out, errOut)
+	}
+	if b, err := os.ReadFile(lock); err != nil || !bytes.Equal(b, tofu.Current().Lock) {
+		t.Errorf("upgrade didn't write the shipped lock file: %v", err)
+	}
 	if code, out, _ := runCmd(t, "upgrade", "tofu", "--dir", dir); code != 0 || !strings.Contains(out, "already this release's") {
-		t.Errorf("upgrade on a current module: exit %d, %q", code, out)
+		t.Errorf("upgrade on a current module and lock: exit %d, %q", code, out)
+	}
+	// A stale lock is replaced even when the module is already current.
+	if err := os.WriteFile(lock, []byte("# stale lock\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCmd(t, "upgrade", "tofu", "--dir", dir); code != 0 {
+		t.Fatalf("upgrade over a stale lock: exit %d, %q", code, errOut)
+	}
+	if b, _ := os.ReadFile(lock); !bytes.Equal(b, tofu.Current().Lock) {
+		t.Error("upgrade didn't replace a stale lock")
 	}
 	if err := os.WriteFile(mod, append(tofu.Current().Module, "\n# mine\n"...), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(lock, []byte("# stale lock\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if code, _, errOut := runCmd(t, "upgrade", "tofu", "--dir", dir); code != exitCouldNotRun || !strings.Contains(errOut, "--force") {
 		t.Errorf("upgrade over an edited module: exit %d, %q", code, errOut)
+	}
+	if b, _ := os.ReadFile(lock); !bytes.Equal(b, []byte("# stale lock\n")) {
+		t.Error("a refused upgrade changed the lock file")
 	}
 	if code, _, _ := runCmd(t, "upgrade", "tofu", "--dir", dir, "--force"); code != 0 {
 		t.Errorf("upgrade --force: exit %d", code)
@@ -565,11 +589,20 @@ func TestUpgradeTofu(t *testing.T) {
 	if b, _ := os.ReadFile(mod); !bytes.Equal(b, tofu.Current().Module) {
 		t.Error("upgrade --force didn't write this release's module")
 	}
+	if b, _ := os.ReadFile(lock); !bytes.Equal(b, tofu.Current().Lock) {
+		t.Error("upgrade --force didn't write this release's lock")
+	}
 	if err := os.Remove(mod); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
 	if code, _, _ := runCmd(t, "upgrade", "tofu", "--dir", dir); code != 0 {
-		t.Errorf("upgrade with no module: exit %d", code)
+		t.Errorf("upgrade with no module or lock: exit %d", code)
+	}
+	if b, err := os.ReadFile(lock); err != nil || !bytes.Equal(b, tofu.Current().Lock) {
+		t.Errorf("upgrade with no lock didn't write the shipped lock: %v", err)
 	}
 	if after, _ := os.ReadFile(vals); !bytes.Equal(before, after) {
 		t.Error("upgrade changed tailnet.auto.tfvars")

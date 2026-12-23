@@ -189,18 +189,22 @@ without the maintainer; merges follow 0013 and its amendment
   and signs with GoReleaser (`--skip=publish`), builds and pushes the
   container image, drafts the release, checks the asset list, pushes the
   Homebrew formula, and publishes the release last. Its only credentials are the job token
-  and, in per-step environments, `HOMEBREW_TAP_TOKEN` and `GHCR_TOKEN`
-  from `release`; no job has `packages: write`, no cache is restored, and
-  no event text enters `run:`. The `verify` job runs with `contents: read`
+  the tap token minted per run by the GitHub App through Actions OIDC
+  (workload federation, [0047](decisions/0047-github-app-tap-token.md)),
+  and `GHCR_TOKEN` from `release` in the preflight step; no job has
+  `packages: write`, no cache is restored, and no event text enters `run:`. The `verify` job runs with `contents: read`
   and no secrets and checks the published assets, exact cosign identity,
   container digest, install script and tap formula.
 - **Maintainer prerequisites for the first tag:** create
   `bulkhead-labs/homebrew-tap-tailsuite` and the public
-  `ghcr.io/bulkhead-labs/tailsuite` package themselves, confirm the agent
-  has no write on either, store only `HOMEBREW_TAP_TOKEN` (Contents write
-  on the tap) and `GHCR_TOKEN` (classic PAT with
-  `write:packages`/`read:packages`) in `release`, and prove a branch
-  workflow's `permissions: packages: write` push is refused (#2).
+  `ghcr.io/bulkhead-labs/tailsuite` package themselves; create a private
+  org-owned GitHub App installed on the tap (Contents: read and write) with
+  a workload federation policy trusting `.github/workflows/release.yml`
+  on tag pushes, and put its client ID in `release.yml` (no tap secret;
+  [0047](decisions/0047-github-app-tap-token.md)); store only
+  `GHCR_TOKEN` (classic PAT with `write:packages`, owned by whoever pushes
+  tags) in `release`; and prove a branch workflow's
+  `permissions: packages: write` push is refused (#2).
 
 See [decision 0013](decisions/0013-ci-trust-model.md).
 

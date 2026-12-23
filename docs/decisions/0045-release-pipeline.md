@@ -29,12 +29,17 @@ and macOS stays with #13.
   with their credentials, and only then is the release published.
 - **The prerequisites for the first real release are the maintainer's**:
   `bulkhead-labs/homebrew-tap-tailsuite`, the `ghcr.io/bulkhead-labs/tailsuite`
-  package and two credentials in `release`. They do not exist yet.
+  package, a GitHub App for the tap token ([0047](0047-github-app-tap-token.md))
+  and `GHCR_TOKEN` in `release`.
 - **Amended 2026-12-23:** the tap repository is
   `bulkhead-labs/homebrew-tap-tailsuite`, one per product so more taps can
   be added later (Abdul); the install command is
   `brew install bulkhead-labs/tap-tailsuite/tailsuite`. The scripts, verify
   job and docs name it. The trust model is unchanged.
+- **Amended 2026-12-23 by [0047](0047-github-app-tap-token.md):** the tap
+  token is minted per release run by a GitHub App through Actions OIDC
+  workload federation; `HOMEBREW_TAP_TOKEN` is no longer a stored secret.
+  `GHCR_TOKEN` stays.
 
 ## Decision
 
@@ -281,18 +286,26 @@ and macOS stays with #13.
 
 ## Maintainer setup (exact)
 
-1. Create `bulkhead-labs/homebrew-tap-tailsuite` yourself (confirm the creator; the
-   agent has Maintain and no write), with a default-branch ruleset that
-   lets your push pass.
+**Amended by [0047](0047-github-app-tap-token.md) (2026-12-23):** the tap
+token is minted per run by a private org-owned GitHub App installed on
+`bulkhead-labs/homebrew-tap-tailsuite` (Contents: read and write) with an
+Actions OIDC workload federation policy that trusts
+`.github/workflows/release.yml` on tag pushes; its client ID is a literal in
+`release.yml`. There is no `HOMEBREW_TAP_TOKEN` secret. `GHCR_TOKEN` stays a
+classic PAT, because GitHub Packages supports only classic PATs, and it is
+owned by the account that pushes tags (`github.actor` in the preflight
+`docker login`), with only `write:packages`.
+
+1. Create `bulkhead-labs/homebrew-tap-tailsuite` yourself (confirm the
+   creator), with a default-branch ruleset (deletion and non-fast-forward
+   only) that lets your push pass.
 2. Create the GHCR container package `ghcr.io/bulkhead-labs/tailsuite`
-   yourself, public, not inheriting this repo's access; confirm the agent
-   has no write.
-3. In the existing `release` environment add only:
-   - `HOMEBREW_TAP_TOKEN`: Contents write on `homebrew-tap-tailsuite` (a
-     fine-grained token whose owner passes the tap ruleset);
-   - `GHCR_TOKEN`: a classic PAT with `write:packages` and
-     `read:packages`, owned by the account that pushes tags (`docker login`
-     uses `github.actor`).
+   yourself, public, not inheriting this repo's access.
+3. Create the GitHub App (see [0047](0047-github-app-tap-token.md)), install
+   it on the tap repo, and create its workload federation policy.
+4. In the existing `release` environment store only:
+   - `GHCR_TOKEN`: a classic PAT with `write:packages` (not the UI's
+     default `repo`), owned by the account that pushes tags.
 4. After the package exists, run a branch workflow with
    `permissions: packages: write` pushing to the package; it must be
    refused. Post the evidence on #2.
@@ -362,8 +375,11 @@ Checked locally (no tag or release created, no secrets touched):
   public.
 - **Let the release job use `GITHUB_TOKEN` with `packages: write` for
   GHCR.** Rejected: the package must not inherit the repo's access, and
-  the branch `packages: write` refusal is part of the trust boundary; the
-  maintainer's classic PAT with package scope is the intended route.
+  the branch `packages: write` refusal is part of the trust boundary.
+  Rejected also: a GitHub App token for GHCR, because GitHub Packages
+  accepts only classic PATs (or `GITHUB_TOKEN` for a package linked to the
+  workflow's repository). The maintainer's classic PAT with `write:packages`
+  stays.
 - **Sign the container with a key committed in the repo or use
   `latest`.** Keyless OIDC and tag-only images keep verification pinned to
   the release workflow and identity.

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Push Formula/tailsuite.rb to bulkhead-labs/homebrew-tap-tailsuite's default branch
-# with HOMEBREW_TAP_TOKEN (decision 0045).
+# with HOMEBREW_TAP_TOKEN, the GitHub App installation token (decisions 0045, 0047).
 # Usage: scripts/push-formula.sh <formula-file> <tag>
 set -eu
 

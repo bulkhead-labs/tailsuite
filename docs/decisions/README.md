@@ -53,3 +53,4 @@ table in the same PR.
 | [0044](0044-tofu-export-and-roundtrip.md) | Exporting tofu and the round-trip check | Accepted 2026-12-21; amends 0014, 0030 and 0032 |
 | [0045](0045-release-pipeline.md) | The release pipeline: GoReleaser, a helper, install script, formula, container, signatures and verification | Accepted 2026-12-22; amends 0005, 0013, 0018, 0027 and 0032 |
 | [0046](0046-journey-suite-and-ci-triggers.md) | The user-journey suite, its CI triggers, sanitized fixtures, quarantine and the bare-grants compiled-filter check | Accepted 2026-12-22; amends 0043 and 0044; builds on 0001, 0008, 0013, 0018, 0021, 0045 |
+| [0047](0047-github-app-tap-token.md) | The tap token from a GitHub App through Actions OIDC workload federation; GHCR stays a classic PAT | Accepted 2026-12-23; amends 0013 and 0045 |

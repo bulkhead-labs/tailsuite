@@ -28,8 +28,13 @@ and macOS stays with #13.
   draft release is assembled and checked, the tap and registry are written
   with their credentials, and only then is the release published.
 - **The prerequisites for the first real release are the maintainer's**:
-  `bulkhead-labs/homebrew-tap`, the `ghcr.io/bulkhead-labs/tailsuite`
+  `bulkhead-labs/homebrew-tap-tailsuite`, the `ghcr.io/bulkhead-labs/tailsuite`
   package and two credentials in `release`. They do not exist yet.
+- **Amended 2026-12-23:** the tap repository is
+  `bulkhead-labs/homebrew-tap-tailsuite`, one per product so more taps can
+  be added later (Abdul); the install command is
+  `brew install bulkhead-labs/tap-tailsuite/tailsuite`. The scripts, verify
+  job and docs name it. The trust model is unchanged.
 
 ## Decision
 
@@ -152,7 +157,7 @@ and macOS stays with #13.
   with their SHA-256, version without `v`, Apache-2.0, `bin.install
   "tailsuite"`, and a `test` that runs `tailsuite version` and checks
   `tailsuite v#{version} ` and both embedded agents.
-- **Pushed by the release job** to `bulkhead-labs/homebrew-tap`'s default
+- **Pushed by the release job** to `bulkhead-labs/homebrew-tap-tailsuite`'s default
   branch through the Contents API (`scripts/push-formula.sh`) with
   `HOMEBREW_TAP_TOKEN`. The formula itself does not verify cosign; the
   docs give `cosign verify-blob` commands. `check-formula` compares the
@@ -276,14 +281,14 @@ and macOS stays with #13.
 
 ## Maintainer setup (exact)
 
-1. Create `bulkhead-labs/homebrew-tap` yourself (confirm the creator; the
+1. Create `bulkhead-labs/homebrew-tap-tailsuite` yourself (confirm the creator; the
    agent has Maintain and no write), with a default-branch ruleset that
    lets your push pass.
 2. Create the GHCR container package `ghcr.io/bulkhead-labs/tailsuite`
    yourself, public, not inheriting this repo's access; confirm the agent
    has no write.
 3. In the existing `release` environment add only:
-   - `HOMEBREW_TAP_TOKEN`: Contents write on `homebrew-tap` (a
+   - `HOMEBREW_TAP_TOKEN`: Contents write on `homebrew-tap-tailsuite` (a
      fine-grained token whose owner passes the tap ruleset);
    - `GHCR_TOKEN`: a classic PAT with `write:packages` and
      `read:packages`, owned by the account that pushes tags (`docker login`

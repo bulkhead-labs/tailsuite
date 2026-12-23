@@ -175,7 +175,7 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   journey from the installed binary, with the script's own temp/cleanup)
   and pulls/runs the published container digest from `digests.txt`; on
   macOS, where Homebrew is present, it installs and checks
-  `bulkhead-labs/tap/tailsuite`.
+  `bulkhead-labs/tap-tailsuite/tailsuite`.
 - **Unexercised until the first tag** (#2/#110): written and linted now,
   proven only by the maintainer's first release.
 

@@ -195,7 +195,7 @@ without the maintainer; merges follow 0013 and its amendment
   and no secrets and checks the published assets, exact cosign identity,
   container digest, install script and tap formula.
 - **Maintainer prerequisites for the first tag:** create
-  `bulkhead-labs/homebrew-tap` and the public
+  `bulkhead-labs/homebrew-tap-tailsuite` and the public
   `ghcr.io/bulkhead-labs/tailsuite` package themselves, confirm the agent
   has no write on either, store only `HOMEBREW_TAP_TOKEN` (Contents write
   on the tap) and `GHCR_TOKEN` (classic PAT with

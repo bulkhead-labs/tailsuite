@@ -32,8 +32,8 @@ if printf '%s\n' "$releases" | grep -Fxq "$tag"; then
   fail "a release or draft already exists for ${tag}"
 fi
 
-push=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api "repos/bulkhead-labs/homebrew-tap" --jq '.permissions.push // false') || fail "could not read bulkhead-labs/homebrew-tap"
-[ "$push" = "true" ] || fail "HOMEBREW_TAP_TOKEN cannot push to bulkhead-labs/homebrew-tap"
+push=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api "repos/bulkhead-labs/homebrew-tap-tailsuite" --jq '.permissions.push // false') || fail "could not read bulkhead-labs/homebrew-tap-tailsuite"
+[ "$push" = "true" ] || fail "HOMEBREW_TAP_TOKEN cannot push to bulkhead-labs/homebrew-tap-tailsuite"
 
 printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null || fail "GHCR login failed"
 docker buildx version >/dev/null 2>&1 || fail "docker buildx is not available"

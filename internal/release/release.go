@@ -30,7 +30,7 @@ const (
 	// Issuer is GitHub Actions' OIDC issuer.
 	Issuer = "https://token.actions.githubusercontent.com"
 	// TapRepository is the Homebrew tap that receives the formula.
-	TapRepository = "bulkhead-labs/homebrew-tap"
+	TapRepository = "bulkhead-labs/homebrew-tap-tailsuite"
 	// FormulaPath is the formula's path in the tap.
 	FormulaPath = "Formula/tailsuite.rb"
 	// Image is the container image, without a tag or digest.

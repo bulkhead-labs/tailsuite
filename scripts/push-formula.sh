@@ -1,5 +1,5 @@
 #!/bin/sh
-# Push Formula/tailsuite.rb to bulkhead-labs/homebrew-tap's default branch
+# Push Formula/tailsuite.rb to bulkhead-labs/homebrew-tap-tailsuite's default branch
 # with HOMEBREW_TAP_TOKEN (decision 0045).
 # Usage: scripts/push-formula.sh <formula-file> <tag>
 set -eu
@@ -7,7 +7,7 @@ set -eu
 file=${1:?missing formula file}
 tag=${2:?missing tag}
 : "${HOMEBREW_TAP_TOKEN:?missing HOMEBREW_TAP_TOKEN}"
-repository="bulkhead-labs/homebrew-tap"
+repository="bulkhead-labs/homebrew-tap-tailsuite"
 path="Formula/tailsuite.rb"
 
 [ -s "$file" ] || { echo "push-formula: $file is missing or empty" >&2; exit 1; }

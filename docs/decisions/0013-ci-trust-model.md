@@ -91,7 +91,7 @@ reaches `main`, the secrets or users without the maintainer.**
      access can raise it in a workflow file. A branch workflow can therefore
      take any `GITHUB_TOKEN` scope except workflows; it gets no secrets.
    - **So nothing users get is published by any job but the release job.**
-     - **The container package and `bulkhead-labs/homebrew-tap` are
+     - **The container package and `bulkhead-labs/homebrew-tap-tailsuite` are
        created by the maintainer.**
      - The package doesn't inherit the repo's access, and no workflow gets
        write to it by default.
@@ -213,7 +213,7 @@ and branch workflows need explicit permission.
   choice, 2026-10-24).
   - GitHub makes a repo's creator its admin, and no setting changes that.
   - So the maintainer demotes the agent to Maintain on any repo it creates,
-    and creates `homebrew-tap` themselves, checking who created it before
+    and creates `homebrew-tap-tailsuite` themselves, checking who created it before
     putting a credential in `release`.
 - **Releases can be tampered with, but not signed.** The agent's
   Contents: write, or a branch workflow's `GITHUB_TOKEN`, can:

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -43,8 +44,13 @@ type Netmap struct {
 	// Self are the node's own tailnet addresses.
 	Self []netip.Addr
 	// SelfHomeDERP is the DERP region the node uses; zero until headscale
-	// has learned it from the node.
+	// has learned it from the node, and often zero on Tailscale's control
+	// plane even after the node has one.
 	SelfHomeDERP int
+	// SelfRelay is the home DERP region code Tailscale's magicsock
+	// reports in `tailscale status --json` (`Self.Relay`); empty when the
+	// engine didn't read status (headscale) or magicsock has none yet.
+	SelfRelay string
 	// Peers are the peers the node has.
 	Peers []Peer
 	// Filter is the node's compiled filter.
@@ -60,6 +66,9 @@ type Peer struct {
 	// HomeDERP is the DERP region the peer uses; zero until control has
 	// learned it.
 	HomeDERP int
+	// Relay is the peer's DERP region code from `tailscale status --json`
+	// (`Relay`); emptiness has the same meaning as SelfRelay's.
+	Relay string
 }
 
 // ParseNetmap reads the JSON `tailscale debug netmap` prints.
@@ -117,7 +126,7 @@ func prefixAddrs(ss []string) ([]netip.Addr, error) {
 	for _, s := range ss {
 		p, err := netip.ParsePrefix(s)
 		if err != nil {
-			return nil, fmt.Errorf("reading the netmap: address %q: %w", s, err)
+			return nil, errors.New("reading the netmap: unreadable tailnet address")
 		}
 		out = append(out, p.Addr())
 	}

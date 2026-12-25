@@ -631,13 +631,41 @@ func redactArgs(args []string) []string {
 	return out
 }
 
-// Netmap reads a node's network map.
+// Netmap reads a node's network map. Tailscale's cloud control plane can
+// leave SelfNode.HomeDERP (and a peer's HomeDERP) at zero; magicsock's
+// home DERP is the Relay region code in `tailscale status --json`. When
+// a HomeDERP is zero, read status too and fill in the relay regions and
+// online state it reports.
 func (l *Lab) Netmap(ctx context.Context, n engine.Node) (engine.Netmap, error) {
 	out, err := l.run(ctx, n.Sandbox, nil, "tailscale", "debug", "netmap")
 	if err != nil {
 		return engine.Netmap{}, fmt.Errorf("tailscale: node %s's netmap: %w", n.Name, err)
 	}
-	return engine.ParseNetmap(out)
+	nm, err := engine.ParseNetmap(out)
+	if err != nil {
+		return engine.Netmap{}, err
+	}
+	if !needsRelay(nm) {
+		return nm, nil
+	}
+	status, err := l.run(ctx, n.Sandbox, nil, "tailscale", "status", "--json")
+	if err != nil {
+		return engine.Netmap{}, fmt.Errorf("tailscale: node %s's status: %w", n.Name, err)
+	}
+	if err := applyStatus(&nm, status); err != nil {
+		return engine.Netmap{}, fmt.Errorf("tailscale: node %s's status: %w", n.Name, err)
+	}
+	return nm, nil
+}
+
+// needsRelay says whether any HomeDERP the readiness wait needs is zero,
+// so reading `tailscale status --json` for its Relay region codes is
+// worthwhile.
+func needsRelay(nm engine.Netmap) bool {
+	if nm.SelfHomeDERP == 0 {
+		return true
+	}
+	return slices.ContainsFunc(nm.Peers, func(p engine.Peer) bool { return p.HomeDERP == 0 })
 }
 
 // CompiledFilter is the packet filter the node's tailscaled holds.

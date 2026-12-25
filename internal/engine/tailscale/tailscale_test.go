@@ -372,13 +372,17 @@ func TestLabNetmapWaitReadyAndStillHolds(t *testing.T) {
 		return `{"SelfNode": {"Addresses": ["` + self + `/32"], "HomeDERP": 999}, "Peers": [{"Addresses": ["` + peer + `/32"], "Online": true, "HomeDERP": 999}], "PacketFilterRules": [{"SrcIPs": ["*"], "DstPorts": [{"IP": "*", "Ports": {"First": 0, "Last": 65535}}]}, {"SrcIPs": ["192.0.2.77"], "DstPorts": [{"IP": "*", "Ports": {"First": 41000, "Last": 41000}}], "IPProto": [6]}]}`
 	}
 	exec := func(_ context.Context, node sandbox.Node, spec sandbox.ExecSpec) (int, error) {
-		if strings.Join(spec.Cmd, " ") != "tailscale debug netmap" {
-			return 0, nil
+		switch strings.Join(spec.Cmd, " ") {
+		case "tailscale debug netmap":
+			_, _ = io.WriteString(spec.Stdout, nm(
+				map[string]string{"a": "100.64.0.1", "b": "100.64.0.2"}[node.Name],
+				map[string]string{"a": "100.64.0.2", "b": "100.64.0.1"}[node.Name],
+			))
+		case "tailscale status --json":
+			_, _ = io.WriteString(spec.Stdout, `{"Self":{"Relay":""},"Peer":{}}`)
+		default:
+			return 0, fmt.Errorf("unexpected command %v", spec.Cmd)
 		}
-		_, _ = io.WriteString(spec.Stdout, nm(
-			map[string]string{"a": "100.64.0.1", "b": "100.64.0.2"}[node.Name],
-			map[string]string{"a": "100.64.0.2", "b": "100.64.0.1"}[node.Name],
-		))
 		return 0, nil
 	}
 	fs := &fakeSandbox{exec: exec}
@@ -408,6 +412,115 @@ func TestLabNetmapWaitReadyAndStillHolds(t *testing.T) {
 	if err := lab.StillHolds(context.Background()); err != nil {
 		// StillHolds checks only the marker, which remains; this is fine.
 		t.Logf("StillHolds after ready reset: %v", err)
+	}
+}
+
+// TestLabNetmapMergesStatusRelay covers Tailscale's cloud control plane
+// leaving HomeDERP zero while magicsock knows its home DERP: status
+// supplies Self.Relay and peer Relay (and may report a peer online).
+func TestLabNetmapMergesStatusRelay(t *testing.T) {
+	var calls []string
+	fs := &fakeSandbox{exec: func(_ context.Context, _ sandbox.Node, spec sandbox.ExecSpec) (int, error) {
+		cmd := strings.Join(spec.Cmd, " ")
+		calls = append(calls, cmd)
+		switch cmd {
+		case "tailscale debug netmap":
+			_, _ = io.WriteString(spec.Stdout, `{"SelfNode":{"Addresses":["100.64.0.1/32"],"HomeDERP":0},"Peers":[{"Addresses":["100.64.0.2/32"],"Online":false,"HomeDERP":0}],"PacketFilterRules":[]}`)
+		case "tailscale status --json":
+			_, _ = io.WriteString(spec.Stdout, `{"Self":{"TailscaleIPs":["100.64.0.1"],"Relay":"sfo","Online":true},"Peer":{"nodekey:peer":{"TailscaleIPs":["100.64.0.2"],"Relay":"sfo","Online":true}}}`)
+		default:
+			return 0, fmt.Errorf("unexpected command %v", spec.Cmd)
+		}
+		return 0, nil
+	}}
+	lab := &Lab{sb: fs}
+	node := engine.Node{Name: "a", Sandbox: sandbox.Node{Name: "a"}}
+	nm, err := lab.Netmap(context.Background(), node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nm.SelfHomeDERP != 0 || nm.SelfRelay != "sfo" {
+		t.Errorf("self DERP: HomeDERP %d, Relay %q", nm.SelfHomeDERP, nm.SelfRelay)
+	}
+	if len(nm.Peers) != 1 || nm.Peers[0].HomeDERP != 0 || nm.Peers[0].Relay != "sfo" || !nm.Peers[0].Online {
+		t.Errorf("peer = %+v", nm.Peers)
+	}
+	if len(calls) != 2 || calls[0] != "tailscale debug netmap" || calls[1] != "tailscale status --json" {
+		t.Errorf("commands = %v", calls)
+	}
+}
+
+// TestLabNetmapSkipsStatusWhenHomeDERPPresent keeps the status read out
+// of the common path where the netmap already knows every DERP region.
+func TestLabNetmapSkipsStatusWhenHomeDERPPresent(t *testing.T) {
+	var calls []string
+	fs := &fakeSandbox{exec: func(_ context.Context, _ sandbox.Node, spec sandbox.ExecSpec) (int, error) {
+		cmd := strings.Join(spec.Cmd, " ")
+		calls = append(calls, cmd)
+		if cmd != "tailscale debug netmap" {
+			return 0, fmt.Errorf("unexpected command %v", spec.Cmd)
+		}
+		_, _ = io.WriteString(spec.Stdout, `{"SelfNode":{"Addresses":["100.64.0.1/32"],"HomeDERP":999},"Peers":[{"Addresses":["100.64.0.2/32"],"Online":true,"HomeDERP":999}],"PacketFilterRules":[]}`)
+		return 0, nil
+	}}
+	lab := &Lab{sb: fs}
+	nm, err := lab.Netmap(context.Background(), engine.Node{Name: "a", Sandbox: sandbox.Node{Name: "a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nm.SelfHomeDERP != 999 || nm.SelfRelay != "" || len(nm.Peers) != 1 || nm.Peers[0].HomeDERP != 999 || nm.Peers[0].Relay != "" {
+		t.Errorf("netmap = %+v", nm)
+	}
+	if len(calls) != 1 {
+		t.Errorf("commands = %v, want only netmap", calls)
+	}
+}
+
+// TestLabWaitReadyFromStatusRelay covers the branch-run failure (#122):
+// netmap SelfNode.HomeDERP stays 0, but status Self.Relay and the peer's
+// Relay become non-empty, so readiness succeeds without waiting out the
+// bound. It also checks the not-ready diagnostic names both sources.
+func TestLabWaitReadyFromStatusRelay(t *testing.T) {
+	const statusJSON = `{"Self":{"TailscaleIPs":["100.64.0.1"],"Relay":"sfo"},"Peer":{"nodekey:b":{"TailscaleIPs":["100.64.0.2"],"Relay":"sfo","Online":true}}}`
+	var relay atomic.Bool
+	var statusCalls atomic.Int32
+	fs := &fakeSandbox{exec: func(_ context.Context, node sandbox.Node, spec sandbox.ExecSpec) (int, error) {
+		switch strings.Join(spec.Cmd, " ") {
+		case "tailscale debug netmap":
+			_, _ = io.WriteString(spec.Stdout, `{"SelfNode":{"Addresses":["100.64.0.1/32"],"HomeDERP":0},"Peers":[{"Addresses":["100.64.0.2/32"],"Online":true,"HomeDERP":0}],"PacketFilterRules":[{"SrcIPs":["192.0.2.77"],"DstPorts":[{"IP":"*","Ports":{"First":41000,"Last":41000}}],"IPProto":[6]}]}`)
+		case "tailscale status --json":
+			statusCalls.Add(1)
+			if relay.Load() {
+				_, _ = io.WriteString(spec.Stdout, statusJSON)
+			} else {
+				_, _ = io.WriteString(spec.Stdout, `{"Self":{"Relay":""},"Peer":{"nodekey:b":{"TailscaleIPs":["100.64.0.2"],"Relay":"","Online":false}}}`)
+			}
+		default:
+			return 0, fmt.Errorf("unexpected command %v", spec.Cmd)
+		}
+		return 0, nil
+	}}
+	lab := &Lab{sb: fs, marker: 41000, wait: engine.Wait{Bound: 300 * time.Millisecond, Poll: 10 * time.Millisecond},
+		nodes: []engine.Node{{Name: "a", IPv4: netip.MustParseAddr("100.64.0.1"), Sandbox: sandbox.Node{Name: "a"}}}}
+	err := lab.WaitReady(context.Background(), 41000)
+	if err == nil || !errors.Is(err, engine.ErrNotReady) {
+		t.Fatalf("not-ready WaitReady = %v", err)
+	}
+	if !strings.Contains(err.Error(), "network map and status") {
+		t.Errorf("not-ready diagnostic = %v, want both sources named", err)
+	}
+	if strings.Contains(err.Error(), "100.64.0.1") {
+		t.Errorf("not-ready diagnostic leaks an address: %v", err)
+	}
+	if statusCalls.Load() == 0 {
+		t.Error("status --json wasn't read")
+	}
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		relay.Store(true)
+	}()
+	if err := lab.WaitReady(context.Background(), 41000); err != nil {
+		t.Errorf("ready WaitReady from status Relay = %v", err)
 	}
 }
 

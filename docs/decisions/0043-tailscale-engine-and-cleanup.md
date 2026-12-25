@@ -93,8 +93,15 @@ amends [0016](0016-engine-interface-capabilities.md),
 - **Readiness.** `engine.WaitReady` waits, bounded at 60 s and polled
   every 500 ms, after `tofu apply` for every node's filter to hold the
   marker, its own DERP region, and every expected peer online with a DERP
-  region. Research 0006's early-probe timeout and #68's headscale DERP
-  race are why the wait covers the path as well as the marker.
+  region. A DERP region comes from the netmap's `HomeDERP` or, on
+  Tailscale's cloud control plane where a node's `SelfNode.HomeDERP` can
+  stay zero, from magicsock's region code in `tailscale status --json`
+  (`Self.Relay` and each peer's `Relay`, matched by tailnet address); the
+  engine reads status only when some `HomeDERP` is zero and also accepts
+  status's online state. Research 0006's early-probe timeout, #68's
+  headscale DERP race and #122's branch-run timeout (netmap
+  `SelfNode.HomeDERP` stayed 0 while netcheck and DERP worked, run
+  51824650962) are why the wait covers the path as well as the marker.
 - **Teardown.** `Teardown` deletes the tailnet with the tailnet's own
   OAuth client (90 s request bound; 404 means gone), removes the tofu run
   directory and tears down the sandbox; it's idempotent. `Start`'s defer

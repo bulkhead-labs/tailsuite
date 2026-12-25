@@ -308,9 +308,10 @@ run by the maintainer.
    recording: #124 is fixed in #123, the sanitizer fix for #121 is
    merged and its first real run wrote the sanitized candidate, now
    committed as the fixture; the real journey still needs the
-   GitHub-runner readiness timeout fixed (#122) before nightly can pass. Real Tailscale proof, the fixture and the release
-   matrix remain with #110, #121, #122 and the first tag; import/deploy
-   steps stay explicit unproven SKIPPED stubs tied to #36/#33/#34.
+   GitHub-runner readiness timeout fixed (#122) before nightly can pass.
+   Real Tailscale proof and the release matrix remain with #110 and #122
+   and the first tag; import/deploy steps stay explicit unproven SKIPPED
+   stubs tied to #36/#33/#34.
 7. **#31**, the status page's DOMPurify bump to 3.4.17: done.
 
 Issues say "Depends on #n" where an order matters.

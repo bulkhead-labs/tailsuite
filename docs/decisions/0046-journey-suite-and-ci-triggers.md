@@ -99,10 +99,9 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   `GetSettings`) against its own `tailsuite-<runID>` tailnet, always
   deletes it, writes only the sanitized candidate and normalized diff to
   the report artifact, and never auto-commits or writes raw API responses.
-  Comparing with the committed fixture fails with "first recording needed
-  — commit fixture-candidate.json in a PR" while it is still the seed, and
-  otherwise fails naming the diff so the sanitized candidate can be opened
-  as a PR.
+  Comparing with an unrecorded seed fixture fails with "first recording
+  needed — commit fixture-candidate.json in a PR", and otherwise fails
+  naming the diff so the sanitized candidate can be opened as a PR.
 - **Quarantine:** `tests/quarantine.yaml` holds `{test, issue, added}`.
   The journey and the lint-tier unit test parse it with known required
   step names and issue URLs (not PR or foreign URLs). A quarantined step

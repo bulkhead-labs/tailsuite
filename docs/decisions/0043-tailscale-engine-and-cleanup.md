@@ -326,7 +326,7 @@ policy's own tests. A capability with no row is refused.
   values and secrets are in `nightly` (confirmed by the maintainer), and a
   manual cleanup run on `main` listed 0 candidates (run 51804509726); real
   deletion of a stale tailnet and the real-org engine proof are still
-  unproven (#110, #121, #122).
+  unproven (#110, #122).
 - **Provider import ID:** `terraform-provider-tailscale` v0.29.2 docs
   for `tailscale_acl` say "ID doesn't matter" for import and the import
   reads the current policy; `lab.tf` uses `id = "acl"`.

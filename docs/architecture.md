@@ -80,9 +80,9 @@
   throwaway-tailnet positive control and bare-grants compiled-filter
   check, failing each job before it runs if either credential is missing)
   complete the tier; the real-credential runs await the maintainer's
-  `branch-run` approval, and the remaining blockers are #110 and #122
-  (real proof and the journey readiness timeout); the release
-  `published` matrix awaits the first tag.
+  `branch-run` approval; the journey and bare-grants check passed on the
+  Tailscale engine in run 51832008572, the remaining real-credential proof
+  is #110, and the release `published` matrix awaits the first tag.
 
 The rest describes the intended design, and the open questions are linked
 where they apply. Update it in the same pull request as any change to it.

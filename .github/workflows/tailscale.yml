@@ -3,7 +3,9 @@
 # the maintainer approves each time after reading the run's headSha diff
 # (0013). No workflow_dispatch inputs, no event text in run:, no vars.
 # Only the test organization's OAuth client secrets are passed, to the
-# steps that need them; cleanup secrets stay in cleanup.yml.
+# steps that need them; cleanup secrets stay in cleanup.yml. Each job's
+# first step fails if either credential is missing, so the journey or
+# TestBareGrantsCompiledFilter cannot skip its way to a green job (0001).
 name: tailscale
 
 on:
@@ -28,6 +30,26 @@ jobs:
     timeout-minutes: 60
     environment: nightly
     steps:
+      # Decision 0001 and issue #126: fail the job before the journey or
+      # test if either credential is absent (a missing secret is empty).
+      # The message names only the variables, never values.
+      - name: Require Tailscale OAuth credentials
+        env:
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
+        run: |
+          set -eu
+          missing=
+          if [ -z "${TAILSCALE_OAUTH_CLIENT_ID:-}" ]; then
+            missing="$missing TAILSCALE_OAUTH_CLIENT_ID"
+          fi
+          if [ -z "${TAILSCALE_OAUTH_CLIENT_SECRET:-}" ]; then
+            missing="$missing TAILSCALE_OAUTH_CLIENT_SECRET"
+          fi
+          if [ -n "$missing" ]; then
+            echo "Missing required Tailscale credentials:$missing" >&2
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -54,6 +76,26 @@ jobs:
     timeout-minutes: 15
     environment: nightly
     steps:
+      # Decision 0001 and issue #126: fail the job before the journey or
+      # test if either credential is absent (a missing secret is empty).
+      # The message names only the variables, never values.
+      - name: Require Tailscale OAuth credentials
+        env:
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
+        run: |
+          set -eu
+          missing=
+          if [ -z "${TAILSCALE_OAUTH_CLIENT_ID:-}" ]; then
+            missing="$missing TAILSCALE_OAUTH_CLIENT_ID"
+          fi
+          if [ -z "${TAILSCALE_OAUTH_CLIENT_SECRET:-}" ]; then
+            missing="$missing TAILSCALE_OAUTH_CLIENT_SECRET"
+          fi
+          if [ -n "$missing" ]; then
+            echo "Missing required Tailscale credentials:$missing" >&2
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -71,6 +113,26 @@ jobs:
     timeout-minutes: 75
     environment: branch-run
     steps:
+      # Decision 0001 and issue #126: fail the job before the journey or
+      # test if either credential is absent (a missing secret is empty).
+      # The message names only the variables, never values.
+      - name: Require Tailscale OAuth credentials
+        env:
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
+        run: |
+          set -eu
+          missing=
+          if [ -z "${TAILSCALE_OAUTH_CLIENT_ID:-}" ]; then
+            missing="$missing TAILSCALE_OAUTH_CLIENT_ID"
+          fi
+          if [ -z "${TAILSCALE_OAUTH_CLIENT_SECRET:-}" ]; then
+            missing="$missing TAILSCALE_OAUTH_CLIENT_SECRET"
+          fi
+          if [ -n "$missing" ]; then
+            echo "Missing required Tailscale credentials:$missing" >&2
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

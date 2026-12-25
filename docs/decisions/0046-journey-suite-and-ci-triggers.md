@@ -255,9 +255,12 @@ secrets. The first real `branch-run` (run 51804915565) failed on #121
 on a GitHub runner). A second `branch-run` (run 51814853151) wrote the
 sanitized candidate fixture (committed to `tests/journey/fixtures/prod`;
 #121) but the journey still hit #122 and the bare-grants step stayed
-skipped. The real Tailscale journey, bare-grants compiled-filter check and
-release `published` matrix remain unproven until #110 and #122 close and
-the first tag is pushed.
+skipped. A third `branch-run` (run 51832008572) passed the journey 7/7,
+matched the committed fixture and passed `TestBareGrantsCompiledFilter`;
+#122 was fixed in #130. The nightly schedule with credentials is still
+unproven until its next run; the full engine integration test and a real
+cleanup delete remain #110, and the release `published` matrix waits the
+first tag.
 
 ## Alternatives
 
@@ -291,9 +294,9 @@ the first tag is pushed.
   (`branch-run`); a recording diff needs its sanitized candidate committed
   in a PR before nightly goes green.
 - **No ruleset-required checks yet**; skipped jobs report success.
-- **Release tier is unverified until the first tag; the real journey,
-  bare-grants compiled-filter check and real proof until #110 and #122
-  close**; the real import/deploy proof waits #36/#34/#110.
+- **Release tier is unverified until the first tag; the full engine
+  integration test and a real cleanup delete remain #110**; the real
+  import/deploy proof waits #36/#34/#110.
 - **Quarantine issue openness is a manual check**, not an offline HTTP
   check.
 

@@ -80,18 +80,28 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   devices, metadata, extra values) is mapped to `userNN@example.com`, and
   the output is rejected if any email is not synthetic or any
   secret/credential pattern, sensitive key or real-org value survives;
-  arbitrary settings strings are replaced with deterministic synthetic
-  placeholders because the tailnet create response carries `orgId` but
-  not the organization display name, so settings/org fields fail closed.
-  The recorder passes the real `orgId` and throwaway tailnet display name
-  from the API, uses the engine's API client (`GetPolicy`, `ListDevices`,
-  `ListUsers`, `GetSettings`) against its own `tailsuite-<runID>`
-  tailnet, always deletes it, writes only the sanitized candidate and
-  normalized diff to the report artifact, and never auto-commits or
-  writes raw API responses. Comparing with the committed fixture fails with "first
-  recording needed — commit fixture-candidate.json in a PR" while it is
-  still the seed, and otherwise fails naming the diff so the sanitized
-  candidate can be opened as a PR.
+  autogroup tokens are preserved, documented user roles are copied
+  verbatim and unknown user roles are refused. Arbitrary settings strings
+  are replaced with deterministic synthetic placeholders because the
+  tailnet create response carries `orgId` but not the organization display
+  name, so settings/org fields fail closed. Settings-value placeholders
+  apply only to settings values and non-schema settings keys; policy,
+  devices and user fields use identity replacements only and fail closed
+  if any raw settings string of length >= 4 survives there, except the
+  documented enum values `none`, `admin`, `member` and the four
+  `routeSelection` values. Documented Tailscale settings schema keys are
+  exempt from the settings-value substring check; every other settings
+  key (at any depth) is refused when it contains a settings value, and any
+  key containing a real identity is refused. The recorder passes the real
+  `orgId` and throwaway tailnet display name from the API, uses the
+  engine's API client (`GetPolicy`, `ListDevices`, `ListUsers`,
+  `GetSettings`) against its own `tailsuite-<runID>` tailnet, always
+  deletes it, writes only the sanitized candidate and normalized diff to
+  the report artifact, and never auto-commits or writes raw API responses.
+  Comparing with the committed fixture fails with "first recording needed
+  — commit fixture-candidate.json in a PR" while it is still the seed, and
+  otherwise fails naming the diff so the sanitized candidate can be opened
+  as a PR.
 - **Quarantine:** `tests/quarantine.yaml` holds `{test, issue, added}`.
   The journey and the lint-tier unit test parse it with known required
   step names and issue URLs (not PR or foreign URLs). A quarantined step

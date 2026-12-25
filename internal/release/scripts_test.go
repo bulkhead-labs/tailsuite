@@ -218,16 +218,17 @@ func TestReleasePreflightChecksTapInstallation(t *testing.T) {
 	const sha = "0123456789abcdef0123456789abcdef01234567"
 	const tap = "bulkhead-labs/homebrew-tap-tailsuite"
 	for _, tc := range []struct {
-		name    string
-		repos   string
-		failAPI bool
-		token   string
-		wantErr bool
+		name            string
+		repos           string
+		failAPI         bool
+		token           string
+		wantErr         bool
+		wantInstallCall bool
 	}{
-		{name: "exactly the tap repo passes", repos: tap, token: "tap-token"},
-		{name: "an extra repo fails", repos: tap + "\nbulkhead-labs/other", token: "tap-token", wantErr: true},
-		{name: "another repo fails", repos: "bulkhead-labs/other", token: "tap-token", wantErr: true},
-		{name: "installation API error fails", repos: tap, failAPI: true, token: "tap-token", wantErr: true},
+		{name: "exactly the tap repo passes", repos: tap, token: "tap-token", wantInstallCall: true},
+		{name: "an extra repo fails", repos: tap + "\nbulkhead-labs/other", token: "tap-token", wantErr: true, wantInstallCall: true},
+		{name: "another repo fails", repos: "bulkhead-labs/other", token: "tap-token", wantErr: true, wantInstallCall: true},
+		{name: "installation API error fails", repos: tap, failAPI: true, token: "tap-token", wantErr: true, wantInstallCall: true},
 		{name: "missing minted token fails", repos: tap, token: "", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -308,6 +309,35 @@ exit 1
 				}
 			} else if runErr != nil {
 				t.Fatalf("preflight failed: %v\n%s", runErr, out)
+			}
+			if tc.wantInstallCall {
+				logBytes, err := os.ReadFile(logPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checked := false
+				for _, line := range strings.Split(string(logBytes), "\n") {
+					if !strings.Contains(line, "installation/repositories") {
+						continue
+					}
+					checked = true
+					fields := strings.Fields(line)
+					for _, want := range []string{"--paginate", "--jq"} {
+						found := false
+						for _, field := range fields {
+							if field == want {
+								found = true
+								break
+							}
+						}
+						if !found {
+							t.Errorf("installation/repositories call lacks %s: %s", want, line)
+						}
+					}
+				}
+				if !checked {
+					t.Errorf("no installation/repositories call logged:\n%s", logBytes)
+				}
 			}
 		})
 	}

@@ -33,9 +33,9 @@ if printf '%s\n' "$releases" | grep -Fxq "$tag"; then
 fi
 
 tap="bulkhead-labs/homebrew-tap-tailsuite"
-installed=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api --paginate installation/repositories --jq '.repositories[].full_name') \
-  || fail "could not list the tap token's installation repositories"
-[ "$installed" = "$tap" ] || fail "the tap token's installation must include exactly ${tap}"
+accessible=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api --paginate installation/repositories --jq '.repositories[].full_name') \
+  || fail "could not list repositories the minted tap token can access"
+[ "$accessible" = "$tap" ] || fail "the minted tap token must be able to access exactly ${tap}"
 # Write access is granted by the App token mint step's permission-contents: write.
 
 printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null || fail "GHCR login failed"

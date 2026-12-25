@@ -38,15 +38,18 @@ release. Amends [0013](0013-ci-trust-model.md) and
    `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc` (v3.4.0, published
    2026-11-18; the `app-id`/`private-key` path, not OIDC federation):
    `app-id` as a
-   literal (it is public), `private-key` from the release secret,
-   `repositories: bulkhead-labs/homebrew-tap-tailsuite` and
+   literal (it is public; v3.4.0 still accepts it with a deprecation
+   warning in favour of `client-id`), `private-key` from the release
+   secret, `repositories: bulkhead-labs/homebrew-tap-tailsuite` and
    `permission-contents: write`. Its output is passed as
-   `HOMEBREW_TAP_TOKEN` to the Preflight and Publish steps. Preflight now
-   checks that the minted token's installation includes exactly
-   `bulkhead-labs/homebrew-tap-tailsuite` (no relying on
-   `.permissions.push`), relies on the mint step's `permission-contents:
-   write` for write access, and fails if the mint step produced no token.
-   The token is short-lived and revoked when the job ends.
+   `HOMEBREW_TAP_TOKEN` to the Preflight and Publish steps. Preflight
+   checks that the minted token can access exactly
+   `bulkhead-labs/homebrew-tap-tailsuite` (`installation/repositories`
+   lists the minted token's repos because the mint step's `repositories:`
+   input limits it to the tap; no relying on `.permissions.push`), relies
+   on the mint step's `permission-contents: write` for write access, and
+   fails if the mint step produced no token. The token is short-lived and
+   revoked when the job ends.
 3. **No `HOMEBREW_TAP_TOKEN` secret** in the `release` environment; it is
    deleted. **`GHCR_TOKEN` stays** a classic PAT in `release`: owned by the
    account that pushes tags (the maintainer, because the preflight logs in
@@ -90,7 +93,8 @@ release. Amends [0013](0013-ci-trust-model.md) and
   `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc` (published 2026-11-18).
 - [List repositories accessible to the app installation](https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-app-installation):
   the `installation/repositories` endpoint Preflight uses to confirm the
-  token sees exactly the tap repo.
+  minted token can access exactly the tap repo (the mint step's
+  `repositories` input limits it).
 - [Working with the Container registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry):
   GitHub Packages authenticates with a classic PAT (or `GITHUB_TOKEN` for a
   package linked to the workflow's repository); the `write:packages` scopes

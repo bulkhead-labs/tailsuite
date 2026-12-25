@@ -20,7 +20,8 @@ printf '%s\n' "$branch" | grep -Eq '^[A-Za-z0-9._/-]+$' \
   || { echo "push-formula: refusing unsafe default branch name for ${repository}" >&2; exit 1; }
 
 errfile=$(mktemp "${TMPDIR:-/tmp}/push-formula.XXXXXX")
-trap 'rm -f "$errfile"' EXIT HUP INT TERM
+trap 'rm -f "$errfile"' EXIT
+trap 'exit 1' HUP INT TERM
 if existing=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api "repos/${repository}/contents/${path}?ref=${branch}" --jq .sha 2>"$errfile"); then
   :
 else

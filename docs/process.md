@@ -202,7 +202,8 @@ without the maintainer; merges follow 0013 and its amendment
   `tailsuite-release` installed on the tap (Contents: read and write), put
   its App ID in `release.yml` and its private key in `release` as
   `TAILSUITE_RELEASE_APP_PRIVATE_KEY` (no tap PAT; rotate at least every
-  90 days and immediately if exposed — App keys do not expire;
+  90 days and immediately if exposed — App keys do not expire; confirm in
+  the App's settings it is installed only on the tap;
   [0047](decisions/0047-github-app-tap-token.md)); store `GHCR_TOKEN`
   (classic PAT with `write:packages`, owned by whoever pushes tags) in
   `release`; prove a branch workflow's `permissions: packages: write` push

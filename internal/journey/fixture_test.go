@@ -486,6 +486,285 @@ func TestSanitizePreservesAutogroupsAndRoles(t *testing.T) {
 	}
 }
 
+func TestTailnetSettingsKeysAllowlist(t *testing.T) {
+	documented := []string{
+		"aclsExternallyManagedOn",
+		"aclsExternalLink",
+		"devicesApprovalOn",
+		"devicesAutoUpdatesOn",
+		"devicesKeyDurationDays",
+		"usersApprovalOn",
+		"usersRoleAllowedToJoinExternalTailnets",
+		"networkFlowLoggingOn",
+		"regionalRoutingOn",
+		"postureIdentityCollectionOn",
+		"httpsEnabled",
+		"routeSelection",
+		"adminConsoleSessionTimeoutMinutes",
+	}
+	if len(tailnetSettingsKeys) != len(documented) {
+		t.Errorf("tailnetSettingsKeys has %d keys, want %d documented keys", len(tailnetSettingsKeys), len(documented))
+	}
+	for _, key := range documented {
+		if !tailnetSettingsKeys[key] {
+			t.Errorf("tailnetSettingsKeys is missing documented key %q", key)
+		}
+	}
+}
+
+func TestSanitizeRejectsNestedSchemaKeyWithSettingsValue(t *testing.T) {
+	raw := RawFixture{
+		Policy: []byte(`{"tagOwners": {}, "grants": []}`),
+		Settings: map[string]any{
+			"nested": map[string]any{
+				"adminConsoleSessionTimeoutMinutes": "admin",
+			},
+		},
+	}
+	_, err := Sanitize(raw, SanitizeOptions{Recorded: true, Source: FixtureAPISource})
+	if err == nil {
+		t.Fatal("sanitize accepted a nested schema key containing a settings value")
+	}
+	if !strings.Contains(err.Error(), "unsafe or identifying key") {
+		t.Errorf("error = %v, want unsafe or identifying key rejection", err)
+	}
+	if strings.Contains(err.Error(), "admin") {
+		t.Errorf("error leaks raw value: %v", err)
+	}
+}
+
+func TestSanitizeRejectsSchemaKeyContainingIdentity(t *testing.T) {
+	raw := sampleRaw()
+	raw.Devices[0].Hostname = "admin"
+	raw.Settings["adminConsoleSessionTimeoutMinutes"] = 0
+	_, err := Sanitize(raw, SanitizeOptions{Recorded: true, Source: FixtureAPISource})
+	if err == nil {
+		t.Fatal("sanitize accepted a schema key containing a device identity")
+	}
+	if !strings.Contains(err.Error(), "unsafe or identifying key") {
+		t.Errorf("error = %v, want unsafe or identifying key rejection", err)
+	}
+	if strings.Contains(err.Error(), "admin") {
+		t.Errorf("error leaks raw identity: %v", err)
+	}
+}
+
+func TestSanitizeRejectsSettingsValueSurvivingOutsideSettings(t *testing.T) {
+	cases := map[string]struct {
+		raw       RawFixture
+		forbidden []string
+	}{
+		"org in policy": {
+			raw: RawFixture{
+				OrgID:    "org-hidden-1",
+				Policy:   []byte("{\"tagOwners\": {}, \"grants\": []}\n// HiddenCorp production policy\n"),
+				Settings: map[string]any{"org": "HiddenCorp"},
+			},
+			forbidden: []string{"HiddenCorp"},
+		},
+		"aclsExternalLink in policy": {
+			raw: RawFixture{
+				OrgID:    "org-hidden-1",
+				Policy:   []byte("{\"tagOwners\": {}, \"grants\": []}\n// https://acls.example.invalid/HiddenCorp\n"),
+				Settings: map[string]any{"aclsExternalLink": "https://acls.example.invalid/HiddenCorp"},
+			},
+			forbidden: []string{"https://acls.example.invalid/HiddenCorp", "HiddenCorp", "acls.example.invalid"},
+		},
+		"unknown role": {
+			raw: RawFixture{
+				Policy: []byte(`{"tagOwners": {}, "grants": []}`),
+				Users: []RawUser{{
+					ID: "usr-hidden-1", LoginName: "alice@acme-example.com",
+					DisplayName: "Alice Hidden", Role: "HiddenCorp-admin",
+				}},
+				Settings: map[string]any{},
+			},
+			forbidden: []string{"HiddenCorp", "HiddenCorp-admin"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := Sanitize(tc.raw, SanitizeOptions{Recorded: true, Source: FixtureAPISource})
+			if err == nil {
+				t.Fatal("sanitize accepted a raw settings value outside settings")
+			}
+			for _, bad := range tc.forbidden {
+				if strings.Contains(err.Error(), bad) {
+					t.Errorf("error leaks raw value %q: %v", bad, err)
+				}
+			}
+		})
+	}
+}
+
+func TestSanitizeAutogroupsSurviveGroupCollisions(t *testing.T) {
+	raw := RawFixture{
+		Policy: []byte(`{
+  "groups": {
+    "group:admin": ["alice@acme-example.com"],
+    "group:member": ["alice@acme-example.com"]
+  },
+  "grants": [
+    {
+      "src": ["autogroup:admin", "autogroup:member", "group:admin", "group:member"],
+      "dst": ["autogroup:self"],
+      "ip": ["*"]
+    }
+  ]
+}`),
+		Settings: map[string]any{"routeSelection": "magicroute"},
+	}
+	out, err := Sanitize(raw, SanitizeOptions{Recorded: true, Source: FixtureAPISource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, autogroup := range []string{"autogroup:admin", "autogroup:member", "autogroup:self"} {
+		if !strings.Contains(out.Policy, autogroup) {
+			t.Errorf("policy lost %s: %s", autogroup, out.Policy)
+		}
+	}
+	if strings.Contains(out.Policy, "autogroup:group-") {
+		t.Errorf("autogroup corrupted by group replacement: %s", out.Policy)
+	}
+	gotGroups := map[string]bool{}
+	for _, token := range findPrefixedTokens(groupRE, out.Policy) {
+		gotGroups[token] = true
+	}
+	for _, want := range []string{"group:group-01", "group:group-02"} {
+		if !gotGroups[want] {
+			t.Errorf("groups lack %q: %v (policy: %s)", want, gotGroups, out.Policy)
+		}
+	}
+	if len(gotGroups) != 2 {
+		t.Errorf("groups = %v, want group:group-01 and group:group-02 (policy: %s)", gotGroups, out.Policy)
+	}
+}
+
+func TestSanitizeAutogroupsAndRolesSurviveIdentityCollisions(t *testing.T) {
+	raw := RawFixture{
+		Policy: []byte(`{
+  "tagOwners": {"tag:app": []},
+  "grants": [
+    {"src": ["autogroup:admin", "autogroup:member"], "dst": ["tag:app"], "ip": ["*"]}
+  ]
+}`),
+		Devices: []RawDevice{{
+			ID: "dev-real-1", NodeID: "n-real-1", Name: "admin", Hostname: "admin",
+			Addresses: []string{"100.77.0.5"}, Tags: []string{"tag:app"},
+			User: "alice@acme-example.com", Authorized: true, Created: "2026-12-20T10:11:12Z",
+		}},
+		Users: []RawUser{{
+			ID: "usr-real-1", LoginName: "alice@acme-example.com",
+			DisplayName: "Alice Realname", Role: "admin",
+		}},
+		Settings: map[string]any{"routeSelection": "magicroute"},
+	}
+	out, err := Sanitize(raw, SanitizeOptions{Recorded: true, Source: FixtureAPISource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, autogroup := range []string{"autogroup:admin", "autogroup:member"} {
+		if !strings.Contains(out.Policy, autogroup) {
+			t.Errorf("policy lost %s: %s", autogroup, out.Policy)
+		}
+	}
+	if strings.Contains(out.Policy, "autogroup:node-") {
+		t.Errorf("autogroup corrupted by hostname identity: %s", out.Policy)
+	}
+	if len(out.Devices) != 1 || out.Devices[0].Name != "node-01" || out.Devices[0].Hostname != "node-01" {
+		t.Errorf("devices = %+v, want sanitized node-01", out.Devices)
+	}
+	if len(out.Users) != 1 || out.Users[0].Role != "admin" {
+		t.Errorf("users = %+v, want role admin preserved", out.Users)
+	}
+}
+
+func TestSanitizeTagBoundaries(t *testing.T) {
+	raw := RawFixture{
+		Policy: []byte(`{
+  "tagOwners": {"tag:foo": []},
+  "grants": [
+    {"src": ["tag:foo"], "dst": ["tag:foo"], "ip": ["*"]}
+  ]
+}
+// mytag:foo notag:foo owner:tag:colon -tag:dash
+`),
+		Settings: map[string]any{"routeSelection": "magicroute"},
+	}
+	out, err := Sanitize(raw, SanitizeOptions{Recorded: true, Source: FixtureAPISource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"mytag:foo", "notag:foo", "owner:tag:group-01", "-tag:group-02"} {
+		if !strings.Contains(out.Policy, want) {
+			t.Errorf("policy lacks %q: %s", want, out.Policy)
+		}
+	}
+	gotTags := map[string]bool{}
+	for _, token := range findPrefixedTokens(tagRE, out.Policy) {
+		gotTags[token] = true
+	}
+	for _, want := range []string{"tag:group-01", "tag:group-02", "tag:group-03"} {
+		if !gotTags[want] {
+			t.Errorf("tags lack %q: %v (policy: %s)", want, gotTags, out.Policy)
+		}
+	}
+	if len(gotTags) != 3 {
+		t.Errorf("tags = %v, want tag:group-01..03 (policy: %s)", gotTags, out.Policy)
+	}
+}
+
+func TestSanitizeUserRoles(t *testing.T) {
+	roles := []string{"owner", "admin", "member", "it-admin", "network-admin", "billing-admin", "auditor"}
+	logins := []string{
+		"r1@acme-example.com", "r2@acme-example.com", "r3@acme-example.com",
+		"r4@acme-example.com", "r5@acme-example.com", "r6@acme-example.com",
+		"r7@acme-example.com",
+	}
+	users := make([]RawUser, 0, len(roles))
+	for i, role := range roles {
+		users = append(users, RawUser{
+			ID: "usr-real-" + string(rune('1'+i)), LoginName: logins[i],
+			DisplayName: "User " + string(rune('A'+i)), Role: role,
+		})
+	}
+	raw := RawFixture{
+		Policy:   []byte(`{"tagOwners": {}, "grants": []}`),
+		Users:    users,
+		Settings: map[string]any{},
+	}
+	out, err := Sanitize(raw, SanitizeOptions{Recorded: true, Source: FixtureAPISource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Users) != len(roles) {
+		t.Fatalf("users = %+v, want %d", out.Users, len(roles))
+	}
+	for i, role := range roles {
+		if out.Users[i].Role != role {
+			t.Errorf("users[%d].Role = %q, want %q", i, out.Users[i].Role, role)
+		}
+	}
+	for _, role := range []string{"HiddenCorp-admin", "root", "Admin"} {
+		raw := RawFixture{
+			Policy: []byte(`{"tagOwners": {}, "grants": []}`),
+			Users: []RawUser{{
+				ID: "usr-real-1", LoginName: "alice@acme-example.com",
+				DisplayName: "Alice Realname", Role: role,
+			}},
+			Settings: map[string]any{},
+		}
+		_, err := Sanitize(raw, SanitizeOptions{Recorded: true, Source: FixtureAPISource})
+		if err == nil {
+			t.Errorf("sanitize accepted unknown role %q", role)
+			continue
+		}
+		if strings.Contains(err.Error(), role) || strings.Contains(err.Error(), "HiddenCorp") {
+			t.Errorf("error leaks unknown role %q: %v", role, err)
+		}
+	}
+}
+
 func TestSanitizeExtraEmailUsesUserMapping(t *testing.T) {
 	raw := RawFixture{
 		Policy: []byte(`{"tagOwners": {}, "grants": []}`),

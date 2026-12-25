@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // SanitizeOptions controls provenance and the raw values a sanitizer must
@@ -36,8 +37,9 @@ var (
 	emailRE            = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	syntheticEmailRE   = regexp.MustCompile(`^user[0-9]+@example\.com$`)
 	safeSettingsKeyRE  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*$`)
-	tagRE              = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.:-])(tag:[A-Za-z0-9][A-Za-z0-9._-]*)`)
-	groupRE            = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.:-])(group:[A-Za-z0-9][A-Za-z0-9._-]*)`)
+	tagRE              = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])(tag:[A-Za-z0-9][A-Za-z0-9._-]*)`)
+	groupRE            = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])(group:[A-Za-z0-9][A-Za-z0-9._-]*)`)
+	autogroupRE        = regexp.MustCompile(`^autogroup:[A-Za-z0-9][A-Za-z0-9._-]*`)
 	ipv4RE             = regexp.MustCompile(`\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:/[0-9]{1,2})?\b`)
 	ipv6TailRE         = regexp.MustCompile(`fd7a:[0-9a-fA-F:]+(?:/[0-9]{1,3})?`)
 	settingsSeparators = " \t\r\n,;:()[]{}<>\"'/-"
@@ -60,6 +62,29 @@ var (
 		"httpsEnabled":                           true,
 		"routeSelection":                         true,
 		"adminConsoleSessionTimeoutMinutes":      true,
+	}
+
+	// settingsOutputSafeValues are documented Tailscale settings enum values
+	// that legitimately appear in policy autogroups and user roles.
+	settingsOutputSafeValues = map[string]bool{
+		"none":                      true,
+		"admin":                     true,
+		"member":                    true,
+		"active-passive-failover":   true,
+		"regional-routing":          true,
+		"regional-routing-failover": true,
+		"magicroute":                true,
+	}
+
+	// tailscaleUserRoles are the documented Tailscale user roles.
+	tailscaleUserRoles = map[string]bool{
+		"owner":         true,
+		"admin":         true,
+		"member":        true,
+		"it-admin":      true,
+		"network-admin": true,
+		"billing-admin": true,
+		"auditor":       true,
 	}
 )
 
@@ -214,9 +239,13 @@ func sanitizeSettings(v any, identityReplace, fullReplace func(string) string, p
 // secret/credential pattern, sensitive key, known secret, any email outside
 // the synthetic @example.com addresses, or any real-org value that remains
 // in the output. Every arbitrary settings string is replaced with a
-// deterministic synthetic placeholder (or a mapped email) so an unavailable
-// organization display name cannot leak through settings. Two calls with
-// the same raw shape give identical bytes.
+// deterministic synthetic placeholder (or a mapped email) inside settings;
+// policy, devices and users use identity replacements only and fail closed
+// if any raw settings string of length >= 4 survives there, except the
+// documented enum values, so an unavailable organization display name
+// cannot leak outside settings either. Autogroups are preserved and
+// documented user roles are copied verbatim; unknown roles are refused. Two
+// calls with the same raw shape give identical bytes.
 func Sanitize(raw RawFixture, opts SanitizeOptions) (Fixture, error) {
 	if strings.TrimSpace(opts.Source) == "" {
 		opts.Source = FixtureAPISource
@@ -610,11 +639,15 @@ func Sanitize(raw RawFixture, opts SanitizeOptions) (Fixture, error) {
 				login = identityReplace(u.LoginName)
 			}
 		}
+		role := u.Role
+		if role != "" && !tailscaleUserRoles[role] {
+			return Fixture{}, errors.New("sanitize: user role is not a documented Tailscale role; refusing")
+		}
 		out.Users = append(out.Users, FixtureUser{
 			ID:          fmt.Sprintf("user-%04d", n),
 			LoginName:   login,
 			DisplayName: fmt.Sprintf("User %d", n),
-			Role:        identityReplace(u.Role),
+			Role:        role,
 		})
 	}
 
@@ -634,10 +667,37 @@ func Sanitize(raw RawFixture, opts SanitizeOptions) (Fixture, error) {
 	if err := ValidateFixture(out); err != nil {
 		return Fixture{}, err
 	}
-	// Check sensitive identities that must not survive. Settings strings
-	// are not checked by substring here: every one was replaced by a
-	// placeholder or mapped email, and a short raw setting could be a
-	// substring of a synthetic @example.com address.
+	// Settings-value placeholders are applied only inside settings. Fail
+	// closed, without echoing the value, if any raw settings string of
+	// length >= 4 survives in policy, devices or users, except documented
+	// enum values that legitimately appear in autogroups and roles.
+	var policyDevicesUsers strings.Builder
+	policyDevicesUsers.WriteString(out.Policy)
+	policyDevicesUsers.WriteByte(0)
+	for _, d := range out.Devices {
+		for _, v := range append([]string{d.ID, d.NodeID, d.Name, d.Hostname, d.User, d.Created}, append(d.Addresses, d.Tags...)...) {
+			policyDevicesUsers.WriteString(v)
+			policyDevicesUsers.WriteByte(0)
+		}
+	}
+	for _, u := range out.Users {
+		for _, v := range []string{u.ID, u.LoginName, u.DisplayName, u.Role} {
+			policyDevicesUsers.WriteString(v)
+			policyDevicesUsers.WriteByte(0)
+		}
+	}
+	subject := policyDevicesUsers.String()
+	for _, v := range sortedKeys(settingsStrings) {
+		if len(v) < 4 || settingsOutputSafeValues[v] {
+			continue
+		}
+		if strings.Contains(subject, v) {
+			return Fixture{}, errors.New("sanitize: policy, devices or users still contains a raw settings value; refusing")
+		}
+	}
+	// Check sensitive identities that must not survive. Raw settings
+	// strings are covered by the check above, and a short raw setting
+	// could be a substring of a synthetic @example.com address.
 	realValues := map[string]bool{}
 	addReal := func(v string) {
 		if len(v) >= 4 {
@@ -683,10 +743,16 @@ func Sanitize(raw RawFixture, opts SanitizeOptions) (Fixture, error) {
 			return Fixture{}, errors.New("sanitize: output still contains a real-org value; refusing")
 		}
 	}
-	// Short device names/hostnames must not survive as exact JSON strings.
+	// Short device names/hostnames must not survive as exact JSON strings
+	// in device records. Check devices only, so a documented user role that
+	// equals a device name (for example "admin") is not a false positive.
+	devicesJSON, err := json.Marshal(out.Devices)
+	if err != nil {
+		return Fixture{}, err
+	}
 	for _, d := range raw.Devices {
 		for _, v := range []string{d.Name, d.Hostname} {
-			if len(v) >= 2 && v != "node-01" && strings.Contains(outStr, `"`+v+`"`) {
+			if len(v) >= 2 && v != "node-01" && strings.Contains(string(devicesJSON), `"`+v+`"`) {
 				return Fixture{}, errors.New("sanitize: output still contains a raw device name; refusing")
 			}
 		}
@@ -704,8 +770,22 @@ func sanitizeUser(u string, replace func(string) string, internal map[string]boo
 	return replace(u)
 }
 
+func isIdentifierRune(r rune) bool {
+	return r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+}
+
+func identifierBefore(s string, i int) bool {
+	if i <= 0 {
+		return false
+	}
+	r, _ := utf8.DecodeLastRuneInString(s[:i])
+	return isIdentifierRune(r)
+}
+
 // replacementFunc builds a single-pass replacer, longest raw value first, so
 // a replacement's own text is never re-matched by a shorter raw token.
+// autogroup:<name> tokens are copied verbatim, and tag:/group: raw tokens are
+// replaced only when not preceded by an identifier character.
 func replacementFunc(repl map[string]string) func(string) string {
 	keys := make([]string, 0, len(repl))
 	for k := range repl {
@@ -717,15 +797,43 @@ func replacementFunc(repl map[string]string) func(string) string {
 		}
 		return strings.Compare(a, b)
 	})
-	pairs := make([]string, 0, len(keys)*2)
-	for _, k := range keys {
-		pairs = append(pairs, k, repl[k])
+	return func(s string) string {
+		var b strings.Builder
+		for i := 0; i < len(s); {
+			if strings.HasPrefix(s[i:], "autogroup:") && !identifierBefore(s, i) {
+				if loc := autogroupRE.FindStringIndex(s[i:]); loc != nil {
+					b.WriteString(s[i : i+loc[1]])
+					i += loc[1]
+					continue
+				}
+			}
+			matched := false
+			for _, k := range keys {
+				if !strings.HasPrefix(s[i:], k) {
+					continue
+				}
+				if (strings.HasPrefix(k, "tag:") || strings.HasPrefix(k, "group:")) && identifierBefore(s, i) {
+					continue
+				}
+				b.WriteString(repl[k])
+				i += len(k)
+				matched = true
+				break
+			}
+			if matched {
+				continue
+			}
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if r == utf8.RuneError && size == 1 {
+				b.WriteByte(s[i])
+				i++
+				continue
+			}
+			b.WriteString(s[i : i+size])
+			i += size
+		}
+		return b.String()
 	}
-	if len(pairs) == 0 {
-		pairs = []string{"", ""}
-	}
-	rep := strings.NewReplacer(pairs...)
-	return rep.Replace
 }
 
 func sortedKeys(m map[string]bool) []string {

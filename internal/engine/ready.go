@@ -167,15 +167,23 @@ type Wait struct {
 func WaitReady(ctx context.Context, names []string, read func(ctx context.Context, i int) (Netmap, error), port uint16, w Wait) error {
 	ctx, cancel := context.WithTimeout(ctx, w.Bound)
 	defer cancel()
-	var last *NotReadyError
+	// prev is the last reason a poll found the lab not ready. A read that
+	// fails only because the wait's context expired at the bound says
+	// nothing about readiness, so it must not hide prev.
+	var prev *NotReadyError
 	for {
 		nm := make([]Netmap, len(names))
-		last = nil
+		var last *NotReadyError
 		for i := range names {
 			m, err := read(ctx, i)
 			switch {
 			case err != nil:
-				last = &NotReadyError{Node: names[i], Reason: err.Error()}
+				if prev != nil && ctx.Err() != nil &&
+					(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
+					last = prev
+				} else {
+					last = &NotReadyError{Node: names[i], Reason: err.Error()}
+				}
 			case !m.Filter.HasMarker(port):
 				last = &NotReadyError{Node: names[i], Reason: fmt.Sprintf("its filter doesn't hold the marker on port %d yet", port)}
 			case m.SelfHomeDERP == 0:
@@ -192,6 +200,7 @@ func WaitReady(ctx context.Context, names []string, read func(ctx context.Contex
 		if last == nil {
 			return nil
 		}
+		prev = last
 		select {
 		case <-ctx.Done():
 			if errors.Is(context.Cause(ctx), context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {

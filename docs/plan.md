@@ -105,8 +105,8 @@ this list, and the `pr-ready` skill checks it before review
 | Lint and unit | Every push to a PR or to `main` | Go tests, linters, the release helper and install-script tests, shellcheck on the release scripts, the status page tests (`node --test`), the docs link check, the workflow audit, the Nix build, the release snapshot build and its artifact checks; also a plain `go build` without Nix; the DCO sign-off check on PRs |
 | Integration | Every push to a ready PR, and on demand (`workflow_dispatch`) | The lab on headscale/Docker/OpenTofu: `go test -p 1 -count=1 -tags integration ./...` (serialized so integration packages don't see each other's Docker labs), including 0021's headscale bare-grants test |
 | **User journey** | When a PR is marked ready, on every push to a ready PR, on demand for any branch (`journey.yml`, no secrets) | Installs the binary **from the GoReleaser snapshot archive**, whose checksums, snapshot version and both embedded node agents are verified: `init --template startup` → `up --detach` with the UI link answering → `test --json` (records the template's UNKNOWN/REFUSED) → `export tofu` into a fresh copy of the project → `test --json` there → `runner.Compare` agrees → a scripted change makes the deny test FAIL (exit 1) → `down` and no leftover labelled Docker resources. Pending steps (`import` #36/M5, `tofu plan` zero changes #36/#20, blast-radius `diff` #33/M2, `deploy` #34/M6, re-import #36/M5) are explicit SKIPPED stubs marked unproven; a pending command appearing fails until promoted. Plus a Playwright UI smoke test in the same workflow (0046) |
-| Real Tailscale | Nightly on `main`, and on demand on a branch through `branch-run` with the maintainer's approval each run (`tailscale.yml`) | The same journey on throwaway Tailscale tailnets, re-recording the sanitized API fixture the per-PR import step will use (compared, never auto-committed; a first or changed recording fails and uploads the sanitized candidate for a PR; the first sanitized recording is committed). Also `TestBareGrantsCompiledFilter`: two pinned-image nodes, a positive control (8080 allowed, 8081 denied), then bare `{"grants": []}` with no `acls` set directly through the API, bounded poll for an empty compiled filter and 8080 closed, always tearing down the tailnet (0021, 0046) |
-| Cleanup | Nightly on `main`, and by hand | Deletes leaked `tailsuite-<runID>` tailnets older than 6 h by default (`TS_CLEANUP_MIN_AGE` can raise it), never the explicitly protected original tailnet (`TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` required), with the nightly-only all-scope OAuth client (0043). Age isn't a lab-lifetime bound: `up` can run longer; protect long-lived labs or raise the age. |
+| Real Tailscale | Nightly on `main`, and on demand on a branch through `branch-run` with the maintainer's approval each run (`tailscale.yml`) | The same journey on throwaway Tailscale tailnets, re-recording the sanitized API fixture the per-PR import step will use (compared, never auto-committed; a first or changed recording fails and uploads the sanitized candidate for a PR; the first sanitized recording is committed). Also `TestBareGrantsCompiledFilter`: two pinned-image nodes, a positive control (8080 allowed, 8081 denied), then bare `{"grants": []}` with no `acls` set directly through the API, bounded poll for an empty compiled filter and 8080 closed, always tearing down the tailnet (0021, 0046). The `branch-run` job also runs the full `tailscale`-tagged engine integration suite (`TestTailscaleEngineEndToEnd`, `TestCreateTailnetNameCollision500`, `TestEmptyGrantsValidateRealAnswers`; wired for #110, pending a credentialed run); the cleanup test skips there without the cleanup secrets |
+| Cleanup | Nightly on `main`, and by hand | Deletes leaked `tailsuite-<runID>` tailnets older than 6 h by default (`TS_CLEANUP_MIN_AGE` can raise it), never the explicitly protected original tailnet (`TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` required), with the nightly-only all-scope OAuth client (0043). Then proves real cleanup deletion with `TestCleanupDeletesCreatedTailnet` (wired for #110, pending a credentialed run); a credential guard fails the job if any OAuth variable is missing. Age isn't a lab-lifetime bound: `up` can run longer; protect long-lived labs or raise the age. |
 | Upstream canary | Nightly | Latest headscale and Tailscale client images |
 | Release | On a tag | `release.yml` in the approved `release` environment builds, signs and publishes the release artifacts (binaries, install script, container image, SBOMs, provenance) and pushes the Homebrew formula; its secret-free `verify` job checks the published artifacts, container digest and image, install script and formula; its secret-free `published` matrix job installs from `install.sh` on Linux and macOS, runs `init` and `export tofu`, runs the headscale journey and container digest on Linux, and checks the Homebrew install on macOS when Homebrew is present. The `published` job is unexercised until the first tag (0045, 0046) |
 
@@ -143,18 +143,21 @@ uploads a sanitized candidate for a PR) and for the
 committed. A later `branch-run` (51832008572, 2026-12-25) passed the full
 journey (`implemented 7/7 PASS; pending 5 SKIPPED`), matched the fixture and
 passed `TestBareGrantsCompiledFilter`; #121, #122, #124 and #126 are closed.
+The `branch-run` job now also runs the full `tailscale`-tagged engine
+integration suite for #110, pending a credentialed run.
 The cleanup workflow
 (`.github/workflows/cleanup.yml`, 0043) has the maintainer's second OAuth
 client, secrets and original-tailnet protection in `nightly` (confirmed
 by the maintainer 2026-12-25; a manual run on `main` listed 0 candidates,
-run 51804509726).
+run 51804509726). It now also runs `TestCleanupDeletesCreatedTailnet` to
+prove real cleanup deletion (#110, pending a credentialed run), guarded so
+missing OAuth variables fail the job rather than skip the test green.
 **Not running locally without credentials:** `tailscale`-tagged engine,
 round-trip and bare-grants tests skip without the test organization's
 credentials and run only in the nightly/branch-run workflow. Each job in
-`tailscale.yml` now fails in its first step, naming only the missing
-variables, when either `TAILSCALE_OAUTH_CLIENT_ID/SECRET` is absent, so a
-skipped `TestBareGrantsCompiledFilter` cannot leave a nightly or
-branch-run job green (#126; 0001, 0046).
+`tailscale.yml` and the `cleanup` job now fail in their first step, naming
+only the missing variables, when a required OAuth credential is absent, so
+a skipped test cannot leave a job green (#126; 0001, 0046).
 
 **PRs open as drafts.** Drafts get lint and unit tests and the DCO check
 only. Marking a PR ready starts the heavy tiers; a draft needs them early
@@ -181,7 +184,7 @@ run by the maintainer.
 |---|---|
 | **Done (2026-10-24):** the CI trust model's settings (#39, [0013](decisions/0013-ci-trust-model.md)) | CI in #1; #2, #13, #14; #30's CI step |
 | **Done (2026-10-25; reshaped 2026-12-25):** a dedicated Tailscale test organization, and an OAuth client with only the `tailnets` scope, stored in the `branch-run` environment (used by run 51804915565) and in `nightly` (set by the maintainer 2026-12-25; unproven until the next scheduled run) | #3, #6, #13's nightly tier |
-| **Done (2026-12-25):** the cleanup OAuth client (`all` and `tailnets:read`) and original-tailnet protection values are in `nightly` (`TS_CLEANUP_*`), and the `tailnets`-scope client is in `branch-run` + `nightly`; the cleanup workflow ran on `main` (0 candidates). Real-credential proof of the full engine integration suite and cleanup of a stale tailnet remain with #110; a `branch-run` approval is needed for each manual run | #6's real-API proof, #10's real Tailscale round-trip proof (#110), #13's nightly tier |
+| **Done (2026-12-25):** the cleanup OAuth client (`all` and `tailnets:read`) and original-tailnet protection values are in `nightly` (`TS_CLEANUP_*`), and the `tailnets`-scope client is in `branch-run` + `nightly`; the cleanup workflow ran on `main` (0 candidates). The full engine integration suite (in `branch-run`) and cleanup deletion proof (in `cleanup.yml`) are now wired, pending credentialed runs with #110; a `branch-run` approval is needed for each manual run | #6's real-API proof, #10's real Tailscale round-trip proof (#110), #13's nightly tier |
 | **Done except revoking the agent's temporary tap write and the first tag (2026-12-25):** `bulkhead-labs/homebrew-tap-tailsuite` with its default-branch ruleset; public `ghcr.io/bulkhead-labs/tailsuite` package (anonymous inspect verified); private org-owned GitHub App `tailsuite-release` installed only on the tap (Contents write; App ID in `release.yml`; private key as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in `release`; rotate at least every 90 days and immediately if exposed — keys do not expire; [0047](decisions/0047-github-app-tap-token.md)); `GHCR_TOKEN` (classic PAT, `write:packages`) in `release` (the App install/key and `GHCR_TOKEN` are confirmed by the maintainer 2026-12-25; the agent's token cannot read environment secrets); the branch `packages: write` refusal test passed (`permission_denied: write_package`, #2). Remaining: revoke the agent's temporary write on the tap, confirm the agent has no write on the package, then push the first `v*` tag | #2 (the first tag and the release/verify run need these) |
 
 **Order:**
@@ -284,8 +287,10 @@ run by the maintainer.
    tests run per PR; the `tailscale`-tagged integration tests skip without
    the test organization's credentials and run in #13's nightly/branch-run
    tier ([0046](decisions/0046-journey-suite-and-ci-triggers.md)). The
-   remaining real-credential proof (full engine integration test and a cleanup
-   delete) is #110, plus the maintainer's `branch-run` approval.
+   full engine integration suite is wired into `branch-run` and the real
+   cleanup deletion test into `cleanup.yml`; both await credentialed runs
+   (#110), and the engine proof needs the maintainer's `branch-run`
+   approval.
 5. **#2, release pipeline:** merged in #115 (GoReleaser snapshot and
    release build, release helper, install script, Homebrew formula,
    container image, keyless signatures/attestations and the verify job;
@@ -309,8 +314,9 @@ run by the maintainer.
    PASS; 5 pending SKIPPED), matched the committed sanitized fixture and
    passed `TestBareGrantsCompiledFilter` (#121, #122, #124 and #126
    closed). The nightly schedule with credentials is still unproven until
-   its next run; the full engine integration test and a real cleanup
-   delete remain #110, and the release matrix waits the first tag;
+   its next run; the full engine integration suite and real cleanup delete
+   are wired but awaiting credentialed runs (#110), and the release matrix
+   waits the first tag;
    import/deploy steps stay explicit unproven SKIPPED stubs tied to
    #36/#33/#34.
 7. **#31**, the status page's DOMPurify bump to 3.4.17: done.

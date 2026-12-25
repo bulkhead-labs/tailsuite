@@ -49,7 +49,11 @@ on headscale, the built-artifact user journey and the Playwright UI smoke
 tier with no secrets; `.github/workflows/tailscale.yml` runs the real
 Tailscale journey/fixture recording and compiled-filter check nightly on
 `main`, and for a branch only in `branch-run` with the maintainer's
-approval each run. These checks are not ruleset-required while a job
+approval each run (the branch job also runs the full `tailscale`-tagged
+engine integration suite, #110); `.github/workflows/cleanup.yml` deletes
+leaked tailnets nightly on `main` in `nightly` and then proves real
+cleanup deletion with `TestCleanupDeletesCreatedTailnet` (#110). These
+checks are not ruleset-required while a job
 skipped by its `if:` can report success; the `pr-ready` checklist and the
 reviewer agent still check the run on the head commit
 ([0046](decisions/0046-journey-suite-and-ci-triggers.md)).
@@ -167,13 +171,15 @@ without the maintainer; merges follow 0013 and its amendment
   runs integration, the user journey from the GoReleaser snapshot
   artifact, and the UI smoke test on ready PRs and dispatch
   ([0046](decisions/0046-journey-suite-and-ci-triggers.md)).
-- **Real Tailscale tiers run only in `.github/workflows/tailscale.yml`:**
-  nightly on `main` in `nightly`, and on demand in `branch-run`, using
-  only the test organization's `TAILSCALE_OAUTH_CLIENT_ID/SECRET`; each job
-  fails before running if either credential is missing (naming only the
-  variables, #126), and the nightly fixture recording uploads only a
-  sanitized candidate for a PR, never raw API responses or logs, and never
-  auto-commits. The release
+- **Real Tailscale tiers run only in `.github/workflows/tailscale.yml` and
+  `.github/workflows/cleanup.yml`:** nightly on `main` in `nightly`, and on
+  demand in `branch-run`, using only the test organization's
+  `TAILSCALE_OAUTH_CLIENT_ID/SECRET` (the cleanup job also uses the
+  nightly-only `TS_CLEANUP_OAUTH_CLIENT_ID/SECRET` and protected-tailnet
+  values); each job fails before running if a required OAuth credential is
+  missing (naming only the variables, #126), and the nightly fixture
+  recording uploads only a sanitized candidate for a PR, never raw API
+  responses or logs, and never auto-commits. The release
   workflow's secret-free `published` job checks the installed channels on
   Linux and macOS once a tag exists, and stays unexercised until the
   first tag.

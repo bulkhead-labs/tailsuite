@@ -148,9 +148,9 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   "Require Tailscale OAuth credentials" step that maps
   `TAILSCALE_OAUTH_CLIENT_ID/SECRET` from its environment and exits
   non-zero, naming only the missing variables (never values), when either
-  is empty. It runs before checkout, the journey and
-  `TestBareGrantsCompiledFilter`, so missing credentials fail the job
-  instead of letting the test skip and report a green job (0001). A unit
+  is empty. It runs before checkout, the journey, the bare-grants check
+  and the engine integration suite, so missing credentials fail the job
+  instead of letting a test skip and report a green job (0001). A unit
   test (`TestTailscaleWorkflowRequiresCredentials`) checks the guard is on
   all three jobs ahead of their journey/test steps and runs it with
   missing, empty and synthetic credentials.
@@ -177,9 +177,12 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
      down; logs never print credentials or auth keys.
 - **Branch/manual job** (`environment: branch-run`, only for
   `workflow_dispatch`, no inputs, no event text in `run:`): runs the same
-  journey/recorder and bare-grants test with only the test organization's
-  OAuth client. The maintainer approves every run after reading the run's
-  `headSha` diff against `main` (0013).
+  journey/recorder and bare-grants check, then the full `tailscale`-tagged
+  engine integration suite (`go test -count=1 -tags tailscale
+  ./internal/engine/tailscale -v`, #110) with only the test organization's
+  OAuth client; the cleanup test in that suite skips without the cleanup
+  secrets, which stay in `nightly`. The maintainer approves every run
+  after reading the run's `headSha` diff against `main` (0013).
 
 ### Release tier: `.github/workflows/release.yml` `published` job
 
@@ -258,9 +261,10 @@ sanitized candidate fixture (committed to `tests/journey/fixtures/prod`;
 skipped. A third `branch-run` (run 51832008572) passed the journey 7/7,
 matched the committed fixture and passed `TestBareGrantsCompiledFilter`;
 #122 was fixed in #130. The nightly schedule with credentials is still
-unproven until its next run; the full engine integration test and a real
-cleanup delete remain #110, and the release `published` matrix waits the
-first tag.
+unproven until its next run; the full engine integration suite and the
+real cleanup-deletion proof are now wired into `branch-run` and
+`cleanup.yml` but not yet run, so both remain pending with #110, and the
+release `published` matrix waits the first tag.
 
 ## Alternatives
 

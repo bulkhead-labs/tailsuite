@@ -72,9 +72,10 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   starts existing, the journey fails until the step is promoted to
   required. Report JSON, JUnit and `summary.txt` say
   `implemented N/N PASS; pending M SKIPPED (not proven)`.
-- **Fixtures:** `tests/journey/fixtures/prod/fixture.json` is a synthetic,
-  sanitized schema/version/provenance seed marked `recorded: false` and
-  "Never used to claim real proof". `internal/journey` has the sanitizer
+- **Fixtures:** `tests/journey/fixtures/prod/fixture.json` holds the first
+  sanitized recording (`recorded: true`, `tailscale-throwaway-api`); it
+  began as a synthetic seed marked `recorded: false`, which was never
+  used to claim real proof. `internal/journey` has the sanitizer
   and recorder: deterministic synthetic IDs, names, domains, IPs, tags,
   groups and users; every email found anywhere (policy, settings, users,
   devices, metadata, extra values) is mapped to `userNN@example.com`, and
@@ -98,10 +99,9 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   `GetSettings`) against its own `tailsuite-<runID>` tailnet, always
   deletes it, writes only the sanitized candidate and normalized diff to
   the report artifact, and never auto-commits or writes raw API responses.
-  Comparing with the committed fixture fails with "first recording needed
-  — commit fixture-candidate.json in a PR" while it is still the seed, and
-  otherwise fails naming the diff so the sanitized candidate can be opened
-  as a PR.
+  Comparing with an unrecorded seed fixture fails with "first recording
+  needed — commit fixture-candidate.json in a PR", and otherwise fails
+  naming the diff so the sanitized candidate can be opened as a PR.
 - **Quarantine:** `tests/quarantine.yaml` holds `{test, issue, added}`.
   The journey and the lint-tier unit test parse it with known required
   step names and issue URLs (not PR or foreign URLs). A quarantined step
@@ -251,11 +251,13 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
 **Update 2026-12-25:** the maintainer set up the tap, public package,
 GitHub App and `release` credentials, and the Tailscale and cleanup
 secrets. The first real `branch-run` (run 51804915565) failed on #121
-(sanitizer; fix merged in #123, unproven until the next real run) and #122
-(the journey's readiness timeout on a GitHub runner). The real Tailscale
-journey, fixture recording, bare-grants compiled-filter check and release
-`published` matrix remain unproven until #110, #121 and #122 close and the
-first tag is pushed.
+(sanitizer; fix merged in #123) and #122 (the journey's readiness timeout
+on a GitHub runner). A second `branch-run` (run 51814853151) wrote the
+sanitized candidate fixture (committed to `tests/journey/fixtures/prod`;
+#121) but the journey still hit #122 and the bare-grants step stayed
+skipped. The real Tailscale journey, bare-grants compiled-filter check and
+release `published` matrix remain unproven until #110 and #122 close and
+the first tag is pushed.
 
 ## Alternatives
 
@@ -286,12 +288,12 @@ first tag is pushed.
 - **Nightly and nightly-like runs can leak a tailnet until cleanup** (6 h
   default minimum age), since credentials never touch disk (0043).
 - **Real Tailscale on a branch needs the maintainer's click** each run
-  (`branch-run`), and the first recording needs a commit before nightly
-  goes green.
+  (`branch-run`); a recording diff needs its sanitized candidate committed
+  in a PR before nightly goes green.
 - **No ruleset-required checks yet**; skipped jobs report success.
-- **Release tier is unverified until the first tag; fixture recording and
-  the real journey until #110, #121 and #122 close**; the real
-  import/deploy proof waits #36/#34/#110.
+- **Release tier is unverified until the first tag; the real journey,
+  bare-grants compiled-filter check and real proof until #110 and #122
+  close**; the real import/deploy proof waits #36/#34/#110.
 - **Quarantine issue openness is a manual check**, not an offline HTTP
   check.
 

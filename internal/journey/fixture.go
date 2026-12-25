@@ -9,9 +9,9 @@ import (
 	"strings"
 )
 
-// Fixture schema constants. tests/journey/fixtures/prod/fixture.json is a
-// synthetic seed with Provenance.Recorded=false until the first credentialed
-// branch-run records and commits a sanitized copy (decision 0046).
+// Fixture schema constants. tests/journey/fixtures/prod/fixture.json holds
+// the committed fixture: first a synthetic seed, now the sanitized API
+// recording from a credentialed branch-run (run 51814853151; decision 0046).
 const (
 	FixtureSchema     = "tailsuite.journey.fixture"
 	FixtureVersion    = 1

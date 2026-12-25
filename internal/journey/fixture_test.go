@@ -877,20 +877,20 @@ func TestValidateFixtureRejectsNonSyntheticEmail(t *testing.T) {
 	}
 }
 
-func TestCommittedSeedFixture(t *testing.T) {
+func TestCommittedRecordedFixture(t *testing.T) {
 	dir := filepath.Join("..", "..", "tests", "journey", "fixtures", "prod")
 	f, err := LoadFixture(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Provenance.Recorded || f.Provenance.Source != FixtureSeedSource {
-		t.Errorf("committed fixture provenance = %+v, want unrecorded synthetic seed", f.Provenance)
+	if !f.Provenance.Recorded || f.Provenance.Source != FixtureAPISource {
+		t.Errorf("committed fixture provenance = %+v, want sanitized API recording", f.Provenance)
 	}
-	if !strings.Contains(f.Provenance.Note, "Never used to claim real proof") {
-		t.Errorf("seed note = %q", f.Provenance.Note)
+	if !strings.Contains(f.Provenance.Note, "Sanitized recording") {
+		t.Errorf("recorded note = %q", f.Provenance.Note)
 	}
-	if len(f.Devices) == 0 || len(f.Users) == 0 || len(f.Settings) == 0 {
-		t.Errorf("seed fixture is missing sections: %+v", f)
+	if f.Policy == "" || len(f.Settings) == 0 {
+		t.Errorf("recorded fixture is missing sections: %+v", f)
 	}
 	if _, err := NormalizedJSON(f); err != nil {
 		t.Fatal(err)
@@ -937,7 +937,22 @@ func writeFixtureDir(t *testing.T, f Fixture) string {
 }
 
 func TestRecordFromSourceSeedCandidateAndCompare(t *testing.T) {
-	seedDir := filepath.Join("..", "..", "tests", "journey", "fixtures", "prod")
+	// Build an unrecorded seed fixture from the committed fixture's shape;
+	// the committed fixture itself is the recorded recording now.
+	seedDir := t.TempDir()
+	seed, err := LoadFixture(filepath.Join("..", "..", "tests", "journey", "fixtures", "prod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed.Provenance = Provenance{Recorded: false, Source: FixtureSeedSource, Sanitizer: FixtureSanitizer,
+		Note: "Unrecorded synthetic seed (decision 0046)."}
+	sb, err := NormalizedJSON(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(seedDir, FixtureFileName), sb, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	reportDir := t.TempDir()
 	src := newFakeSource()
 	candidate, err := RecordFromSource(context.Background(), src, seedDir, reportDir)

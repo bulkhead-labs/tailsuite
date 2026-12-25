@@ -6,8 +6,10 @@ shows what can actually reach what. Then it helps you lock it down, proves
 the lockdown works on every pull request, and deploys it through OpenTofu.
 
 > **Status: building the first milestone.** No release is published yet;
-> the release pipeline is built and waits on the Homebrew tap, the container
-> package and the first tag ([0045](docs/decisions/0045-release-pipeline.md)).
+> the release pipeline is built and the tap, container package, GitHub App
+> and `release` credentials are in place; revoking the agent's temporary
+> tap write and then the first version tag remain
+> ([0045](docs/decisions/0045-release-pipeline.md)).
 > Built from source, `init`, `up` (with its local UI), `test`, `down` and
 > `export tofu` work on headscale and, with the test organization's OAuth
 > client in `TAILSCALE_OAUTH_CLIENT_ID/SECRET`, on Tailscale throwaway

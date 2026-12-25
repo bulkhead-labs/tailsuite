@@ -289,6 +289,14 @@ and macOS stays with #13.
 
 ## Maintainer setup (exact)
 
+**Status (2026-12-25):** steps 1–6 are done — tap + ruleset, public
+package, App installed only on the tap with its key in `release`, and
+`GHCR_TOKEN` are confirmed by the maintainer (the agent's token cannot read
+environment secrets); the branch `packages: write` refusal test passed
+with `permission_denied: write_package`. Step 7 (revoke the agent's
+temporary tap write; confirm no agent write on the tap and package) and
+step 8 (the first `v*` tag) remain.
+
 **Amended by [0047](0047-github-app-tap-token.md) (2026-12-23; revised
 2026-12-25):** the tap token is minted per run by a private org-owned GitHub
 App installed on `bulkhead-labs/homebrew-tap-tailsuite` (Contents: read and
@@ -359,12 +367,15 @@ Checked locally (no tag or release created, no secrets touched):
   24 tests; the new `flake.nix` shell is formatted with nixfmt 1.5.0.
   This development VM has no Nix, so `nix flake check` and
   `nix develop .#release` were not run here; CI runs them.
-- **Not verified until the maintainer's prerequisites exist:** a real
-  keyless signed tag run, the release upload and publish against immutable
-  releases, the tap push, the GHCR push and digest verification, the
-  branch `packages: write` refusal, and the verify job against real
-  published assets. Those are #2's closing criteria, with the version tag
-  as the first real run.
+- **Verified 2026-12-25:** the package is public (anonymous registry
+  inspect succeeds); a temporary branch workflow with `packages: write`
+  and `github.token` logged in to GHCR but its `docker push` was refused
+  (`denied: permission_denied: write_package`, run 51804803853; evidence
+  on #2).
+- **Not verified until the first `v*` tag:** the real GitHub App token
+  mint, live preflight, keyless signed tag run, release upload and publish
+  against immutable releases, the tap push, the GHCR push and digest
+  verification, and the verify job against real published assets.
 
 ## Why
 
@@ -425,5 +436,5 @@ Checked locally (no tag or release created, no secrets touched):
   from cold Nix/Go/syft state; that is slower by design.
 - **The verify job runs linux/amd64 only**; the published-channel matrix
   on Linux and macOS is #13.
-- **A real keyless release has not run yet**; the tap/package/secrets and
-  the branch `packages: write` refusal test wait on the maintainer.
+- **A real keyless release has not run yet**; it waits on step 7
+  (revoking the agent's temporary tap write) and the first `v*` tag.

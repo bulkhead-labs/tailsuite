@@ -89,8 +89,8 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   devices and user fields use identity replacements only and fail closed
   if any raw settings string of length >= 4 survives there, except the
   documented enum values `none`, `admin`, `member` and the four
-  `routeSelection` values. Documented Tailscale settings schema keys are
-  exempt from the settings-value substring check; every other settings
+  `routeSelection` values. Documented top-level Tailscale settings schema keys
+  are exempt from the settings-value substring check; every other settings
   key (at any depth) is refused when it contains a settings value, and any
   key containing a real identity is refused. The recorder passes the real
   `orgId` and throwaway tailnet display name from the API, uses the
@@ -237,6 +237,15 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   credentials, the tap/package/`release` secrets and the first tag
   (#110, #2).
 
+**Update 2026-12-25:** the maintainer set up the tap, public package,
+GitHub App and `release` credentials, and the Tailscale and cleanup
+secrets. The first real `branch-run` (run 51804915565) failed on #121
+(sanitizer; fix merged in #123, unproven until the next real run) and #122
+(the journey's readiness timeout on a GitHub runner). The real Tailscale
+journey, fixture recording, bare-grants compiled-filter check and release
+`published` matrix remain unproven until #110, #121 and #122 close and the
+first tag is pushed.
+
 ## Alternatives
 
 - **Run the journey from `go run` or a checkout build.** Faster, but it
@@ -269,9 +278,9 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   (`branch-run`), and the first recording needs a commit before nightly
   goes green.
 - **No ruleset-required checks yet**; skipped jobs report success.
-- **Release tier and fixture recording are unverified until the
-  maintainer's credentials and first tag**; the real import/deploy proof
-  waits #36/#34/#110.
+- **Release tier is unverified until the first tag; fixture recording and
+  the real journey until #110, #121 and #122 close**; the real
+  import/deploy proof waits #36/#34/#110.
 - **Quarantine issue openness is a manual check**, not an offline HTTP
   check.
 

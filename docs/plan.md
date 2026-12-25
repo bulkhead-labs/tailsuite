@@ -1,6 +1,6 @@
 # Plan
 
-**Last checked against the repo: 2026-12-22.** Current milestone: **M1, in
+**Last checked against the repo: 2026-12-25.** Current milestone: **M1, in
 progress.**
 
 This file is the plan of record. It changes in the same pull request as the
@@ -120,24 +120,31 @@ the user journey from the snapshot artifact, and the Playwright UI smoke
 test with no secrets (0046). A job skipped by its `if:` reports success,
 so none of these is ruleset-required yet; the reviewer and `pr-ready`
 treat a skipped twin as not run.
-**Built, waiting on the maintainer's prerequisites:** the release
-workflow (`.github/workflows/release.yml`, 0045) runs only on a `v*` tag
-pushed by the maintainer and approved in the `release` environment; the
-tap (with the agent's temporary write revoked), the GHCR package, the
-GitHub App and two environment secrets must exist first, and the branch
-`packages: write` refusal test is pending the maintainer's package and
-secrets. Its `verify` job checks linux/amd64, the container, install
-script and formula; its secret-free `published` matrix job (0046) checks
-the installed channels on Linux and macOS and stays unexercised until the
-first tag. The real Tailscale workflow
-(`.github/workflows/tailscale.yml`, 0046) needs the test organization's
-`TAILSCALE_OAUTH_CLIENT_ID/SECRET` in `nightly` and `branch-run`, plus a
-maintainer's `branch-run` approval for the first fixture recording (a
-nightly journey fails on the unrecorded seed until a sanitized candidate
-is committed in a PR) and for the `TestBareGrantsCompiledFilter` proof.
-The cleanup workflow (`.github/workflows/cleanup.yml`, 0043) needs the
-maintainer's second OAuth client and secrets, plus the original tailnet's
-ID/name protection secrets, in `nightly`.
+**Built, set up and awaiting the first tag:** the release workflow
+(`.github/workflows/release.yml`, 0045) runs only on a `v*` tag pushed by
+the maintainer and approved in the `release` environment. The tap, the
+public GHCR package, the GitHub App installed only on the tap, and the
+`release` environment's `GHCR_TOKEN` and `TAILSUITE_RELEASE_APP_PRIVATE_KEY`
+are in place (confirmed by the maintainer 2026-12-25), and the branch
+`packages: write` refusal test passed (`permission_denied: write_package`,
+#2). Revoking the agent's temporary tap write, confirming it has no
+package write, and the first tag remain. Its `verify` job checks
+linux/amd64, the container, install script and formula; its secret-free
+`published` matrix job (0046) checks the installed channels on Linux and
+macOS and stays unexercised until the first tag. The real Tailscale
+workflow (`.github/workflows/tailscale.yml`, 0046) has the test
+organization's `TAILSCALE_OAUTH_CLIENT_ID/SECRET` in `branch-run` and
+`nightly` (the `nightly` copy was set by the maintainer 2026-12-25 and is
+unproven until the next scheduled run); it needs a maintainer's
+`branch-run` approval for the first fixture recording (a nightly journey
+fails on the unrecorded seed until a sanitized candidate is committed in
+a PR) and for the `TestBareGrantsCompiledFilter` proof. The first real
+branch-run reached the journey and found #121 (fix merged in #123,
+unproven until the next real run) and #122 (open). The cleanup workflow
+(`.github/workflows/cleanup.yml`, 0043) has the maintainer's second OAuth
+client, secrets and original-tailnet protection in `nightly` (confirmed
+by the maintainer 2026-12-25; a manual run on `main` listed 0 candidates,
+run 51804509726).
 **Not running locally without credentials:** `tailscale`-tagged engine,
 round-trip and bare-grants tests skip without the test organization's
 credentials and run only in the nightly/branch-run workflow.
@@ -166,9 +173,9 @@ run by the maintainer.
 | Prerequisite | Blocks |
 |---|---|
 | **Done (2026-10-24):** the CI trust model's settings (#39, [0013](decisions/0013-ci-trust-model.md)) | CI in #1; #2, #13, #14; #30's CI step |
-| **Done (2026-10-25):** a dedicated Tailscale test organization, and an OAuth client with only the `tailnets` scope, stored in the `nightly` and `branch-run` environments | #3, #6, #13's nightly tier |
-| **Needed for #6's real-credential proof and cleanup:** a second OAuth client (`all` and `tailnets:read` scope) in the test organization's original tailnet, stored as `TS_CLEANUP_OAUTH_CLIENT_ID/SECRET` only in `nightly`, plus the original tailnet's ID and/or name stored as `TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` secrets in `nightly` (required so cleanup never relies on the name prefix alone); a `branch-run` approval for the `tailscale`-tagged integration run | #6's real-API proof, #10's real Tailscale round-trip proof (#110), #13's nightly tier |
-| `bulkhead-labs/homebrew-tap-tailsuite` (default-branch ruleset) and the public `ghcr.io/bulkhead-labs/tailsuite` container package, created by the maintainer, with the agent confirmed to have no write on either (the agent's current write on the tap is temporary; revoke it before the first tag); a private org-owned GitHub App `tailsuite-release` installed only on the tap (confirm in the App's settings; Contents write; rotate its private key at least every 90 days and immediately if exposed — keys do not expire), its App ID in `release.yml` and private key as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in `release` ([0047](decisions/0047-github-app-tap-token.md)); `GHCR_TOKEN` (classic PAT, `write:packages`, owned by whoever pushes tags) in `release`; then a branch `packages: write` refusal test | #2 (pipeline merged in #115; the first `v*` tag and the pending refusal test need these) |
+| **Done (2026-10-25; reshaped 2026-12-25):** a dedicated Tailscale test organization, and an OAuth client with only the `tailnets` scope, stored in the `branch-run` environment (used by run 51804915565) and in `nightly` (set by the maintainer 2026-12-25; unproven until the next scheduled run) | #3, #6, #13's nightly tier |
+| **Done (2026-12-25):** the cleanup OAuth client (`all` and `tailnets:read`) and original-tailnet protection values are in `nightly` (`TS_CLEANUP_*`), and the `tailnets`-scope client is in `branch-run` + `nightly`; the cleanup workflow ran on `main` (0 candidates). Real-credential proof, cleanup of a stale tailnet, and the first sanitized fixture remain with #110, #121 and #122; a `branch-run` approval is needed for each manual run | #6's real-API proof, #10's real Tailscale round-trip proof (#110), #13's nightly tier |
+| **Done except revoking the agent's temporary tap write and the first tag (2026-12-25):** `bulkhead-labs/homebrew-tap-tailsuite` with its default-branch ruleset; public `ghcr.io/bulkhead-labs/tailsuite` package (anonymous inspect verified); private org-owned GitHub App `tailsuite-release` installed only on the tap (Contents write; App ID in `release.yml`; private key as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in `release`; rotate at least every 90 days and immediately if exposed — keys do not expire; [0047](decisions/0047-github-app-tap-token.md)); `GHCR_TOKEN` (classic PAT, `write:packages`) in `release` (the App install/key and `GHCR_TOKEN` are confirmed by the maintainer 2026-12-25; the agent's token cannot read environment secrets); the branch `packages: write` refusal test passed (`permission_denied: write_package`, #2). Remaining: revoke the agent's temporary write on the tap, confirm the agent has no write on the package, then push the first `v*` tag | #2 (the first tag and the release/verify run need these) |
 
 **Order:**
 
@@ -268,15 +275,21 @@ run by the maintainer.
    second all-scope OAuth client held only in `nightly`; age is not a
    lab-lifetime bound, since `up` can run indefinitely (0043). Structural
    tests run per PR; the `tailscale`-tagged integration tests skip without
-   the test organization's credentials and await the maintainer
-   prerequisites and #13's nightly/branch-run tier
-   ([0046](decisions/0046-journey-suite-and-ci-triggers.md)).
+   the test organization's credentials and run in #13's nightly/branch-run
+   tier ([0046](decisions/0046-journey-suite-and-ci-triggers.md)). The
+   first real branch-run's remaining blockers are #110, #121 and #122,
+   plus the maintainer's `branch-run` approval.
 5. **#2, release pipeline:** merged in #115 (GoReleaser snapshot and
    release build, release helper, install script, Homebrew formula,
    container image, keyless signatures/attestations and the verify job;
-   [0045](decisions/0045-release-pipeline.md)). It waits on the
-   maintainer's tap, package, `release` secrets, branch `packages: write`
-   refusal test and first version tag.
+   [0045](decisions/0045-release-pipeline.md)); **#119** merged in #120
+   points the scripts/verify job at `bulkhead-labs/homebrew-tap-tailsuite`
+   and mints the tap token from the GitHub App ([0047](decisions/0047-github-app-tap-token.md)).
+   The tap, public package (anonymous inspect verified), App install/key and
+   `GHCR_TOKEN` (confirmed by the maintainer 2026-12-25) and the branch
+   `packages: write` refusal test are in place; what remains is revoking
+   the agent's temporary tap write, confirming no agent write on the
+   package, and the first version tag.
 6. **#13**, the user-journey suite and CI triggers: merged in #117
    (2026-12-22, [0046](decisions/0046-journey-suite-and-ci-triggers.md)).
    The GoReleaser snapshot archive is verified (checksums, snapshot
@@ -284,11 +297,15 @@ run by the maintainer.
    ready-PR `journey.yml` (integration, user journey, UI smoke) passed on
    #117, the snapshot `published` job in `release.yml` and the
    `tailscale.yml` nightly/`branch-run` jobs (sanitized fixture recording
-   and `TestBareGrantsCompiledFilter`) are wired and lint in CI. Real
-   Tailscale proof, the first sanitized fixture commit and the release
-   matrix remain with #110, the maintainer's credentials and the first
-   tag; import/deploy steps stay explicit unproven SKIPPED stubs tied to
-   #36/#33/#34.
+   and `TestBareGrantsCompiledFilter`) are wired and lint in CI. The
+   first real `branch-run` reached the real Tailscale journey and
+   recording: #124 is fixed in #123, and the sanitizer fix for #121 is
+   merged (unproven until the next real run); the real journey still
+   needs the GitHub-runner readiness timeout fixed
+   (#122) and the first sanitized fixture candidate committed before
+   nightly can pass. Real Tailscale proof, the fixture and the release
+   matrix remain with #110, #121, #122 and the first tag; import/deploy
+   steps stay explicit unproven SKIPPED stubs tied to #36/#33/#34.
 7. **#31**, the status page's DOMPurify bump to 3.4.17: done.
 
 Issues say "Depends on #n" where an order matters.

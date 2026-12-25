@@ -2,9 +2,11 @@ package release
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -58,5 +60,239 @@ func TestShippedTofuScript(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "internal", "tofu", "shipped", "1.2.3")); err == nil {
 		t.Error("a bad tag wrote shipped/1.2.3")
+	}
+}
+
+func TestPushFormulaHandlesExistingFileAndErrors(t *testing.T) {
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "push-formula.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		mode    string
+		wantErr bool
+		wantSHA string
+		wantPut bool
+	}{
+		{name: "missing file is created without sha", mode: "missing", wantPut: true},
+		{name: "existing file sends its sha", mode: "existing", wantPut: true, wantSHA: "0123456789abcdef0123456789abcdef01234567"},
+		{name: "403 fails without PUT", mode: "forbidden", wantErr: true},
+		{name: "500 fails without PUT", mode: "server", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			fakebin := filepath.Join(root, "fakebin")
+			if err := os.MkdirAll(fakebin, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			logPath := filepath.Join(root, "gh.log")
+			putBody := filepath.Join(root, "put.json")
+			formula := filepath.Join(root, "tailsuite.rb")
+			if err := os.WriteFile(formula, []byte("class Tailsuite < Formula\nend\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			writeExecutable(t, filepath.Join(fakebin, "gh"), `#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_GH_LOG"
+method=GET
+url=
+prev=
+for arg in "$@"; do
+  if [ "$prev" = "--method" ]; then method="$arg"; fi
+  case "$arg" in
+    repos/*) url="$arg" ;;
+  esac
+  prev="$arg"
+done
+case "$url" in
+  repos/bulkhead-labs/homebrew-tap-tailsuite)
+    printf 'main\n'
+    exit 0
+    ;;
+  repos/bulkhead-labs/homebrew-tap-tailsuite/contents/*)
+    if [ "$method" = "PUT" ]; then
+      cat > "$FAKE_GH_PUT_BODY"
+      printf '{}\n'
+      exit 0
+    fi
+    case "${FAKE_CONTENTS_MODE:-missing}" in
+      missing)
+        printf '%s' '{"message":"Not Found","documentation_url":"https://docs.github.com/rest/repos/contents#get-repository-content","status":"404"}'
+        printf 'gh: Not Found (HTTP 404)\n' >&2
+        exit 1
+        ;;
+      existing)
+        printf '%s' '0123456789abcdef0123456789abcdef01234567'
+        exit 0
+        ;;
+      forbidden)
+        printf '%s' '{"message":"Resource not accessible by integration","status":"403"}'
+        printf 'gh: Resource not accessible by integration (HTTP 403)\n' >&2
+        exit 1
+        ;;
+      server)
+        printf '%s' '{"message":"Internal Server Error","status":"500"}'
+        printf 'gh: Internal Server Error (HTTP 500)\n' >&2
+        exit 1
+        ;;
+      *)
+        printf 'unexpected mode\n' >&2
+        exit 1
+        ;;
+    esac
+    ;;
+esac
+printf 'unexpected gh call: %s\n' "$*" >&2
+exit 1
+`)
+			cmd := exec.CommandContext(context.Background(), "sh", script, formula, "v1.2.3") //nolint:gosec // the repository's own test script
+			cmd.Env = []string{
+				"PATH=" + fakebin + ":" + os.Getenv("PATH"),
+				"TMPDIR=" + root,
+				"HOMEBREW_TAP_TOKEN=test-token",
+				"FAKE_GH_LOG=" + logPath,
+				"FAKE_GH_PUT_BODY=" + putBody,
+				"FAKE_CONTENTS_MODE=" + tc.mode,
+			}
+			out, runErr := cmd.CombinedOutput()
+			if tc.wantErr {
+				if runErr == nil {
+					t.Fatalf("script succeeded, want error:\n%s", out)
+				}
+			} else if runErr != nil {
+				t.Fatalf("script failed: %v\n%s", runErr, out)
+			}
+			logBytes, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			logText := string(logBytes)
+			putCalled := strings.Contains(logText, "--method PUT")
+			if putCalled != tc.wantPut {
+				t.Errorf("PUT called = %v, want %v\ngh log:\n%s", putCalled, tc.wantPut, logText)
+			}
+			if !tc.wantPut {
+				return
+			}
+			bodyBytes, err := os.ReadFile(putBody)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(bodyBytes, &body); err != nil {
+				t.Fatalf("PUT body is not JSON: %v\n%s", err, bodyBytes)
+			}
+			gotSHA, hasSHA := body["sha"]
+			if tc.wantSHA == "" {
+				if hasSHA {
+					t.Errorf("PUT body has sha = %v, want none: %s", gotSHA, bodyBytes)
+				}
+			} else if !hasSHA || gotSHA != tc.wantSHA {
+				t.Errorf("PUT body sha = %v (present %v), want %q: %s", gotSHA, hasSHA, tc.wantSHA, bodyBytes)
+			}
+		})
+	}
+}
+
+func TestReleasePreflightChecksTapInstallation(t *testing.T) {
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "release-preflight.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	const tap = "bulkhead-labs/homebrew-tap-tailsuite"
+	for _, tc := range []struct {
+		name    string
+		repos   string
+		failAPI bool
+		token   string
+		wantErr bool
+	}{
+		{name: "exactly the tap repo passes", repos: tap, token: "tap-token"},
+		{name: "an extra repo fails", repos: tap + "\nbulkhead-labs/other", token: "tap-token", wantErr: true},
+		{name: "another repo fails", repos: "bulkhead-labs/other", token: "tap-token", wantErr: true},
+		{name: "installation API error fails", repos: tap, failAPI: true, token: "tap-token", wantErr: true},
+		{name: "missing minted token fails", repos: tap, token: "", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			fakebin := filepath.Join(root, "fakebin")
+			if err := os.MkdirAll(fakebin, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			logPath := filepath.Join(root, "gh.log")
+			writeExecutable(t, filepath.Join(fakebin, "gh"), `#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_GH_LOG"
+for arg in "$@"; do
+  case "$arg" in
+    repos/bulkhead-labs/tailsuite/releases*)
+      exit 0
+      ;;
+    installation/repositories)
+      if [ "${FAKE_INSTALL_FAIL:-}" = "1" ]; then
+        printf 'gh: Server Error (HTTP 500)\n' >&2
+        exit 1
+      fi
+      printf '%s' "$FAKE_INSTALL_REPOS"
+      exit 0
+      ;;
+  esac
+done
+printf 'unexpected gh call: %s\n' "$*" >&2
+exit 1
+`)
+			writeExecutable(t, filepath.Join(fakebin, "git"), `#!/bin/sh
+if [ "$1" = "rev-parse" ]; then
+  printf '%s\n' "$FAKE_SHA"
+  exit 0
+fi
+exit 1
+`)
+			writeExecutable(t, filepath.Join(fakebin, "docker"), `#!/bin/sh
+if [ "$1" = "login" ]; then
+  cat >/dev/null
+  exit 0
+fi
+if [ "$1" = "buildx" ] && [ "$2" = "version" ]; then
+  exit 0
+fi
+if [ "$1" = "buildx" ] && [ "$2" = "imagetools" ]; then
+  exit 1
+fi
+exit 1
+`)
+			writeExecutable(t, filepath.Join(fakebin, "goreleaser"), "#!/bin/sh\nexit 0\n")
+			cmd := exec.CommandContext(context.Background(), "sh", script) //nolint:gosec // the repository's own test script
+			env := []string{
+				"PATH=" + fakebin + ":" + os.Getenv("PATH"),
+				"TMPDIR=" + root,
+				"GITHUB_REF_NAME=v1.2.3",
+				"GITHUB_REF=refs/tags/v1.2.3",
+				"GITHUB_REPOSITORY=bulkhead-labs/tailsuite",
+				"GITHUB_SHA=" + sha,
+				"GITHUB_RUN_ID=1",
+				"GITHUB_ACTOR=maintainer",
+				"GITHUB_TOKEN=job-token",
+				"GHCR_TOKEN=ghcr-token",
+				"FAKE_SHA=" + sha,
+				"FAKE_GH_LOG=" + logPath,
+				"FAKE_INSTALL_REPOS=" + tc.repos,
+			}
+			if tc.failAPI {
+				env = append(env, "FAKE_INSTALL_FAIL=1")
+			}
+			if tc.token != "" {
+				env = append(env, "HOMEBREW_TAP_TOKEN="+tc.token)
+			}
+			cmd.Env = env
+			out, runErr := cmd.CombinedOutput()
+			if tc.wantErr {
+				if runErr == nil {
+					t.Fatalf("preflight passed, want error:\n%s", out)
+				}
+			} else if runErr != nil {
+				t.Fatalf("preflight failed: %v\n%s", runErr, out)
+			}
+		})
 	}
 }

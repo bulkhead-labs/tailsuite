@@ -197,13 +197,18 @@ without the maintainer; merges follow 0013 and its amendment
   container digest, install script and tap formula.
 - **Maintainer prerequisites for the first tag:** create
   `bulkhead-labs/homebrew-tap-tailsuite` and the public
-  `ghcr.io/bulkhead-labs/tailsuite` package themselves; create a private
-  org-owned GitHub App `tailsuite-release` installed on the tap (Contents:
-  read and write), put its App ID in `release.yml` and its private key in
-  `release` as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` (no tap PAT; [0047](decisions/0047-github-app-tap-token.md));
-  store `GHCR_TOKEN` (classic PAT with `write:packages`, owned by whoever
-  pushes tags) in `release`; and prove a branch workflow's
-  `permissions: packages: write` push is refused (#2).
+  `ghcr.io/bulkhead-labs/tailsuite` package themselves and confirm the
+  agent has no write on either; create a private org-owned GitHub App
+  `tailsuite-release` installed on the tap (Contents: read and write), put
+  its App ID in `release.yml` and its private key in `release` as
+  `TAILSUITE_RELEASE_APP_PRIVATE_KEY` (no tap PAT; rotate at least every
+  90 days and immediately if exposed — App keys do not expire;
+  [0047](decisions/0047-github-app-tap-token.md)); store `GHCR_TOKEN`
+  (classic PAT with `write:packages`, owned by whoever pushes tags) in
+  `release`; prove a branch workflow's `permissions: packages: write` push
+  is refused (#2); and revoke the agent's temporary write on the tap
+  (current permission is temporary for #2/#119 setup) before the first tag,
+  confirming the agent has no write on both the tap and the package.
 
 See [decision 0013](decisions/0013-ci-trust-model.md).
 

@@ -35,29 +35,38 @@ release. Amends [0013](0013-ci-trust-model.md) and
    `release` environment; no workload federation policy is used.
 2. `release.yml`'s release job mints the token in one step before Preflight
    with `actions/create-github-app-token` pinned to
-   `acaece7d8da19e4b5d04e168913c70a76932682e` (v3.5.0): `app-id` as a
+   `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc` (v3.4.0, published
+   2026-11-18; the `app-id`/`private-key` path, not OIDC federation):
+   `app-id` as a
    literal (it is public), `private-key` from the release secret,
    `repositories: bulkhead-labs/homebrew-tap-tailsuite` and
    `permission-contents: write`. Its output is passed as
-   `HOMEBREW_TAP_TOKEN` to the Preflight and Publish steps, so the scripts
-   are unchanged. The token is short-lived and revoked when the job ends.
+   `HOMEBREW_TAP_TOKEN` to the Preflight and Publish steps. Preflight now
+   checks that the minted token's installation includes exactly
+   `bulkhead-labs/homebrew-tap-tailsuite` (no relying on
+   `.permissions.push`), relies on the mint step's `permission-contents:
+   write` for write access, and fails if the mint step produced no token.
+   The token is short-lived and revoked when the job ends.
 3. **No `HOMEBREW_TAP_TOKEN` secret** in the `release` environment; it is
    deleted. **`GHCR_TOKEN` stays** a classic PAT in `release`: owned by the
    account that pushes tags (the maintainer, because the preflight logs in
    as `github.actor`), with only `write:packages`, created from
    `https://github.com/settings/tokens/new?scopes=write:packages` (the UI
    adds `repo` otherwise). Rotate it on a schedule.
-4. The App's private key is rotated by generating a new key on the App,
-   storing it as the secret and deleting the old key. Deleting the
-   installation or the App revokes the tap access.
+4. **App private keys do not expire.** Rotate the key at least every 90
+   days, and immediately if it may have been exposed: generate a new key
+   on the App, store it as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in
+   `release`, and delete the old key. Deleting the installation or the App
+   revokes the tap access.
 
 ## Given up
 
 - **One stored App private key** instead of a federated credential until
-  the preview accepts tag refs. The key can push commits to the tap
-  (Contents write only) while it is valid; rotation is manual, like a PAT.
-  If workload federation later accepts ref patterns, the policy can replace
-  the key without changing the scripts.
+  the preview accepts tag refs. The key does not expire and can push
+  commits to the tap (Contents write only) while it is installed; rotation
+  is manual, like a PAT, so it must be rotated at least every 90 days and
+  immediately if exposed. If workload federation later accepts ref
+  patterns, the policy can replace the key without changing the scripts.
 - **The App ID is in the workflow.** It is not a secret; the App must be
   private and owned by the organization (a preview restriction for
   federation; the App itself is private either way).
@@ -70,14 +79,18 @@ release. Amends [0013](0013-ci-trust-model.md) and
 ## Sources (checked 2026-12-25)
 
 - [GitHub Apps now trust Actions workflows as credentials](https://blog.github.com/changelog/2026-12-18-github-apps-now-trust-actions-workflows-as-credentials):
-  public preview, policy fields, `actions/create-github-app-token` v3.5.0,
-  private, org-owned Apps.
+  public preview, policy fields, private, org-owned Apps. Rejected context:
+  the preview only matches branch refs, so it cannot cover a tag trigger.
 - [Creating a workload federation policy for a GitHub App](https://docs.github.com/apps/creating-github-apps/registering-a-github-app/creating-a-workload-federation-policy-for-a-github-app):
   the policy matches one repository, one workflow file and one branch
   against the `ref` claim, and all conditions must match.
-- [actions/create-github-app-token README, v3.5.0](https://github.com/actions/create-github-app-token/tree/v3.5.0):
+- [actions/create-github-app-token README, v3.4.0](https://github.com/actions/create-github-app-token/tree/v3.4.0):
   the `app-id` + `private-key` inputs and the 1-hour, job-revoked
-  installation token.
+  installation token; pinned at commit
+  `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc` (published 2026-11-18).
+- [List repositories accessible to the app installation](https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-app-installation):
+  the `installation/repositories` endpoint Preflight uses to confirm the
+  token sees exactly the tap repo.
 - [Working with the Container registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry):
   GitHub Packages authenticates with a classic PAT (or `GITHUB_TOKEN` for a
   package linked to the workflow's repository); the `write:packages` scopes

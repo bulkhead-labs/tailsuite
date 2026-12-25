@@ -32,8 +32,11 @@ if printf '%s\n' "$releases" | grep -Fxq "$tag"; then
   fail "a release or draft already exists for ${tag}"
 fi
 
-push=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api "repos/bulkhead-labs/homebrew-tap-tailsuite" --jq '.permissions.push // false') || fail "could not read bulkhead-labs/homebrew-tap-tailsuite with the tap token"
-[ "$push" = "true" ] || fail "the tap token cannot push to bulkhead-labs/homebrew-tap-tailsuite"
+tap="bulkhead-labs/homebrew-tap-tailsuite"
+installed=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api --paginate installation/repositories --jq '.repositories[].full_name') \
+  || fail "could not list the tap token's installation repositories"
+[ "$installed" = "$tap" ] || fail "the tap token's installation must include exactly ${tap}"
+# Write access is granted by the App token mint step's permission-contents: write.
 
 printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null || fail "GHCR login failed"
 docker buildx version >/dev/null 2>&1 || fail "docker buildx is not available"

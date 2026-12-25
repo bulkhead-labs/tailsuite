@@ -183,8 +183,8 @@ and macOS stays with #13.
   `docker buildx build --push --platform linux/amd64,linux/arm64` to
   `ghcr.io/bulkhead-labs/tailsuite:vX.Y.Z` only (never `latest`), after
   `docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin` with
-  `GHCR_TOKEN` (classic PAT with `write:packages`, `read:packages`). No
-  `packages: write` permission is given to any job.
+  `GHCR_TOKEN` (classic PAT with `write:packages`, the only scope it needs).
+  No `packages: write` permission is given to any job.
 - **Digest and signatures:** buildx metadata gives the index digest;
   `digests.txt` is the single digest-only reference
   `ghcr.io/bulkhead-labs/tailsuite@sha256:...`. The job runs
@@ -230,8 +230,10 @@ and macOS stays with #13.
   1. **Preflight** (`scripts/release-preflight.sh`): validates the ref is
      `refs/tags/vX.Y.Z` in `bulkhead-labs/tailsuite`, HEAD is the tag
      commit, no release or draft exists for the tag, the minted tap token
-     and GHCR_TOKEN are non-empty (never printed), the tap token can push, GHCR
-     login succeeds, buildx exists, the GHCR tag
+     and GHCR_TOKEN are non-empty (never printed), the minted tap token's
+     installation includes exactly `bulkhead-labs/homebrew-tap-tailsuite`
+     (write access comes from the mint step's `permission-contents: write`),
+     GHCR login succeeds, buildx exists, the GHCR tag
      `ghcr.io/bulkhead-labs/tailsuite:vX.Y.Z` does not already resolve,
      and `goreleaser check` passes. Nothing publishes before it passes.
   2. **GoReleaser** `release --clean --skip=publish` with the job token
@@ -299,21 +301,28 @@ pushes tags (`github.actor` in the preflight `docker login`), with only
 `write:packages`.
 
 1. Create `bulkhead-labs/homebrew-tap-tailsuite` yourself (confirm the
-   creator), with a default-branch ruleset (deletion and non-fast-forward
-   only) that lets your push pass.
+   creator; confirm the agent has Maintain and no write — the agent's
+   current write on the tap during #2/#119 setup is temporary and must be
+   revoked before the first tag), with a default-branch ruleset (deletion
+   and non-fast-forward only) that lets your push pass.
 2. Create the GHCR container package `ghcr.io/bulkhead-labs/tailsuite`
-   yourself, public, not inheriting this repo's access.
+   yourself, public, not inheriting this repo's access; confirm the agent
+   has no write.
 3. Create the GitHub App `tailsuite-release` (see
    [0047](0047-github-app-tap-token.md)), install it on the tap repo, and
    store its private key in `release` as `TAILSUITE_RELEASE_APP_PRIVATE_KEY`.
+   App private keys do not expire: rotate them at least every 90 days and
+   immediately if exposed, storing the new key and deleting the old one.
 4. In the existing `release` environment store only:
    - `GHCR_TOKEN`: a classic PAT with `write:packages` (not the UI's
      default `repo`), owned by the account that pushes tags;
    - `TAILSUITE_RELEASE_APP_PRIVATE_KEY`: the GitHub App's private key.
-4. After the package exists, run a branch workflow with
+5. After the package exists, run a branch workflow with
    `permissions: packages: write` pushing to the package; it must be
    refused. Post the evidence on #2.
-5. Push a release tag (for example `v0.1.0`) as the maintainer and approve
+6. Revoke the agent's temporary write on the tap and confirm the agent has
+   no write on either the tap or the GHCR package before the first tag.
+7. Push a release tag (for example `v0.1.0`) as the maintainer and approve
    the `release` environment deployment. Agents never create tags or
    releases.
 

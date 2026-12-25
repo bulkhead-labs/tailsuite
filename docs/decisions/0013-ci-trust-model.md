@@ -95,7 +95,9 @@ reaches `main`, the secrets or users without the maintainer.**
        created by the maintainer.**
      - The package doesn't inherit the repo's access, and no workflow gets
        write to it by default.
-     - The agent account has no write on either.
+     - The agent account has no write on either. Its current write on the
+       tap during #2/#119 setup is temporary and must be revoked before the
+       first tag.
      - **The agent account's role on each repo that ships is the real
        boundary**, because it also holds a classic `repo` token.
    - **Actions may not create or approve pull requests.**
@@ -203,14 +205,16 @@ and branch workflows need explicit permission.
   checks become required gates (#1, #13), confirm that a check posted by a
   branch workflow can't satisfy them (uncertain today).
 - **The agent's Actions: write is broad:** it can delete runs and their
-  logs, disable workflows and evict caches. The tap token is minted per
-  run by the GitHub App from its private key in `release`
-  ([0047](0047-github-app-tap-token.md)), so the agent's Actions: write
-  cannot mint it; it can still disable or edit workflows, and the maintainer
-  approves the `release` environment each tag, which is the gate. While
-  #2/#119 is being set up the agent account has write on the tap repo (the
-  maintainer's call, to move faster); the App is what makes that
-  unnecessary.
+  logs, disable workflows and evict caches (and Workflows: write lets it
+  edit workflows). It can also change the OIDC subject template; that
+  matters only if OIDC federation is ever used, and the tap token uses the
+  GitHub App's private key in `release` instead
+  ([0047](0047-github-app-tap-token.md)), not federation. The tap token is
+  minted per run from that key, so the agent's Actions: write cannot mint
+  it; the maintainer approves the `release` environment each tag, which is
+  the gate. While #2/#119 is being set up the agent account has write on
+  the tap repo (the maintainer's call, to move faster, temporary); revoke
+  it before the first tag — the App is what makes that unnecessary.
 - **The agent can point Pages at any branch** (Maintain plus Pages: write).
   The status page is informational, and nothing that verifies tailsuite is
   served there (item 9).

@@ -36,10 +36,10 @@ and macOS stays with #13.
   be added later (Abdul); the install command is
   `brew install bulkhead-labs/tap-tailsuite/tailsuite`. The scripts, verify
   job and docs name it. The trust model is unchanged.
-- **Amended 2026-12-23 by [0047](0047-github-app-tap-token.md):** the tap
-  token is minted per release run by a GitHub App through Actions OIDC
-  workload federation; `HOMEBREW_TAP_TOKEN` is no longer a stored secret.
-  `GHCR_TOKEN` stays.
+- **Amended 2026-12-23, revised 2026-12-25, by [0047](0047-github-app-tap-token.md):**
+  the tap token is minted per release run by a GitHub App using its private
+  key stored only in `release` (`TAILSUITE_RELEASE_APP_PRIVATE_KEY`);
+  `HOMEBREW_TAP_TOKEN` is no longer a stored secret. `GHCR_TOKEN` stays.
 
 ## Decision
 
@@ -229,8 +229,8 @@ and macOS stays with #13.
   `run:`.
   1. **Preflight** (`scripts/release-preflight.sh`): validates the ref is
      `refs/tags/vX.Y.Z` in `bulkhead-labs/tailsuite`, HEAD is the tag
-     commit, no release or draft exists for the tag, both environment
-     secrets are non-empty (never printed), the tap token can push, GHCR
+     commit, no release or draft exists for the tag, the minted tap token
+     and GHCR_TOKEN are non-empty (never printed), the tap token can push, GHCR
      login succeeds, buildx exists, the GHCR tag
      `ghcr.io/bulkhead-labs/tailsuite:vX.Y.Z` does not already resolve,
      and `goreleaser check` passes. Nothing publishes before it passes.
@@ -267,10 +267,11 @@ and macOS stays with #13.
   for real into a temp directory, and compares the tap formula with this
   release's checksums. It checks linux/amd64 only; the Linux and macOS
   channel matrix is #13's release tier.
-- **Secrets stay exactly where 0013 put them:** only
-  `HOMEBREW_TAP_TOKEN` and `GHCR_TOKEN` in the `release` environment, and
-  no repo/org secrets or variables. The GitHub release and keyless
-  signing use the job's own permissions.
+- **Secrets stay exactly where 0013 put them:** only `GHCR_TOKEN` and
+  `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in the `release` environment, and no
+  repo/org secrets or variables. The tap token is minted per run from the
+  App key (0047); the GitHub release and keyless signing use the job's own
+  permissions.
 
 ### Embedded tofu, lock and version
 
@@ -286,26 +287,29 @@ and macOS stays with #13.
 
 ## Maintainer setup (exact)
 
-**Amended by [0047](0047-github-app-tap-token.md) (2026-12-23):** the tap
-token is minted per run by a private org-owned GitHub App installed on
-`bulkhead-labs/homebrew-tap-tailsuite` (Contents: read and write) with an
-Actions OIDC workload federation policy that trusts
-`.github/workflows/release.yml` on tag pushes; its client ID is a literal in
-`release.yml`. There is no `HOMEBREW_TAP_TOKEN` secret. `GHCR_TOKEN` stays a
-classic PAT, because GitHub Packages supports only classic PATs, and it is
-owned by the account that pushes tags (`github.actor` in the preflight
-`docker login`), with only `write:packages`.
+**Amended by [0047](0047-github-app-tap-token.md) (2026-12-23; revised
+2026-12-25):** the tap token is minted per run by a private org-owned GitHub
+App installed on `bulkhead-labs/homebrew-tap-tailsuite` (Contents: read and
+write) using the private key stored only as
+`TAILSUITE_RELEASE_APP_PRIVATE_KEY` in `release` (workload federation could
+not match tag pushes); its App ID is a literal in `release.yml`. There is no
+`HOMEBREW_TAP_TOKEN` secret. `GHCR_TOKEN` stays a classic PAT, because GitHub
+Packages supports only classic PATs, and it is owned by the account that
+pushes tags (`github.actor` in the preflight `docker login`), with only
+`write:packages`.
 
 1. Create `bulkhead-labs/homebrew-tap-tailsuite` yourself (confirm the
    creator), with a default-branch ruleset (deletion and non-fast-forward
    only) that lets your push pass.
 2. Create the GHCR container package `ghcr.io/bulkhead-labs/tailsuite`
    yourself, public, not inheriting this repo's access.
-3. Create the GitHub App (see [0047](0047-github-app-tap-token.md)), install
-   it on the tap repo, and create its workload federation policy.
+3. Create the GitHub App `tailsuite-release` (see
+   [0047](0047-github-app-tap-token.md)), install it on the tap repo, and
+   store its private key in `release` as `TAILSUITE_RELEASE_APP_PRIVATE_KEY`.
 4. In the existing `release` environment store only:
    - `GHCR_TOKEN`: a classic PAT with `write:packages` (not the UI's
-     default `repo`), owned by the account that pushes tags.
+     default `repo`), owned by the account that pushes tags;
+   - `TAILSUITE_RELEASE_APP_PRIVATE_KEY`: the GitHub App's private key.
 4. After the package exists, run a branch workflow with
    `permissions: packages: write` pushing to the package; it must be
    refused. Post the evidence on #2.

@@ -127,7 +127,7 @@ func onlyEmailsAndPunctuation(s string) bool {
 	return strings.Trim(rest, settingsSeparators) == ""
 }
 
-func sanitizeSettings(v any, replace func(string) string, placeholders map[string]string) (any, error) {
+func sanitizeSettings(v any, replace, keyReplace func(string) string, placeholders map[string]string) (any, error) {
 	switch x := v.(type) {
 	case map[string]any:
 		out := map[string]any{}
@@ -135,10 +135,10 @@ func sanitizeSettings(v any, replace func(string) string, placeholders map[strin
 			if sensitiveKey(k) {
 				return nil, fmt.Errorf("secret or credential key %q present", k)
 			}
-			if !safeSettingsKeyRE.MatchString(k) || emailRE.MatchString(k) || replace(k) != k {
+			if !safeSettingsKeyRE.MatchString(k) || emailRE.MatchString(k) || keyReplace(k) != k {
 				return nil, errors.New("sanitize: settings contains an unsafe or identifying key; refusing")
 			}
-			cv, err := sanitizeSettings(val, replace, placeholders)
+			cv, err := sanitizeSettings(val, replace, keyReplace, placeholders)
 			if err != nil {
 				return nil, err
 			}
@@ -148,7 +148,7 @@ func sanitizeSettings(v any, replace func(string) string, placeholders map[strin
 	case []any:
 		out := make([]any, len(x))
 		for i, val := range x {
-			cv, err := sanitizeSettings(val, replace, placeholders)
+			cv, err := sanitizeSettings(val, replace, keyReplace, placeholders)
 			if err != nil {
 				return nil, err
 			}
@@ -482,6 +482,12 @@ func Sanitize(raw RawFixture, opts SanitizeOptions) (Fixture, error) {
 		}
 	}
 
+	// Settings keys are checked against identity replacements only, before
+	// arbitrary settings strings are added: a benign API schema key such as
+	// adminConsoleSessionTimeoutMinutes may contain an enum value like
+	// "admin" without being an identity leak.
+	keyReplace := replacementFunc(repl)
+
 	// Every arbitrary settings string becomes a deterministic placeholder,
 	// unless it is only email addresses (mapped to synthetic @example.com)
 	// or a known metadata value already in the replacement map.
@@ -505,29 +511,9 @@ func Sanitize(raw RawFixture, opts SanitizeOptions) (Fixture, error) {
 		add(s, placeholder)
 	}
 
-	// Single-pass replacement, longest raw value first, so a replacement's
-	// own text is never re-matched by a shorter raw token.
-	keys := make([]string, 0, len(repl))
-	for k := range repl {
-		keys = append(keys, k)
-	}
-	slices.SortFunc(keys, func(a, b string) int {
-		if len(a) != len(b) {
-			return len(b) - len(a)
-		}
-		return strings.Compare(a, b)
-	})
-	pairs := make([]string, 0, len(keys)*2)
-	for _, k := range keys {
-		pairs = append(pairs, k, repl[k])
-	}
-	if len(pairs) == 0 {
-		pairs = []string{"", ""}
-	}
-	rep := strings.NewReplacer(pairs...)
-	replace := func(s string) string { return rep.Replace(s) }
+	replace := replacementFunc(repl)
 
-	settingsAny, err := sanitizeSettings(settingsRaw, replace, settingPlaceholders)
+	settingsAny, err := sanitizeSettings(settingsRaw, replace, keyReplace, settingPlaceholders)
 	if err != nil {
 		return Fixture{}, err
 	}
@@ -675,6 +661,30 @@ func sanitizeUser(u string, replace func(string) string, internal map[string]boo
 		return u
 	}
 	return replace(u)
+}
+
+// replacementFunc builds a single-pass replacer, longest raw value first, so
+// a replacement's own text is never re-matched by a shorter raw token.
+func replacementFunc(repl map[string]string) func(string) string {
+	keys := make([]string, 0, len(repl))
+	for k := range repl {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b string) int {
+		if len(a) != len(b) {
+			return len(b) - len(a)
+		}
+		return strings.Compare(a, b)
+	})
+	pairs := make([]string, 0, len(keys)*2)
+	for _, k := range keys {
+		pairs = append(pairs, k, repl[k])
+	}
+	if len(pairs) == 0 {
+		pairs = []string{"", ""}
+	}
+	rep := strings.NewReplacer(pairs...)
+	return rep.Replace
 }
 
 func sortedKeys(m map[string]bool) []string {

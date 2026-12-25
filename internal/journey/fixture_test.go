@@ -185,6 +185,127 @@ func TestSanitizeSettingsOnlyEmailAndOrgName(t *testing.T) {
 	}
 }
 
+func TestSanitizeSettingsSchemaEnumValues(t *testing.T) {
+	for _, enum := range []string{"admin", "member", "none"} {
+		t.Run(enum, func(t *testing.T) {
+			raw := RawFixture{
+				Policy: []byte(`{"tagOwners": {}, "grants": []}`),
+				Settings: map[string]any{
+					"adminConsoleSessionTimeoutMinutes":      0,
+					"usersRoleAllowedToJoinExternalTailnets": enum,
+					"usersApprovalOn":                        false,
+					"devicesApprovalOn":                      true,
+					"networkFlowLoggingOn":                   false,
+					"routes": map[string]any{
+						"routeSelection": "auto",
+						"mode":           enum,
+					},
+				},
+			}
+			opts := SanitizeOptions{Recorded: true, Source: FixtureAPISource}
+			a, err := Sanitize(raw, opts)
+			if err != nil {
+				t.Fatalf("Sanitize refused benign settings schema (%s): %v", enum, err)
+			}
+			b, err := Sanitize(raw, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			aj, _ := json.Marshal(a)
+			bj, _ := json.Marshal(b)
+			if string(aj) != string(bj) {
+				t.Fatalf("sanitize settings schema not deterministic:\n%s\n%s", aj, bj)
+			}
+			if _, ok := a.Settings["adminConsoleSessionTimeoutMinutes"]; !ok {
+				t.Errorf("schema key adminConsoleSessionTimeoutMinutes was lost: %s", aj)
+			}
+			if got := a.Settings["usersApprovalOn"]; got != false {
+				t.Errorf("settings[usersApprovalOn] = %v, want false", got)
+			}
+			for _, key := range []string{"usersRoleAllowedToJoinExternalTailnets", "routes"} {
+				if _, ok := a.Settings[key]; !ok {
+					t.Errorf("settings[%s] missing: %s", key, aj)
+				}
+			}
+			got, _ := a.Settings["usersRoleAllowedToJoinExternalTailnets"].(string)
+			if !strings.HasPrefix(got, "synthetic-setting-") || got == enum {
+				t.Errorf("settings[usersRoleAllowedToJoinExternalTailnets] = %q, want synthetic placeholder", got)
+			}
+			routes, _ := a.Settings["routes"].(map[string]any)
+			for _, key := range []string{"routeSelection", "mode"} {
+				value, _ := routes[key].(string)
+				if !strings.HasPrefix(value, "synthetic-setting-") {
+					t.Errorf("settings[routes.%s] = %q, want synthetic placeholder", key, value)
+				}
+			}
+			out := string(aj)
+			for _, rawValue := range []string{`"` + enum + `"`, `"auto"`} {
+				if strings.Contains(out, rawValue) {
+					t.Errorf("sanitized output still contains raw enum value %s: %s", rawValue, out)
+				}
+			}
+		})
+	}
+}
+
+func TestSanitizeRejectsIdentifyingSettingsKeys(t *testing.T) {
+	cases := map[string]struct {
+		mutate func(*RawFixture, *SanitizeOptions)
+		want   string
+	}{
+		"sensitive key": {
+			mutate: func(r *RawFixture, _ *SanitizeOptions) { r.Settings["api_key"] = "abc" },
+			want:   "secret or credential key",
+		},
+		"email key": {
+			mutate: func(r *RawFixture, _ *SanitizeOptions) { r.Settings["owner@acme-example.com"] = "x" },
+			want:   "unsafe or identifying key",
+		},
+		"unsafe key": {
+			mutate: func(r *RawFixture, _ *SanitizeOptions) { r.Settings["bad key"] = "x" },
+			want:   "unsafe or identifying key",
+		},
+		"device identity in key": {
+			mutate: func(r *RawFixture, _ *SanitizeOptions) { r.Settings["dev-real-0001-owner"] = "x" },
+			want:   "unsafe or identifying key",
+		},
+		"user identity in key": {
+			mutate: func(r *RawFixture, _ *SanitizeOptions) { r.Settings["usr-real-1-owner"] = "x" },
+			want:   "unsafe or identifying key",
+		},
+		"org identity in key": {
+			mutate: func(r *RawFixture, _ *SanitizeOptions) { r.Settings["org-real-1234567890-owner"] = "x" },
+			want:   "unsafe or identifying key",
+		},
+		"extra real value in key": {
+			mutate: func(r *RawFixture, o *SanitizeOptions) {
+				o.ExtraRealValues = []string{"SecretCorp"}
+				r.Settings["SecretCorp-owner"] = "x"
+			},
+			want: "unsafe or identifying key",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			raw := sampleRaw()
+			opts := SanitizeOptions{Recorded: true, Source: FixtureAPISource}
+			tc.mutate(&raw, &opts)
+			_, err := Sanitize(raw, opts)
+			if err == nil {
+				t.Fatal("sanitize accepted an identifying settings key")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %v, want %q", err, tc.want)
+			}
+			for _, rawValue := range []string{"dev-real-0001", "usr-real-1", "org-real-1234567890", "SecretCorp"} {
+				if strings.Contains(err.Error(), rawValue) {
+					t.Errorf("error leaks raw value %q: %v", rawValue, err)
+				}
+			}
+		})
+	}
+}
+
 func TestSanitizeExtraEmailUsesUserMapping(t *testing.T) {
 	raw := RawFixture{
 		Policy: []byte(`{"tagOwners": {}, "grants": []}`),

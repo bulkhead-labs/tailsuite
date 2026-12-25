@@ -186,63 +186,106 @@ func TestSanitizeSettingsOnlyEmailAndOrgName(t *testing.T) {
 }
 
 func TestSanitizeSettingsSchemaEnumValues(t *testing.T) {
-	for _, enum := range []string{"admin", "member", "none"} {
-		t.Run(enum, func(t *testing.T) {
-			raw := RawFixture{
-				Policy: []byte(`{"tagOwners": {}, "grants": []}`),
-				Settings: map[string]any{
-					"adminConsoleSessionTimeoutMinutes":      0,
-					"usersRoleAllowedToJoinExternalTailnets": enum,
-					"usersApprovalOn":                        false,
-					"devicesApprovalOn":                      true,
-					"networkFlowLoggingOn":                   false,
-					"routes": map[string]any{
-						"routeSelection": "auto",
-						"mode":           enum,
+	roles := []string{"admin", "member", "none"}
+	routes := []string{"active-passive-failover", "regional-routing", "regional-routing-failover", "magicroute"}
+	for _, role := range roles {
+		for _, route := range routes {
+			t.Run(role+"/"+route, func(t *testing.T) {
+				raw := RawFixture{
+					Policy: []byte(`{"tagOwners": {}, "grants": []}`),
+					Settings: map[string]any{
+						"aclsExternallyManagedOn":                false,
+						"aclsExternalLink":                       "https://example.invalid/acls/AcmeExampleNetworksACL",
+						"devicesApprovalOn":                      true,
+						"devicesAutoUpdatesOn":                   false,
+						"devicesKeyDurationDays":                 180,
+						"usersApprovalOn":                        false,
+						"usersRoleAllowedToJoinExternalTailnets": role,
+						"networkFlowLoggingOn":                   false,
+						"regionalRoutingOn":                      false,
+						"postureIdentityCollectionOn":            false,
+						"httpsEnabled":                           false,
+						"routeSelection":                         route,
+						"adminConsoleSessionTimeoutMinutes":      0,
 					},
-				},
-			}
-			opts := SanitizeOptions{Recorded: true, Source: FixtureAPISource}
-			a, err := Sanitize(raw, opts)
-			if err != nil {
-				t.Fatalf("Sanitize refused benign settings schema (%s): %v", enum, err)
-			}
-			b, err := Sanitize(raw, opts)
-			if err != nil {
-				t.Fatal(err)
-			}
-			aj, _ := json.Marshal(a)
-			bj, _ := json.Marshal(b)
-			if string(aj) != string(bj) {
-				t.Fatalf("sanitize settings schema not deterministic:\n%s\n%s", aj, bj)
-			}
-			if _, ok := a.Settings["adminConsoleSessionTimeoutMinutes"]; !ok {
-				t.Errorf("schema key adminConsoleSessionTimeoutMinutes was lost: %s", aj)
-			}
-			if got := a.Settings["usersApprovalOn"]; got != false {
-				t.Errorf("settings[usersApprovalOn] = %v, want false", got)
-			}
-			for _, key := range []string{"usersRoleAllowedToJoinExternalTailnets", "routes"} {
-				if _, ok := a.Settings[key]; !ok {
-					t.Errorf("settings[%s] missing: %s", key, aj)
 				}
-			}
-			got, _ := a.Settings["usersRoleAllowedToJoinExternalTailnets"].(string)
-			if !strings.HasPrefix(got, "synthetic-setting-") || got == enum {
-				t.Errorf("settings[usersRoleAllowedToJoinExternalTailnets] = %q, want synthetic placeholder", got)
-			}
-			routes, _ := a.Settings["routes"].(map[string]any)
-			for _, key := range []string{"routeSelection", "mode"} {
-				value, _ := routes[key].(string)
-				if !strings.HasPrefix(value, "synthetic-setting-") {
-					t.Errorf("settings[routes.%s] = %q, want synthetic placeholder", key, value)
+				opts := SanitizeOptions{Recorded: true, Source: FixtureAPISource}
+				a, err := Sanitize(raw, opts)
+				if err != nil {
+					t.Fatalf("Sanitize refused documented settings schema (%s/%s): %v", role, route, err)
 				}
-			}
-			out := string(aj)
-			for _, rawValue := range []string{`"` + enum + `"`, `"auto"`} {
-				if strings.Contains(out, rawValue) {
-					t.Errorf("sanitized output still contains raw enum value %s: %s", rawValue, out)
+				b, err := Sanitize(raw, opts)
+				if err != nil {
+					t.Fatal(err)
 				}
+				aj, _ := json.Marshal(a)
+				bj, _ := json.Marshal(b)
+				if string(aj) != string(bj) {
+					t.Fatalf("sanitize settings schema not deterministic:\n%s\n%s", aj, bj)
+				}
+				for key := range tailnetSettingsKeys {
+					if _, ok := a.Settings[key]; !ok {
+						t.Errorf("schema key %s was lost: %s", key, aj)
+					}
+				}
+				if got := a.Settings["devicesKeyDurationDays"]; got != float64(180) {
+					t.Errorf("settings[devicesKeyDurationDays] = %v, want 180", got)
+				}
+				if got := a.Settings["adminConsoleSessionTimeoutMinutes"]; got != float64(0) {
+					t.Errorf("settings[adminConsoleSessionTimeoutMinutes] = %v, want 0", got)
+				}
+				if got := a.Settings["usersApprovalOn"]; got != false {
+					t.Errorf("settings[usersApprovalOn] = %v, want false", got)
+				}
+				if got := a.Settings["devicesApprovalOn"]; got != true {
+					t.Errorf("settings[devicesApprovalOn] = %v, want true", got)
+				}
+				for _, key := range []string{"usersRoleAllowedToJoinExternalTailnets", "routeSelection", "aclsExternalLink"} {
+					value, _ := a.Settings[key].(string)
+					if !strings.HasPrefix(value, "synthetic-setting-") {
+						t.Errorf("settings[%s] = %q, want synthetic placeholder", key, value)
+					}
+				}
+				out := string(aj)
+				for _, rawValue := range []string{`"` + role + `"`, `"` + route + `"`, "AcmeExampleNetworksACL"} {
+					if strings.Contains(out, rawValue) {
+						t.Errorf("sanitized output still contains raw settings value %s: %s", rawValue, out)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestSanitizeRejectsSettingsKeyContainingSettingsValue(t *testing.T) {
+	cases := map[string]map[string]any{
+		"top-level unknown key": {
+			"HiddenCorp-policy": true,
+			"org":               "HiddenCorp",
+		},
+		"nested unknown key": {
+			"nested": map[string]any{
+				"HiddenCorp-policy": true,
+				"org":               "HiddenCorp",
+			},
+		},
+	}
+	for name, settings := range cases {
+		t.Run(name, func(t *testing.T) {
+			raw := RawFixture{
+				OrgID:    "org-hidden-real-1",
+				Policy:   []byte(`{"tagOwners": {}, "grants": []}`),
+				Settings: settings,
+			}
+			_, err := Sanitize(raw, SanitizeOptions{Recorded: true, Source: FixtureAPISource})
+			if err == nil {
+				t.Fatal("sanitize accepted a settings key containing a settings value")
+			}
+			if !strings.Contains(err.Error(), "unsafe or identifying key") {
+				t.Errorf("error = %v, want unsafe or identifying key rejection", err)
+			}
+			if strings.Contains(err.Error(), "HiddenCorp") {
+				t.Errorf("error leaks raw settings value: %v", err)
 			}
 		})
 	}
@@ -277,6 +320,25 @@ func TestSanitizeRejectsIdentifyingSettingsKeys(t *testing.T) {
 			mutate: func(r *RawFixture, _ *SanitizeOptions) { r.Settings["org-real-1234567890-owner"] = "x" },
 			want:   "unsafe or identifying key",
 		},
+		"tailnet identity in key": {
+			mutate: func(r *RawFixture, _ *SanitizeOptions) { r.Settings["tailnet-real-999999-owner"] = "x" },
+			want:   "unsafe or identifying key",
+		},
+		"dns identity in key": {
+			mutate: func(r *RawFixture, _ *SanitizeOptions) { r.Settings["acme-example.ts.net-owner"] = "x" },
+			want:   "unsafe or identifying key",
+		},
+		"display name identity in key": {
+			mutate: func(r *RawFixture, _ *SanitizeOptions) {
+				r.TailnetDisplayName = "real-tailnet-name"
+				r.Settings["real-tailnet-name-owner"] = "x"
+			},
+			want: "unsafe or identifying key",
+		},
+		"hostname identity in key": {
+			mutate: func(r *RawFixture, _ *SanitizeOptions) { r.Settings["real-laptop-owner"] = "x" },
+			want:   "unsafe or identifying key",
+		},
 		"extra real value in key": {
 			mutate: func(r *RawFixture, o *SanitizeOptions) {
 				o.ExtraRealValues = []string{"SecretCorp"}
@@ -297,12 +359,130 @@ func TestSanitizeRejectsIdentifyingSettingsKeys(t *testing.T) {
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("error = %v, want %q", err, tc.want)
 			}
-			for _, rawValue := range []string{"dev-real-0001", "usr-real-1", "org-real-1234567890", "SecretCorp"} {
+			for _, rawValue := range []string{
+				"dev-real-0001", "usr-real-1", "org-real-1234567890", "SecretCorp",
+				"owner@acme-example.com", "bad key", "tailnet-real-999999",
+				"acme-example.ts.net", "real-tailnet-name", "real-laptop",
+			} {
 				if strings.Contains(err.Error(), rawValue) {
 					t.Errorf("error leaks raw value %q: %v", rawValue, err)
 				}
 			}
 		})
+	}
+}
+
+func TestSanitizePreservesAutogroupsAndRoles(t *testing.T) {
+	raw := RawFixture{
+		OrgID:              "org-real-1234",
+		OrgName:            "Hidden Corp",
+		TailnetID:          "tailnet-real-9999",
+		TailnetDNSName:     "hidden-corp.ts.net",
+		TailnetDisplayName: "hidden-corp",
+		Policy: []byte(`// org-real-1234 Hidden Corp policy; mytag:foo notag:bar
+{
+  "groups": {"group:engineering": ["alice@acme-example.com"]},
+  "tagOwners": {
+    "tag:app": ["autogroup:admin"],
+    "tag:db": ["autogroup:admin"]
+  },
+  "grants": [
+    {
+      "src": [
+        "autogroup:admin", "autogroup:member", "autogroup:self",
+        "autogroup:tagged-devices", "autogroup:shared",
+        "group:engineering", "tag:app"
+      ],
+      "dst": ["tag:db"],
+      "ip": ["*"]
+    },
+    {"src": ["tag:app"], "dst": ["tag:db"], "ip": ["tcp:5432"]}
+  ],
+  "tests": [
+    {"src": "autogroup:member", "dst": "tag:db", "ip": ["tcp:5432"], "allow": true}
+  ]
+}
+`),
+		Devices: []RawDevice{
+			{
+				ID: "dev-real-0001", NodeID: "n-real-0001", Name: "real-laptop", Hostname: "real-laptop",
+				Addresses: []string{"100.77.0.5"}, Tags: []string{"tag:app"},
+				User: "alice@acme-example.com", Authorized: true, Created: "2026-12-20T10:11:12Z",
+			},
+		},
+		Users: []RawUser{
+			{ID: "usr-real-1", LoginName: "alice@acme-example.com", DisplayName: "Alice Realname", Role: "admin"},
+			{ID: "usr-real-2", LoginName: "bob@acme-example.com", DisplayName: "Bob Realname", Role: "member"},
+		},
+		Settings: map[string]any{
+			"adminConsoleSessionTimeoutMinutes":      0,
+			"usersRoleAllowedToJoinExternalTailnets": "admin",
+			"routeSelection":                         "regional-routing",
+			"aclsExternalLink":                       "https://example.invalid/acls/HiddenCorpACL",
+			"note":                                   "member",
+		},
+	}
+	opts := SanitizeOptions{Recorded: true, Source: FixtureAPISource}
+	a, err := Sanitize(raw, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Sanitize(raw, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aj, _ := json.Marshal(a)
+	bj, _ := json.Marshal(b)
+	if string(aj) != string(bj) {
+		t.Fatalf("sanitize not deterministic:\n%s\n%s", aj, bj)
+	}
+	out := string(aj)
+	for _, autogroup := range []string{
+		"autogroup:admin", "autogroup:member", "autogroup:self",
+		"autogroup:tagged-devices", "autogroup:shared",
+	} {
+		if !strings.Contains(a.Policy, autogroup) {
+			t.Errorf("policy lost %s:\n%s", autogroup, a.Policy)
+		}
+	}
+	for _, want := range []string{"mytag:foo", "notag:bar", "Example Org", "group:group-01", "tag:group-01", "tag:group-02"} {
+		if !strings.Contains(a.Policy, want) {
+			t.Errorf("policy lacks %q:\n%s", want, a.Policy)
+		}
+	}
+	if strings.Contains(a.Policy, "synthetic-setting") {
+		t.Errorf("settings placeholder leaked into policy:\n%s", a.Policy)
+	}
+	if strings.Contains(a.Policy, "autogroup:group-") {
+		t.Errorf("autogroup corrupted in policy:\n%s", a.Policy)
+	}
+	if strings.Contains(out, "tag:group-03") {
+		t.Errorf("custom mytag/notag token was sanitized as a tag: %s", out)
+	}
+	for _, forbidden := range []string{
+		"org-real-1234", "Hidden Corp", "tailnet-real-9999", "hidden-corp.ts.net",
+		"hidden-corp", "alice@acme-example.com", "bob@acme-example.com",
+		"Alice Realname", "Bob Realname", "real-laptop", "dev-real-0001",
+		"n-real-0001", "100.77.0.5", "HiddenCorpACL", "group:engineering",
+		"tag:app", "tag:db",
+	} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("sanitized output still contains %q:\n%s", forbidden, out)
+		}
+	}
+	if len(a.Users) != 2 {
+		t.Fatalf("users = %+v", a.Users)
+	}
+	if a.Users[0].Role != "admin" || a.Users[1].Role != "member" {
+		t.Errorf("user roles = %q, %q; want admin, member", a.Users[0].Role, a.Users[1].Role)
+	}
+	for _, key := range []string{
+		"usersRoleAllowedToJoinExternalTailnets", "routeSelection", "aclsExternalLink", "note",
+	} {
+		value, _ := a.Settings[key].(string)
+		if !strings.HasPrefix(value, "synthetic-setting-") {
+			t.Errorf("settings[%s] = %q, want synthetic placeholder", key, value)
+		}
 	}
 }
 

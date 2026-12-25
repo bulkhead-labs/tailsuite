@@ -36,11 +36,31 @@ var (
 	emailRE            = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	syntheticEmailRE   = regexp.MustCompile(`^user[0-9]+@example\.com$`)
 	safeSettingsKeyRE  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*$`)
-	tagRE              = regexp.MustCompile(`tag:[A-Za-z0-9][A-Za-z0-9._-]*`)
-	groupRE            = regexp.MustCompile(`group:[A-Za-z0-9][A-Za-z0-9._-]*`)
+	tagRE              = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.:-])(tag:[A-Za-z0-9][A-Za-z0-9._-]*)`)
+	groupRE            = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.:-])(group:[A-Za-z0-9][A-Za-z0-9._-]*)`)
 	ipv4RE             = regexp.MustCompile(`\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:/[0-9]{1,2})?\b`)
 	ipv6TailRE         = regexp.MustCompile(`fd7a:[0-9a-fA-F:]+(?:/[0-9]{1,3})?`)
 	settingsSeparators = " \t\r\n,;:()[]{}<>\"'/-"
+
+	// tailnetSettingsKeys are the documented Tailscale API TailnetSettings
+	// schema keys. Only these exact top-level keys are exempt from the
+	// settings-value substring check; every other key is checked against
+	// both identities and settings values.
+	tailnetSettingsKeys = map[string]bool{
+		"aclsExternallyManagedOn":                true,
+		"aclsExternalLink":                       true,
+		"devicesApprovalOn":                      true,
+		"devicesAutoUpdatesOn":                   true,
+		"devicesKeyDurationDays":                 true,
+		"usersApprovalOn":                        true,
+		"usersRoleAllowedToJoinExternalTailnets": true,
+		"networkFlowLoggingOn":                   true,
+		"regionalRoutingOn":                      true,
+		"postureIdentityCollectionOn":            true,
+		"httpsEnabled":                           true,
+		"routeSelection":                         true,
+		"adminConsoleSessionTimeoutMinutes":      true,
+	}
 )
 
 func sensitiveKey(k string) bool {
@@ -127,7 +147,20 @@ func onlyEmailsAndPunctuation(s string) bool {
 	return strings.Trim(rest, settingsSeparators) == ""
 }
 
-func sanitizeSettings(v any, replace, keyReplace func(string) string, placeholders map[string]string) (any, error) {
+// findPrefixedTokens returns capture group 1 from every match of re, dropping
+// the preceding token-boundary character.
+func findPrefixedTokens(re *regexp.Regexp, text string) []string {
+	matches := re.FindAllStringSubmatch(text, -1)
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if len(m) > 1 {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
+func sanitizeSettings(v any, identityReplace, fullReplace func(string) string, placeholders map[string]string, topLevel bool) (any, error) {
 	switch x := v.(type) {
 	case map[string]any:
 		out := map[string]any{}
@@ -135,10 +168,14 @@ func sanitizeSettings(v any, replace, keyReplace func(string) string, placeholde
 			if sensitiveKey(k) {
 				return nil, fmt.Errorf("secret or credential key %q present", k)
 			}
+			keyReplace := fullReplace
+			if topLevel && tailnetSettingsKeys[k] {
+				keyReplace = identityReplace
+			}
 			if !safeSettingsKeyRE.MatchString(k) || emailRE.MatchString(k) || keyReplace(k) != k {
 				return nil, errors.New("sanitize: settings contains an unsafe or identifying key; refusing")
 			}
-			cv, err := sanitizeSettings(val, replace, keyReplace, placeholders)
+			cv, err := sanitizeSettings(val, identityReplace, fullReplace, placeholders, false)
 			if err != nil {
 				return nil, err
 			}
@@ -148,7 +185,7 @@ func sanitizeSettings(v any, replace, keyReplace func(string) string, placeholde
 	case []any:
 		out := make([]any, len(x))
 		for i, val := range x {
-			cv, err := sanitizeSettings(val, replace, keyReplace, placeholders)
+			cv, err := sanitizeSettings(val, identityReplace, fullReplace, placeholders, false)
 			if err != nil {
 				return nil, err
 			}
@@ -162,7 +199,7 @@ func sanitizeSettings(v any, replace, keyReplace func(string) string, placeholde
 		if p, ok := placeholders[x]; ok {
 			return p, nil
 		}
-		mapped := replace(x)
+		mapped := fullReplace(x)
 		if mapped == x {
 			return nil, errors.New("sanitize: settings contains an unrecognized string; refusing")
 		}
@@ -333,7 +370,7 @@ func Sanitize(raw RawFixture, opts SanitizeOptions) (Fixture, error) {
 
 	// Tags and groups from the policy, devices and settings.
 	tagSet := map[string]bool{}
-	for _, m := range tagRE.FindAllString(allText, -1) {
+	for _, m := range findPrefixedTokens(tagRE, allText) {
 		tagSet[m] = true
 	}
 	for _, d := range raw.Devices {
@@ -349,7 +386,7 @@ func Sanitize(raw RawFixture, opts SanitizeOptions) (Fixture, error) {
 		addUnique(t, func(n int) string { return fmt.Sprintf("tag:group-%02d", n) }, &tagN)
 	}
 	groupSet := map[string]bool{}
-	for _, m := range groupRE.FindAllString(allText, -1) {
+	for _, m := range findPrefixedTokens(groupRE, allText) {
 		groupSet[m] = true
 	}
 	groups := sortedKeys(groupSet)
@@ -482,15 +519,12 @@ func Sanitize(raw RawFixture, opts SanitizeOptions) (Fixture, error) {
 		}
 	}
 
-	// Settings keys are checked against identity replacements only, before
-	// arbitrary settings strings are added: a benign API schema key such as
-	// adminConsoleSessionTimeoutMinutes may contain an enum value like
-	// "admin" without being an identity leak.
-	keyReplace := replacementFunc(repl)
-
-	// Every arbitrary settings string becomes a deterministic placeholder,
-	// unless it is only email addresses (mapped to synthetic @example.com)
-	// or a known metadata value already in the replacement map.
+	// Every arbitrary settings string becomes a deterministic placeholder
+	// only in settings values and non-schema settings keys, unless it is only
+	// email addresses (mapped to synthetic @example.com) or a known identity
+	// already in the identity replacement map. Policy, devices and user
+	// fields use identity replacements only, so settings enum values like
+	// "admin" cannot corrupt autogroups or roles.
 	settingPlaceholders := map[string]string{}
 	settingN := 0
 	for _, s := range sortedKeys(settingsStrings) {
@@ -508,12 +542,19 @@ func Sanitize(raw RawFixture, opts SanitizeOptions) (Fixture, error) {
 		}
 		taken[placeholder] = true
 		settingPlaceholders[s] = placeholder
-		add(s, placeholder)
 	}
 
-	replace := replacementFunc(repl)
+	identityReplace := replacementFunc(repl)
+	settingsRepl := make(map[string]string, len(repl)+len(settingPlaceholders))
+	for k, v := range repl {
+		settingsRepl[k] = v
+	}
+	for s, p := range settingPlaceholders {
+		settingsRepl[s] = p
+	}
+	fullReplace := replacementFunc(settingsRepl)
 
-	settingsAny, err := sanitizeSettings(settingsRaw, replace, keyReplace, settingPlaceholders)
+	settingsAny, err := sanitizeSettings(settingsRaw, identityReplace, fullReplace, settingPlaceholders, true)
 	if err != nil {
 		return Fixture{}, err
 	}
@@ -533,7 +574,7 @@ func Sanitize(raw RawFixture, opts SanitizeOptions) (Fixture, error) {
 			Sanitizer: opts.Sanitizer,
 			Note:      opts.Note,
 		},
-		Policy:   replace(string(raw.Policy)),
+		Policy:   identityReplace(string(raw.Policy)),
 		Devices:  []FixtureDevice{},
 		Users:    []FixtureUser{},
 		Settings: settings,
@@ -547,15 +588,15 @@ func Sanitize(raw RawFixture, opts SanitizeOptions) (Fixture, error) {
 			Hostname:   ds.name,
 			Addresses:  make([]string, 0, len(d.Addresses)),
 			Tags:       make([]string, 0, len(d.Tags)),
-			User:       sanitizeUser(d.User, replace, internalUsers),
+			User:       sanitizeUser(d.User, identityReplace, internalUsers),
 			Authorized: d.Authorized,
 			Created:    "2026-01-01T00:00:00Z",
 		}
 		for _, a := range d.Addresses {
-			fd.Addresses = append(fd.Addresses, replace(a))
+			fd.Addresses = append(fd.Addresses, identityReplace(a))
 		}
 		for _, t := range d.Tags {
-			fd.Tags = append(fd.Tags, replace(t))
+			fd.Tags = append(fd.Tags, identityReplace(t))
 		}
 		out.Devices = append(out.Devices, fd)
 	}
@@ -566,14 +607,14 @@ func Sanitize(raw RawFixture, opts SanitizeOptions) (Fixture, error) {
 			if internalUsers[u.LoginName] {
 				login = u.LoginName
 			} else {
-				login = replace(u.LoginName)
+				login = identityReplace(u.LoginName)
 			}
 		}
 		out.Users = append(out.Users, FixtureUser{
 			ID:          fmt.Sprintf("user-%04d", n),
 			LoginName:   login,
 			DisplayName: fmt.Sprintf("User %d", n),
-			Role:        replace(u.Role),
+			Role:        identityReplace(u.Role),
 		})
 	}
 

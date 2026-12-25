@@ -83,7 +83,14 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   arbitrary settings strings are replaced with deterministic synthetic
   placeholders because the tailnet create response carries `orgId` but
   not the organization display name, so settings/org fields fail closed.
-  The recorder passes the real `orgId` and throwaway tailnet display name
+  Settings-value placeholders apply only to settings values and non-schema
+  settings keys; policy, devices and user fields use identity replacements
+  only, so settings enum values cannot corrupt autogroups or roles.
+  Documented Tailscale settings schema keys are exempt from the
+  settings-value substring check; every other settings key (at any depth)
+  is refused when it contains a settings value, as is any key containing a
+  real identity. The recorder passes
+  the real `orgId` and throwaway tailnet display name
   from the API, uses the engine's API client (`GetPolicy`, `ListDevices`,
   `ListUsers`, `GetSettings`) against its own `tailsuite-<runID>`
   tailnet, always deletes it, writes only the sanitized candidate and

@@ -251,11 +251,13 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
 **Update 2026-12-25:** the maintainer set up the tap, public package,
 GitHub App and `release` credentials, and the Tailscale and cleanup
 secrets. The first real `branch-run` (run 51804915565) failed on #121
-(sanitizer; fix merged in #123, unproven until the next real run) and #122
-(the journey's readiness timeout on a GitHub runner). The real Tailscale
-journey, fixture recording, bare-grants compiled-filter check and release
-`published` matrix remain unproven until #110, #121 and #122 close and the
-first tag is pushed.
+(sanitizer; fix merged in #123) and #122 (the journey's readiness timeout
+on a GitHub runner). A second `branch-run` (run 51814853146) wrote the
+sanitized candidate fixture (committed to `tests/journey/fixtures/prod`;
+#121) but the journey still hit #122 and the bare-grants step stayed
+skipped. The real Tailscale journey, bare-grants compiled-filter check and
+release `published` matrix remain unproven until #110 and #122 close and
+the first tag is pushed.
 
 ## Alternatives
 

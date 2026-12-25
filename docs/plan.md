@@ -105,7 +105,7 @@ this list, and the `pr-ready` skill checks it before review
 | Lint and unit | Every push to a PR or to `main` | Go tests, linters, the release helper and install-script tests, shellcheck on the release scripts, the status page tests (`node --test`), the docs link check, the workflow audit, the Nix build, the release snapshot build and its artifact checks; also a plain `go build` without Nix; the DCO sign-off check on PRs |
 | Integration | Every push to a ready PR, and on demand (`workflow_dispatch`) | The lab on headscale/Docker/OpenTofu: `go test -p 1 -count=1 -tags integration ./...` (serialized so integration packages don't see each other's Docker labs), including 0021's headscale bare-grants test |
 | **User journey** | When a PR is marked ready, on every push to a ready PR, on demand for any branch (`journey.yml`, no secrets) | Installs the binary **from the GoReleaser snapshot archive**, whose checksums, snapshot version and both embedded node agents are verified: `init --template startup` → `up --detach` with the UI link answering → `test --json` (records the template's UNKNOWN/REFUSED) → `export tofu` into a fresh copy of the project → `test --json` there → `runner.Compare` agrees → a scripted change makes the deny test FAIL (exit 1) → `down` and no leftover labelled Docker resources. Pending steps (`import` #36/M5, `tofu plan` zero changes #36/#20, blast-radius `diff` #33/M2, `deploy` #34/M6, re-import #36/M5) are explicit SKIPPED stubs marked unproven; a pending command appearing fails until promoted. Plus a Playwright UI smoke test in the same workflow (0046) |
-| Real Tailscale | Nightly on `main`, and on demand on a branch through `branch-run` with the maintainer's approval each run (`tailscale.yml`) | The same journey on throwaway Tailscale tailnets, re-recording the sanitized API fixture the per-PR import step will use (compared, never auto-committed; the committed seed fails with "first recording needed" until a candidate is committed in a PR). Also `TestBareGrantsCompiledFilter`: two pinned-image nodes, a positive control (8080 allowed, 8081 denied), then bare `{"grants": []}` with no `acls` set directly through the API, bounded poll for an empty compiled filter and 8080 closed, always tearing down the tailnet (0021, 0046) |
+| Real Tailscale | Nightly on `main`, and on demand on a branch through `branch-run` with the maintainer's approval each run (`tailscale.yml`) | The same journey on throwaway Tailscale tailnets, re-recording the sanitized API fixture the per-PR import step will use (compared, never auto-committed; a first or changed recording fails and uploads the sanitized candidate for a PR; the first sanitized recording is committed). Also `TestBareGrantsCompiledFilter`: two pinned-image nodes, a positive control (8080 allowed, 8081 denied), then bare `{"grants": []}` with no `acls` set directly through the API, bounded poll for an empty compiled filter and 8080 closed, always tearing down the tailnet (0021, 0046) |
 | Cleanup | Nightly on `main`, and by hand | Deletes leaked `tailsuite-<runID>` tailnets older than 6 h by default (`TS_CLEANUP_MIN_AGE` can raise it), never the explicitly protected original tailnet (`TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` required), with the nightly-only all-scope OAuth client (0043). Age isn't a lab-lifetime bound: `up` can run longer; protect long-lived labs or raise the age. |
 | Upstream canary | Nightly | Latest headscale and Tailscale client images |
 | Release | On a tag | `release.yml` in the approved `release` environment builds, signs and publishes the release artifacts (binaries, install script, container image, SBOMs, provenance) and pushes the Homebrew formula; its secret-free `verify` job checks the published artifacts, container digest and image, install script and formula; its secret-free `published` matrix job installs from `install.sh` on Linux and macOS, runs `init` and `export tofu`, runs the headscale journey and container digest on Linux, and checks the Homebrew install on macOS when Homebrew is present. The `published` job is unexercised until the first tag (0045, 0046) |
@@ -137,9 +137,10 @@ organization's `TAILSCALE_OAUTH_CLIENT_ID/SECRET` in `branch-run` and
 `nightly` (the `nightly` copy was set by the maintainer 2026-12-25 and is
 unproven until the next scheduled run; each job now fails before running
 if either credential is missing, #126); it needs a maintainer's
-`branch-run` approval for the first fixture recording (a nightly journey
-fails on the unrecorded seed until a sanitized candidate is committed in
-a PR) and for the `TestBareGrantsCompiledFilter` proof. The first real
+`branch-run` approval for a recording diff (a nightly journey fails and
+uploads a sanitized candidate for a PR) and for the
+`TestBareGrantsCompiledFilter` proof; the first sanitized fixture is now
+committed. The first real
 branch-run reached the journey and found #121 (fix merged in #123,
 unproven until the next real run) and #122 (open). The cleanup workflow
 (`.github/workflows/cleanup.yml`, 0043) has the maintainer's second OAuth
@@ -179,7 +180,7 @@ run by the maintainer.
 |---|---|
 | **Done (2026-10-24):** the CI trust model's settings (#39, [0013](decisions/0013-ci-trust-model.md)) | CI in #1; #2, #13, #14; #30's CI step |
 | **Done (2026-10-25; reshaped 2026-12-25):** a dedicated Tailscale test organization, and an OAuth client with only the `tailnets` scope, stored in the `branch-run` environment (used by run 51804915565) and in `nightly` (set by the maintainer 2026-12-25; unproven until the next scheduled run) | #3, #6, #13's nightly tier |
-| **Done (2026-12-25):** the cleanup OAuth client (`all` and `tailnets:read`) and original-tailnet protection values are in `nightly` (`TS_CLEANUP_*`), and the `tailnets`-scope client is in `branch-run` + `nightly`; the cleanup workflow ran on `main` (0 candidates). Real-credential proof, cleanup of a stale tailnet, and the first sanitized fixture remain with #110, #121 and #122; a `branch-run` approval is needed for each manual run | #6's real-API proof, #10's real Tailscale round-trip proof (#110), #13's nightly tier |
+| **Done (2026-12-25):** the cleanup OAuth client (`all` and `tailnets:read`) and original-tailnet protection values are in `nightly` (`TS_CLEANUP_*`), and the `tailnets`-scope client is in `branch-run` + `nightly`; the cleanup workflow ran on `main` (0 candidates). Real-credential proof and cleanup of a stale tailnet remain with #110 and #122; a `branch-run` approval is needed for each manual run | #6's real-API proof, #10's real Tailscale round-trip proof (#110), #13's nightly tier |
 | **Done except revoking the agent's temporary tap write and the first tag (2026-12-25):** `bulkhead-labs/homebrew-tap-tailsuite` with its default-branch ruleset; public `ghcr.io/bulkhead-labs/tailsuite` package (anonymous inspect verified); private org-owned GitHub App `tailsuite-release` installed only on the tap (Contents write; App ID in `release.yml`; private key as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in `release`; rotate at least every 90 days and immediately if exposed — keys do not expire; [0047](decisions/0047-github-app-tap-token.md)); `GHCR_TOKEN` (classic PAT, `write:packages`) in `release` (the App install/key and `GHCR_TOKEN` are confirmed by the maintainer 2026-12-25; the agent's token cannot read environment secrets); the branch `packages: write` refusal test passed (`permission_denied: write_package`, #2). Remaining: revoke the agent's temporary write on the tap, confirm the agent has no write on the package, then push the first `v*` tag | #2 (the first tag and the release/verify run need these) |
 
 **Order:**
@@ -304,11 +305,10 @@ run by the maintainer.
    `tailscale.yml` nightly/`branch-run` jobs (sanitized fixture recording
    and `TestBareGrantsCompiledFilter`) are wired and lint in CI. The
    first real `branch-run` reached the real Tailscale journey and
-   recording: #124 is fixed in #123, and the sanitizer fix for #121 is
-   merged (unproven until the next real run); the real journey still
-   needs the GitHub-runner readiness timeout fixed
-   (#122) and the first sanitized fixture candidate committed before
-   nightly can pass. Real Tailscale proof, the fixture and the release
+   recording: #124 is fixed in #123, the sanitizer fix for #121 is
+   merged and its first real run wrote the sanitized candidate, now
+   committed as the fixture; the real journey still needs the
+   GitHub-runner readiness timeout fixed (#122) before nightly can pass. Real Tailscale proof, the fixture and the release
    matrix remain with #110, #121, #122 and the first tag; import/deploy
    steps stay explicit unproven SKIPPED stubs tied to #36/#33/#34.
 7. **#31**, the status page's DOMPurify bump to 3.4.17: done.

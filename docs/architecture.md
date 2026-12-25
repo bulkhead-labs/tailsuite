@@ -78,8 +78,9 @@
   journey with fixture recording plus `TestBareGrantsCompiledFilter`, a
   throwaway-tailnet positive control and bare-grants compiled-filter
   check) complete the tier; the real-credential runs await the maintainer's
-  `branch-run` approval/credentials and the release `published` matrix
-  awaits the first tag.
+  `branch-run` approval, and the first real run's remaining blockers are
+  #110, #121 and #122 (the first sanitized fixture and real proof); the
+  release `published` matrix awaits the first tag.
 
 The rest describes the intended design, and the open questions are linked
 where they apply. Update it in the same pull request as any change to it.

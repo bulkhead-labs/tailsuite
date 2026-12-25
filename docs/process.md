@@ -195,17 +195,18 @@ without the maintainer; merges follow 0013 and its amendment
   `packages: write`, no cache is restored, and no event text enters `run:`. The `verify` job runs with `contents: read`
   and no secrets and checks the published assets, exact cosign identity,
   container digest, install script and tap formula.
-- **Maintainer prerequisites for the first tag (set up 2026-12-25; #2):**
-  `bulkhead-labs/homebrew-tap-tailsuite` and the public
-  `ghcr.io/bulkhead-labs/tailsuite` package are created; the private
-  org-owned GitHub App `tailsuite-release` is installed only on the tap
-  (Contents: read and write), its App ID is in `release.yml` and its
-  private key is in `release` as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` (no
-  tap PAT; rotate at least every 90 days and immediately if exposed — App
-  keys do not expire; [0047](decisions/0047-github-app-tap-token.md));
-  `GHCR_TOKEN` (classic PAT with `write:packages`, owned by whoever pushes
-  tags) is in `release`; and a branch workflow's `permissions: packages:
-  write` push was refused (`permission_denied: write_package`, #2).
+- **Maintainer prerequisites for the first tag (set up 2026-12-25,
+  confirmed by the maintainer; #2):** `bulkhead-labs/homebrew-tap-tailsuite`
+  and the public `ghcr.io/bulkhead-labs/tailsuite` package are created;
+  the private org-owned GitHub App `tailsuite-release` is installed only
+  on the tap (Contents: read and write), its App ID is in `release.yml`
+  and its private key is in `release` as
+  `TAILSUITE_RELEASE_APP_PRIVATE_KEY` (no tap PAT; rotate at least every
+  90 days and immediately if exposed — App keys do not expire;
+  [0047](decisions/0047-github-app-tap-token.md)); `GHCR_TOKEN` (classic
+  PAT with `write:packages`, owned by whoever pushes tags) is in
+  `release`; and a branch workflow's `permissions: packages: write` push
+  was refused (`permission_denied: write_package`, #2).
   **Still to do before the first tag:** revoke the agent's temporary write
   on the tap (current permission is temporary for #2/#119 setup) and
   confirm the agent has no write on both the tap and the package.

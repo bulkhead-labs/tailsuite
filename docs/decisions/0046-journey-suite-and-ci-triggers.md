@@ -89,8 +89,8 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   devices and user fields use identity replacements only and fail closed
   if any raw settings string of length >= 4 survives there, except the
   documented enum values `none`, `admin`, `member` and the four
-  `routeSelection` values. Documented top-level Tailscale settings schema keys are
-  exempt from the settings-value substring check; every other settings
+  `routeSelection` values. Documented top-level Tailscale settings schema keys
+  are exempt from the settings-value substring check; every other settings
   key (at any depth) is refused when it contains a settings value, and any
   key containing a real identity is refused. The recorder passes the real
   `orgId` and throwaway tailnet display name from the API, uses the

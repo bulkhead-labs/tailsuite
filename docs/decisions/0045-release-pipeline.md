@@ -289,12 +289,13 @@ and macOS stays with #13.
 
 ## Maintainer setup (exact)
 
-**Status (2026-12-25):** steps 1–6 are done (tap + ruleset, public package,
-App installed only on the tap with its key in `release`, `GHCR_TOKEN`, and
-the branch `packages: write` refusal test passed with
-`permission_denied: write_package`). Step 7 (revoke the agent's temporary
-tap write; confirm no agent write on the tap and package) and step 8 (the
-first `v*` tag) remain.
+**Status (2026-12-25):** steps 1–6 are done — tap + ruleset, public
+package, App installed only on the tap with its key in `release`, and
+`GHCR_TOKEN` are confirmed by the maintainer (the agent's token cannot read
+environment secrets); the branch `packages: write` refusal test passed
+with `permission_denied: write_package`. Step 7 (revoke the agent's
+temporary tap write; confirm no agent write on the tap and package) and
+step 8 (the first `v*` tag) remain.
 
 **Amended by [0047](0047-github-app-tap-token.md) (2026-12-23; revised
 2026-12-25):** the tap token is minted per run by a private org-owned GitHub
@@ -435,5 +436,5 @@ Checked locally (no tag or release created, no secrets touched):
   from cold Nix/Go/syft state; that is slower by design.
 - **The verify job runs linux/amd64 only**; the published-channel matrix
   on Linux and macOS is #13.
-- **A real keyless release has not run yet**; the tap/package/secrets and
-  the branch `packages: write` refusal test wait on the maintainer.
+- **A real keyless release has not run yet**; it waits on step 7
+  (revoking the agent's temporary tap write) and the first `v*` tag.

@@ -139,8 +139,8 @@ unproven until the next scheduled run); it needs a maintainer's
 `branch-run` approval for the first fixture recording (a nightly journey
 fails on the unrecorded seed until a sanitized candidate is committed in
 a PR) and for the `TestBareGrantsCompiledFilter` proof. The first real
-branch-run reached the journey and found #121 (fixed in #123) and #122
-(open). The cleanup workflow (`.github/workflows/cleanup.yml`, 0043) has
+branch-run reached the journey and found #121 (fix merged in #123,
+unproven until the next real run) and #122 (open). The cleanup workflow (`.github/workflows/cleanup.yml`, 0043) has
 the maintainer's second OAuth client, secrets and original-tailnet
 protection in `nightly` (confirmed by the maintainer 2026-12-25; a manual
 run on `main` listed 0 candidates, run 51804509726).
@@ -174,7 +174,7 @@ run by the maintainer.
 | **Done (2026-10-24):** the CI trust model's settings (#39, [0013](decisions/0013-ci-trust-model.md)) | CI in #1; #2, #13, #14; #30's CI step |
 | **Done (2026-10-25; reshaped 2026-12-25):** a dedicated Tailscale test organization, and an OAuth client with only the `tailnets` scope, stored in the `branch-run` environment (used by run 51804915565) and in `nightly` (set by the maintainer 2026-12-25; unproven until the next scheduled run) | #3, #6, #13's nightly tier |
 | **Done (2026-12-25):** the cleanup OAuth client (`all` and `tailnets:read`) and original-tailnet protection values are in `nightly` (`TS_CLEANUP_*`), and the `tailnets`-scope client is in `branch-run` + `nightly`; the cleanup workflow ran on `main` (0 candidates). Real-credential proof, cleanup of a stale tailnet, and the first sanitized fixture remain with #110, #121 and #122; a `branch-run` approval is needed for each manual run | #6's real-API proof, #10's real Tailscale round-trip proof (#110), #13's nightly tier |
-| **Done except revoking the agent's temporary tap write and the first tag (2026-12-25):** `bulkhead-labs/homebrew-tap-tailsuite` with its default-branch ruleset; public `ghcr.io/bulkhead-labs/tailsuite` package (anonymous pull verified); private org-owned GitHub App `tailsuite-release` installed only on the tap (Contents write; App ID in `release.yml`; private key as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in `release`; rotate at least every 90 days and immediately if exposed — keys do not expire; [0047](decisions/0047-github-app-tap-token.md)); `GHCR_TOKEN` (classic PAT, `write:packages`) in `release`; the branch `packages: write` refusal test passed (`permission_denied: write_package`, #2). Remaining: revoke the agent's temporary write on the tap, confirm the agent has no write on the package, then push the first `v*` tag | #2 (the first tag and the release/verify run need these) |
+| **Done except revoking the agent's temporary tap write and the first tag (2026-12-25):** `bulkhead-labs/homebrew-tap-tailsuite` with its default-branch ruleset; public `ghcr.io/bulkhead-labs/tailsuite` package (anonymous inspect verified); private org-owned GitHub App `tailsuite-release` installed only on the tap (Contents write; App ID in `release.yml`; private key as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in `release`; rotate at least every 90 days and immediately if exposed — keys do not expire; [0047](decisions/0047-github-app-tap-token.md)); `GHCR_TOKEN` (classic PAT, `write:packages`) in `release` (the App install/key and `GHCR_TOKEN` are confirmed by the maintainer 2026-12-25; the agent's token cannot read environment secrets); the branch `packages: write` refusal test passed (`permission_denied: write_package`, #2). Remaining: revoke the agent's temporary write on the tap, confirm the agent has no write on the package, then push the first `v*` tag | #2 (the first tag and the release/verify run need these) |
 
 **Order:**
 
@@ -284,7 +284,8 @@ run by the maintainer.
    [0045](decisions/0045-release-pipeline.md)); **#119** merged in #120
    points the scripts/verify job at `bulkhead-labs/homebrew-tap-tailsuite`
    and mints the tap token from the GitHub App ([0047](decisions/0047-github-app-tap-token.md)).
-   The tap, public package, App key, `GHCR_TOKEN` and the branch
+   The tap, public package (anonymous inspect verified), App install/key and
+   `GHCR_TOKEN` (confirmed by the maintainer 2026-12-25) and the branch
    `packages: write` refusal test are in place; what remains is revoking
    the agent's temporary tap write, confirming no agent write on the
    package, and the first version tag.

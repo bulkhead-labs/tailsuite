@@ -321,6 +321,12 @@ policy's own tests. A capability with no row is refused.
   the real API flow; a credentialed run needs a `branch-run` approval or
   the nightly tier (#13), and the cleanup workflow needs the maintainer's
   second OAuth client, protected-tailnet values and secrets.
+
+  **Update 2026-12-25:** the cleanup OAuth client, protected-tailnet
+  values and secrets are in `nightly` (confirmed by the maintainer), and a
+  manual cleanup run on `main` listed 0 candidates (run 51804509726); real
+  deletion of a stale tailnet and the real-org engine proof are still
+  unproven (#110, #121, #122).
 - **Provider import ID:** `terraform-provider-tailscale` v0.29.2 docs
   for `tailscale_acl` say "ID doesn't matter" for import and the import
   reads the current policy; `lab.tf` uses `id = "acl"`.

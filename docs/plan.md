@@ -140,10 +140,11 @@ unproven until the next scheduled run); it needs a maintainer's
 fails on the unrecorded seed until a sanitized candidate is committed in
 a PR) and for the `TestBareGrantsCompiledFilter` proof. The first real
 branch-run reached the journey and found #121 (fix merged in #123,
-unproven until the next real run) and #122 (open). The cleanup workflow (`.github/workflows/cleanup.yml`, 0043) has
-the maintainer's second OAuth client, secrets and original-tailnet
-protection in `nightly` (confirmed by the maintainer 2026-12-25; a manual
-run on `main` listed 0 candidates, run 51804509726).
+unproven until the next real run) and #122 (open). The cleanup workflow
+(`.github/workflows/cleanup.yml`, 0043) has the maintainer's second OAuth
+client, secrets and original-tailnet protection in `nightly` (confirmed
+by the maintainer 2026-12-25; a manual run on `main` listed 0 candidates,
+run 51804509726).
 **Not running locally without credentials:** `tailscale`-tagged engine,
 round-trip and bare-grants tests skip without the test organization's
 credentials and run only in the nightly/branch-run workflow.
@@ -298,8 +299,9 @@ run by the maintainer.
    `tailscale.yml` nightly/`branch-run` jobs (sanitized fixture recording
    and `TestBareGrantsCompiledFilter`) are wired and lint in CI. The
    first real `branch-run` reached the real Tailscale journey and
-   recording: the sanitizer fixes are merged (#121, #124 in #123); the
-   real journey still needs the GitHub-runner readiness timeout fixed
+   recording: #124 is fixed in #123, and the sanitizer fix for #121 is
+   merged (unproven until the next real run); the real journey still
+   needs the GitHub-runner readiness timeout fixed
    (#122) and the first sanitized fixture candidate committed before
    nightly can pass. Real Tailscale proof, the fixture and the release
    matrix remain with #110, #121, #122 and the first tag; import/deploy

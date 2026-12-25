@@ -4,8 +4,11 @@
 # (0013). No workflow_dispatch inputs, no event text in run:, no vars.
 # Only the test organization's OAuth client secrets are passed, to the
 # steps that need them; cleanup secrets stay in cleanup.yml. Each job's
-# first step fails if either credential is missing, so the journey or
-# TestBareGrantsCompiledFilter cannot skip its way to a green job (0001).
+# first step fails if either credential is missing, so the journey,
+# TestBareGrantsCompiledFilter or engine integration tests cannot skip
+# their way to a green job (0001). The branch run also runs the full
+# `tailscale`-tagged engine integration suite (#110); the cleanup test in
+# it skips without the cleanup secrets, which stay in cleanup.yml.
 name: tailscale
 
 on:
@@ -107,7 +110,7 @@ jobs:
         run: nix develop .#default --command go test -count=1 -tags tailscale ./internal/engine/tailscale -run TestBareGrantsCompiledFilter -v
 
   branch-run:
-    name: Branch Tailscale journey and bare-grants check
+    name: Branch Tailscale journey, bare-grants and engine integration checks
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -155,3 +158,8 @@ jobs:
           TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
           TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
         run: nix develop .#default --command go test -count=1 -tags tailscale ./internal/engine/tailscale -run TestBareGrantsCompiledFilter -v
+      - name: Run the Tailscale engine integration suite
+        env:
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
+        run: nix develop .#default --command go test -count=1 -tags tailscale ./internal/engine/tailscale -v

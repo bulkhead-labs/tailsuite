@@ -1,9 +1,11 @@
 # Deletes leaked throwaway Tailscale tailnets (decision 0043).
 #
-# The second OAuth client (all scope) and the original tailnet's explicit
-# protection live only in the nightly environment (decisions 0013, 0043).
-# This job runs on main only, on the nightly schedule or by hand with no
-# inputs, and no event text reaches run:.
+# The second OAuth client (all scope), the original tailnet's explicit
+# protection and the test organization's tailnets-scope client live only
+# in the nightly environment (decisions 0013, 0043). This job runs on
+# main only, on the nightly schedule or by hand with no inputs, and no
+# event text reaches run:. It deletes stale tailnets, then proves real
+# cleanup deletion with TestCleanupDeletesCreatedTailnet (#110).
 name: cleanup
 
 on:
@@ -27,6 +29,35 @@ jobs:
     if: github.ref == 'refs/heads/main'
     environment: nightly
     steps:
+      # Decision 0001: fail the job before the cleanup test if any
+      # credential is absent (a missing secret is empty), rather than
+      # letting TestCleanupDeletesCreatedTailnet skip green. The message
+      # names only the variables, never values.
+      - name: Require Tailscale and cleanup OAuth credentials
+        env:
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
+          TS_CLEANUP_OAUTH_CLIENT_ID: ${{ secrets.TS_CLEANUP_OAUTH_CLIENT_ID }}
+          TS_CLEANUP_OAUTH_CLIENT_SECRET: ${{ secrets.TS_CLEANUP_OAUTH_CLIENT_SECRET }}
+        run: |
+          set -eu
+          missing=
+          if [ -z "${TAILSCALE_OAUTH_CLIENT_ID:-}" ]; then
+            missing="$missing TAILSCALE_OAUTH_CLIENT_ID"
+          fi
+          if [ -z "${TAILSCALE_OAUTH_CLIENT_SECRET:-}" ]; then
+            missing="$missing TAILSCALE_OAUTH_CLIENT_SECRET"
+          fi
+          if [ -z "${TS_CLEANUP_OAUTH_CLIENT_ID:-}" ]; then
+            missing="$missing TS_CLEANUP_OAUTH_CLIENT_ID"
+          fi
+          if [ -z "${TS_CLEANUP_OAUTH_CLIENT_SECRET:-}" ]; then
+            missing="$missing TS_CLEANUP_OAUTH_CLIENT_SECRET"
+          fi
+          if [ -n "$missing" ]; then
+            echo "Missing required Tailscale credentials:$missing" >&2
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -39,3 +70,10 @@ jobs:
           TS_CLEANUP_PROTECTED_TAILNET_ID: ${{ secrets.TS_CLEANUP_PROTECTED_TAILNET_ID }}
           TS_CLEANUP_PROTECTED_TAILNET_NAME: ${{ secrets.TS_CLEANUP_PROTECTED_TAILNET_NAME }}
         run: nix develop .#ci --command go run ./cmd/tailsuite-cleanup
+      - name: Prove real cleanup deletion
+        env:
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
+          TS_CLEANUP_OAUTH_CLIENT_ID: ${{ secrets.TS_CLEANUP_OAUTH_CLIENT_ID }}
+          TS_CLEANUP_OAUTH_CLIENT_SECRET: ${{ secrets.TS_CLEANUP_OAUTH_CLIENT_SECRET }}
+        run: nix develop .#ci --command go test -count=1 -tags tailscale -run '^TestCleanupDeletesCreatedTailnet$' -v ./internal/engine/tailscale

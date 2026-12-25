@@ -82,11 +82,12 @@
   `branch-run` also runs the full `tailscale`-tagged engine integration
   suite, #110) and `.github/workflows/cleanup.yml` (nightly on `main`,
   deleting leaked tailnets and proving real cleanup deletion with
-  `TestCleanupDeletesCreatedTailnet`) complete the tier; the real-credential
-  runs await the maintainer's `branch-run` approval; the journey and
-  bare-grants check passed on the Tailscale engine in run 51832008572, the
-  remaining real-credential proof is #110, and the release `published`
-  matrix awaits the first tag.
+  `TestCleanupDeletesCreatedTailnet`) complete the tier; manual
+  `branch-run` runs await the maintainer's approval. The Tailscale journey
+  and bare-grants check passed in run 51832008572, the full engine
+  integration suite in run 51834494559 and real cleanup deletion in run
+  51834479298 (#110 closed); the release `published` matrix awaits the
+  first tag.
 
 The rest describes the intended design, and the open questions are linked
 where they apply. Update it in the same pull request as any change to it.

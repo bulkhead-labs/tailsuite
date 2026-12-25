@@ -52,7 +52,8 @@ Tailscale journey/fixture recording and compiled-filter check nightly on
 approval each run (the branch job also runs the full `tailscale`-tagged
 engine integration suite, #110); `.github/workflows/cleanup.yml` deletes
 leaked tailnets nightly on `main` in `nightly` and then proves real
-cleanup deletion with `TestCleanupDeletesCreatedTailnet` (#110). These
+cleanup deletion with `TestCleanupDeletesCreatedTailnet` (#110; passed 2026-12-25 in run
+51834479298, with the full engine suite in branch-run 51834494559). These
 checks are not ruleset-required while a job
 skipped by its `if:` can report success; the `pr-ready` checklist and the
 reviewer agent still check the run on the head commit

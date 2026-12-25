@@ -39,7 +39,7 @@ func TestTailscaleWorkflowRequiresCredentials(t *testing.T) {
 
 	const (
 		idName     = "TAILSCALE_OAUTH_CLIENT_ID"
-		secretName = "TAILSCALE_OAUTH_CLIENT_SECRET"
+		secretName = "TAILSCALE_OAUTH_CLIENT_SECRET" //nolint:gosec // G101: an environment variable name, not a credential
 	)
 	wantSecret := map[string]string{
 		idName:     "${{ secrets." + idName + " }}",

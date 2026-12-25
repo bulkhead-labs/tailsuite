@@ -169,9 +169,11 @@ without the maintainer; merges follow 0013 and its amendment
   ([0046](decisions/0046-journey-suite-and-ci-triggers.md)).
 - **Real Tailscale tiers run only in `.github/workflows/tailscale.yml`:**
   nightly on `main` in `nightly`, and on demand in `branch-run`, using
-  only the test organization's `TAILSCALE_OAUTH_CLIENT_ID/SECRET`; the
-  nightly fixture recording uploads only a sanitized candidate for a PR,
-  never raw API responses or logs, and never auto-commits. The release
+  only the test organization's `TAILSCALE_OAUTH_CLIENT_ID/SECRET`; each job
+  fails before running if either credential is missing (naming only the
+  variables, #126), and the nightly fixture recording uploads only a
+  sanitized candidate for a PR, never raw API responses or logs, and never
+  auto-commits. The release
   workflow's secret-free `published` job checks the installed channels on
   Linux and macOS once a tag exists, and stays unexercised until the
   first tag.

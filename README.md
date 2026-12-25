@@ -120,8 +120,9 @@ The tiers are in [the plan](docs/plan.md#test-and-release-tiers) and
   TestBareGrantsCompiledFilter -v` need the test organization's
   `TAILSCALE_OAUTH_CLIENT_ID/SECRET`; on a branch they run through
   `.github/workflows/tailscale.yml` in `branch-run` with the maintainer's
-  approval each run. Fixtures are sanitized and compared, never
-  auto-committed.
+  approval each run. Each job fails before running if either credential is
+  missing, rather than letting the test skip green (#126). Fixtures are
+  sanitized and compared, never auto-committed.
 - **UI smoke:** `nix develop .#default --command go test -count=1 -tags ui
   ./internal/ui/` (pinned Playwright image with Docker).
 

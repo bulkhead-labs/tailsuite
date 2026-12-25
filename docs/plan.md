@@ -135,7 +135,8 @@ macOS and stays unexercised until the first tag. The real Tailscale
 workflow (`.github/workflows/tailscale.yml`, 0046) has the test
 organization's `TAILSCALE_OAUTH_CLIENT_ID/SECRET` in `branch-run` and
 `nightly` (the `nightly` copy was set by the maintainer 2026-12-25 and is
-unproven until the next scheduled run); it needs a maintainer's
+unproven until the next scheduled run; each job now fails before running
+if either credential is missing, #126); it needs a maintainer's
 `branch-run` approval for the first fixture recording (a nightly journey
 fails on the unrecorded seed until a sanitized candidate is committed in
 a PR) and for the `TestBareGrantsCompiledFilter` proof. The first real
@@ -147,7 +148,11 @@ by the maintainer 2026-12-25; a manual run on `main` listed 0 candidates,
 run 51804509726).
 **Not running locally without credentials:** `tailscale`-tagged engine,
 round-trip and bare-grants tests skip without the test organization's
-credentials and run only in the nightly/branch-run workflow.
+credentials and run only in the nightly/branch-run workflow. Each job in
+`tailscale.yml` now fails in its first step, naming only the missing
+variables, when either `TAILSCALE_OAUTH_CLIENT_ID/SECRET` is absent, so a
+skipped `TestBareGrantsCompiledFilter` cannot leave a nightly or
+branch-run job green (#126; 0001, 0046).
 
 **PRs open as drafts.** Drafts get lint and unit tests and the DCO check
 only. Marking a PR ready starts the heavy tiers; a draft needs them early

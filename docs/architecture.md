@@ -77,7 +77,8 @@
   `.github/workflows/tailscale.yml` (nightly and `branch-run`: the same
   journey with fixture recording plus `TestBareGrantsCompiledFilter`, a
   throwaway-tailnet positive control and bare-grants compiled-filter
-  check) complete the tier; the real-credential runs await the maintainer's
+  check, failing each job before it runs if either credential is missing)
+  complete the tier; the real-credential runs await the maintainer's
   `branch-run` approval, and the first real run's remaining blockers are
   #110, #121 and #122 (the first sanitized fixture and real proof); the
   release `published` matrix awaits the first tag.

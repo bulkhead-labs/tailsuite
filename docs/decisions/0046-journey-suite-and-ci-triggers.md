@@ -144,6 +144,16 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   input-free `workflow_dispatch`; `permissions: contents: read`;
   concurrency `tailscale` non-cancelling. No `workflow_run` or
   `pull_request_target`.
+- **Credential guard (2026-12-25, #126):** every job starts with a
+  "Require Tailscale OAuth credentials" step that maps
+  `TAILSCALE_OAUTH_CLIENT_ID/SECRET` from its environment and exits
+  non-zero, naming only the missing variables (never values), when either
+  is empty. It runs before checkout, the journey and
+  `TestBareGrantsCompiledFilter`, so missing credentials fail the job
+  instead of letting the test skip and report a green job (0001). A unit
+  test (`TestTailscaleWorkflowRequiresCredentials`) checks the guard is on
+  all three jobs ahead of their journey/test steps and runs it with
+  missing, empty and synthetic credentials.
 - **Nightly jobs** (`environment: nightly`, only when
   `event_name == 'schedule' && ref == 'refs/heads/main'`):
   1. **Tailscale journey + fixture recording** (60 min):
@@ -226,8 +236,9 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   FAIL, teardown left no labelled Docker resources, and the report said
   `implemented 7/7 PASS; pending 5 SKIPPED (not proven)`.
 - Tagged compile/skip: `go test -tags tailscale ./internal/engine/tailscale/`
-  passes and `TestBareGrantsCompiledFilter` skips without
-  `TAILSCALE_OAUTH_CLIENT_ID/SECRET`.
+  passes and `TestBareGrantsCompiledFilter` skips locally without
+  `TAILSCALE_OAUTH_CLIENT_ID/SECRET`; the `tailscale.yml` credential guard
+  fails the job before the test runs when either variable is missing (#126).
 - **What is not proven here:** this development VM has no Tailscale test
   organization credentials, no GoReleaser/Nix tooling and no release tag.
   The snapshot build (GoReleaser) and actionlint/zizmor/shellcheck/nixfmt/

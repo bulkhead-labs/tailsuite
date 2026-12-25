@@ -152,10 +152,15 @@ type Wait struct {
 // marker is on port (0016):
 //
 //   - its compiled filter holds the marker;
-//   - its network map knows the node's DERP region;
+//   - its network map or status knows the node's DERP region;
 //   - its peers include every node it should have: those its filter
 //     admits traffic from, and those whose filters admit traffic from it;
 //   - those peers are online and have a DERP region.
+//
+// A DERP region is known from the netmap's HomeDERP or, on Tailscale's
+// cloud control plane where SelfNode.HomeDERP can stay zero, from
+// magicsock's Relay region code in `tailscale status --json` (the
+// Tailscale engine fills SelfRelay and Relay from it).
 //
 // A peer in the list before headscale has learned its DERP region (or
 // while it's offline) is not reachable: on 0.29.6 a first probe could
@@ -186,8 +191,8 @@ func WaitReady(ctx context.Context, names []string, read func(ctx context.Contex
 				}
 			case !m.Filter.HasMarker(port):
 				last = &NotReadyError{Node: names[i], Reason: fmt.Sprintf("its filter doesn't hold the marker on port %d yet", port)}
-			case m.SelfHomeDERP == 0:
-				last = &NotReadyError{Node: names[i], Reason: "its network map doesn't know its DERP region yet"}
+			case m.SelfHomeDERP == 0 && m.SelfRelay == "":
+				last = &NotReadyError{Node: names[i], Reason: "its DERP region is unknown in both its network map and status yet"}
 			}
 			if last != nil {
 				break
@@ -235,8 +240,8 @@ func missingPeer(names []string, nm []Netmap) *NotReadyError {
 				return &NotReadyError{Node: names[i], Reason: "its peers don't include " + names[j] + " yet"}
 			case !peer.Online:
 				return &NotReadyError{Node: names[i], Reason: "its peer " + names[j] + " isn't online yet"}
-			case peer.HomeDERP == 0:
-				return &NotReadyError{Node: names[i], Reason: "its peer " + names[j] + " has no DERP region yet"}
+			case peer.HomeDERP == 0 && peer.Relay == "":
+				return &NotReadyError{Node: names[i], Reason: "its peer " + names[j] + " has no DERP region in its network map or status yet"}
 			}
 		}
 	}

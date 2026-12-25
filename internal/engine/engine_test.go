@@ -168,6 +168,16 @@ func TestWaitReady(t *testing.T) {
 	if err := WaitReady(context.Background(), names, read(nets(true, true)), 41000, w); err != nil {
 		t.Errorf("ready lab: %v", err)
 	}
+	// Tailscale's cloud control plane can leave HomeDERP at zero while
+	// magicsock's Relay region code is set: that's ready too.
+	relayOnly := nets(true, true)
+	relayOnly[0].SelfHomeDERP = 0
+	relayOnly[0].SelfRelay = "sfo"
+	relayOnly[0].Peers[0].HomeDERP = 0
+	relayOnly[0].Peers[0].Relay = "sfo"
+	if err := WaitReady(context.Background(), names, read(relayOnly), 41000, w); err != nil {
+		t.Errorf("ready lab with status Relay only: %v", err)
+	}
 	missingPeer := nets(true, true)
 	missingPeer[0].Peers = nil
 	noSelfHome := nets(true, true)
@@ -176,17 +186,39 @@ func TestWaitReady(t *testing.T) {
 	offline[0].Peers[0].Online = false
 	noPeerHome := nets(true, true)
 	noPeerHome[0].Peers[0].HomeDERP = 0
+	offlineRelay := nets(true, true)
+	offlineRelay[0].Peers[0].Online = false
+	offlineRelay[0].Peers[0].HomeDERP = 0
+	offlineRelay[0].Peers[0].Relay = "sfo"
 	for name, nm := range map[string][]Netmap{
-		"a peer missing":        missingPeer,
-		"this node has no DERP": noSelfHome,
-		"a peer is offline":     offline,
-		"a peer has no DERP":    noPeerHome,
-		"no marker":             nets(true, false),
+		"a peer missing":          missingPeer,
+		"this node has no DERP":   noSelfHome,
+		"a peer is offline":       offline,
+		"a peer has no DERP":      noPeerHome,
+		"offline peer with relay": offlineRelay,
+		"no marker":               nets(true, false),
 	} {
 		err := WaitReady(context.Background(), names, read(nm), 41000, w)
 		var nr *NotReadyError
 		if !errors.As(err, &nr) || !errors.Is(err, ErrNotReady) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Diagnostics say DERP is unknown in both the netmap and status, and
+	// never print node addresses.
+	for name, tc := range map[string]struct {
+		nm   []Netmap
+		want string
+	}{
+		"self": {noSelfHome, "network map and status"},
+		"peer": {noPeerHome, "network map or status"},
+	} {
+		err := WaitReady(context.Background(), names, read(tc.nm), 41000, w)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s DERP diagnostic = %v, want %q", name, err, tc.want)
+		}
+		if strings.Contains(err.Error(), a.String()) || strings.Contains(err.Error(), b.String()) {
+			t.Errorf("%s DERP diagnostic leaks an address: %v", name, err)
 		}
 	}
 	// Ready on a later poll: the peer first appears, then comes online,
@@ -205,6 +237,26 @@ func TestWaitReady(t *testing.T) {
 			nm := nets(true, true)
 			if polls <= 3 {
 				nm[1].SelfHomeDERP = 0
+			}
+			return nm
+		},
+		"late self DERP via status Relay": func(polls int) []Netmap {
+			nm := nets(true, true)
+			nm[1].SelfHomeDERP = 0
+			if polls <= 3 {
+				nm[1].SelfRelay = ""
+			} else {
+				nm[1].SelfRelay = "sfo"
+			}
+			return nm
+		},
+		"late peer DERP via status Relay": func(polls int) []Netmap {
+			nm := nets(true, true)
+			nm[0].Peers[0].HomeDERP = 0
+			if polls <= 3 {
+				nm[0].Peers[0].Relay = ""
+			} else {
+				nm[0].Peers[0].Relay = "sfo"
 			}
 			return nm
 		},

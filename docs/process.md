@@ -216,9 +216,9 @@ without the maintainer; merges follow 0013 and its amendment
   PAT with `write:packages`, owned by whoever pushes tags) is in
   `release`; and a branch workflow's `permissions: packages: write` push
   was refused (`permission_denied: write_package`, #2).
-  **Still to do before the first tag:** revoke the agent's temporary write
-  on the tap (current permission is temporary for #2/#119 setup) and
-  confirm the agent has no write on both the tap and the package.
+  **Still to do before the first tag:** confirm the agent has no write on
+  the package (its temporary tap write is revoked; `push: false`
+  confirmed).
 
 See [decision 0013](decisions/0013-ci-trust-model.md).
 

@@ -7,7 +7,8 @@ the lockdown works on every pull request, and deploys it through OpenTofu.
 
 > **Status: building the first milestone.** No release is published yet;
 > the release pipeline is built and the tap, container package, GitHub App
-> and `release` credentials are in place; the first version tag remains
+> and `release` credentials are in place; confirming no agent write on the
+> package and the first version tag remain
 > ([0045](docs/decisions/0045-release-pipeline.md)).
 > Built from source, `init`, `up` (with its local UI), `test`, `down` and
 > `export tofu` work on headscale and, with the test organization's OAuth

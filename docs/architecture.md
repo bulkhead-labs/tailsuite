@@ -67,11 +67,12 @@
   leftover labelled Docker resources. Pending import/plan/diff/deploy/
   re-import steps are explicit SKIPPED stubs tied to #36/#20/#33/#34
   (unproven, never PASS); a pending command appearing fails until
-  promoted. `tests/journey/fixtures/prod/` holds a synthetic unrecorded
-  seed with a sanitizer/recorder (deterministic synthetic IDs, names,
-  domains, IPs, users; secrets and real-org values rejected) used by the
-  nightly/branch-run Tailscale workflow, which compares the sanitized
-  candidate instead of auto-committing. `tests/quarantine.yaml`,
+  promoted. `tests/journey/fixtures/prod/` holds the first sanitized
+  recording fixture (recorded from a throwaway API-only tailnet; it began
+  as a synthetic seed) with a sanitizer/recorder (deterministic synthetic
+  IDs, names, domains, IPs, users; secrets and real-org values rejected)
+  used by the nightly/branch-run Tailscale workflow, which compares the
+  sanitized candidate instead of auto-committing. `tests/quarantine.yaml`,
   `.github/workflows/journey.yml` (integration, journey and Playwright UI
   smoke on ready PRs and dispatch, no secrets) and
   `.github/workflows/tailscale.yml` (nightly and `branch-run`: the same
@@ -79,9 +80,9 @@
   throwaway-tailnet positive control and bare-grants compiled-filter
   check, failing each job before it runs if either credential is missing)
   complete the tier; the real-credential runs await the maintainer's
-  `branch-run` approval, and the first real run's remaining blockers are
-  #110, #121 and #122 (the first sanitized fixture and real proof); the
-  release `published` matrix awaits the first tag.
+  `branch-run` approval, and the remaining blockers are #110 and #122
+  (real proof and the journey readiness timeout); the release
+  `published` matrix awaits the first tag.
 
 The rest describes the intended design, and the open questions are linked
 where they apply. Update it in the same pull request as any change to it.

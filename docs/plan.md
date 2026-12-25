@@ -140,9 +140,9 @@ if either credential is missing, #126); it needs a maintainer's
 `branch-run` approval for a recording diff (a nightly journey fails and
 uploads a sanitized candidate for a PR) and for the
 `TestBareGrantsCompiledFilter` proof; the first sanitized fixture is now
-committed. The first real
-branch-run reached the journey and found #121 (fix merged in #123,
-unproven until the next real run) and #122 (open). The cleanup workflow
+committed. The first real branch-run reached the journey and found #121
+(sanitizer; fixed in #123 and the next run wrote the sanitized candidate,
+now committed) and #122 (the journey readiness timeout, open). The cleanup workflow
 (`.github/workflows/cleanup.yml`, 0043) has the maintainer's second OAuth
 client, secrets and original-tailnet protection in `nightly` (confirmed
 by the maintainer 2026-12-25; a manual run on `main` listed 0 candidates,
@@ -283,8 +283,8 @@ run by the maintainer.
    tests run per PR; the `tailscale`-tagged integration tests skip without
    the test organization's credentials and run in #13's nightly/branch-run
    tier ([0046](decisions/0046-journey-suite-and-ci-triggers.md)). The
-   first real branch-run's remaining blockers are #110, #121 and #122,
-   plus the maintainer's `branch-run` approval.
+   first real branch-run's remaining blockers are #110 and #122, plus the
+   maintainer's `branch-run` approval.
 5. **#2, release pipeline:** merged in #115 (GoReleaser snapshot and
    release build, release helper, install script, Homebrew formula,
    container image, keyless signatures/attestations and the verify job;

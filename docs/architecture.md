@@ -265,7 +265,7 @@ One signed Go binary, built by GoReleaser ([0005](decisions/0005-go-single-binar
 
 - **Channels built:** release archives for linux and darwin on amd64 and
   arm64, an install script, a Homebrew formula in
-  `bulkhead-labs/homebrew-tap`, and a multi-arch container image. `go
+  `bulkhead-labs/homebrew-tap-tailsuite`, and a multi-arch container image. `go
   install github.com/bulkhead-labs/tailsuite/cmd/tailsuite@vX.Y.Z` works
   from the tag as a source build without the embedded node agents, so it
   cannot run `up`; the release archives embed them. A GitHub Action is

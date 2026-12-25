@@ -1,6 +1,6 @@
 # 0013: Agents write CI; nothing merges or ships without the maintainer
 
-Status: **accepted** (2026-10-24). The maintainer's settings: **in place** (2026-10-24, #39). Amended by [0037](0037-standing-merge-approval.md): the agent's account may merge its own reviewed, CI-green PRs through the maintainer's ruleset bypass; the maintainer keeps rulesets, environments, secrets, tags and releases. Amended by [0045](0045-release-pipeline.md): the release job builds and signs with GoReleaser (`--skip=publish`), drafts and uploads the release, pushes the formula and publishes last; the secret-free verify job checks the published channels; `HOMEBREW_TAP_TOKEN` and `GHCR_TOKEN` are the `release` environment's only credentials.
+Status: **accepted** (2026-10-24). The maintainer's settings: **in place** (2026-10-24, #39). Amended by [0037](0037-standing-merge-approval.md): the agent's account may merge its own reviewed, CI-green PRs through the maintainer's ruleset bypass; the maintainer keeps rulesets, environments, secrets, tags and releases. Amended by [0045](0045-release-pipeline.md): the release job builds and signs with GoReleaser (`--skip=publish`), drafts and uploads the release, pushes the formula and publishes last; the secret-free verify job checks the published channels. Amended by [0047](0047-github-app-tap-token.md): the tap token is minted per run by a private org-owned GitHub App using its private key stored in `release` instead of a stored `HOMEBREW_TAP_TOKEN`; `GHCR_TOKEN` and the App key are the `release` environment's secrets.
 
 - **Read from the API:** the rulesets, the environments, and that the agent
   can't bypass either ruleset.
@@ -91,11 +91,13 @@ reaches `main`, the secrets or users without the maintainer.**
      access can raise it in a workflow file. A branch workflow can therefore
      take any `GITHUB_TOKEN` scope except workflows; it gets no secrets.
    - **So nothing users get is published by any job but the release job.**
-     - **The container package and `bulkhead-labs/homebrew-tap` are
+     - **The container package and `bulkhead-labs/homebrew-tap-tailsuite` are
        created by the maintainer.**
      - The package doesn't inherit the repo's access, and no workflow gets
        write to it by default.
-     - The agent account has no write on either.
+     - The agent account has no write on either. Its current write on the
+       tap during #2/#119 setup is temporary and must be revoked before the
+       first tag.
      - **The agent account's role on each repo that ships is the real
        boundary**, because it also holds a classic `repo` token.
    - **Actions may not create or approve pull requests.**
@@ -203,8 +205,16 @@ and branch workflows need explicit permission.
   checks become required gates (#1, #13), confirm that a check posted by a
   branch workflow can't satisfy them (uncertain today).
 - **The agent's Actions: write is broad:** it can delete runs and their
-  logs, disable workflows, evict caches, and change the OIDC subject
-  template. That last one matters only if OIDC federation is ever added.
+  logs, disable workflows and evict caches (and Workflows: write lets it
+  edit workflows). It can also change the OIDC subject template; that
+  matters only if OIDC federation is ever used, and the tap token uses the
+  GitHub App's private key in `release` instead
+  ([0047](0047-github-app-tap-token.md)), not federation. The tap token is
+  minted per run from that key, so the agent's Actions: write cannot mint
+  it; the maintainer approves the `release` environment each tag, which is
+  the gate. While #2/#119 is being set up the agent account has write on
+  the tap repo (the maintainer's call, to move faster, temporary); revoke
+  it before the first tag — the App is what makes that unnecessary.
 - **The agent can point Pages at any branch** (Maintain plus Pages: write).
   The status page is informational, and nothing that verifies tailsuite is
   served there (item 9).
@@ -213,8 +223,8 @@ and branch workflows need explicit permission.
   choice, 2026-10-24).
   - GitHub makes a repo's creator its admin, and no setting changes that.
   - So the maintainer demotes the agent to Maintain on any repo it creates,
-    and creates `homebrew-tap` themselves, checking who created it before
-    putting a credential in `release`.
+    and creates `homebrew-tap-tailsuite` themselves, checking who created it
+    before putting a credential in `release`.
 - **Releases can be tampered with, but not signed.** The agent's
   Contents: write, or a branch workflow's `GITHUB_TOKEN`, can:
   - publish a release on an existing tag before the release job runs;

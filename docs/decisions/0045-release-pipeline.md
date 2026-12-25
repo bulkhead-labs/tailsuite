@@ -28,8 +28,18 @@ and macOS stays with #13.
   draft release is assembled and checked, the tap and registry are written
   with their credentials, and only then is the release published.
 - **The prerequisites for the first real release are the maintainer's**:
-  `bulkhead-labs/homebrew-tap`, the `ghcr.io/bulkhead-labs/tailsuite`
-  package and two credentials in `release`. They do not exist yet.
+  `bulkhead-labs/homebrew-tap-tailsuite`, the `ghcr.io/bulkhead-labs/tailsuite`
+  package, a GitHub App for the tap token ([0047](0047-github-app-tap-token.md))
+  and `GHCR_TOKEN` in `release`.
+- **Amended 2026-12-23:** the tap repository is
+  `bulkhead-labs/homebrew-tap-tailsuite`, one per product so more taps can
+  be added later (the maintainer's call); the install command is
+  `brew install bulkhead-labs/tap-tailsuite/tailsuite`. The scripts, verify
+  job and docs name it. The trust model is unchanged.
+- **Amended 2026-12-23, revised 2026-12-25, by [0047](0047-github-app-tap-token.md):**
+  the tap token is minted per release run by a GitHub App using its private
+  key stored only in `release` (`TAILSUITE_RELEASE_APP_PRIVATE_KEY`);
+  `HOMEBREW_TAP_TOKEN` is no longer a stored secret. `GHCR_TOKEN` stays.
 
 ## Decision
 
@@ -152,7 +162,7 @@ and macOS stays with #13.
   with their SHA-256, version without `v`, Apache-2.0, `bin.install
   "tailsuite"`, and a `test` that runs `tailsuite version` and checks
   `tailsuite v#{version} ` and both embedded agents.
-- **Pushed by the release job** to `bulkhead-labs/homebrew-tap`'s default
+- **Pushed by the release job** to `bulkhead-labs/homebrew-tap-tailsuite`'s default
   branch through the Contents API (`scripts/push-formula.sh`) with
   `HOMEBREW_TAP_TOKEN`. The formula itself does not verify cosign; the
   docs give `cosign verify-blob` commands. `check-formula` compares the
@@ -173,8 +183,8 @@ and macOS stays with #13.
   `docker buildx build --push --platform linux/amd64,linux/arm64` to
   `ghcr.io/bulkhead-labs/tailsuite:vX.Y.Z` only (never `latest`), after
   `docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin` with
-  `GHCR_TOKEN` (classic PAT with `write:packages`, `read:packages`). No
-  `packages: write` permission is given to any job.
+  `GHCR_TOKEN` (classic PAT with `write:packages`, the only scope it needs).
+  No `packages: write` permission is given to any job.
 - **Digest and signatures:** buildx metadata gives the index digest;
   `digests.txt` is the single digest-only reference
   `ghcr.io/bulkhead-labs/tailsuite@sha256:...`. The job runs
@@ -219,10 +229,12 @@ and macOS stays with #13.
   `run:`.
   1. **Preflight** (`scripts/release-preflight.sh`): validates the ref is
      `refs/tags/vX.Y.Z` in `bulkhead-labs/tailsuite`, HEAD is the tag
-     commit, no release or draft exists for the tag, both environment
-     secrets are non-empty (never printed), the tap token can push, GHCR
-     login succeeds, buildx exists, the GHCR tag
-     `ghcr.io/bulkhead-labs/tailsuite:vX.Y.Z` does not already resolve,
+     commit, no release or draft exists for the tag, the minted tap token
+     and GHCR_TOKEN are non-empty (never printed), the minted tap token
+     can access exactly `bulkhead-labs/homebrew-tap-tailsuite` (the mint
+     step's `repositories` input limits it; write access comes from its
+     `permission-contents: write`), GHCR login succeeds, buildx exists,
+     the GHCR tag `ghcr.io/bulkhead-labs/tailsuite:vX.Y.Z` does not already resolve,
      and `goreleaser check` passes. Nothing publishes before it passes.
   2. **GoReleaser** `release --clean --skip=publish` with the job token
      only; the runner's OIDC token (from `id-token: write`) supplies
@@ -257,10 +269,11 @@ and macOS stays with #13.
   for real into a temp directory, and compares the tap formula with this
   release's checksums. It checks linux/amd64 only; the Linux and macOS
   channel matrix is #13's release tier.
-- **Secrets stay exactly where 0013 put them:** only
-  `HOMEBREW_TAP_TOKEN` and `GHCR_TOKEN` in the `release` environment, and
-  no repo/org secrets or variables. The GitHub release and keyless
-  signing use the job's own permissions.
+- **Secrets stay exactly where 0013 put them:** only `GHCR_TOKEN` and
+  `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in the `release` environment, and no
+  repo/org secrets or variables. The tap token is minted per run from the
+  App key (0047); the GitHub release and keyless signing use the job's own
+  permissions.
 
 ### Embedded tofu, lock and version
 
@@ -276,22 +289,43 @@ and macOS stays with #13.
 
 ## Maintainer setup (exact)
 
-1. Create `bulkhead-labs/homebrew-tap` yourself (confirm the creator; the
-   agent has Maintain and no write), with a default-branch ruleset that
-   lets your push pass.
+**Amended by [0047](0047-github-app-tap-token.md) (2026-12-23; revised
+2026-12-25):** the tap token is minted per run by a private org-owned GitHub
+App installed on `bulkhead-labs/homebrew-tap-tailsuite` (Contents: read and
+write) using the private key stored only as
+`TAILSUITE_RELEASE_APP_PRIVATE_KEY` in `release` (workload federation could
+not match tag pushes); its App ID is a literal in `release.yml`. There is no
+`HOMEBREW_TAP_TOKEN` secret. `GHCR_TOKEN` stays a classic PAT, because GitHub
+Packages supports only classic PATs, and it is owned by the account that
+pushes tags (`github.actor` in the preflight `docker login`), with only
+`write:packages`.
+
+1. Create `bulkhead-labs/homebrew-tap-tailsuite` yourself (confirm the
+   creator; confirm the agent has no write (Read at most) — the agent's
+   current write on the tap during #2/#119 setup is temporary and must be
+   revoked before the first tag), with a default-branch ruleset (deletion
+   and non-fast-forward only) that lets your push pass.
 2. Create the GHCR container package `ghcr.io/bulkhead-labs/tailsuite`
    yourself, public, not inheriting this repo's access; confirm the agent
    has no write.
-3. In the existing `release` environment add only:
-   - `HOMEBREW_TAP_TOKEN`: Contents write on `homebrew-tap` (a
-     fine-grained token whose owner passes the tap ruleset);
-   - `GHCR_TOKEN`: a classic PAT with `write:packages` and
-     `read:packages`, owned by the account that pushes tags (`docker login`
-     uses `github.actor`).
-4. After the package exists, run a branch workflow with
+3. Create the GitHub App `tailsuite-release` (see
+   [0047](0047-github-app-tap-token.md)), install it on the tap repo only,
+   and store its private key in `release` as
+   `TAILSUITE_RELEASE_APP_PRIVATE_KEY`. App private keys do not expire:
+   rotate them at least every 90 days and immediately if exposed, storing
+   the new key and deleting the old one.
+4. Confirm in the App's settings that the App is installed only on
+   `bulkhead-labs/homebrew-tap-tailsuite`.
+5. In the existing `release` environment store only:
+   - `GHCR_TOKEN`: a classic PAT with `write:packages` (not the UI's
+     default `repo`), owned by the account that pushes tags;
+   - `TAILSUITE_RELEASE_APP_PRIVATE_KEY`: the GitHub App's private key.
+6. After the package exists, run a branch workflow with
    `permissions: packages: write` pushing to the package; it must be
    refused. Post the evidence on #2.
-5. Push a release tag (for example `v0.1.0`) as the maintainer and approve
+7. Revoke the agent's temporary write on the tap and confirm the agent has
+   no write on either the tap or the GHCR package before the first tag.
+8. Push a release tag (for example `v0.1.0`) as the maintainer and approve
    the `release` environment deployment. Agents never create tags or
    releases.
 
@@ -357,8 +391,11 @@ Checked locally (no tag or release created, no secrets touched):
   public.
 - **Let the release job use `GITHUB_TOKEN` with `packages: write` for
   GHCR.** Rejected: the package must not inherit the repo's access, and
-  the branch `packages: write` refusal is part of the trust boundary; the
-  maintainer's classic PAT with package scope is the intended route.
+  the branch `packages: write` refusal is part of the trust boundary.
+  Rejected also: a GitHub App token for GHCR, because GitHub Packages
+  accepts only classic PATs (or `GITHUB_TOKEN` for a package linked to the
+  workflow's repository). The maintainer's classic PAT with `write:packages`
+  stays.
 - **Sign the container with a key committed in the repo or use
   `latest`.** Keyless OIDC and tag-only images keep verification pinned to
   the release workflow and identity.

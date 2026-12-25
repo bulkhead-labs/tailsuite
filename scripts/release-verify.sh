@@ -285,14 +285,14 @@ printf '%s\n' "$installed_out" | grep -Fqx 'node agent: linux/amd64, linux/arm64
 # The tap's default-branch formula matches this tag and checksums.
 tap_json="$work/tap.json"
 curl -fsSL --proto '=https' --tlsv1.2 --retry 2 \
-  "https://api.github.com/repos/bulkhead-labs/homebrew-tap" -o "$tap_json" || fail "could not read bulkhead-labs/homebrew-tap"
+  "https://api.github.com/repos/bulkhead-labs/homebrew-tap-tailsuite" -o "$tap_json" || fail "could not read bulkhead-labs/homebrew-tap-tailsuite"
 branch=$(jq -r '.default_branch // empty' "$tap_json") || fail "could not read the tap's default branch"
-[ -n "$branch" ] || fail "bulkhead-labs/homebrew-tap has no default branch"
+[ -n "$branch" ] || fail "bulkhead-labs/homebrew-tap-tailsuite has no default branch"
 case "$branch" in
   */*|*..*|*[!A-Za-z0-9._-]*) fail "unsafe tap branch name: ${branch}" ;;
 esac
 curl -fsSL --proto '=https' --tlsv1.2 --retry 2 \
-  "https://raw.githubusercontent.com/bulkhead-labs/homebrew-tap/${branch}/Formula/tailsuite.rb" -o "$work/Formula.rb" \
+  "https://raw.githubusercontent.com/bulkhead-labs/homebrew-tap-tailsuite/${branch}/Formula/tailsuite.rb" -o "$work/Formula.rb" \
   || fail "could not download the tap formula"
 "$helper" check-formula --version "$tag" --checksums "${dir}/checksums.txt" --formula "$work/Formula.rb" >/dev/null \
   || fail "Homebrew formula does not match ${tag}'s checksums"

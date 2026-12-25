@@ -19,8 +19,8 @@ printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail "tag ${tag} 
 [ -n "${GITHUB_RUN_ID:-}" ] || fail "GITHUB_RUN_ID is not set"
 [ -n "${GITHUB_ACTOR:-}" ] || fail "GITHUB_ACTOR is not set"
 [ -n "${GITHUB_TOKEN:-}" ] || fail "GITHUB_TOKEN is not set"
-[ -n "${HOMEBREW_TAP_TOKEN:-}" ] || fail "HOMEBREW_TAP_TOKEN is not set in the release environment"
-[ -n "${GHCR_TOKEN:-}" ] || fail "GHCR_TOKEN is not set in the release environment"
+[ -n "${HOMEBREW_TAP_TOKEN:-}" ] || fail "HOMEBREW_TAP_TOKEN is not set (the GitHub App token; decision 0047)"
+[ -n "${GHCR_TOKEN:-}" ] || fail "GHCR_TOKEN is not set in the release environment (a classic PAT owned by the tag pusher; decision 0047)"
 
 head=$(git rev-parse HEAD)
 [ "$head" = "$GITHUB_SHA" ] || fail "checked-out commit ${head} is not GITHUB_SHA ${GITHUB_SHA}"
@@ -32,8 +32,11 @@ if printf '%s\n' "$releases" | grep -Fxq "$tag"; then
   fail "a release or draft already exists for ${tag}"
 fi
 
-push=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api "repos/bulkhead-labs/homebrew-tap" --jq '.permissions.push // false') || fail "could not read bulkhead-labs/homebrew-tap"
-[ "$push" = "true" ] || fail "HOMEBREW_TAP_TOKEN cannot push to bulkhead-labs/homebrew-tap"
+tap="bulkhead-labs/homebrew-tap-tailsuite"
+accessible=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api --paginate installation/repositories --jq '.repositories[].full_name') \
+  || fail "could not list repositories the minted tap token can access"
+[ "$accessible" = "$tap" ] || fail "the minted tap token must be able to access exactly ${tap}"
+# Write access is granted by the App token mint step's permission-contents: write.
 
 printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null || fail "GHCR login failed"
 docker buildx version >/dev/null 2>&1 || fail "docker buildx is not available"

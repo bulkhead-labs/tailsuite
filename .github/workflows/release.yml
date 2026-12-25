@@ -23,9 +23,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: release
-    # The job token writes the draft release and signs keyless; the tap and
-    # registry tokens come from the release environment. No packages: write
-    # (the image uses GHCR_TOKEN), no cache restores, no vars.
+    # The job token writes the draft release and signs keyless. The tap
+    # token is minted per run by the GitHub App from its private key in the
+    # release environment (decision 0047); GHCR_TOKEN also comes from
+    # release. No packages: write (the image uses GHCR_TOKEN), no cache
+    # restores, no vars.
     permissions:
       contents: write
       id-token: write
@@ -36,10 +38,20 @@ jobs:
           persist-credentials: false
       # Installs Nix 2.35.2 (same pinned action as ci.yml).
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      # Mints a short-lived installation token for the tap (decision 0047).
+      # The GitHub App's private key is the release environment's secret.
+      - name: Tap token from the GitHub App
+        id: tap-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: "6393185"
+          private-key: ${{ secrets.TAILSUITE_RELEASE_APP_PRIVATE_KEY }}
+          repositories: bulkhead-labs/homebrew-tap-tailsuite
+          permission-contents: write
       - name: Preflight
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          HOMEBREW_TAP_TOKEN: ${{ steps.tap-token.outputs.token }}
           GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
         run: nix develop .#release --command sh scripts/release-preflight.sh
       - name: Build, checksum, SBOM, sign and attest
@@ -51,7 +63,7 @@ jobs:
       - name: Publish draft, formula and release
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          HOMEBREW_TAP_TOKEN: ${{ steps.tap-token.outputs.token }}
         run: nix develop .#release --command sh scripts/release-publish.sh
 
   verify:
@@ -123,7 +135,7 @@ jobs:
               || { echo "container lacks both Linux node agents" >&2; exit 1; }
           fi
           if [ "$RUNNER_OS" = "macOS" ] && command -v brew >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install bulkhead-labs/tap/tailsuite
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install bulkhead-labs/tap-tailsuite/tailsuite
             brew_out=$("$(brew --prefix)/bin/tailsuite" version)
             printf '%s\n' "$brew_out" | grep -Fq "tailsuite ${tag} " \
               || { echo "Homebrew tailsuite reported an unexpected version" >&2; exit 1; }

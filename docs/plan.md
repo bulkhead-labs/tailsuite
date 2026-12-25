@@ -123,9 +123,10 @@ treat a skipped twin as not run.
 **Built, waiting on the maintainer's prerequisites:** the release
 workflow (`.github/workflows/release.yml`, 0045) runs only on a `v*` tag
 pushed by the maintainer and approved in the `release` environment; the
-tap, GHCR package and two environment secrets must exist first, and the
-branch `packages: write` refusal test is pending the maintainer's package
-and secrets. Its `verify` job checks linux/amd64, the container, install
+tap (with the agent's temporary write revoked), the GHCR package, the
+GitHub App and two environment secrets must exist first, and the branch
+`packages: write` refusal test is pending the maintainer's package and
+secrets. Its `verify` job checks linux/amd64, the container, install
 script and formula; its secret-free `published` matrix job (0046) checks
 the installed channels on Linux and macOS and stays unexercised until the
 first tag. The real Tailscale workflow
@@ -167,7 +168,7 @@ run by the maintainer.
 | **Done (2026-10-24):** the CI trust model's settings (#39, [0013](decisions/0013-ci-trust-model.md)) | CI in #1; #2, #13, #14; #30's CI step |
 | **Done (2026-10-25):** a dedicated Tailscale test organization, and an OAuth client with only the `tailnets` scope, stored in the `nightly` and `branch-run` environments | #3, #6, #13's nightly tier |
 | **Needed for #6's real-credential proof and cleanup:** a second OAuth client (`all` and `tailnets:read` scope) in the test organization's original tailnet, stored as `TS_CLEANUP_OAUTH_CLIENT_ID/SECRET` only in `nightly`, plus the original tailnet's ID and/or name stored as `TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` secrets in `nightly` (required so cleanup never relies on the name prefix alone); a `branch-run` approval for the `tailscale`-tagged integration run | #6's real-API proof, #10's real Tailscale round-trip proof (#110), #13's nightly tier |
-| `bulkhead-labs/homebrew-tap` (default-branch ruleset) and the public `ghcr.io/bulkhead-labs/tailsuite` container package, created by the maintainer, and exactly `HOMEBREW_TAP_TOKEN` (Contents write on the tap) and `GHCR_TOKEN` (classic PAT, `write:packages`/`read:packages`) in the `release` environment; then a branch `packages: write` refusal test | #2 (pipeline merged in #115; the first `v*` tag and the pending refusal test need these) |
+| `bulkhead-labs/homebrew-tap-tailsuite` (default-branch ruleset) and the public `ghcr.io/bulkhead-labs/tailsuite` container package, created by the maintainer, with the agent confirmed to have no write on either (the agent's current write on the tap is temporary; revoke it before the first tag); a private org-owned GitHub App `tailsuite-release` installed only on the tap (confirm in the App's settings; Contents write; rotate its private key at least every 90 days and immediately if exposed — keys do not expire), its App ID in `release.yml` and private key as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in `release` ([0047](decisions/0047-github-app-tap-token.md)); `GHCR_TOKEN` (classic PAT, `write:packages`, owned by whoever pushes tags) in `release`; then a branch `packages: write` refusal test | #2 (pipeline merged in #115; the first `v*` tag and the pending refusal test need these) |
 
 **Order:**
 

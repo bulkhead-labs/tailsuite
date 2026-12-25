@@ -188,19 +188,28 @@ without the maintainer; merges follow 0013 and its amendment
   the absence of an existing release and of an existing GHCR tag, builds
   and signs with GoReleaser (`--skip=publish`), builds and pushes the
   container image, drafts the release, checks the asset list, pushes the
-  Homebrew formula, and publishes the release last. Its only credentials are the job token
-  and, in per-step environments, `HOMEBREW_TAP_TOKEN` and `GHCR_TOKEN`
-  from `release`; no job has `packages: write`, no cache is restored, and
-  no event text enters `run:`. The `verify` job runs with `contents: read`
+  Homebrew formula, and publishes the release last. Its only credentials are the job token,
+  the tap token minted per run by the GitHub App from its private key in
+  `release` ([0047](decisions/0047-github-app-tap-token.md)), and
+  `GHCR_TOKEN` from `release`; no job has
+  `packages: write`, no cache is restored, and no event text enters `run:`. The `verify` job runs with `contents: read`
   and no secrets and checks the published assets, exact cosign identity,
   container digest, install script and tap formula.
 - **Maintainer prerequisites for the first tag:** create
-  `bulkhead-labs/homebrew-tap` and the public
-  `ghcr.io/bulkhead-labs/tailsuite` package themselves, confirm the agent
-  has no write on either, store only `HOMEBREW_TAP_TOKEN` (Contents write
-  on the tap) and `GHCR_TOKEN` (classic PAT with
-  `write:packages`/`read:packages`) in `release`, and prove a branch
-  workflow's `permissions: packages: write` push is refused (#2).
+  `bulkhead-labs/homebrew-tap-tailsuite` and the public
+  `ghcr.io/bulkhead-labs/tailsuite` package themselves and confirm the
+  agent has no write on either; create a private org-owned GitHub App
+  `tailsuite-release` installed on the tap (Contents: read and write), put
+  its App ID in `release.yml` and its private key in `release` as
+  `TAILSUITE_RELEASE_APP_PRIVATE_KEY` (no tap PAT; rotate at least every
+  90 days and immediately if exposed — App keys do not expire; confirm in
+  the App's settings it is installed only on the tap;
+  [0047](decisions/0047-github-app-tap-token.md)); store `GHCR_TOKEN`
+  (classic PAT with `write:packages`, owned by whoever pushes tags) in
+  `release`; prove a branch workflow's `permissions: packages: write` push
+  is refused (#2); and revoke the agent's temporary write on the tap
+  (current permission is temporary for #2/#119 setup) before the first tag,
+  confirming the agent has no write on both the tap and the package.
 
 See [decision 0013](decisions/0013-ci-trust-model.md).
 

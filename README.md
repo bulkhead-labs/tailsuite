@@ -63,7 +63,7 @@ cosign and pinned to the release workflow's exact identity; the formula is
 pushed to the tap. Nothing here looks up "latest".
 
 - **Homebrew:**
-  `brew install bulkhead-labs/tap/tailsuite` (the formula installs the
+  `brew install bulkhead-labs/tap-tailsuite/tailsuite` (the formula installs the
   archive; it does not verify cosign by itself).
 - **Install script:** download `install.sh` from the
   [release page](https://github.com/bulkhead-labs/tailsuite/releases) for

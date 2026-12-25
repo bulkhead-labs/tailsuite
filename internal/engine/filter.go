@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -125,7 +126,7 @@ func prefixAddrs(ss []string) ([]netip.Addr, error) {
 	for _, s := range ss {
 		p, err := netip.ParsePrefix(s)
 		if err != nil {
-			return nil, fmt.Errorf("reading the netmap: address %q: %w", s, err)
+			return nil, errors.New("reading the netmap: unreadable tailnet address")
 		}
 		out = append(out, p.Addr())
 	}

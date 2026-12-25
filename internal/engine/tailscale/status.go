@@ -2,6 +2,7 @@ package tailscale
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -64,7 +65,7 @@ func statusAddrs(ss []string) ([]netip.Addr, error) {
 	for _, s := range ss {
 		a, err := netip.ParseAddr(s)
 		if err != nil {
-			return nil, fmt.Errorf("reading the status: unreadable tailnet address: %w", err)
+			return nil, errors.New("reading the status: unreadable tailnet address")
 		}
 		addrs = append(addrs, a)
 	}

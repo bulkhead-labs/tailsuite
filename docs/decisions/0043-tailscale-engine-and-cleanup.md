@@ -241,8 +241,9 @@ policy's own tests. A capability with no row is refused.
   itself and deletes only the one it creates, with `MinAge` set to 1 ns).
   A first credential-guard step fails if any of the four OAuth variables
   is missing instead of letting the test skip green (0001). The guard and
-  the test wiring are in place; the real cleanup-deletion proof awaits a
-  cleanup workflow run on `main` (#110).
+  the test wiring are in place; cleanup run 51834479298 on 2026-12-25
+  passed `TestCleanupDeletesCreatedTailnet` (5.52 s) and listed 0
+  candidates (#110).
 
 ### CLI wiring
 
@@ -345,10 +346,12 @@ policy's own tests. A capability with no row is refused.
   manual cleanup run on `main` listed 0 candidates (run 51804509726). The
   Tailscale journey and bare-grants check passed in branch-run 51832008572
   (2026-12-25). The `branch-run` job now also runs the full
-  `tailscale`-tagged engine integration suite, and `cleanup.yml` now also
-  runs `TestCleanupDeletesCreatedTailnet`; neither has run yet, so the
-  real-org engine proof and real cleanup deletion remain pending with
-  #110.
+  `tailscale`-tagged engine integration suite, and `cleanup.yml` runs
+  `TestCleanupDeletesCreatedTailnet`. Both passed on 2026-12-25: branch-run
+  51834494559 (`TestTailscaleEngineEndToEnd`, `TestCreateTailnetNameCollision500`,
+  `TestEmptyGrantsValidateRealAnswers`, `TestBareGrantsCompiledFilter`)
+  and cleanup run 51834479298 (`TestCleanupDeletesCreatedTailnet` 5.52 s),
+  completing #110.
 - **Provider import ID:** `terraform-provider-tailscale` v0.29.2 docs
   for `tailscale_acl` say "ID doesn't matter" for import and the import
   reads the current policy; `lab.tf` uses `id = "acl"`.

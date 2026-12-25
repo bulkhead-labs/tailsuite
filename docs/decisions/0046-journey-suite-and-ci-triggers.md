@@ -261,10 +261,12 @@ sanitized candidate fixture (committed to `tests/journey/fixtures/prod`;
 skipped. A third `branch-run` (run 51832008572) passed the journey 7/7,
 matched the committed fixture and passed `TestBareGrantsCompiledFilter`;
 #122 was fixed in #130. The nightly schedule with credentials is still
-unproven until its next run; the full engine integration suite and the
-real cleanup-deletion proof are now wired into `branch-run` and
-`cleanup.yml` but not yet run, so both remain pending with #110, and the
-release `published` matrix waits the first tag.
+unproven until its next run; the full engine integration suite passed in
+branch-run 51834494559 (`TestTailscaleEngineEndToEnd`,
+`TestCreateTailnetNameCollision500`, `TestEmptyGrantsValidateRealAnswers`,
+`TestBareGrantsCompiledFilter`) and real cleanup deletion in cleanup run
+51834479298 (`TestCleanupDeletesCreatedTailnet` PASS, 5.52 s), completing
+#110; the release `published` matrix waits the first tag.
 
 ## Alternatives
 
@@ -298,9 +300,9 @@ release `published` matrix waits the first tag.
   (`branch-run`); a recording diff needs its sanitized candidate committed
   in a PR before nightly goes green.
 - **No ruleset-required checks yet**; skipped jobs report success.
-- **Release tier is unverified until the first tag; the full engine
-  integration test and a real cleanup delete remain #110**; the real
-  import/deploy proof waits #36/#34/#110.
+- **Release tier is unverified until the first tag**; the real
+  import/deploy proof waits #36/#34; #110's engine and cleanup proofs
+  passed on 2026-12-25.
 - **Quarantine issue openness is a manual check**, not an offline HTTP
   check.
 

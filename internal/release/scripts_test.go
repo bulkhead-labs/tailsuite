@@ -70,15 +70,21 @@ func TestPushFormulaHandlesExistingFileAndErrors(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name    string
+		tag     string
+		branch  string
 		mode    string
 		wantErr bool
 		wantSHA string
 		wantPut bool
 	}{
-		{name: "missing file is created without sha", mode: "missing", wantPut: true},
-		{name: "existing file sends its sha", mode: "existing", wantPut: true, wantSHA: "0123456789abcdef0123456789abcdef01234567"},
-		{name: "403 fails without PUT", mode: "forbidden", wantErr: true},
-		{name: "500 fails without PUT", mode: "server", wantErr: true},
+		{name: "missing file is created without sha", tag: "v1.2.3", branch: "main", mode: "missing", wantPut: true},
+		{name: "existing file sends its sha", tag: "v1.2.3", branch: "main", mode: "existing", wantPut: true, wantSHA: "0123456789abcdef0123456789abcdef01234567"},
+		{name: "branch with slash is sent safely", tag: "v1.2.3", branch: "release/v1", mode: "existing", wantPut: true, wantSHA: "0123456789abcdef0123456789abcdef01234567"},
+		{name: "403 fails without PUT", tag: "v1.2.3", branch: "main", mode: "forbidden", wantErr: true},
+		{name: "500 fails without PUT", tag: "v1.2.3", branch: "main", mode: "server", wantErr: true},
+		{name: "malformed sha fails without PUT", tag: "v1.2.3", branch: "main", mode: "badsha", wantErr: true},
+		{name: "invalid tag fails without PUT", tag: "1.2.3", branch: "main", mode: "missing", wantErr: true},
+		{name: "unsafe branch fails without PUT", tag: "v1.2.3", branch: `main"x`, mode: "missing", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -87,11 +93,16 @@ func TestPushFormulaHandlesExistingFileAndErrors(t *testing.T) {
 				t.Fatal(err)
 			}
 			logPath := filepath.Join(root, "gh.log")
+			if err := os.WriteFile(logPath, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
 			putBody := filepath.Join(root, "put.json")
 			formula := filepath.Join(root, "tailsuite.rb")
 			if err := os.WriteFile(formula, []byte("class Tailsuite < Formula\nend\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			// Plain CI builds do not have jq; push-formula must not call it.
+			writeExecutable(t, filepath.Join(fakebin, "jq"), "#!/bin/sh\necho 'jq must not be called' >&2\nexit 1\n")
 			writeExecutable(t, filepath.Join(fakebin, "gh"), `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_GH_LOG"
 method=GET
@@ -106,7 +117,7 @@ for arg in "$@"; do
 done
 case "$url" in
   repos/bulkhead-labs/homebrew-tap-tailsuite)
-    printf 'main\n'
+    printf '%s\n' "$FAKE_BRANCH"
     exit 0
     ;;
   repos/bulkhead-labs/homebrew-tap-tailsuite/contents/*)
@@ -123,6 +134,10 @@ case "$url" in
         ;;
       existing)
         printf '%s' '0123456789abcdef0123456789abcdef01234567'
+        exit 0
+        ;;
+      badsha)
+        printf '%s' 'not-a-sha'
         exit 0
         ;;
       forbidden)
@@ -145,7 +160,7 @@ esac
 printf 'unexpected gh call: %s\n' "$*" >&2
 exit 1
 `)
-			cmd := exec.CommandContext(context.Background(), "sh", script, formula, "v1.2.3") //nolint:gosec // the repository's own test script
+			cmd := exec.CommandContext(context.Background(), "sh", script, formula, tc.tag) //nolint:gosec // the repository's own test script
 			cmd.Env = []string{
 				"PATH=" + fakebin + ":" + os.Getenv("PATH"),
 				"TMPDIR=" + root,
@@ -153,6 +168,7 @@ exit 1
 				"FAKE_GH_LOG=" + logPath,
 				"FAKE_GH_PUT_BODY=" + putBody,
 				"FAKE_CONTENTS_MODE=" + tc.mode,
+				"FAKE_BRANCH=" + tc.branch,
 			}
 			out, runErr := cmd.CombinedOutput()
 			if tc.wantErr {

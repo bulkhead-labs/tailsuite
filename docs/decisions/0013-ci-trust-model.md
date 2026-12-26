@@ -95,9 +95,10 @@ reaches `main`, the secrets or users without the maintainer.**
        created by the maintainer.**
      - The package doesn't inherit the repo's access, and no workflow gets
        write to it by default.
-     - The agent account has no write on either. Its current write on the
-       tap during #2/#119 setup is temporary and must be revoked before the
-       first tag.
+     - The agent account has no write on either: its temporary write on
+       the tap during #2/#119 setup was revoked before v0.1.0 (`push:
+       false` confirmed); confirming no agent write on the GHCR package
+       remains to be recorded.
      - **The agent account's role on each repo that ships is the real
        boundary**, because it also holds a classic `repo` token.
    - **Actions may not create or approve pull requests.**
@@ -212,9 +213,10 @@ and branch workflows need explicit permission.
   ([0047](0047-github-app-tap-token.md)), not federation. The tap token is
   minted per run from that key, so the agent's Actions: write cannot mint
   it; the maintainer approves the `release` environment each tag, which is
-  the gate. While #2/#119 is being set up the agent account has write on
-  the tap repo (the maintainer's call, to move faster, temporary); revoke
-  it before the first tag — the App is what makes that unnecessary.
+  the gate. The agent's temporary write on the tap during #2/#119 setup
+  was revoked before the first tag (v0.1.0; `push: false` confirmed) —
+  the App is what makes that unnecessary; confirming no agent write on
+  the GHCR package remains to be recorded.
 - **The agent can point Pages at any branch** (Maintain plus Pages: write).
   The status page is informational, and nothing that verifies tailsuite is
   served there (item 9).

@@ -310,9 +310,9 @@ pushes tags (`github.actor` in the preflight `docker login`), with only
 
 1. Create `bulkhead-labs/homebrew-tap-tailsuite` yourself (confirm the
    creator; confirm the agent has no write (Read at most) — the agent's
-   current write on the tap during #2/#119 setup is temporary and must be
-   revoked before the first tag), with a default-branch ruleset (deletion
-   and non-fast-forward only) that lets your push pass.
+   temporary write on the tap during #2/#119 setup was revoked before
+   v0.1.0, `push: false` confirmed), with a default-branch ruleset
+   (deletion and non-fast-forward only) that lets your push pass.
 2. Create the GHCR container package `ghcr.io/bulkhead-labs/tailsuite`
    yourself, public, not inheriting this repo's access; confirm the agent
    has no write.
@@ -333,11 +333,13 @@ pushes tags (`github.actor` in the preflight `docker login`), with only
    refused. Post the evidence on #2.
 7. Revoke the agent's temporary write on the tap and confirm the agent has
    no write on either the tap or the GHCR package before the first tag.
+   (Done before v0.1.0: tap write revoked, `push: false` confirmed;
+   confirming no agent write on the GHCR package remains to be recorded.)
 8. Push a release tag (for example `v0.1.0`) as the maintainer and approve
    the `release` environment deployment. Agents never create tags or
    releases.
 
-## Evidence (checked 2026-12-22)
+## Evidence (checked 2026-12-22; release evidence 2026-12-26)
 
 Checked locally (no tag or release created, no secrets touched):
 
@@ -442,5 +444,6 @@ Checked locally (no tag or release created, no secrets touched):
   from cold Nix/Go/syft state; that is slower by design.
 - **The verify job runs linux/amd64 only**; the published-channel matrix
   on Linux and macOS is #13.
-- **A real keyless release has not run yet**; it waits on step 7
-  (revoking the agent's temporary tap write) and the first `v*` tag.
+- **The first real keyless release (`v0.1.0`, 2026-12-26) passed**
+  (release, verify, published channels; see the verified evidence above);
+  confirming no agent write on the GHCR package remains to be recorded.

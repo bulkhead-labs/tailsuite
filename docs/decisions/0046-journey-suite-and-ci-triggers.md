@@ -244,8 +244,10 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   passes and `TestBareGrantsCompiledFilter` skips locally without
   `TAILSCALE_OAUTH_CLIENT_ID/SECRET`; the `tailscale.yml` credential guard
   fails the job before the test runs when either variable is missing (#126).
-- **What is not proven here:** this development VM has no Tailscale test
-  organization credentials, no GoReleaser/Nix tooling and no release tag.
+- **What was not proven at the time of this record (2026-12-22):** this
+  development VM had no Tailscale test organization credentials, no
+  GoReleaser/Nix tooling and no release tag; the 2026-12-25/26 updates
+  below supersede the credential and release items.
   The snapshot build (GoReleaser) and actionlint/zizmor/shellcheck/nixfmt/
   lychee run in CI where the tools are installed; the real Tailscale
   journey, fixture recording, bare-grants compiled-filter check and the
@@ -285,8 +287,8 @@ branch-run 51834494559 (`TestTailscaleEngineEndToEnd`,
 - **Skip the release-tier job and rely on `verify`.** `verify` checks the
   published assets and install script, but not the user flow from the
   installed channels on Linux and macOS; the job is secret-free and
-  doesn't weaken the release rules, so it is included and marked
-  unexercised.
+  doesn't weaken the release rules, so it is included (exercised on
+  v0.1.0, 2026-12-26).
 - **Make these checks ruleset-required now.** Can't until the skipped-check
   spoofing question in 0013/0018 is settled.
 

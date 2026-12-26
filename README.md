@@ -9,8 +9,8 @@ the lockdown works on every pull request, and deploys it through OpenTofu.
 > via the signed release pipeline: linux/darwin amd64/arm64 archives,
 > `install.sh`, the public container `ghcr.io/bulkhead-labs/tailsuite:v0.1.0`
 > (all signed keyless with cosign and verified by the release workflow)
-> and the Homebrew formula pushed to `bulkhead-labs/tap-tailsuite`
-> (unsigned). M1's only open
+> and the Homebrew formula pushed to
+> `bulkhead-labs/homebrew-tap-tailsuite` (unsigned). M1's only open
 > issue is #113 (the Go 1.27.5 timing bump) ([0045](docs/decisions/0045-release-pipeline.md)).
 > Built from source, `init`, `up` (with its local UI), `test`, `down` and
 > `export tofu` work on headscale and, with the test organization's OAuth

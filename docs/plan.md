@@ -185,7 +185,7 @@ run by the maintainer.
 | **Done (2026-10-24):** the CI trust model's settings (#39, [0013](decisions/0013-ci-trust-model.md)) | CI in #1; #2, #13, #14; #30's CI step |
 | **Done (2026-10-25; reshaped 2026-12-25):** a dedicated Tailscale test organization, and an OAuth client with only the `tailnets` scope, stored in the `branch-run` environment (used by run 51804915565) and in `nightly` (set by the maintainer 2026-12-25; unproven until the next scheduled run) | #3, #6, #13's nightly tier |
 | **Done (2026-12-25):** the cleanup OAuth client (`all` and `tailnets:read`) and original-tailnet protection values are in `nightly`, and the `tailnets`-scope client is in `branch-run` and `nightly`; the full Tailscale engine integration suite passed in branch-run 51834494559 and real cleanup deletion passed in cleanup run 51834479298 (#110 closed). A `branch-run` approval is still needed for each manual run | #6's real-API proof, #10's real Tailscale round-trip proof, #13's nightly tier |
-| **Done (2026-12-26):** `bulkhead-labs/homebrew-tap-tailsuite` with ruleset; public `ghcr.io/bulkhead-labs/tailsuite` package; private org-owned GitHub App `tailsuite-release` installed only on the tap (Contents write; App ID in `release.yml`; private key as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in `release`; rotate at least every 90 days and immediately if exposed — keys do not expire; [0047](decisions/0047-github-app-tap-token.md)); `GHCR_TOKEN` (classic PAT `write:packages` owned by the tag pusher) in `release`; the branch `packages: write` refusal test passed; the agent's temporary tap write revoked; and the first tag `v0.1.0` released (release, verify and published jobs passed) | #2 (release) |
+| **Done except confirming no agent write on the GHCR package (2026-12-26):** `bulkhead-labs/homebrew-tap-tailsuite` with ruleset; public `ghcr.io/bulkhead-labs/tailsuite` package; private org-owned GitHub App `tailsuite-release` installed only on the tap (Contents write; App ID in `release.yml`; private key as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in `release`; rotate at least every 90 days and immediately if exposed — keys do not expire; [0047](decisions/0047-github-app-tap-token.md)); `GHCR_TOKEN` (classic PAT `write:packages` owned by the tag pusher) in `release`; the branch `packages: write` refusal test passed; the agent's temporary tap write revoked; and the first tag `v0.1.0` released (release, verify and published jobs passed). Confirming no agent write on the package remains to be recorded | #2 (release) |
 
 **Order:**
 
@@ -301,7 +301,8 @@ run by the maintainer.
    `GHCR_TOKEN` (confirmed by the maintainer 2026-12-25), the branch
    `packages: write` refusal test and the agent's temporary tap write
    revocation (`push: false` confirmed) are in place; **v0.1.0** was released
-   on 2026-12-26 and its release, verify and published jobs passed.
+   on 2026-12-26 and its release, verify and published jobs passed;
+   confirming the agent has no write on the package remains to be recorded.
 6. **#13**, the user-journey suite and CI triggers: merged in #117
    (2026-12-22, [0046](decisions/0046-journey-suite-and-ci-triggers.md)).
    The GoReleaser snapshot archive is verified (checksums, snapshot

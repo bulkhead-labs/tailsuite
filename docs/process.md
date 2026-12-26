@@ -218,7 +218,8 @@ without the maintainer; merges follow 0013 and its amendment
   **First release (2026-12-26):** `v0.1.0` was pushed and its release
   workflow passed (release, verify, published channels). Future tags use
   the same workflow; rotate `TAILSUITE_RELEASE_APP_PRIVATE_KEY` and
-  `GHCR_TOKEN` on schedule.
+  `GHCR_TOKEN` on schedule. One check remains to be recorded: confirm the
+  agent has no write on the GHCR package.
 
 See [decision 0013](decisions/0013-ci-trust-model.md).
 

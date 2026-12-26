@@ -6,10 +6,11 @@ shows what can actually reach what. Then it helps you lock it down, proves
 the lockdown works on every pull request, and deploys it through OpenTofu.
 
 > **Status: building the first milestone.** **v0.1.0 is released** (2026-12-26)
-> via the signed release pipeline: linux/darwin amd64/arm64 binaries,
-> `install.sh`, the Homebrew formula (`bulkhead-labs/tap-tailsuite`) and the
-> public container `ghcr.io/bulkhead-labs/tailsuite:v0.1.0`, all signed
-> keyless with cosign and verified by the release workflow. M1's only open
+> via the signed release pipeline: linux/darwin amd64/arm64 archives,
+> `install.sh`, the public container `ghcr.io/bulkhead-labs/tailsuite:v0.1.0`
+> (all signed keyless with cosign and verified by the release workflow)
+> and the Homebrew formula pushed to `bulkhead-labs/tap-tailsuite`
+> (unsigned). M1's only open
 > issue is #113 (the Go 1.27.5 timing bump) ([0045](docs/decisions/0045-release-pipeline.md)).
 > Built from source, `init`, `up` (with its local UI), `test`, `down` and
 > `export tofu` work on headscale and, with the test organization's OAuth

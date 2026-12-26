@@ -289,12 +289,13 @@ and macOS stays with #13.
 
 ## Maintainer setup (exact)
 
-**Status (2026-12-26):** all steps done. Steps 1–6 were confirmed by the
-maintainer and the branch `packages: write` refusal test passed with
+**Status (2026-12-26):** steps 1–6 were confirmed by the maintainer and the
+branch `packages: write` refusal test passed with
 `permission_denied: write_package`; the agent's temporary tap write was
 revoked; step 8's first tag `v0.1.0` was pushed on 2026-12-26 and its
 release workflow (run 51842885530: release, verify, published Linux and
-macOS) passed.
+macOS) passed. One verification item remains to be recorded: confirm the
+agent has no write on the GHCR package.
 
 **Amended by [0047](0047-github-app-tap-token.md) (2026-12-23; revised
 2026-12-25):** the tap token is minted per run by a private org-owned GitHub

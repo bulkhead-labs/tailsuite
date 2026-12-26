@@ -50,8 +50,8 @@
   `.goreleaser.yml`, `cmd/tailsuite-release` and `internal/release`,
   `scripts/install.sh.in` and the release scripts, `Dockerfile`, the
   `snapshot` job in `ci.yml`, and the tag-only `release.yml` with its
-  secret-free `verify` job and `published` matrix job (the latter awaits
-  the first tag, [0046](decisions/0046-journey-suite-and-ci-triggers.md)).
+  secret-free `verify` job and `published` matrix job (the latter passed
+  on v0.1.0, 2026-12-26, [0046](decisions/0046-journey-suite-and-ci-triggers.md)).
   Snapshots build on every PR and main push; a maintainer's `v*` tag in
   the approved `release` environment builds, signs, publishes and
   verifies the release.
@@ -86,8 +86,8 @@
   `branch-run` runs await the maintainer's approval. The Tailscale journey
   and bare-grants check passed in run 51832008572, the full engine
   integration suite in run 51834494559 and real cleanup deletion in run
-  51834479298 (#110 closed); the release `published` matrix awaits the
-  first tag.
+  51834479298 (#110 closed); the release `published` matrix passed on
+  v0.1.0 (2026-12-26).
 
 The rest describes the intended design, and the open questions are linked
 where they apply. Update it in the same pull request as any change to it.

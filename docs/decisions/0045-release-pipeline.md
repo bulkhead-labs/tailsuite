@@ -289,13 +289,13 @@ and macOS stays with #13.
 
 ## Maintainer setup (exact)
 
-**Status (2026-12-25):** steps 1–6 are done — tap + ruleset, public
-package, App installed only on the tap with its key in `release`, and
-`GHCR_TOKEN` are confirmed by the maintainer (the agent's token cannot read
-environment secrets); the branch `packages: write` refusal test passed
-with `permission_denied: write_package`. Step 7 (revoke the agent's
-temporary tap write; confirm no agent write on the tap and package) and
-step 8 (the first `v*` tag) remain.
+**Status (2026-12-26):** steps 1–6 were confirmed by the maintainer and the
+branch `packages: write` refusal test passed with
+`permission_denied: write_package`; the agent's temporary tap write was
+revoked; step 8's first tag `v0.1.0` was pushed on 2026-12-26 and its
+release workflow (run 51842885530: release, verify, published Linux and
+macOS) passed. One verification item remains to be recorded: confirm the
+agent has no write on the GHCR package.
 
 **Amended by [0047](0047-github-app-tap-token.md) (2026-12-23; revised
 2026-12-25):** the tap token is minted per run by a private org-owned GitHub
@@ -310,9 +310,9 @@ pushes tags (`github.actor` in the preflight `docker login`), with only
 
 1. Create `bulkhead-labs/homebrew-tap-tailsuite` yourself (confirm the
    creator; confirm the agent has no write (Read at most) — the agent's
-   current write on the tap during #2/#119 setup is temporary and must be
-   revoked before the first tag), with a default-branch ruleset (deletion
-   and non-fast-forward only) that lets your push pass.
+   temporary write on the tap during #2/#119 setup was revoked before
+   v0.1.0, `push: false` confirmed), with a default-branch ruleset
+   (deletion and non-fast-forward only) that lets your push pass.
 2. Create the GHCR container package `ghcr.io/bulkhead-labs/tailsuite`
    yourself, public, not inheriting this repo's access; confirm the agent
    has no write.
@@ -333,11 +333,13 @@ pushes tags (`github.actor` in the preflight `docker login`), with only
    refused. Post the evidence on #2.
 7. Revoke the agent's temporary write on the tap and confirm the agent has
    no write on either the tap or the GHCR package before the first tag.
+   (Done before v0.1.0: tap write revoked, `push: false` confirmed;
+   confirming no agent write on the GHCR package remains to be recorded.)
 8. Push a release tag (for example `v0.1.0`) as the maintainer and approve
    the `release` environment deployment. Agents never create tags or
    releases.
 
-## Evidence (checked 2026-12-22)
+## Evidence (checked 2026-12-22; release evidence 2026-12-26)
 
 Checked locally (no tag or release created, no secrets touched):
 
@@ -372,10 +374,16 @@ Checked locally (no tag or release created, no secrets touched):
   and `github.token` logged in to GHCR but its `docker push` was refused
   (`denied: permission_denied: write_package`, run 51804803853; evidence
   on #2).
-- **Not verified until the first `v*` tag:** the real GitHub App token
-  mint, live preflight, keyless signed tag run, release upload and publish
-  against immutable releases, the tap push, the GHCR push and digest
-  verification, and the verify job against real published assets.
+- **Verified on v0.1.0 (2026-12-26, run 51842885530):** the real GitHub
+  App token mint and live preflight; GoReleaser build, SBOMs and keyless
+  cosign signing; multi-arch container push to `ghcr.io/bulkhead-labs/tailsuite:v0.1.0`
+  and digest verification; formula push to `bulkhead-labs/homebrew-tap-tailsuite`;
+  release upload and publish (37 assets); the secret-free `verify` job;
+  and the `published` matrix on Linux and macOS (install from `install.sh`,
+  headscale journey from the installed binary, container, Homebrew install).
+  The first attempt failed only on the GHCR push because `GHCR_TOKEN` was
+  owned by the wrong account; replacing it with a classic `write:packages`
+  PAT owned by the tag pusher fixed the rerun.
 
 ## Why
 
@@ -436,5 +444,6 @@ Checked locally (no tag or release created, no secrets touched):
   from cold Nix/Go/syft state; that is slower by design.
 - **The verify job runs linux/amd64 only**; the published-channel matrix
   on Linux and macOS is #13.
-- **A real keyless release has not run yet**; it waits on step 7
-  (revoking the agent's temporary tap write) and the first `v*` tag.
+- **The first real keyless release (`v0.1.0`, 2026-12-26) passed**
+  (release, verify, published channels; see the verified evidence above);
+  confirming no agent write on the GHCR package remains to be recorded.

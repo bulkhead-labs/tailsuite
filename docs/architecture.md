@@ -50,8 +50,8 @@
   `.goreleaser.yml`, `cmd/tailsuite-release` and `internal/release`,
   `scripts/install.sh.in` and the release scripts, `Dockerfile`, the
   `snapshot` job in `ci.yml`, and the tag-only `release.yml` with its
-  secret-free `verify` job and `published` matrix job (the latter awaits
-  the v0.1.0 tag, [0046](decisions/0046-journey-suite-and-ci-triggers.md)).
+  secret-free `verify` job and `published` matrix job (the latter passed
+  on v0.1.0, 2026-12-26, [0046](decisions/0046-journey-suite-and-ci-triggers.md)).
   Snapshots build on every PR and main push; a maintainer's `v*` tag in
   the approved `release` environment builds, signs, publishes and
   verifies the release.

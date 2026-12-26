@@ -251,7 +251,7 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   The snapshot build (GoReleaser) and actionlint/zizmor/shellcheck/nixfmt/
   lychee run in CI where the tools are installed; the real Tailscale
   journey, fixture recording, bare-grants compiled-filter check and the
-  release `published` matrix await the maintainer's `branch-run`/nightly
+  release `published` matrix awaited the maintainer's `branch-run`/nightly
   credentials, the tap/package/`release` secrets and the first tag
   (#110, #2).
 

@@ -95,10 +95,10 @@ reaches `main`, the secrets or users without the maintainer.**
        created by the maintainer.**
      - The package doesn't inherit the repo's access, and no workflow gets
        write to it by default.
-     - The agent account has no write on either: its temporary write on
-       the tap during #2/#119 setup was revoked before v0.1.0 (`push:
-       false` confirmed); confirming no agent write on the GHCR package
-       remains to be recorded.
+     - The agent account has no write on the tap (its temporary write
+       during #2/#119 setup was revoked before v0.1.0, `push: false`
+       confirmed); confirming no agent write on the GHCR package remains
+       to be recorded.
      - **The agent account's role on each repo that ships is the real
        boundary**, because it also holds a classic `repo` token.
    - **Actions may not create or approve pull requests.**

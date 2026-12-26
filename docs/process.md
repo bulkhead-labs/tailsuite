@@ -182,8 +182,7 @@ without the maintainer; merges follow 0013 and its amendment
   recording uploads only a sanitized candidate for a PR, never raw API
   responses or logs, and never auto-commits. The release
   workflow's secret-free `published` job checks the installed channels on
-  Linux and macOS once a tag exists, and stays unexercised until the
-  first tag.
+  Linux and macOS once a tag exists; it passed on v0.1.0 (2026-12-26).
 - **A branch workflow can raise its `GITHUB_TOKEN`.** A release is trusted
   because of its tag, immutability and signature, never because of a
   token's scope.
@@ -216,9 +215,10 @@ without the maintainer; merges follow 0013 and its amendment
   PAT with `write:packages`, owned by whoever pushes tags) is in
   `release`; and a branch workflow's `permissions: packages: write` push
   was refused (`permission_denied: write_package`, #2).
-  **Still to do before the first tag:** confirm the agent has no write on
-  the package (its temporary tap write is revoked; `push: false`
-  confirmed).
+  **First release (2026-12-26):** `v0.1.0` was pushed and its release
+  workflow passed (release, verify, published channels). Future tags use
+  the same workflow; rotate `TAILSUITE_RELEASE_APP_PRIVATE_KEY` and
+  `GHCR_TOKEN` on schedule.
 
 See [decision 0013](decisions/0013-ci-trust-model.md).
 

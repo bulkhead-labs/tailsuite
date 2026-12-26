@@ -5,11 +5,12 @@ local lab, on real Tailscale clients, sends real traffic between them, and
 shows what can actually reach what. Then it helps you lock it down, proves
 the lockdown works on every pull request, and deploys it through OpenTofu.
 
-> **Status: building the first milestone.** No release is published yet;
-> the release pipeline is built and the tap, container package, GitHub App
-> and `release` credentials are in place; confirming no agent write on the
-> package and the first version tag remain
-> ([0045](docs/decisions/0045-release-pipeline.md)).
+> **Status: building the first milestone.** **v0.1.0 is released** (2026-12-26)
+> via the signed release pipeline: linux/darwin amd64/arm64 binaries,
+> `install.sh`, the Homebrew formula (`bulkhead-labs/tap-tailsuite`) and the
+> public container `ghcr.io/bulkhead-labs/tailsuite:v0.1.0`, all signed
+> keyless with cosign and verified by the release workflow. M1's only open
+> issue is #113 (the Go 1.27.5 timing bump) ([0045](docs/decisions/0045-release-pipeline.md)).
 > Built from source, `init`, `up` (with its local UI), `test`, `down` and
 > `export tofu` work on headscale and, with the test organization's OAuth
 > client in `TAILSCALE_OAUTH_CLIENT_ID/SECRET`, on Tailscale throwaway
@@ -56,9 +57,9 @@ tailsuite deploy                    # lab tests → tofu plan → blast-radius d
 - **Local first.** Your policy and your credentials stay on your machine or
   in your CI.
 
-## Install (when a release is published)
+## Install
 
-Once a release is tagged (for example `v0.1.0`), it ships linux and darwin
+Release `v0.1.0` (2026-12-26) ships linux and darwin
 amd64/arm64 binaries, an install script, a Homebrew formula and a
 multi-arch container image. The release artifacts are signed keyless with
 cosign and pinned to the release workflow's exact identity; the formula is
@@ -68,8 +69,8 @@ pushed to the tap. Nothing here looks up "latest".
   `brew install bulkhead-labs/tap-tailsuite/tailsuite` (the formula installs the
   archive; it does not verify cosign by itself).
 - **Install script:** download `install.sh` from the
-  [release page](https://github.com/bulkhead-labs/tailsuite/releases) for
-  the tag you want and run `sh install.sh`. It verifies the release's
+  [release page](https://github.com/bulkhead-labs/tailsuite/releases/tag/v0.1.0)
+  and run `sh install.sh`. It verifies the release's
   `checksums.txt` with cosign against the exact identity, verifies the
   archive, installs to `$HOME/.local/bin` (or `$TAILSUITE_INSTALL_DIR`),
   and checks `tailsuite version` and both embedded node agents.

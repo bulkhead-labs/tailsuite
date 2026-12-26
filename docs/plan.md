@@ -1,6 +1,6 @@
 # Plan
 
-**Last checked against the repo: 2026-12-25.** Current milestone: **M1, in
+**Last checked against the repo: 2026-12-26.** Current milestone: **M1, in
 progress.**
 
 This file is the plan of record. It changes in the same pull request as the
@@ -108,7 +108,7 @@ this list, and the `pr-ready` skill checks it before review
 | Real Tailscale | Nightly on `main`, and on demand on a branch through `branch-run` with the maintainer's approval each run (`tailscale.yml`) | The same journey on throwaway Tailscale tailnets, re-recording the sanitized API fixture the per-PR import step will use (compared, never auto-committed; a first or changed recording fails and uploads the sanitized candidate for a PR; the first sanitized recording is committed). Also `TestBareGrantsCompiledFilter`: two pinned-image nodes, a positive control (8080 allowed, 8081 denied), then bare `{"grants": []}` with no `acls` set directly through the API, bounded poll for an empty compiled filter and 8080 closed, always tearing down the tailnet (0021, 0046). The `branch-run` job also runs the full `tailscale`-tagged engine integration suite (`TestTailscaleEngineEndToEnd`, `TestCreateTailnetNameCollision500`, `TestEmptyGrantsValidateRealAnswers`; passed 2026-12-25 in run 51834494559, #110 closed); the cleanup test skips there without the cleanup secrets |
 | Cleanup | Nightly on `main`, and by hand | Deletes leaked `tailsuite-<runID>` tailnets older than 6 h by default (`TS_CLEANUP_MIN_AGE` can raise it), never the explicitly protected original tailnet (`TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` required), with the nightly-only all-scope OAuth client (0043). Then proves real cleanup deletion with `TestCleanupDeletesCreatedTailnet` (passed 2026-12-25 in run 51834479298, #110 closed); a credential guard fails the job if any OAuth variable is missing. Age isn't a lab-lifetime bound: `up` can run longer; protect long-lived labs or raise the age. |
 | Upstream canary | Nightly | Latest headscale and Tailscale client images |
-| Release | On a tag | `release.yml` in the approved `release` environment builds, signs and publishes the release artifacts (binaries, install script, container image, SBOMs, provenance) and pushes the Homebrew formula; its secret-free `verify` job checks the published artifacts, container digest and image, install script and formula; its secret-free `published` matrix job installs from `install.sh` on Linux and macOS, runs `init` and `export tofu`, runs the headscale journey and container digest on Linux, and checks the Homebrew install on macOS when Homebrew is present. The `published` job is unexercised until the first tag (0045, 0046) |
+| Release | On a tag | `release.yml` in the approved `release` environment builds, signs and publishes the release artifacts (binaries, install script, container image, SBOMs, provenance) and pushes the Homebrew formula; its secret-free `verify` job checks the published artifacts, container digest and image, install script and formula; its secret-free `published` matrix job installs from `install.sh` on Linux and macOS, runs `init` and `export tofu`, runs the headscale journey and container digest on Linux, and checks the Homebrew install on macOS when Homebrew is present. Exercised on **v0.1.0** (2026-12-26): release, verify and published (Linux + macOS) all passed (0045, 0046) |
 
 **Running:** lint and unit, including the release snapshot build and
 checks, on every push to a PR or to `main`
@@ -120,18 +120,16 @@ the user journey from the snapshot artifact, and the Playwright UI smoke
 test with no secrets (0046). A job skipped by its `if:` reports success,
 so none of these is ruleset-required yet; the reviewer and `pr-ready`
 treat a skipped twin as not run.
-**Built, set up and awaiting the first tag:** the release workflow
+**Released: v0.1.0 (2026-12-26).** The release workflow
 (`.github/workflows/release.yml`, 0045) runs only on a `v*` tag pushed by
-the maintainer and approved in the `release` environment. The tap, the
-public GHCR package, the GitHub App installed only on the tap, and the
-`release` environment's `GHCR_TOKEN` and `TAILSUITE_RELEASE_APP_PRIVATE_KEY`
-are in place (confirmed by the maintainer 2026-12-25), and the branch
-`packages: write` refusal test passed (`permission_denied: write_package`,
-#2). The agent's temporary tap write is revoked (`push: false` confirmed);
-confirming it has no write on the package and the first tag remain. Its `verify` job checks
-linux/amd64, the container, install script and formula; its secret-free
-`published` matrix job (0046) checks the installed channels on Linux and
-macOS and stays unexercised until the first tag. The real Tailscale
+the maintainer and approved in the `release` environment. On v0.1.0
+(run 51842885530) the App tap token, preflight, GoReleaser build/SBOM/cosign
+signing, multi-arch container push, formula push to
+`bulkhead-labs/homebrew-tap-tailsuite`, release upload and publish all
+passed; `verify` (exact identity, checksums, provenance, registry digest,
+binary, `install.sh`, formula) and the secret-free `published` matrix
+(install from `install.sh` on Linux and macOS, headscale journey, container,
+Homebrew install) passed too. The next `v*` tag uses the same workflow. The real Tailscale
 workflow (`.github/workflows/tailscale.yml`, 0046) has the test
 organization's `TAILSCALE_OAUTH_CLIENT_ID/SECRET` in `branch-run` and
 `nightly` (the `nightly` copy was set by the maintainer 2026-12-25 and is
@@ -187,7 +185,7 @@ run by the maintainer.
 | **Done (2026-10-24):** the CI trust model's settings (#39, [0013](decisions/0013-ci-trust-model.md)) | CI in #1; #2, #13, #14; #30's CI step |
 | **Done (2026-10-25; reshaped 2026-12-25):** a dedicated Tailscale test organization, and an OAuth client with only the `tailnets` scope, stored in the `branch-run` environment (used by run 51804915565) and in `nightly` (set by the maintainer 2026-12-25; unproven until the next scheduled run) | #3, #6, #13's nightly tier |
 | **Done (2026-12-25):** the cleanup OAuth client (`all` and `tailnets:read`) and original-tailnet protection values are in `nightly`, and the `tailnets`-scope client is in `branch-run` and `nightly`; the full Tailscale engine integration suite passed in branch-run 51834494559 and real cleanup deletion passed in cleanup run 51834479298 (#110 closed). A `branch-run` approval is still needed for each manual run | #6's real-API proof, #10's real Tailscale round-trip proof, #13's nightly tier |
-| **Done except confirming no agent write on the package and the first tag (2026-12-25):** `bulkhead-labs/homebrew-tap-tailsuite` with its default-branch ruleset; public `ghcr.io/bulkhead-labs/tailsuite` package (anonymous inspect verified); private org-owned GitHub App `tailsuite-release` installed only on the tap (Contents write; App ID in `release.yml`; private key as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in `release`; rotate at least every 90 days and immediately if exposed — keys do not expire; [0047](decisions/0047-github-app-tap-token.md)); `GHCR_TOKEN` (classic PAT, `write:packages`) in `release` (the App install/key and `GHCR_TOKEN` are confirmed by the maintainer 2026-12-25; the agent's token cannot read environment secrets); the branch `packages: write` refusal test passed (`permission_denied: write_package`, #2). The agent's temporary tap write is revoked (`push: false` confirmed). Remaining: confirm the agent has no write on the package, then push the first `v*` tag | #2 (the first tag and the release/verify run need these) |
+| **Done (2026-12-26):** `bulkhead-labs/homebrew-tap-tailsuite` with ruleset; public `ghcr.io/bulkhead-labs/tailsuite` package; private org-owned GitHub App `tailsuite-release` installed only on the tap (Contents write; App ID in `release.yml`; private key as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in `release`; rotate at least every 90 days and immediately if exposed — keys do not expire; [0047](decisions/0047-github-app-tap-token.md)); `GHCR_TOKEN` (classic PAT `write:packages` owned by the tag pusher) in `release`; the branch `packages: write` refusal test passed; the agent's temporary tap write revoked; and the first tag `v0.1.0` released (release, verify and published jobs passed) | #2 (release) |
 
 **Order:**
 
@@ -302,8 +300,8 @@ run by the maintainer.
    The tap, public package (anonymous inspect verified), App install/key and
    `GHCR_TOKEN` (confirmed by the maintainer 2026-12-25), the branch
    `packages: write` refusal test and the agent's temporary tap write
-   revocation (`push: false` confirmed) are in place; confirming no agent
-   write on the package and the first version tag remain.
+   revocation (`push: false` confirmed) are in place; **v0.1.0** was released
+   on 2026-12-26 and its release, verify and published jobs passed.
 6. **#13**, the user-journey suite and CI triggers: merged in #117
    (2026-12-22, [0046](decisions/0046-journey-suite-and-ci-triggers.md)).
    The GoReleaser snapshot archive is verified (checksums, snapshot
@@ -317,8 +315,8 @@ run by the maintainer.
    passed `TestBareGrantsCompiledFilter` (#121, #122, #124 and #126
    closed). The full engine integration suite and real cleanup deletion
    passed on 2026-12-25 (#110 closed); the nightly schedule with
-   credentials is still unproven until its next run, and the release
-   matrix waits the first tag;
+   credentials is still unproven until its next run; the release
+   `published` matrix passed on v0.1.0 (2026-12-26);
    import/deploy steps stay explicit unproven SKIPPED stubs tied to
    #36/#33/#34.
 7. **#31**, the status page's DOMPurify bump to 3.4.17: done.

@@ -199,8 +199,10 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   and pulls/runs the published container digest from `digests.txt`; on
   macOS, where Homebrew is present, it installs and checks
   `bulkhead-labs/tap-tailsuite/tailsuite`.
-- **Unexercised until the first tag** (#2/#110): written and linted now,
-  proven only by the maintainer's first release.
+- **Exercised on v0.1.0 (2026-12-26):** the release `published` job ran
+  on Linux and macOS: install from `install.sh`, headscale journey from the
+  installed binary, container digest/version and the Homebrew install all
+  passed.
 
 ## Why
 
@@ -266,7 +268,7 @@ branch-run 51834494559 (`TestTailscaleEngineEndToEnd`,
 `TestCreateTailnetNameCollision500`, `TestEmptyGrantsValidateRealAnswers`,
 `TestBareGrantsCompiledFilter`) and real cleanup deletion in cleanup run
 51834479298 (`TestCleanupDeletesCreatedTailnet` PASS, 5.52 s), completing
-#110; the release `published` matrix waits the first tag.
+#110; the release `published` matrix passed on v0.1.0 (2026-12-26).
 
 ## Alternatives
 
@@ -300,9 +302,9 @@ branch-run 51834494559 (`TestTailscaleEngineEndToEnd`,
   (`branch-run`); a recording diff needs its sanitized candidate committed
   in a PR before nightly goes green.
 - **No ruleset-required checks yet**; skipped jobs report success.
-- **Release tier is unverified until the first tag**; the real
-  import/deploy proof waits #36/#34; #110's engine and cleanup proofs
-  passed on 2026-12-25.
+- **Release tier passed on v0.1.0 (2026-12-26)**; the real import/deploy
+  proof waits #36/#34; #110's engine and cleanup proofs passed on
+  2026-12-25.
 - **Quarantine issue openness is a manual check**, not an offline HTTP
   check.
 

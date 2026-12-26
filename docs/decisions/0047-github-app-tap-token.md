@@ -74,8 +74,9 @@ release. Amends [0013](0013-ci-trust-model.md) and
   private and owned by the organization (a preview restriction for
   federation; the App itself is private either way).
 - **One more moving part at the first release.** The App and its
-  installation live in the GitHub UI, not in the repo, and are untested
-  until the first tag; preflight and the run will show any mismatch.
+  installation live in the GitHub UI, not in the repo; it was proven on
+  v0.1.0 (2026-12-26): the App token was minted in the release run and the
+  formula push and verify job passed.
 - **GHCR keeps a long-lived PAT** until GitHub supports Apps or fine-grained
   tokens for Packages. It is narrow (`write:packages` only) and personal.
 

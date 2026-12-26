@@ -289,13 +289,12 @@ and macOS stays with #13.
 
 ## Maintainer setup (exact)
 
-**Status (2026-12-25):** steps 1–6 are done — tap + ruleset, public
-package, App installed only on the tap with its key in `release`, and
-`GHCR_TOKEN` are confirmed by the maintainer (the agent's token cannot read
-environment secrets); the branch `packages: write` refusal test passed
-with `permission_denied: write_package`. Step 7 (revoke the agent's
-temporary tap write; confirm no agent write on the tap and package) and
-step 8 (the first `v*` tag) remain.
+**Status (2026-12-26):** all steps done. Steps 1–6 were confirmed by the
+maintainer and the branch `packages: write` refusal test passed with
+`permission_denied: write_package`; the agent's temporary tap write was
+revoked; step 8's first tag `v0.1.0` was pushed on 2026-12-26 and its
+release workflow (run 51842885530: release, verify, published Linux and
+macOS) passed.
 
 **Amended by [0047](0047-github-app-tap-token.md) (2026-12-23; revised
 2026-12-25):** the tap token is minted per run by a private org-owned GitHub
@@ -372,10 +371,16 @@ Checked locally (no tag or release created, no secrets touched):
   and `github.token` logged in to GHCR but its `docker push` was refused
   (`denied: permission_denied: write_package`, run 51804803853; evidence
   on #2).
-- **Not verified until the first `v*` tag:** the real GitHub App token
-  mint, live preflight, keyless signed tag run, release upload and publish
-  against immutable releases, the tap push, the GHCR push and digest
-  verification, and the verify job against real published assets.
+- **Verified on v0.1.0 (2026-12-26, run 51842885530):** the real GitHub
+  App token mint and live preflight; GoReleaser build, SBOMs and keyless
+  cosign signing; multi-arch container push to `ghcr.io/bulkhead-labs/tailsuite:v0.1.0`
+  and digest verification; formula push to `bulkhead-labs/homebrew-tap-tailsuite`;
+  release upload and publish (37 assets); the secret-free `verify` job;
+  and the `published` matrix on Linux and macOS (install from `install.sh`,
+  headscale journey from the installed binary, container, Homebrew install).
+  The first attempt failed only on the GHCR push because `GHCR_TOKEN` was
+  owned by the wrong account; replacing it with a classic `write:packages`
+  PAT owned by the tag pusher fixed the rerun.
 
 ## Why
 

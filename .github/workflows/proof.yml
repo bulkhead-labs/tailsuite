@@ -1,0 +1,41 @@
+# The workflow file users copy (action/tailsuite-pr.yml.in), with the steps in
+# between that stand in for a release: v0.2.0 doesn't exist yet. The Action's
+# own files run as they are; only the installer copies a snapshot.
+name: tailsuite proof
+on: pull_request
+permissions:
+  contents: read
+concurrency:
+  group: tailsuite-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tailsuite:
+    name: tailsuite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the merge commit and the base it's compared with
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 54b106d5043371d3a52ad6eb073b5b7367393cbd
+          path: .src
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - name: Build a snapshot, and stand it in for the release
+        working-directory: .src
+        run: |
+          set -euo pipefail
+          nix develop .#release --command goreleaser release --snapshot --clean --skip=publish,sign
+          mkdir -p ../.proof/scripts "$RUNNER_TEMP/snapshot"
+          tar -xzf dist/tailsuite_*_linux_amd64.tar.gz -C "$RUNNER_TEMP/snapshot"
+          cp -r action ../.proof/action
+          printf '%s\n' '#!/bin/sh' 'set -eu' 'VERSION="@TAILSUITE_VERSION@"' \
+            'mkdir -p "$TAILSUITE_INSTALL_DIR"' \
+            'cp "$RUNNER_TEMP/snapshot/tailsuite" "$TAILSUITE_INSTALL_DIR/tailsuite"' \
+            'echo "Stand-in for $VERSION: a snapshot"' > ../.proof/scripts/install.sh.in
+      - uses: ./.proof/action
+        with:
+          project: proof/net

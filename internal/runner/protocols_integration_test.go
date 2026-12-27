@@ -1,0 +1,331 @@
+//go:build integration
+
+package runner
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bulkhead-labs/tailsuite/internal/agent"
+	"github.com/bulkhead-labs/tailsuite/internal/agent/control"
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/project"
+	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
+	"github.com/bulkhead-labs/tailsuite/internal/suite"
+)
+
+// UDP and pings on a real headscale lab (0049). The project is synthetic:
+// laptop reaches dns on UDP 53 only, dns reaches db on 5432 over both, and
+// nothing listens on db's UDP 9000.
+
+const protocolsProject = "../suite/testdata/protocols"
+
+// The policy's own tests in that project.
+const (
+	policyDNS     = "policy tests[0]: alice@example.com → tag:dns:53"
+	policyDB      = "policy tests[0]: alice@example.com → tag:db:5432"
+	policyDB9000  = "policy tests[0]: alice@example.com → tag:db:9000"
+	policyDNSToDB = "policy tests[1]: tag:dns → tag:db:5432"
+	policyPingDNS = "policy tests[2]: alice@example.com → tag:dns:0"
+	policyPingDB  = "policy tests[2]: alice@example.com → tag:db:0"
+)
+
+// startProtocols brings up the project's lab, and the tunnel between each two
+// peers, one end at a time.
+//
+// When both ends of a tunnel that's down send at the same moment, each starts
+// a WireGuard handshake, neither finishes, and they try again 5 s later. A
+// probe gives up after 3 s, so the path it tried is UNKNOWN (0049, Given up).
+// These tests are about what a probe proves, and try both directions at once.
+func startProtocols(t *testing.T, extra ...suite.Test) *fixture {
+	t.Helper()
+	f := startProject(t, protocolsProject, extra...)
+	for from, to := range map[string]string{"laptop": "dns", "dns": "db"} {
+		s, err := control.Start(context.Background(), f.sb, node(t, f, from).Sandbox)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := s.Probe(context.Background(), agent.ProbeSpec{
+			Proto: "icmp", Host: node(t, f, to).IPv4.String(), Via: engine.TailnetInterface, Timeout: agent.Duration(10 * time.Second),
+		})
+		_ = s.Close()
+		if err != nil || res.Outcome != agent.Success {
+			t.Fatalf("%s pings %s, before the run: %+v %v", from, to, res, err)
+		}
+	}
+	return f
+}
+
+// sh runs a script in a lab node.
+func (f *fixture) sh(t *testing.T, name, script string) {
+	t.Helper()
+	var out strings.Builder
+	code, err := f.sb.Exec(context.Background(), node(t, f, name).Sandbox, sandbox.ExecSpec{Cmd: []string{"sh", "-c", script}, Stdout: &out, Stderr: &out})
+	if err != nil || code != 0 {
+		t.Fatalf("%s in %s: %d %v %s", script, name, code, err, out.String())
+	}
+}
+
+func (f *fixture) run(t *testing.T, cfg Config, planned []suite.Planned) *Run {
+	t.Helper()
+	run, err := Execute(context.Background(), cfg, planned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+// halfOf is a one-pair test's half for a protocol.
+func halfOf(t *testing.T, tr TestResult, proto string) HalfResult {
+	t.Helper()
+	if len(tr.Pairs) != 1 {
+		t.Fatalf("%s has %d pairs, want 1: %+v", tr.Name, len(tr.Pairs), tr)
+	}
+	for _, h := range tr.Pairs[0].Halves {
+		if h.Protocol == proto {
+			return h
+		}
+	}
+	t.Fatalf("%s has no %s half: %+v", tr.Name, proto, tr.Pairs[0])
+	return HalfResult{}
+}
+
+// How a probe on a real lab ended.
+const (
+	answered = "answered"
+	dropped  = "dropped"
+	noRoute  = "no route"
+)
+
+func ended(o *agent.ProbeResult) string {
+	switch {
+	case o == nil:
+		return "nothing sent"
+	case o.Outcome == agent.Success:
+		return answered
+	case o.Outcome == agent.Timeout && !o.Connected:
+		return dropped
+	case o.Outcome == agent.Error && o.NoRoute:
+		return noRoute
+	}
+	return string(o.Outcome) + ": " + o.Detail
+}
+
+func ping(name, from, to, expect string) suite.Test {
+	return suite.Test{Name: name, From: from, To: to, Probe: "icmp", Expect: expect, Source: suite.SourceTests, Where: "test", Protocols: []string{"icmp"}}
+}
+
+// Every test of the project, with what each protocol saw, and who its
+// control was.
+func TestTheProtocolsSuite(t *testing.T) {
+	const wrongBoth, wrongPing = "no protocol, wrongly denied", "a ping, wrongly denied"
+	f := startProtocols(t,
+		suite.Test{Name: wrongBoth, From: "laptop", To: "dns", Port: 53, Expect: suite.Deny, Source: suite.SourcePolicy, Where: "test", Protocols: []string{"tcp", "udp"}},
+		ping(wrongPing, "laptop", "dns", suite.Deny))
+	run := f.run(t, f.config(), f.planned())
+	type half struct{ proto, saw, ended, control string }
+	want := map[string]struct {
+		result Result
+		halves []half
+	}{
+		"laptops can ask the DNS server":              {Pass, []half{{"udp", sawReached, answered, ""}}},
+		"laptops can't reach the DNS server over TCP": {Pass, []half{{"tcp", sawBlocked, dropped, "dns"}}}, // nobody may, so dns itself
+		"laptops can't ask the database over UDP":     {Pass, []half{{"udp", sawBlocked, noRoute, "dns"}}},
+		"laptops can ping the DNS server":             {Pass, []half{{"icmp", sawReached, answered, ""}}},
+		"laptops can't ping the database":             {Pass, []half{{"icmp", sawBlocked, noRoute, "dns"}}},
+		"the database can't ping the DNS server":      {Pass, []half{{"icmp", sawBlocked, dropped, "laptop"}}},
+		// A policy test that names no protocol: an accept passes on UDP
+		// alone, and a deny takes both, each with a control of its own.
+		policyDNS:     {Pass, []half{{"tcp", sawBlocked, dropped, "dns"}, {"udp", sawReached, answered, ""}}},
+		policyDB:      {Pass, []half{{"tcp", sawBlocked, noRoute, "dns"}, {"udp", sawBlocked, noRoute, "dns"}}},
+		policyDB9000:  {Unknown, []half{{"tcp", sawBlocked, noRoute, "db"}, {"udp", sawUnknown, "nothing sent", ""}}},
+		policyDNSToDB: {Pass, []half{{"udp", sawReached, answered, ""}}},
+		policyPingDNS: {Pass, []half{{"icmp", sawReached, answered, ""}}},
+		policyPingDB:  {Pass, []half{{"icmp", sawBlocked, noRoute, "dns"}}},
+		wrongBoth:     {Fail, []half{{"tcp", sawBlocked, dropped, "dns"}, {"udp", sawReached, answered, ""}}},
+		wrongPing:     {Fail, []half{{"icmp", sawReached, answered, ""}}},
+	}
+	if len(run.Tests) != len(want) {
+		t.Errorf("%d tests, want %d", len(run.Tests), len(want))
+	}
+	for name, w := range want {
+		tr := test(t, run, name)
+		if tr.Result != w.result {
+			t.Errorf("%s is %s (%s), want %s", name, tr.Result, tr.Reason, w.result)
+		}
+		for _, wh := range w.halves {
+			h := halfOf(t, tr, wh.proto)
+			if h.Saw != wh.saw || ended(h.Outcome) != wh.ended {
+				t.Errorf("%s, %s: %s, %s (%+v), want %s, %s", name, wh.proto, h.Saw, ended(h.Outcome), h, wh.saw, wh.ended)
+			}
+			// The listener names its node, and a ping names no one.
+			if wh.ended == answered && wh.proto != "icmp" && h.Outcome.Peer != tr.Pairs[0].To {
+				t.Errorf("%s, %s: answered by %q, want %s", name, wh.proto, h.Outcome.Peer, tr.Pairs[0].To)
+			}
+			switch {
+			case wh.control == "":
+				if h.Control != nil {
+					t.Errorf("%s, %s: the control %+v, want none", name, wh.proto, h.Control)
+				}
+			case h.Control == nil || !h.Control.Alive || h.Control.From != wh.control || ended(h.Control.Outcome) != answered:
+				t.Errorf("%s, %s: the control %+v, want %s, answered", name, wh.proto, h.Control, wh.control)
+			case wh.proto != "icmp" && h.Control.Outcome.Peer != tr.Pairs[0].To, wh.proto != "tcp" && h.Control.Outcome.Connected:
+				t.Errorf("%s, %s: the control saw %+v", name, wh.proto, h.Control.Outcome)
+			}
+			if wh.ended == dropped && wh.proto != "tcp" && (h.Outcome.Sent != 3 || !strings.Contains(h.Reason, "no reply to 3 ")) {
+				t.Errorf("%s, %s: silence reads %q after %d sent", name, wh.proto, h.Reason, h.Outcome.Sent)
+			}
+			if wh.ended == noRoute && h.Outcome.Sent != 0 {
+				t.Errorf("%s, %s: sent %d with no route", name, wh.proto, h.Outcome.Sent)
+			}
+		}
+	}
+	if h := halfOf(t, test(t, run, policyDB9000), "udp"); h.Cause != "no-listener" || !strings.Contains(h.Reason, "add `{ udp: 9000 }` to devices.db.listen") {
+		t.Errorf("the half with no listener: %+v", h)
+	}
+	if r := test(t, run, wrongBoth); !strings.HasSuffix(r.Reason, "expected deny, and the traffic got through over UDP") {
+		t.Errorf("a deny that failed on UDP says %q", r.Reason)
+	}
+	if r := test(t, run, wrongPing); !strings.HasSuffix(r.Reason, "Tailscale lets a ping through when any rule opens anything from laptop to dns") {
+		t.Errorf("a ping's failed deny says %q", r.Reason)
+	}
+	if want := (Summary{Pass: 11, Fail: 2, Unknown: 1}); run.Summary != want {
+		t.Errorf("summary %+v, want %+v", run.Summary, want)
+	}
+}
+
+// A closed UDP port answers "port unreachable". The datagram got somewhere,
+// so that's no deny, and the service didn't answer, so it's no allow.
+func TestAClosedUDPPortIsNeverADeny(t *testing.T) {
+	udp := func(name, from, to string, port int, expect string) suite.Test {
+		return suite.Test{Name: name, From: from, To: to, Port: port, Probe: "udp", Expect: expect, Source: suite.SourceTests, Where: "test", Protocols: []string{"udp"}}
+	}
+	f := startProtocols(t, udp("denied", "laptop", "dns", 53, suite.Deny))
+	planned := f.planned()
+	cfg := f.config()
+	cfg.Matrix = f.matrix()
+	// lab.yaml declares the listeners, as far as the plan knows, but nothing
+	// opens them.
+	for name, d := range f.project.Lab.Devices {
+		var tcp []project.Listen
+		for _, l := range d.Listen {
+			if l.Transport() == "tcp" {
+				tcp = append(tcp, l)
+			}
+		}
+		d.Listen = tcp
+		f.project.Lab.Devices[name] = d
+	}
+	run := f.run(t, cfg, planned)
+	for _, name := range []string{"denied", "laptops can ask the DNS server", policyDNSToDB} {
+		r := test(t, run, name)
+		if h := halfOf(t, r, "udp"); r.Result != Unknown || h.Cause != "target-refused" || h.Outcome.Outcome != agent.Refused {
+			t.Errorf("%s: %s, %+v", name, r.Result, h)
+		}
+	}
+	// Where the policy blocks it, no control can answer either.
+	for _, name := range []string{"laptops can't ask the database over UDP", policyDB} {
+		r := test(t, run, name)
+		if h := halfOf(t, r, "udp"); r.Result != Unknown || h.Cause != "control-dead" || h.Control == nil || h.Control.Alive {
+			t.Errorf("%s: %s, %+v control %+v", name, r.Result, h, h.Control)
+		}
+	}
+	for _, c := range run.Matrix.Cells {
+		if c.Protocol == "udp" && c.State != CellUnknown {
+			t.Errorf("%s to %s:%d over UDP is %s", c.From, c.To, c.Port, c.State)
+		}
+	}
+}
+
+// db's TCP service is alive, and its UDP one answers nobody. The TCP half of
+// a deny is proven, and says nothing about the UDP one.
+func TestALiveTCPServiceNeverVouchesForUDP(t *testing.T) {
+	f := startProtocols(t)
+	f.sh(t, "db", "iptables -I INPUT -p udp --dport 5432 -j DROP")
+	cfg := f.config()
+	cfg.Matrix = f.matrix()
+	run := f.run(t, cfg, f.planned())
+	r := test(t, run, policyDB)
+	if h := halfOf(t, r, "tcp"); h.Saw != sawBlocked || h.Control == nil || !h.Control.Alive {
+		t.Errorf("the TCP half: %+v control %+v", h, h.Control)
+	}
+	if h := halfOf(t, r, "udp"); h.Saw != sawUnknown || h.Cause != "control-dead" || h.Control == nil || h.Control.Alive {
+		t.Errorf("the UDP half: %+v control %+v", h, h.Control)
+	}
+	if r.Result != Unknown {
+		t.Errorf("%s is %s, want UNKNOWN", r.Name, r.Result)
+	}
+	// An allow to it is UNKNOWN too: the policy let it in, and it was lost.
+	if r := test(t, run, policyDNSToDB); r.Result != Unknown || halfOf(t, r, "udp").Cause != "filter-may-admit" {
+		t.Errorf("%s: %+v", r.Name, r)
+	}
+	if c := cellAt(t, run, "laptop>db:5432"); c.State != CellClosed {
+		t.Errorf("the TCP cell: %+v", c)
+	}
+	if c := cellAt(t, run, "laptop>db:5432/udp"); c.State != CellUnknown || c.Cause != "control-dead" {
+		t.Errorf("the UDP cell: %+v", c)
+	}
+}
+
+// db's kernel drops pings, and nothing else in the node answers for it. So
+// a ping it never answers is neither an allow nor a deny.
+func TestAPingNobodyAnswersIsNeverADeny(t *testing.T) {
+	const allowed, denied = "dns pings db", "dns can't ping db"
+	f := startProtocols(t, ping(allowed, "dns", "db", suite.Allow), ping(denied, "dns", "db", suite.Deny))
+	f.sh(t, "db", "iptables -I INPUT -p icmp --icmp-type echo-request -j DROP")
+	run := f.run(t, f.config(), f.planned())
+	for _, name := range []string{allowed, denied} {
+		r := test(t, run, name)
+		if h := halfOf(t, r, "icmp"); r.Result != Unknown || h.Cause != "filter-may-admit" || ended(h.Outcome) != dropped {
+			t.Errorf("%s: %s, %+v", name, r.Result, h)
+		}
+	}
+	for _, name := range []string{"laptops can't ping the database", policyPingDB} {
+		r := test(t, run, name)
+		if h := halfOf(t, r, "icmp"); r.Result != Unknown || h.Cause != "control-dead" || h.Control == nil || h.Control.Alive {
+			t.Errorf("%s: %s, %+v control %+v", name, r.Result, h, h.Control)
+		}
+	}
+	// db is up, and its services say so.
+	if r := test(t, run, policyDB); r.Result != Pass {
+		t.Errorf("%s: %+v", r.Name, r)
+	}
+}
+
+// One port can be open over UDP and closed over TCP: they're two cells.
+func TestTheProtocolsMatrix(t *testing.T) {
+	f := startProtocols(t)
+	cfg := f.config()
+	cfg.Matrix = f.matrix()
+	run := f.run(t, cfg, nil)
+	want := map[string]struct {
+		state          CellState
+		ended, control string
+	}{
+		"laptop>dns:53/udp":  {CellOpen, answered, ""},
+		"laptop>dns:53":      {CellClosed, dropped, "dns"},
+		"db>dns:53/udp":      {CellClosed, dropped, "laptop"},
+		"db>dns:53":          {CellClosed, dropped, "dns"},
+		"dns>db:5432":        {CellOpen, answered, ""},
+		"dns>db:5432/udp":    {CellOpen, answered, ""},
+		"laptop>db:5432":     {CellClosed, noRoute, "dns"},
+		"laptop>db:5432/udp": {CellClosed, noRoute, "dns"},
+		"dns>db:9000":        {CellClosed, dropped, "db"},
+		"laptop>db:9000":     {CellClosed, noRoute, "db"},
+	}
+	if len(run.Matrix.Cells) != len(want) {
+		t.Errorf("%d cells, want %d", len(run.Matrix.Cells), len(want))
+	}
+	for p, w := range want {
+		c := cellAt(t, run, p)
+		control := ""
+		if c.Control != nil && c.Control.Alive {
+			control = c.Control.From
+		}
+		if c.State != w.state || ended(c.Outcome) != w.ended || control != w.control {
+			t.Errorf("%s is %s, %s, control %q (%s %s), want %s, %s, control %q", p, c.State, ended(c.Outcome), control, c.Cause, c.Reason, w.state, w.ended, w.control)
+		}
+	}
+}

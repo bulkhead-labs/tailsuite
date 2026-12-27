@@ -78,10 +78,13 @@ and adds tailsuite's marker.
 - **Each sentence is written once, in Go** (`internal/runner/headline.go`).
   The terminal prints it, the JSON carries it in `headline`, and the page
   shows it word for word. The page still parses no prose.
-- **The sentences quote nothing from the user's files**, so #143 can print
-  them on a job page. A rule is "grant 1", as the page's list of rules calls
-  it. The one exception repeats the run's own flag, or the name of the one
-  test the page was asked to run.
+- **Only one sentence can repeat text the user wrote**: the first line of a
+  narrowed run, which says what narrowed it. That's the value of `--run`, the
+  labels of `--only` or of a profile's `only:` in `lab.yaml`, or the name of
+  the one test the page was asked to run. A pull request can change
+  `lab.yaml`, so #143 must escape the line before it goes on a job page.
+- **Nothing else is quoted from the user's files.** A rule is "grant 1", as
+  the page's list of rules calls it.
 - **They go first when a path was counted and no test failed.** A failed test
   always goes first. Go decides, and saves it as `leads`.
 - **It's written last, and again if the results are taken back**, so it can't

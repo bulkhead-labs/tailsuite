@@ -163,13 +163,9 @@ func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progre
 		sem <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-sem }()
-			c := &m.Cells[i]
-			if cells.Err() == nil {
-				r.cell(cells, c)
-			}
-			// What the limit cut short looks like a failed probe, or a dead
-			// control. A cell that has all its evidence keeps it.
-			if cells.Err() != nil && c.State != CellOpen && c.State != CellClosed {
+			if c := &m.Cells[i]; cells.Err() == nil {
+				r.cell(cells, c, late)
+			} else {
 				c.notProven("out-of-time", late)
 			}
 			prog.one()
@@ -212,25 +208,36 @@ func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progre
 
 // cell probes one path, as a test's pair is probed. When the engine's copy
 // of the policy isn't exact for the pair, it's probed only if what gets
-// through would still prove something.
-func (r *runner) cell(ctx context.Context, c *CellResult) {
+// through would still prove something. late is what to say if ctx ends
+// before the cell has its evidence.
+func (r *runner) cell(ctx context.Context, c *CellResult, late string) {
 	if len(c.needs.Refused) > 0 && !c.needs.OpenProvable {
 		c.refuse("")
 		return
 	}
 	pp := suite.PlannedPair{Pair: suite.Pair{From: c.From, To: c.To}, Probe: c.Probe, Needs: c.needs}
-	c.settle(r.half(ctx, pp, c.Port, c.Protocol))
+	h := r.half(ctx, pp, c.Port, c.Protocol)
+	if ctx.Err() == nil {
+		late = ""
+	}
+	c.settle(h, late)
 }
 
 // settle turns what the traffic did into the cell's state. Closed asks for
 // all of it: the half was blocked, which half says only when the
 // destination's filter was read and might not have admitted the source; its
 // control answered; and the engine's copy is exact for the pair.
-func (c *CellResult) settle(h HalfResult) {
+//
+// late, unless it's empty, says that time ran out before the half came back.
+// What that cut short looks like a failed probe, or a dead control, so the
+// cell is out of time. One that has all its evidence keeps it.
+func (c *CellResult) settle(h HalfResult, late string) {
 	c.Outcome = h.Outcome
 	switch {
 	case h.Saw == sawReached:
 		c.State = CellOpen
+	case h.Saw != sawBlocked && late != "":
+		c.notProven("out-of-time", late)
 	case len(c.needs.Refused) > 0:
 		if h.Saw == sawBlocked {
 			c.refuse("blocked, but ")

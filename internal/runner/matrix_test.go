@@ -52,7 +52,7 @@ func TestCellState(t *testing.T) {
 	}
 	for name, c := range cases {
 		cell := newCell(path("laptop>db:5432", c.needs))
-		cell.settle(c.half)
+		cell.settle(c.half, "")
 		if cell.State != c.state || cell.Cause != c.cause {
 			t.Errorf("%s: %s %q, want %s %q", name, cell.State, cell.Cause, c.state, c.cause)
 		}
@@ -71,6 +71,25 @@ func TestCellState(t *testing.T) {
 		}
 		if cell.State == CellClosed && (cell.Control == nil || !cell.Control.Alive) {
 			t.Errorf("%s: closed with the control %+v", name, cell.Control)
+		}
+
+		// The same half, back just after time ran out: a cell with all its
+		// evidence keeps it, and any other gives the time as its reason.
+		const late = "the matrix ran out of time"
+		end := newCell(path("laptop>db:5432", c.needs))
+		end.settle(c.half, late)
+		state, cause, reason := c.state, c.cause, cell.Reason
+		if c.half.Saw != sawReached && c.half.Saw != sawBlocked {
+			state, cause, reason = CellUnknown, "out-of-time", late
+			if len(c.needs.Refused) > 0 {
+				state, cause, reason = CellRefused, "engine", late+"; "+c.needs.Refused[0]
+			}
+		}
+		if end.State != state || end.Cause != cause || end.Reason != reason {
+			t.Errorf("%s, at the limit: %s %q (%s), want %s %q (%s)", name, end.State, end.Cause, end.Reason, state, cause, reason)
+		}
+		if end.Outcome != c.half.Outcome {
+			t.Errorf("%s, at the limit: the evidence is gone", name)
 		}
 	}
 }
@@ -394,8 +413,11 @@ func TestMatrixOutOfTime(t *testing.T) {
 	if want := []string{"open ", "closed ", "UNKNOWN out-of-time", "REFUSED engine", "UNKNOWN out-of-time", "REFUSED engine"}; !slices.Equal(got, want) {
 		t.Errorf("cells %q, want %q", got, want)
 	}
-	if r := run.Matrix.Cells[2].Reason; !strings.Contains(r, "300ms") {
-		t.Errorf("the reason doesn't name the limit: %q", r)
+	// Each says so, one cut short past a left-out rule included.
+	for _, c := range run.Matrix.Cells[2:] {
+		if !strings.Contains(c.Reason, "300ms") || strings.Contains(c.Reason, "deadline") {
+			t.Errorf("%s to %s:%d doesn't name the limit: %q", c.From, c.To, c.Port, c.Reason)
+		}
 	}
 	if n := s.count("probe laptop>server:9000"); n != 0 {
 		t.Errorf("%d probes started after the limit", n)

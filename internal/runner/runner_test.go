@@ -326,7 +326,7 @@ func TestUnprove(t *testing.T) {
 	dead := newCell(path("laptop>db:9"))
 	dead.notProven("control-dead", "no control")
 	past := newCell(path("bobs-laptop>server:81", ruleLeftOut))
-	past.settle(HalfResult{Saw: sawReached})
+	past.settle(HalfResult{Saw: sawReached}, "")
 	run.Matrix.Cells = append(run.Matrix.Cells, dead, past)
 	run.Unprove("the policy changed")
 	if want := (MatrixSummary{Unknown: 8, Refused: 3}); *run.Matrix.Summary != want {

@@ -7,7 +7,8 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
 [0043](0043-tailscale-engine-and-cleanup.md),
 [0044](0044-tofu-export-and-roundtrip.md) and
 [0045](0045-release-pipeline.md). Amends 0044's journey note and wires
-0043's nightly compiled-filter check.
+0043's nightly compiled-filter check. Updated 2026-12-27 (#139): the
+journey also runs the `wide-open` template.
 
 ## Context
 
@@ -61,7 +62,10 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
   6. a deterministic scripted change in `tests/journey/scripted-change.json`
      (add a grant opening laptop→db TCP 5432) makes `test --json` exit 1
      and the deny test `laptops can't reach the database` report FAIL;
-  7. `down` exits 0, `.tailsuite/lab.json` is gone, and no containers or
+  7. `init --template wide-open` and `test --json --strict` on a lab of its
+     own exit 0, with both tests passed and all nine declared paths open
+     (added 2026-12-27, #139);
+  8. `down` exits 0, `.tailsuite/lab.json` is gone, and no containers or
      networks carry the run's Docker label.
 - **Pending steps are explicit stubs**, never PASS: `import` (#36, M5),
   `tofu_plan_zero_changes` (#36/#20, M5), `blast_radius_diff` (#33, M2),

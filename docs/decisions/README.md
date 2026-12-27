@@ -36,7 +36,7 @@ table in the same PR.
 | [0027](0027-embedded-agent.md) | The tailsuite binary carries the node agent | Accepted 2026-10-26; built into releases by 0045 |
 | [0028](0028-review-tiers.md) | Reviews are sized to the PR | Accepted 2026-10-26 |
 | [0029](0029-stacked-prs-need-reapproval.md) | A stacked pull request needs a fresh approval once the one below merges | Accepted 2026-10-26; amended by 0037 |
-| [0030](0030-the-cli.md) | The CLI, and how its commands share a lab | Accepted 2026-10-26; amended by 0033, 0032, 0038, 0043, 0044 and 0048 |
+| [0030](0030-the-cli.md) | The CLI, and how its commands share a lab | Accepted 2026-10-26; amended by 0033, 0032, 0038, 0043, 0044 and 0048; updated 2026-12-27 (the `wide-open` template) |
 | [0031](0031-the-local-ui-built.md) | The local UI, as built | Accepted 2026-10-26; amended by 0035, 0036, 0038 and 0041 |
 | [0032](0032-the-opentofu-module.md) | The OpenTofu module, the allow-list, and the run directory | Accepted 2026-10-26; amended by 0043, 0044 and 0045 |
 | [0033](0033-up-start-and-stop-options.md) | How `up` starts and stops: detach, clean, and lab.yaml's defaults | Accepted 2026-10-26 |
@@ -52,6 +52,6 @@ table in the same PR.
 | [0043](0043-tailscale-engine-and-cleanup.md) | The Tailscale throwaway-tailnet engine and its cleanup job | Accepted 2026-12-21; amends 0016, 0021, 0030, 0032 and 0038; amended by 0048 |
 | [0044](0044-tofu-export-and-roundtrip.md) | Exporting tofu and the round-trip check | Accepted 2026-12-21; amends 0014, 0030 and 0032 |
 | [0045](0045-release-pipeline.md) | The release pipeline: GoReleaser, a helper, install script, formula, container, signatures and verification | Accepted 2026-12-22; amends 0005, 0013, 0018, 0027 and 0032; amended by 0047 |
-| [0046](0046-journey-suite-and-ci-triggers.md) | The user-journey suite, its CI triggers, sanitized fixtures, quarantine and the bare-grants compiled-filter check | Accepted 2026-12-22; amends 0043 and 0044; builds on 0001, 0008, 0013, 0018, 0021, 0045 |
+| [0046](0046-journey-suite-and-ci-triggers.md) | The user-journey suite, its CI triggers, sanitized fixtures, quarantine and the bare-grants compiled-filter check | Accepted 2026-12-22; amends 0043 and 0044; builds on 0001, 0008, 0013, 0018, 0021, 0045; updated 2026-12-27 (the `wide-open` step) |
 | [0047](0047-github-app-tap-token.md) | The tap token from a GitHub App, its private key in `release`; GHCR stays a classic PAT | Accepted 2026-12-23; revised 2026-12-25; amends 0013 and 0045 |
 | [0048](0048-matrix-run.md) | The matrix run: every device pair on every declared port, and what open and closed mean | Accepted 2026-12-27; amends 0016, 0025, 0026, 0030 and 0043 |

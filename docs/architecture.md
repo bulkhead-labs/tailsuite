@@ -63,8 +63,9 @@
   binary on real Docker/headscale: init, `up --detach` with the local UI
   link, `test --json`, the UI page and one-time link, `export tofu` into a
   fresh project with `runner.Compare`, a deterministic scripted change
-  that makes the deny test FAIL with exit 1, and teardown with no
-  leftover labelled Docker resources. Pending import/plan/diff/deploy/
+  that makes the deny test FAIL with exit 1, the `wide-open` template with
+  its nine declared paths open, and teardown with no leftover labelled
+  Docker resources. Pending import/plan/diff/deploy/
   re-import steps are explicit SKIPPED stubs tied to #36/#20/#33/#34
   (unproven, never PASS); a pending command appearing fails until
   promoted. `tests/journey/fixtures/prod/` holds the first sanitized
@@ -204,8 +205,8 @@ matrix never fails a run, not even there.
 A test checks one path the user named. The matrix checks them all: after
 the tests, `tailsuite test` probes one **cell** for each ordered pair of
 different devices and each `listen:` entry of the destination
-([0048](decisions/0048-matrix-run.md)). The `startup` template has nine.
-Cells come from `lab.yaml` alone, so a port nobody declared has none. A
+([0048](decisions/0048-matrix-run.md)). Both templates have the same
+nine; in `wide-open`, all nine are open. Cells come from `lab.yaml` alone, so a port nobody declared has none. A
 cell is probed exactly as a test's pair is, with the listener's own
 protocol, and ends in one of four states:
 
@@ -315,7 +316,7 @@ Built ([0030](decisions/0030-the-cli.md)); `up`, `test`, `down` and
 
 | Command | Does |
 |---|---|
-| `tailsuite init --template <name> [--nix] [dir]` | Writes a project from a template embedded in the binary, never over an existing one. `--nix` adds a flake pinning this release and OpenTofu |
+| `tailsuite init --template <name> [--nix] [dir]` | Writes a project from a template embedded in the binary, never over an existing one: `startup` (the default), or `wide-open`, the same devices and ports under a policy that allows everything. `--nix` adds a flake pinning this release and OpenTofu |
 | `tailsuite up [--profile <name>] [--engine <name>] [--detach] [--clean] [--no-browser] [--no-redirect-file]` | Starts the lab, with the embedded node agent, and holds it until Ctrl-C, which tears it down. `--detach` holds it in a background process instead, until `down`; `--clean` first tears down this project's earlier labs; `lab.yaml`'s `up:` sets both defaults ([0033](decisions/0033-up-start-and-stop-options.md)). While it holds the lab, it serves the local UI and opens it in the browser (not in CI, or with `--no-browser`; `--no-redirect-file` skips the redirect file); localhost only, behind a one-time link, and Enter prints a fresh one ([0017](decisions/0017-local-ui.md), [0031](decisions/0031-the-local-ui-built.md)). The page can run the suite, a profile or one test on the lab it holds, one run at a time ([0038](decisions/0038-page-runs.md)); the UI closes before the lab tears down |
 | `tailsuite test [--profile <name>] [--engine <name>] [--only <label>] [--skip <label>] [--run <regex>] [--strict] [--json] [--junit <file>]` | Runs the suite on the lab `up` holds, after applying the current policy, or on a lab of its own. Then checks every device pair on every declared port ([0048](decisions/0048-matrix-run.md)), unless `--run` or `--only` (or the profile's `only:`) narrows the run. The profile picks the engine, the tests and the strictness, and flags override it. The page's Run bar uses the same path ([0038](decisions/0038-page-runs.md)). Exit codes: 0 fine, 1 a FAIL, 2 no test proven or unproven under strict, 3 couldn't run ([0015](decisions/0015-test-file-labels-profiles.md)); the matrix never changes them |
 | `tailsuite capabilities [--json]` | Prints what each engine does natively, after a rewrite, or refuses ([0016](decisions/0016-engine-interface-capabilities.md)) |
@@ -422,6 +423,7 @@ One signed Go binary, built by GoReleaser ([0005](decisions/0005-go-single-binar
   download by version and SHA-256; tools through the locked flake.
 - **OpenTofu** is fetched pinned and checksummed when it isn't installed.
 
-Templates live in the binary. Not built yet: a public quick-start template
+The templates, `startup` and `wide-open`, live in the binary
+(`internal/templates`). Not built yet: a public quick-start template
 repository, generated from the same source on each release and never edited
 by hand (M7, [#148](https://github.com/bulkhead-labs/tailsuite/issues/148)).

@@ -261,7 +261,7 @@ func (l *lowerer) rule(section string, i int) ruleOutcome {
 			kind := policy.KindOf(name, l.p.Hosts)
 			switch {
 			case kind == policy.IPSet:
-				return drop(engine.IPSets, "it names an IP set ("+name+"), and IP sets are refused until M2")
+				return drop(engine.IPSets, "it names an IP set ("+name+"), and IP sets are refused until M4")
 			case name == "autogroup:shared":
 				return drop(engine.AutogroupShared, "it names autogroup:shared, which API-only tailnets don't have")
 			case name == "autogroup:member" || name == "autogroup:self":
@@ -313,7 +313,7 @@ func (l *lowerer) rule(section string, i int) ruleOutcome {
 	case "grants":
 		l.srcPosture(base, len(l.p.Grants[i].SrcPosture), change)
 		if len(l.p.Grants[i].App) > 0 {
-			change(engine.Inexact, engine.AppGrants, base+"/app", "the lab doesn't exercise application capabilities yet (M2)")
+			change(engine.Inexact, engine.AppGrants, base+"/app", "the lab doesn't exercise application capabilities yet (M4)")
 		}
 	case "acls":
 		l.srcPosture(base, len(l.p.ACLs[i].SrcPosture), change)
@@ -757,7 +757,7 @@ func (l *lowerer) sections() {
 	for _, s := range []section{
 		{"/tests", engine.PolicyTests, "tailsuite runs the policy's own tests itself, with real traffic (0015)", false},
 		{"/sshTests", engine.PolicyTests, "tailsuite runs the policy's own tests itself, with real traffic (0015)", false},
-		{"/ipsets", engine.IPSets, "IP sets are refused until M2; the rules that name one are left out too", false},
+		{"/ipsets", engine.IPSets, "IP sets are refused until M4; the rules that name one are left out too", false},
 		{"/postures", engine.Posture, "posture is refused until M4; the conditions that name one are left out too", false},
 		{"/attrConfig", engine.AttrConfig, "API-only tailnets in this test organization aren't permitted to use attrConfig (research 0006); #57 settles it", true},
 		{"/externalTailnets", engine.ExternalTailnets, "API-only tailnets have no external tailnets to share with", true},

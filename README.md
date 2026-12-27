@@ -20,8 +20,10 @@ the lockdown works on every pull request, and deploys it through OpenTofu.
 > ([0049](docs/decisions/0049-udp-and-icmp-probes.md)), checks every device
 > pair on every declared port ([0048](docs/decisions/0048-matrix-run.md)) and
 > starts with how many of those paths are open
-> ([0050](docs/decisions/0050-the-headline.md)), and `init` has the
-> `wide-open` template. The user-journey suite and its CI tiers are built
+> ([0050](docs/decisions/0050-the-headline.md)), `diff` says which of them a
+> change opens or closes ([0051](docs/decisions/0051-the-diff.md)), and
+> `init` has the `wide-open` template. The user-journey suite and its CI
+> tiers are built
 > ([0046](docs/decisions/0046-journey-suite-and-ci-triggers.md)); its
 > import and deploy steps remain explicitly unproven stubs until those
 > milestones land. Follow along on the
@@ -45,6 +47,7 @@ tailsuite init --template startup   # a project folder you own; --nix for a pinn
 tailsuite up                        # the lab plus a local UI in your browser, until Ctrl-C
                                     # press Run the tests on the page, or in another terminal:
 tailsuite test --profile pr         # (in another terminal) real HTTP, TCP, UDP and pings today; allow and deny, both proven
+tailsuite diff --base origin/main   # which paths to declared ports your change opens or closes, proven on two labs
 tailsuite export tofu [dest]        # write tofu/ from the declared model (the shipped module and tagged devices)
 tailsuite import tailscale          # read-only: your tailnet as a project, with OpenTofu
 tailsuite deploy                    # lab tests → tofu plan → blast-radius diff → apply
@@ -141,8 +144,8 @@ The tiers are in [the plan](docs/plan.md#test-and-release-tiers) and
   verifies the GoReleaser snapshot archive, then drives the extracted
   binary through init, `up --detach`, `test --json`, the UI link, `export
   tofu` into a fresh project with `runner.Compare`, a scripted change that
-  must FAIL the deny test, and teardown. Pending import/plan/diff/deploy
-  steps report `SKIPPED` and "not proven" until their issues land.
+  must FAIL the deny test, `diff` on that change, and teardown. Pending
+  import/plan/deploy steps report `SKIPPED` and "not proven" until their issues land.
 - **Real Tailscale (nightly / branch-run):**
   `scripts/journey.sh --engine tailscale --record-fixtures` and
   `go test -count=1 -tags tailscale ./internal/engine/tailscale -run

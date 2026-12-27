@@ -46,6 +46,11 @@ Usage:
                  [--skip <label>] [--run <regex>] [--strict] [--json] [--junit <file>]
                                                     run the suite, then every device
                                                     against every declared port
+  tailsuite diff --base <git ref> [--profile <name>] [--engine <name>] [--json]
+                                                    which paths to declared ports this
+                                                    version opens or closes, compared
+                                                    with a commit: each is checked on a
+                                                    lab of its own
   tailsuite down [--run <id> | --all]                tear down the lab, a run, or every run
   tailsuite upgrade tofu [--force]                   put this release's tofu/tailsuite.tf in
                                                     place, keeping tailnet.auto.tfvars
@@ -54,14 +59,15 @@ Usage:
   tailsuite capabilities [--json]                    what each engine supports
   tailsuite version                                  print the version
 
-up, test, down and export tofu work on the project in the current folder,
+up, test, diff, down and export tofu work on the project in the current folder,
 or the one --dir names. test uses the lab up holds, or starts one for the
 run. --run and --only leave the check of every device against every
-declared port out.
+declared port out. diff needs git, and never fetches.
 
 Exit codes: 0 fine, 1 a test failed, 2 no test proven (or unproven results
 under --strict), 3 tailsuite couldn't run. Only tests decide between 0, 1
-and 2: a path that's open or closed never fails a run.
+and 2: a path that's open or closed never fails a run, and diff exits 0
+whatever changed.
 
 The plan: https://github.com/bulkhead-labs/tailsuite/blob/main/docs/plan.md
 `
@@ -93,6 +99,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return cmdUp(ctx, rest, stdout, stderr)
 	case "test":
 		return cmdTest(ctx, rest, stdout, stderr)
+	case "diff":
+		return cmdDiff(ctx, rest, stdout, stderr)
 	case "down":
 		return cmdDown(ctx, rest, stdout, stderr)
 	case "upgrade":

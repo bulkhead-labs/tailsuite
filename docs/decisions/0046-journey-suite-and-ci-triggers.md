@@ -8,7 +8,8 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
 [0044](0044-tofu-export-and-roundtrip.md) and
 [0045](0045-release-pipeline.md). Amends 0044's journey note and wires
 0043's nightly compiled-filter check. Updated 2026-12-27 (#139): the
-journey also runs the `wide-open` template.
+journey also runs the `wide-open` template. Updated 2026-12-27 (#140): the
+blast-radius diff is a required step, so 9 are implemented and 4 pending.
 
 ## Context
 
@@ -62,13 +63,19 @@ journey also runs the `wide-open` template.
   6. a deterministic scripted change in `tests/journey/scripted-change.json`
      (add a grant opening laptop→db TCP 5432) makes `test --json` exit 1
      and the deny test `laptops can't reach the database` report FAIL;
-  7. `init --template wide-open` and `test --json --strict` on a lab of its
+  7. `diff --base HEAD --json` on that change, made but not committed in a
+     git repository of its own, exits 0 and reports laptop→db TCP 5432 as
+     the one path that opens, six unchanged, and the two REFUSED paths
+     apart; `git status` is the same after, and neither lab is left on
+     Docker (added 2026-12-27, #140,
+     [0051](0051-the-diff.md));
+  8. `init --template wide-open` and `test --json --strict` on a lab of its
      own exit 0, with both tests passed and all nine declared paths open
      (added 2026-12-27, #139);
-  8. `down` exits 0, `.tailsuite/lab.json` is gone, and no containers or
+  9. `down` exits 0, `.tailsuite/lab.json` is gone, and no containers or
      networks carry the run's Docker label.
 - **Pending steps are explicit stubs**, never PASS: `import` (#36, M5),
-  `tofu_plan_zero_changes` (#36/#20, M5), `blast_radius_diff` (#140, M2),
+  `tofu_plan_zero_changes` (#36/#20, M5),
   `deploy_second_headscale` (#34, M6), and `reimport` (#36/#34, M5). Each
   reports `SKIPPED`, its issue URL/number, milestone and "unproven". The
   harness probes each pending command (`tailsuite <command> --help`): the

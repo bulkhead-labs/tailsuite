@@ -13,7 +13,12 @@ Status: **accepted** (2026-12-27). Built in #138. Amends:
   IP sets and app grants (#144), and pinned addresses on headscale (#67),
   are M4, not M2.
 
-Amended by [0049](0049-udp-and-icmp-probes.md): a declared UDP port has cells too.
+Amended by:
+
+- [0049](0049-udp-and-icmp-probes.md) (2026-12-27): a declared UDP port has
+  cells too;
+- [0051](0051-the-diff.md) (2026-12-27): the cells are probed in two waves,
+  and `tailsuite diff` runs the matrix with no tests.
 
 Adds to [0015](0015-test-file-labels-profiles.md) (what a narrowed run
 leaves out, and that a cell never changes the exit code),
@@ -101,6 +106,10 @@ itself, not at something inside it.
   not even under `--strict`. The matrix has no error of its own: a lost
   session or an unreadable filter makes that cell UNKNOWN. A `tofu/` that
   applies more than tailsuite's module makes every cell REFUSED.
+- **One cell for each pair of devices first, then the rest** (0051). When
+  two devices first send to each other at the same moment, an allowed path
+  can read UNKNOWN (#155). The order brings the tunnels up from one end at a
+  time. It adds no probe and changes no evidence.
 - **64 cells at a time, five minutes in all.** What isn't settled by then
   is UNKNOWN (`out-of-time`). The tests keep their 8 at a time.
 - **The matrix ends in time to save the run.** A run that outlasts its
@@ -234,5 +243,5 @@ All on a real headscale 0.29.6 lab with the `startup` template, on
 - **Undeclared ports and ICMP have no cell**, and nor does UDP until #56
   adds listeners and probes for it. **It does since 0049.**
 - **Every pair is probed.** Grouping like devices is #22.
-- **A narrowed run has no matrix**, so a diff (#140) must say "not
-  checked" there, never show an empty one.
+- **A narrowed run has no matrix.** `tailsuite diff` has no flag that narrows
+  it, and a missing matrix is an error there, never an empty diff (0051).

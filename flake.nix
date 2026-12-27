@@ -65,6 +65,8 @@
           postCheck = ''
             go test ./internal/agentbin
           '';
+          # `tailsuite diff` reads the base with git, and so do its tests.
+          nativeCheckInputs = [ pkgs.gitMinimal ];
           # The package's tests fail unless both agents are embedded.
           env.TAILSUITE_REQUIRE_AGENT = "1";
           env.CGO_ENABLED = "0";

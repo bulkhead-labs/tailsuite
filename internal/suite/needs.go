@@ -22,6 +22,12 @@ type Needs struct {
 	// Refusals are the same reasons, one each, as fields, for the UI to
 	// say in plain words.
 	Refusals []Refusal
+	// OpenProvable says traffic that gets through proves the pair's path is
+	// open, even when Refused isn't empty: every reason there is a whole
+	// rule the engine's copy leaves out. A rule only ever allows, so a copy
+	// without some of them allows no more than the policy does. Traffic
+	// that's blocked still proves nothing: a rule left out might allow it.
+	OpenProvable bool
 }
 
 // Refusal is one reason a pair is REFUSED.
@@ -48,11 +54,53 @@ type Planner struct {
 	t    model.Tailnet
 	caps engine.Capabilities
 	low  engine.Lowering
+	// leftOut are the rules the engine's copy leaves out whole, by their
+	// pointer as rule.pointer gives it. leftOutAt are the same places in
+	// the file's own spelling, as the lowering's changes give them.
+	leftOut   map[string]bool
+	leftOutAt map[string]bool
 }
 
 // NewPlanner computes needs for an engine.
 func NewPlanner(t model.Tailnet, caps engine.Capabilities, low engine.Lowering) *Planner {
-	return &Planner{t: t, caps: caps, low: low}
+	pl := &Planner{t: t, caps: caps, low: low}
+	pl.findLeftOut()
+	return pl
+}
+
+// findLeftOut finds the rules the engine's copy leaves out whole: those a
+// removal points at (engine.Change). A removal inside a rule, such as its
+// posture condition, leaves a rule that allows more than the user's, so it
+// doesn't count. Nor does an ACL whose action isn't accept.
+func (pl *Planner) findLeftOut() {
+	pl.leftOut, pl.leftOutAt = map[string]bool{}, map[string]bool{}
+	if pl.t.Policy == nil {
+		return
+	}
+	removed := map[string]bool{}
+	for _, c := range pl.low.Changes {
+		if c.Kind == engine.Removed {
+			removed[c.Pointer] = true
+		}
+	}
+	pol := &pl.t.Policy.Policy
+	for _, r := range pl.rules(pol, true) {
+		if r.section == "acls" && pol.ACLs[r.index].Action != "accept" {
+			continue
+		}
+		if at := pl.filePointer(r.pointer()); removed[at] {
+			pl.leftOut[r.pointer()], pl.leftOutAt[at] = true, true
+		}
+	}
+}
+
+// filePointer is a rule's pointer in the file's own spelling, as the
+// lowerings write it.
+func (pl *Planner) filePointer(canonical string) string {
+	if at, ok := pl.t.Policy.FilePointer(canonical); ok {
+		return at
+	}
+	return canonical
 }
 
 // Needs computes what a pair of a test needs. It always over-approximates
@@ -62,7 +110,12 @@ func NewPlanner(t model.Tailnet, caps engine.Capabilities, low engine.Lowering) 
 func (pl *Planner) Needs(t Test, p Pair) Needs {
 	type reason struct{ why, rule string }
 	need := map[engine.Capability]reason{}
+	n := Needs{OpenProvable: true}
 	add := func(c engine.Capability, why, rule string) {
+		// Every rule counts here, not only the first that needs c.
+		if pl.caps.Support(c) == engine.Refused && !pl.leftOut[rule] {
+			n.OpenProvable = false
+		}
 		if _, ok := need[c]; !ok {
 			need[c] = reason{why, rule}
 		}
@@ -98,7 +151,6 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 		}
 	}
 
-	var n Needs
 	for c := range need {
 		n.All = append(n.All, c)
 	}
@@ -113,6 +165,9 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 	// pair refuses it, whatever the capability's row says.
 	for _, c := range pl.low.Changes {
 		if pl.changeTouches(c, p) {
+			if c.Kind != engine.Removed || !pl.leftOutAt[c.Pointer] {
+				n.OpenProvable = false
+			}
 			n.Refused = append(n.Refused, fmt.Sprintf("%s's copy of the policy %s %s (%s): %s", pl.low.Engine, verb(c.Kind), c.Pointer, c.Capability, c.Reason))
 			n.Refusals = append(n.Refusals, Refusal{Engine: pl.low.Engine, Capability: c.Capability, Rule: c.Pointer, Change: verb(c.Kind)})
 		}

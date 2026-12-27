@@ -104,6 +104,10 @@ body { margin: 0; background: var(--bh-bg); color: var(--bh-text); }
 .A-top { display: grid; gap: 18px; padding: 26px var(--pad) 0; }
 .A-head h1 { font: 800 clamp(38px, 10cqi, 60px)/0.95 var(--bh-font-head); text-transform: uppercase; letter-spacing: 0.01em; text-wrap: balance; }
 .A-head p { font-size: 17px; margin-top: 8px; }
+/* What the paths and the policy say (decision 0050): no verdict color. */
+.A-open { display: grid; gap: 6px; font-size: 17px; max-width: 76ch; overflow-wrap: anywhere; }
+.A-open h2 { font: 800 clamp(30px, 7.5cqi, 44px)/1 var(--bh-font-head); text-transform: uppercase; letter-spacing: 0.01em; text-wrap: balance; }
+.A-open .A-unit { margin-top: 4px !important; }
 .A-tally { display: flex; gap: 4px; max-width: 760px; }
 .seg { flex: 1 1 0; min-width: 84px; font: 12.5px/1.3 var(--bh-font-mono); }
 .seg-bar { display: block; height: 12px; border-radius: 2px; margin-bottom: 5px; }

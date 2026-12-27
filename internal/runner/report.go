@@ -20,7 +20,9 @@ func WriteJSON(w io.Writer, r *Run) error {
 
 // WriteText writes the run for a person: every test with its result, then
 // the unproven ones listed apart, so they're never read as passes (0015),
-// then what reaches what, with the unproven paths apart too (0048).
+// then what reaches what, with the unproven paths apart too (0048). The
+// headline goes first, or after the tests when one failed or no path was
+// counted (0050).
 func WriteText(w io.Writer, r *Run) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "tailsuite test: %s, profile %s", r.Version, r.Profile)
@@ -28,6 +30,9 @@ func WriteText(w io.Writer, r *Run) error {
 		b.WriteString(", strict")
 	}
 	b.WriteString("\n\n")
+	if r.Headline != nil && r.Headline.Leads {
+		b.WriteString(r.Headline.lines() + "\n")
+	}
 	for _, t := range r.Tests {
 		if t.Skipped != "" {
 			fmt.Fprintf(&b, "  %-7s %s (%s)\n", "skipped", t.Name, t.Skipped)
@@ -52,6 +57,9 @@ func WriteText(w io.Writer, r *Run) error {
 	}
 	s := r.Summary
 	fmt.Fprintf(&b, "\n%d passed, %d failed, %d unknown, %d refused, %d skipped\n", s.Pass, s.Fail, s.Unknown, s.Refused, s.Skipped)
+	if r.Headline != nil && !r.Headline.Leads {
+		b.WriteString("\n" + r.Headline.lines())
+	}
 	if r.Matrix != nil {
 		writeMatrix(&b, r.Matrix)
 		if len(r.Warnings) > 0 || r.Exit == 1 || r.Exit == 2 {
@@ -98,18 +106,13 @@ func (c CellResult) target() string {
 }
 
 // writeMatrix writes a line for each declared port, with who reaches it,
-// then the paths that weren't proven, by reason.
+// then the paths that weren't proven, by reason. With no path it writes
+// nothing: the headline has said why.
 func writeMatrix(b *strings.Builder, m *Matrix) {
-	b.WriteString("\nWhat reaches what: ")
-	switch {
-	case m.Skipped != "":
-		fmt.Fprintf(b, "not checked (%s)\n", m.Skipped)
-		return
-	case len(m.Cells) == 0 || m.Summary == nil:
-		b.WriteString("no path to check: that takes two devices, and a listen: entry in lab.yaml\n")
+	if len(m.Cells) == 0 || m.Summary == nil {
 		return
 	}
-	fmt.Fprintf(b, "%d open, %d closed, %d unknown, %d refused\n", m.Summary.Open, m.Summary.Closed, m.Summary.Unknown, m.Summary.Refused)
+	fmt.Fprintf(b, "\nWhat reaches what: %d open, %d closed, %d unknown, %d refused\n", m.Summary.Open, m.Summary.Closed, m.Summary.Unknown, m.Summary.Refused)
 
 	var targets []string
 	byTarget := map[string][]CellResult{}

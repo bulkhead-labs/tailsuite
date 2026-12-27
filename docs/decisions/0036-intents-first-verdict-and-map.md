@@ -9,10 +9,12 @@ Amends [0035](0035-map-lines-rules-and-lock.md) in part: a map line is
 keyed by direction and intent and carries chips per port and verdict;
 the lock goes with zoom, pan and dragging. Amended by
 [0038](0038-page-runs.md): the view isn't built only once, and the page
-gains the Run bar and the per-test button; and by
-[0049](0049-udp-and-icmp-probes.md), which adds pings, and words a row from the
-protocol that decided it. For #93, carrying #91's
-commits. #33's M2 headline and reachability matrix stay open.
+gains the Run bar and the per-test button. Amended by
+[0049](0049-udp-and-icmp-probes.md): pings, and a row worded from the
+protocol that decided it. Amended by [0050](0050-the-headline.md): three
+lines on open paths, written in Go, go above the headline when no test
+failed. For #93, carrying #91's commits. The reachability matrix on the page
+(#142) stays open.
 
 ## Context
 
@@ -107,7 +109,9 @@ The design rounds on #93, against the synthetic startup template:
   holds the outcomes, the capability names (the only copy), the rule
   sentences, the policy port labels and a cause table keyed by cause
   code. Unknown or old causes show the runner's free text; the page
-  never matches on reason strings.
+  never matches on reason strings. The one exception is 0050's three
+  lines, which the terminal and the JSON carry too: Go writes them, and
+  the page prints them as they come.
 
 ### The map
 

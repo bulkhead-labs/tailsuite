@@ -68,7 +68,7 @@ journey also runs the `wide-open` template.
   8. `down` exits 0, `.tailsuite/lab.json` is gone, and no containers or
      networks carry the run's Docker label.
 - **Pending steps are explicit stubs**, never PASS: `import` (#36, M5),
-  `tofu_plan_zero_changes` (#36/#20, M5), `blast_radius_diff` (#33, M2),
+  `tofu_plan_zero_changes` (#36/#20, M5), `blast_radius_diff` (#140, M2),
   `deploy_second_headscale` (#34, M6), and `reimport` (#36/#34, M5). Each
   reports `SKIPPED`, its issue URL/number, milestone and "unproven". The
   harness probes each pending command (`tailsuite <command> --help`): the

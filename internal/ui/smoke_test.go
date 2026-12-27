@@ -171,7 +171,19 @@ func TestSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script, err := filepath.Abs("testdata/smoke.py")
+	inBrowser(t, "smoke.py", dir, link, link2, link3, "/out/results.json")
+	select {
+	case <-traded2:
+	default:
+		t.Error("the pasted link's traded channel didn't close")
+	}
+}
+
+// inBrowser runs one of testdata's scripts in the pinned Playwright image,
+// with dir as /out. The script gets args, then the screenshots folder or "".
+func inBrowser(t *testing.T, script, dir string, args ...string) {
+	t.Helper()
+	testdata, err := filepath.Abs("testdata")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,24 +199,18 @@ func TestSmoke(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	args := []string{"run", "--rm", "--network", "host", "--memory", "1g", "--memory-swap", "1g",
+	run := []string{"run", "--rm", "--network", "host", "--memory", "1g", "--memory-swap", "1g",
 		"--name", fmt.Sprintf("tailsuite-ui-smoke-%d-%s", os.Getpid(), filepath.Base(dir)),
-		"-v", filepath.Dir(script) + ":/smoke:ro", "-v", dir + ":/out"}
+		"-v", testdata + ":/smoke:ro", "-v", dir + ":/out"}
 	if shots != "" {
-		args = append(args, "-v", os.Getenv("TAILSUITE_SMOKE_SHOTS")+":/shots")
+		run = append(run, "-v", os.Getenv("TAILSUITE_SMOKE_SHOTS")+":/shots")
 	}
-	args = append(args, playwrightImage, "sh", "-c",
-		`pip install -q --break-system-packages --require-hashes --no-deps -r /smoke/requirements.txt && exec python3 /smoke/smoke.py "$0" "$1" "$2" /out/results.json "$3"`,
-		link, link2, link3, shots)
-	cmd := exec.Command("docker", args...) //nolint:gosec,noctx // G204: fixed arguments and this test's own paths
+	run = append(run, playwrightImage, "sh", "-c",
+		`pip install -q --break-system-packages --require-hashes --no-deps -r /smoke/requirements.txt && exec python3 "/smoke/$0" "$@"`, script)
+	cmd := exec.Command("docker", append(append(run, args...), shots)...) //nolint:gosec,noctx // G204: fixed arguments and this test's own paths
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)
 	if err != nil {
 		t.Fatal(err)
-	}
-	select {
-	case <-traded2:
-	default:
-		t.Error("the pasted link's traded channel didn't close")
 	}
 }

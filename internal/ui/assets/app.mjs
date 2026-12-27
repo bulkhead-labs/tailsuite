@@ -151,6 +151,19 @@ function Tally({ c, tests }) {
   </div>`;
 }
 
+// OpenPaths is what the run says of the paths and the policy (decision
+// 0050). The runner wrote these sentences, and the page prints them as they
+// are: it never works one out from the cells. No color, which means a
+// verdict here, and an open path isn't one.
+function OpenPaths({ h }) {
+  return html`<section class="A-open" data-leads=${String(h.leads)}>
+    <h2>${h.title}</h2>
+    ${h.detail && html`<p>${h.detail}</p>`}
+    <p>${h.policy}</p>
+    ${h.detail && html`<p class="A-unit">A path is one device reaching one other on one port and protocol that lab.yaml declares.</p>`}
+  </section>`;
+}
+
 // Row is one intent: its sentence, the verdict and what the traffic did,
 // then the test it came from in its author's words.
 function Row({ r, onHot, canRun, disabled, onRunTest }) {
@@ -393,6 +406,7 @@ function App() {
     ? html`<b>results</b> from the last run · ${run.version}, profile <b>${run.profile}</b>${run.strict ? ", strict" : ""}`
     : html`<b>lab up</b>, no run yet`;
   const failed = of("failed"), untested = of("untested"), held = of("held");
+  const open = run && run.headline; // a run saved by an older version has none
   const onRunTest = (name) => startRun(name);
   return html`<div class="ui A A-side">
     <header class="bar"><span class="brand">tailsuite</span>
@@ -402,8 +416,10 @@ function App() {
       <b>The suite couldn't be planned.</b><ul>${view.problems.map((p) => html`<li>${p}</li>`)}</ul></section>`}
     ${view && html`
       <div class="A-top">
+        ${open && open.leads && html`<${OpenPaths} h=${open} />`}
         <${Headline} c=${c} canRun=${canRun} />
         ${!c.waiting && c.total > 0 && html`<${Tally} c=${c} tests=${c.tests} />`}
+        ${open && !open.leads && html`<${OpenPaths} h=${open} />`}
         ${(canRun || (job && job.status !== "idle")) && html`<${RunBar}
           job=${job} canRun=${canRun} busy=${busy} offline=${offline}
           profiles=${profiles} chosen=${chosen} onProfile=${setProfile}

@@ -17,9 +17,10 @@ the lockdown works on every pull request, and deploys it through OpenTofu.
 > client in `TAILSCALE_OAUTH_CLIENT_ID/SECRET`, on Tailscale throwaway
 > tailnets (`--engine tailscale` or a profile that names it). On `main`,
 > not yet in a release, `test` also sends UDP and pings
-> ([0049](docs/decisions/0049-udp-and-icmp-probes.md)) and checks every
-> device pair on every declared port
-> ([0048](docs/decisions/0048-matrix-run.md)), and `init` has the
+> ([0049](docs/decisions/0049-udp-and-icmp-probes.md)), checks every device
+> pair on every declared port ([0048](docs/decisions/0048-matrix-run.md)) and
+> starts with how many of those paths are open
+> ([0050](docs/decisions/0050-the-headline.md)), and `init` has the
 > `wide-open` template. The user-journey suite and its CI tiers are built
 > ([0046](docs/decisions/0046-journey-suite-and-ci-triggers.md)); its
 > import and deploy steps remain explicitly unproven stubs until those
@@ -51,8 +52,14 @@ tailsuite deploy                    # lab tests → tofu plan → blast-radius d
 
 There are two templates, both synthetic. `startup` is a small team's
 policy, with tests for what it allows and blocks. `wide-open` has the same
-devices under the allow-all rule a new tailnet starts with: run its tests,
-see every declared path open, then narrow the policy and watch paths close.
+devices under the allow-all rule a new tailnet starts with. Run its tests,
+and the terminal and the page both start with this:
+
+> **All 9 paths checked are open.**
+> 4 devices. 3 of the open paths reach an admin port (Postgres, 5432).
+> This policy is allow-all: grant 1 lets every device reach every other on every port.
+
+Then narrow the policy and watch paths close.
 
 - **Real, not mocked.** Real `tailscaled` in containers, on a real control
   plane: [headscale](https://github.com/juanfont/headscale), or a throwaway
@@ -67,7 +74,9 @@ see every declared path open, then narrow the policy and watch paths close.
 - **Every path, not only the ones you thought to test.** After your tests,
   `tailsuite test` tries every pair of devices on every port `lab.yaml`
   declares, and says which are open, which are closed, and which this lab
-  can't prove.
+  can't prove. It starts with the count, any open path to an admin port such
+  as SSH or Postgres, and whether the policy is allow-all. A path it couldn't
+  prove is never counted as closed.
 - **OpenTofu owns the config; tailsuite owns the machines.** The module that
   configures the lab is the one that configures production. On headscale,
   for now, tailsuite applies the module's values itself.

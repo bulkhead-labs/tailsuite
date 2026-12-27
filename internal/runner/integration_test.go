@@ -367,7 +367,7 @@ func TestTheStartupMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run.Matrix = nil
+	run.Matrix, run.Headline = nil, nil // the headline is the matrix's, summed up
 	if diffs := Compare(without, run); diffs != nil || run.Exit != 0 {
 		t.Errorf("the matrix changed the tests' run (exit %d): %q", run.Exit, diffs)
 	}

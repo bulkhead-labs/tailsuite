@@ -6,7 +6,7 @@
 import { h } from "./vendor/preact.mjs";
 import { useEffect, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
-import { shortPort, sideSelector } from "./words.mjs";
+import { chipPort, shortPort, sideSelector } from "./words.mjs";
 
 const html = htm.bind(h);
 
@@ -40,8 +40,8 @@ export function lines(view, rows, policy) {
   const out = [...by.values()].map((l) => {
     const chips = new Map();
     for (const r of l.claims) {
-      const k = `${r.test.port}:${r.state}`;
-      if (!chips.has(k)) chips.set(k, { port: r.test.port ? String(r.test.port) : "no port", v: r.state, count: 0, policy: false });
+      const port = chipPort(r.test), k = `${port}:${r.state}`;
+      if (!chips.has(k)) chips.set(k, { port, v: r.state, count: 0, policy: false });
       chips.get(k).count++;
     }
     for (const p of l.policies) {

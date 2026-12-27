@@ -45,7 +45,7 @@ func TestSmoke(t *testing.T) {
 	// The reverse test makes the map have a cycle (server → laptop beside
 	// laptop → server), so the layout has to handle one.
 	d := p.Lab.Devices["laptop"]
-	d.Listen = append(d.Listen, project.Listen{Proto: "tcp", Port: 443})
+	d.Listen = append(d.Listen, project.Listen{Proto: "tcp", Port: 443}, project.Listen{Proto: "udp", Port: 443})
 	p.Lab.Devices["laptop"] = d
 	tests, err := suite.ReadDir(p.Dir)
 	if err != nil {
@@ -54,7 +54,15 @@ func TestSmoke(t *testing.T) {
 	tests = append(tests, suite.Test{
 		Name: "the server can't reach the laptop on TCP 443", From: "server", To: "laptop",
 		Port: 443, Expect: suite.Deny, Source: suite.SourceTests, Where: "tests/startup.yaml:32",
-		Comment: "The laptop's admin port is for Alice only.", Protocols: []string{"tcp"},
+		Comment: "The laptop's admin port is for Alice only.", Protocols: []string{"tcp"}, Probe: "tcp",
+	}, suite.Test{
+		Name: "the server can't reach the laptop on UDP 443", From: "server", To: "laptop",
+		Port: 443, Expect: suite.Deny, Source: suite.SourceTests, Where: "tests/startup.yaml:39",
+		Protocols: []string{"udp"}, Probe: "udp",
+	}, suite.Test{
+		Name: "laptops can't ping the database", From: "laptop", To: "db",
+		Expect: suite.Deny, Source: suite.SourceTests, Where: "tests/startup.yaml:46",
+		Protocols: []string{"icmp"}, Probe: "icmp",
 	})
 	tests = append(tests, suite.PolicyTests(p.Tailnet.Policy)...)
 	planned, err := suite.Build(p, tests, e.Capabilities(), low)

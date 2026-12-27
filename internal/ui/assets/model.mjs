@@ -3,7 +3,7 @@
 // the same thing. Verdicts are held, failed or untested (UNKNOWN, REFUSED,
 // skipped, waiting); nothing unproven ever becomes held (0001).
 import {
-  CAUSE, MEANING, protocols, onWords, up, unique, andList, stop, capFirst,
+  CAUSE, MEANING, PING_RULE, protocols, onWords, isPing, verb, up, unique, andList, stop, capFirst,
   ruleAt, portLabel, untested, sideSelector,
 } from "./words.mjs";
 
@@ -84,7 +84,7 @@ export function verdictWords(row) {
 }
 
 export function sentence(row) {
-  return `${row.from} should ${row.deny ? "not " : ""}connect to ${row.to} on ${row.on}`;
+  return `${row.from} should ${row.deny ? "not " : ""}${row.verb} ${row.to}${row.on && ` on ${row.on}`}`;
 }
 
 // isPort says whether a string is a port, range or wildcard a rule can
@@ -111,10 +111,11 @@ export function rulePorts(r) {
 
 // portCovers says whether a port spec ("*", "80", "tcp:80", "8000-9000",
 // "tcp:*") covers the test's port and protocols. A bare port matches
-// both protocols.
+// both protocols, and any port at all lets a ping through (0049).
 function portCovers(p, t) {
   if (p === "*") return true;
   if (p === "app") return false;
+  if (isPing(t)) return true;
   const ps = protocols(t).map((x) => x.toLowerCase());
   const i = p.indexOf(":");
   let spec = p;
@@ -216,39 +217,80 @@ function whereFor(t, view) {
   return t.where || "";
 }
 
-// saysText is what the traffic did, for a row that held or failed.
+// didWords is what the traffic did over some protocols: "laptop connected to
+// dns on UDP 53", "laptop couldn't ping db". how is " over HTTP", or "".
+function didWords(row, protos, got, how = "") {
+  if (protos.includes("icmp")) return `${row.from} ${got ? "pinged" : "couldn't ping"} ${row.to}`;
+  return `${row.from} ${got ? "connected" : "couldn't connect"} to ${row.to}${how} on ${onWords({ port: row.port, protocols: protos })}`;
+}
+
+// upWords says who the target answered while it blocked the test's source.
+// A control stands for its own protocol only, so two protocols whose
+// controls differ are both named.
+function upWords(row, halves) {
+  const who = halves.map((h) => {
+    const self = h.control.from === row.to;
+    if (h.protocol === "icmp") return self ? "its own ping" : `${h.control.from}'s ping`;
+    return self ? "itself" : h.control.from;
+  });
+  const said = unique(who).length === 1
+    ? who[0] + (who.length > 1 ? ` on ${andList(halves.map((h) => up(h.protocol)))}` : "")
+    : andList(who.map((w, i) => `${w} on ${up(halves[i].protocol)}`));
+  return `it answered ${said}`;
+}
+
+const isUp = (h) => !!(h.control && h.control.alive);
+
+// restText is what the halves that didn't decide the row saw, so no
+// protocol the test covers goes unsaid.
+function restText(halves) {
+  return halves.map((h) => {
+    const proto = up(h.protocol);
+    if (h.saw === "blocked") return ` ${proto} was blocked.`;
+    if (h.cause === "no-listener") return ` ${proto} wasn't probed: nothing listens for it in the lab.`;
+    return ` ${proto} ${h.outcome ? "isn't proven" : "wasn't probed"}${h.reason ? ` (${stop(h.reason)})` : ""}.`;
+  }).join("");
+}
+
+// saysText is what the traffic did, for a row that held or failed. It names
+// the protocols that decided it: a deny fails on the one that got through.
 function saysText(view, row, pair) {
   if (!pair) return "";
-  const t = row.test, deny = t.expect === "deny";
-  const halves = pair.halves || [];
-  const first = halves[0] ? halves[0].protocol : protocols(t)[0];
-  const on = t.port ? `${up(first)} ${t.port}` : "a port that can't be probed";
+  const t = row.test, halves = pair.halves || [];
+  const reached = halves.filter((h) => h.saw === "reached");
+  const some = (hs) => (hs.length > 0 ? hs.map((h) => h.protocol) : protocols(t));
+  if (row.state === "held" && !row.deny) {
+    const http = reached.length === 1 && reached[0].protocol === "tcp" && (reached[0].probe || pair.probe) === "http";
+    return didWords(row, some(reached), true, http ? " over HTTP" : "") + "." + restText(halves.filter((h) => h.saw !== "reached"));
+  }
   if (row.state === "held") {
-    if (!deny) {
-      const blind = halves.find((h) => h.saw === "unknown");
-      const also = blind ? ` ${up(blind.protocol)} wasn't probed${blind.reason ? ` (${stop(blind.reason)})` : ""}.` : "";
-      return `${row.from} connected to ${row.to}${pair.probe === "http" ? " over HTTP" : ""} on ${on}.` + also;
-    }
-    const ctl = halves.find((h) => h.control && h.control.alive);
-    if (ctl) {
-      const c = ctl.control;
-      return `${row.from} couldn't connect to ${row.to} on ${on}. ${row.to} was up (it answered ${c.from === row.to ? "itself" : c.from}), so the block is real.`;
-    }
-    return `${row.from} couldn't connect to ${row.to} on ${on}.`;
+    const did = didWords(row, some(halves), false);
+    if (halves.length === 0 || !halves.every(isUp)) return did + ".";
+    return `${did}. ${row.to} was up (${upWords(row, halves)}), so the block is real.`;
+  }
+  if (row.state === "failed" && row.deny) {
+    const through = some(reached);
+    const by = allowedBy(view, row.from, row.to, { ...t, protocols: through });
+    const quote = by.map((r) => (r.comment ? `${r.id} (“${stop(r.comment)}”)` : r.id));
+    const why = quote.length
+      ? ` ${capFirst(andList(quote))} ${by.length > 1 ? "allow" : "allows"} it.`
+      : " No rule on the page explains it.";
+    const ping = isPing(t) ? ` ${PING_RULE} ${row.from} to ${row.to}.` : "";
+    return didWords(row, through, true) + "." + why + ping + restText(halves.filter((h) => reached.length > 0 && h.saw !== "reached"));
   }
   if (row.state === "failed") {
-    if (deny) {
-      const by = allowedBy(view, row.from, row.to, t);
-      const quote = by.map((r) => (r.comment ? `${r.id} (“${stop(r.comment)}”)` : r.id));
-      const why = quote.length
-        ? ` ${capFirst(andList(quote))} ${by.length > 1 ? "allow" : "allows"} it.`
-        : " No rule on the page explains it.";
-      return `${row.from} connected to ${row.to} on ${on}.` + why;
-    }
     const reason = pair.reason || t.reason || "";
-    return `${row.from} couldn't connect to ${row.to} on ${on}.` + (reason ? ` ${capFirst(stop(reason))}.` : "");
+    return didWords(row, some(halves), false) + "." + (reason ? ` ${capFirst(stop(reason))}.` : "");
   }
   return "";
+}
+
+// partText is what the other protocol of an unproven row did see. It isn't
+// a verdict: the row stays untested.
+function partText(row) {
+  const seen = ((row.pair && row.pair.halves) || []).filter((h) => h !== row.half && h.saw === "blocked" && isUp(h));
+  return seen.map((h) =>
+    `On ${up(h.protocol)}, ${row.from} was blocked (${row.to} was up: ${upWords(row, [h])}).`).join(" ");
 }
 
 function causeKey(row, code) {
@@ -268,7 +310,9 @@ function causeKey(row, code) {
       `${(e.refusal.rule || "").toLowerCase()}:${e.refusal.capability || ""}`)).sort();
     return `engine:${r.engine || ""}:${reasons.join("|")}`;
   }
-  if (code === "no-probe") return `no-probe:${row.half ? row.half.protocol : ""}:${row.half ? row.half.issue || "" : ""}`;
+  if (code === "no-listener" && row.half) return `no-listener:${row.to}:${row.half.protocol}:${row.port}`;
+  if (code === "no-probe") return `no-probe:${row.half.protocol}:${row.half.issue || ""}:${protocols(row.test).join("+")}`;
+  if (row.half) return `${code}:${row.half.protocol}`;
   if (code === "unproved" || code === "moved") return `${code}:${row.detail || ""}`;
   return code;
 }
@@ -413,6 +457,7 @@ export function rows(view, run) {
         from, to, loose,
         deny: t.expect === "deny",
         word: t.expect === "deny" ? "block" : "allow",
+        verb: verb(t),
         on: onWords(t),
         port: t.port,
         protocols: protocols(t),
@@ -435,6 +480,7 @@ export function rows(view, run) {
       row.verdictSays = verdictWords(row);
       row.says = (state === "held" || state === "failed") ? saysText(view, row, pair) : "";
       if (verdict === "untested") causeOf(row, view);
+      if (row.half) row.says = partText(row);
       row.why = verdict === "untested" ? whyFor(row) : null;
       return row;
     };

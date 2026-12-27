@@ -23,7 +23,14 @@ REFUSALS = [
     {"engine": "headscale", "capability": "ip-sets", "rule": "/grants/2"},
     {"engine": "headscale", "capability": "ip-sets", "rule": "/grants/2", "change": "leaves out"},
 ]
-NOUDP = "there's no udp probe yet (#56)"
+
+
+def no_udp(device, port):
+    return ("nothing listens on %s UDP %d in the lab; add `{ udp: %d }` to devices.%s.listen, or give the "
+            "policy's test `\"proto\": \"tcp\"` if only TCP matters" % (device, port, port, device))
+
+
+NOREPLY = "no reply to 3 datagrams in 3s: a timeout, not a refusal"
 NOROUTE = "no route: the policy gives the two devices no path, so they aren't peers"
 
 A = "engineers reach the web tier"
@@ -34,6 +41,8 @@ E = "policy tests[0]: alice@example.com → tag:prod:80"
 F = "policy tests[0]: alice@example.com → tag:db:5432"
 G = "policy tests[1]: carol@example.com → tag:prod:80"
 H = "the server can't reach the laptop on TCP 443"
+U = "the server can't reach the laptop on UDP 443"
+P = "laptops can't ping the database"
 
 # The reverse test H is planned in the view but omitted from this run, so
 # its row carries "not in the last run" and the map still has its cycle.
@@ -51,10 +60,10 @@ RUN = {
          ]},
         {"name": B, "source": "tests", "where": "tests/startup.yaml:11", "labels": ["source:tests", "probe:tcp"],
          "expect": "deny", "port": 5432, "from": "laptop", "to": "db", "protocols": ["tcp"],
-         "result": "FAIL", "reason": "expected deny, and the traffic got through",
+         "result": "FAIL", "reason": "expected deny, and the traffic got through over TCP",
          "pairs": [
              {"from": "laptop", "to": "db", "probe": "tcp", "result": "FAIL", "cause": "halves",
-              "reason": "expected deny, and the traffic got through",
+              "reason": "expected deny, and the traffic got through over TCP",
               "halves": [{"protocol": "tcp", "saw": "reached"}]},
          ]},
         {"name": C, "source": "tests", "where": "tests/startup.yaml:17", "labels": ["source:tests", "probe:tcp", "slow"],
@@ -75,27 +84,41 @@ RUN = {
          "protocols": ["tcp", "udp"], "result": "PASS",
          "pairs": [
              {"from": "laptop", "to": "server", "probe": "http", "result": "PASS", "cause": "halves",
-              "halves": [{"protocol": "tcp", "saw": "reached"},
-                         {"protocol": "udp", "saw": "unknown", "cause": "no-probe", "issue": 56,
-                          "reason": NOUDP}]},
+              "halves": [{"protocol": "tcp", "probe": "http", "saw": "reached"},
+                         {"protocol": "udp", "saw": "unknown", "cause": "no-listener",
+                          "reason": no_udp("server", 80)}]},
          ]},
         {"name": F, "source": "policy", "where": "/tests/0/deny/0", "labels": ["source:policy", "probe:tcp"],
          "expect": "deny", "port": 5432, "from": "alice@example.com", "to": "tag:db",
-         "protocols": ["tcp", "udp"], "result": "UNKNOWN", "reason": "tcp: " + NOROUTE + "; udp: " + NOUDP,
+         "protocols": ["tcp", "udp"], "result": "UNKNOWN", "reason": "tcp: " + NOROUTE + "; udp: " + no_udp("db", 5432),
          "pairs": [
              {"from": "laptop", "to": "db", "probe": "tcp", "result": "UNKNOWN", "cause": "halves",
-              "reason": "tcp: " + NOROUTE + "; udp: " + NOUDP,
+              "reason": "tcp: " + NOROUTE + "; udp: " + no_udp("db", 5432),
               "halves": [{"protocol": "tcp", "saw": "blocked", "reason": NOROUTE,
                           "control": {"from": "server", "alive": True}},
-                         {"protocol": "udp", "saw": "unknown", "cause": "no-probe", "issue": 56,
-                          "reason": NOUDP}]},
+                         {"protocol": "udp", "saw": "unknown", "cause": "no-listener",
+                          "reason": no_udp("db", 5432)}]},
          ]},
         {"name": G, "source": "policy", "where": "/tests/1/accept/0", "labels": ["source:policy"],
          "expect": "allow", "port": 80, "from": "carol@example.com", "to": "tag:prod",
          "protocols": ["tcp", "udp"], "result": "UNKNOWN", "cause": "unresolved", "identity": "no-device",
          "reason": "from carol@example.com: matches no device in the lab"},
+        {"name": U, "source": "tests", "where": "tests/startup.yaml:39", "labels": ["source:tests", "probe:udp"],
+         "expect": "deny", "port": 443, "from": "server", "to": "laptop", "protocols": ["udp"], "result": "PASS",
+         "pairs": [
+             {"from": "server", "to": "laptop", "probe": "udp", "result": "PASS", "cause": "halves",
+              "halves": [{"protocol": "udp", "probe": "udp", "saw": "blocked", "reason": NOREPLY,
+                          "control": {"from": "laptop", "alive": True}}]},
+         ]},
+        {"name": P, "source": "tests", "where": "tests/startup.yaml:46", "labels": ["source:tests", "probe:icmp"],
+         "expect": "deny", "from": "laptop", "to": "db", "protocols": ["icmp"], "result": "PASS",
+         "pairs": [
+             {"from": "laptop", "to": "db", "probe": "icmp", "result": "PASS", "cause": "halves",
+              "halves": [{"protocol": "icmp", "probe": "icmp", "saw": "blocked", "reason": NOROUTE,
+                          "control": {"from": "server", "alive": True}}]},
+         ]},
     ],
-    "summary": {"pass": 1, "fail": 1, "unknown": 2, "refused": 2, "skipped": 1}, "exit": 1,
+    "summary": {"pass": 3, "fail": 1, "unknown": 2, "refused": 2, "skipped": 1}, "exit": 1,
 }
 
 
@@ -110,7 +133,7 @@ _b["pairs"][0].update({
     "halves": [{"protocol": "tcp", "saw": "blocked", "reason": NOROUTE,
                 "control": {"from": "server", "alive": True}}],
 })
-RUN_PAGE["summary"]["pass"] = 2
+RUN_PAGE["summary"]["pass"] = 4
 RUN_PAGE["summary"]["fail"] = 0
 RUN_PAGE["exit"] = 0
 RUN_PAGE["warnings"] = ['skip "slwo" matches no test']
@@ -141,7 +164,7 @@ ONE["tests"].append({
     "from": "server", "to": "laptop", "protocols": ["tcp"],
     "skipped": "test " + ONE_TEST, "skippedBy": {"flag": "test", "value": ONE_TEST},
 })
-ONE["summary"] = {"pass": 1, "fail": 0, "unknown": 0, "refused": 0, "skipped": 7}
+ONE["summary"] = {"pass": 1, "fail": 0, "unknown": 0, "refused": 0, "skipped": 9}
 
 CTL = os.path.join(os.path.dirname(results), "ctl")
 
@@ -208,6 +231,8 @@ with sync_playwright() as p:
         "laptop should not connect to db on port 5432 (TCP and UDP)",
         "carol@example.com should connect to tag:prod on port 80 (TCP and UDP)",
         "server should not connect to laptop on TCP 443",
+        "server should not connect to laptop on UDP 443",
+        "laptop should not ping db",
     ]
     body = page.locator(".ui").inner_text()
     for s in sentences:
@@ -223,7 +248,7 @@ with sync_playwright() as p:
     check("grant 3" in notest_text and "not in this lab: ipset:office names no lab device" in notest_text,
           "the no-test pile lacks an undrawn rule and its note")
     # A deny row never names an allow rule.
-    for deny_test in (B, D, F, H):
+    for deny_test in (B, D, F, H, U, P):
         for src in page.locator('.row[data-test="%s"] .src' % deny_test).all_inner_texts():
             check("grant 1" not in src and "grant 3" not in src,
                   "a deny row names an allow rule: %r" % src)
@@ -241,7 +266,7 @@ with sync_playwright() as p:
           "picking a rule lit the deny wall")
     check(page.locator(".A-sec-notest").count() == 0, "picking a rule still showed the undrawn rule")
     page.locator(".A-pick button").click()
-    expect(page.locator(".row")).to_have_count(10)
+    expect(page.locator(".row")).to_have_count(12)
     expect(page.locator(".A-sec-notest")).to_contain_text("grant 3")
     # Before any run every line is dotted grey, and every chip idle.
     check(page.locator(".line.tone-idle").count() >= 6, "before a run the lines aren't grey")
@@ -266,13 +291,13 @@ with sync_playwright() as p:
         json.dump(RUN, f)
     expect(page.locator(".A-head h1")).to_have_text("1 intent failed.", timeout=10000)
     expect(page.locator(".state")).to_contain_text("results")
-    expect(page.locator(".row")).to_have_count(10)
+    expect(page.locator(".row")).to_have_count(12)
     # The tally counts the same intents the map's chips do, ghosts included.
     tally_total = page.evaluate("""() => [...document.querySelectorAll('.A-tally .seg-n')]
         .reduce((s, e) => s + Number(e.textContent), 0)""")
     chip_total = page.evaluate("""() => [...document.querySelectorAll('[data-chip-count]')]
         .reduce((s, e) => s + Number(e.getAttribute('data-chip-count')), 0)""")
-    check(tally_total == 10, "tally total is %s, want 10" % tally_total)
+    check(tally_total == 12, "tally total is %s, want 12" % tally_total)
     check(chip_total == tally_total, "chip total %s doesn't equal tally total %s" % (chip_total, tally_total))
     check(page.locator(".seg-failed .seg-n").inner_text() == "1", "the failed tally isn't 1")
     text = page.locator(".ui").inner_text()
@@ -303,22 +328,34 @@ with sync_playwright() as p:
     legend_text = page.locator(".legend:visible").first.inner_text()
     for w in ("couldn't set it up", "engine can't do it", "filter left it out"):
         check(w in legend_text, "legend lacks tag explanation %r" % w)
-    # The held deny carries its positive control; the held allow says UDP wasn't probed.
+    # A held deny carries its positive control, over its own protocol; the
+    # held allow says UDP wasn't probed.
     held_deny = page.locator('.row[data-test="%s"][data-from="laptop"][data-to="server"]' % D)
     expect(held_deny).to_contain_text("The block held.")
     expect(held_deny).to_contain_text("server was up (it answered itself)")
     held_allow = page.locator('.row[data-test="%s"][data-from="laptop"][data-to="server"]' % E)
     expect(held_allow).to_contain_text("The allow held.")
-    expect(held_allow).to_contain_text("UDP wasn't probed")
+    expect(held_allow).to_contain_text("laptop connected to server over HTTP on TCP 80. "
+                                       "UDP wasn't probed: nothing listens for it in the lab.")
+    expect(page.locator('.row[data-test="%s"]' % U)).to_contain_text(
+        "server couldn't connect to laptop on UDP 443. laptop was up (it answered itself), so the block is real.")
+    expect(page.locator('.row[data-test="%s"]' % P)).to_contain_text(
+        "laptop couldn't ping db. db was up (it answered server's ping), so the block is real.")
+    for port in ("ping", "UDP 443", "443"):
+        expect(page.locator('.chip[data-port="%s"]' % port)).to_have_count(1)
     failed = page.locator('.row[data-test="%s"]' % B)
     expect(failed).to_contain_text("The block failed.")
     expect(failed).to_contain_text("laptop connected to db on TCP 5432")
     # The piles: failed, couldn't be tested (grouped by cause), held, policy only.
-    udp = page.locator(".A-group").filter(has_text="tailsuite can't probe UDP yet")
+    udp = page.locator(".A-group").filter(has_text="Nothing listens on db's UDP 5432 in the lab")
     expect(udp).to_have_count(1)
     expect(udp).to_contain_text("The test covers TCP and UDP.")
-    expect(udp).to_contain_text("UDP couldn't be probed")
-    expect(udp).to_contain_text("Waits on #56")
+    expect(udp).to_contain_text("so UDP wasn't probed")
+    expect(udp).to_contain_text('Add { udp: 5432 } to devices.db.listen in lab.yaml, or give the policy\'s test '
+                                '"proto": "tcp" if only TCP matters.')
+    # The half that was read is said on the row, and is never a verdict.
+    expect(udp.locator(".row")).to_contain_text(
+        "Couldn't be tested here. On TCP, laptop was blocked (db was up: it answered server).")
     eng = page.locator(".A-group").filter(has_text="headscale can't copy grant 3")
     expect(eng).to_have_count(1)
     expect(eng).to_contain_text("an IP set")
@@ -364,16 +401,16 @@ with sync_playwright() as p:
     expect(page.locator(".A-pick")).to_contain_text("Showing 2 intents")
     expect(page.locator(".A-pick")).to_contain_text("laptop should connect to server")
     page.locator(".A-pick button").click()
-    expect(page.locator(".row")).to_have_count(10)
+    expect(page.locator(".row")).to_have_count(12)
     node_el = page.locator('.node[data-node="server"]')
     check(node_el.get_attribute("tabindex") == "0" and node_el.get_attribute("role") == "button",
           "a map node isn't keyboard focusable as a button")
     node_el.focus()
     page.keyboard.press("Space")
-    expect(page.locator(".A-pick")).to_contain_text("Showing 7 intents")
+    expect(page.locator(".A-pick")).to_contain_text("Showing 8 intents")
     expect(page.locator(".A-pick b")).to_have_text("everything from or to server")
     page.locator(".A-pick button").click()
-    expect(page.locator(".row")).to_have_count(10)
+    expect(page.locator(".row")).to_have_count(12)
 
     # Picking a line filters the piles and brings the Showing bar into view;
     # then picking a device filters them again.
@@ -383,22 +420,22 @@ with sync_playwright() as p:
     expect(page.locator(".row")).to_have_count(2)
     page.locator('.node[data-node="server"]').scroll_into_view_if_needed()
     page.locator('.node[data-node="server"]').click()
-    expect(page.locator(".A-pick")).to_contain_text("Showing 7 intents")
+    expect(page.locator(".A-pick")).to_contain_text("Showing 8 intents")
     expect(page.locator(".A-pick b")).to_have_text("everything from or to server")
-    expect(page.locator(".row")).to_have_count(7)
+    expect(page.locator(".row")).to_have_count(8)
     in_view = page.evaluate("""() => {
         const r = document.querySelector('.A-pick').getBoundingClientRect();
         return r.top >= 0 && r.bottom <= window.innerHeight;
     }""")
     check(in_view, "the Showing bar isn't in the viewport after picking a device")
     page.locator(".A-pick button").click()
-    expect(page.locator(".row")).to_have_count(10)
+    expect(page.locator(".row")).to_have_count(12)
     # A ghost for a test with no device in this lab filters to its one intent.
     page.locator(".ghost").first.click()
     expect(page.locator(".A-pick")).to_contain_text("Showing 1 intent")
     expect(page.locator(".row")).to_have_count(1)
     page.locator(".A-pick button").click()
-    expect(page.locator(".row")).to_have_count(10)
+    expect(page.locator(".row")).to_have_count(12)
 
     # Pointing at a row lights its line.
     row = page.locator('.row[data-test="%s"]' % B)
@@ -637,6 +674,98 @@ with sync_playwright() as p:
     check(any("grant 2" in t and "acl 3" not in t for t in edges["groupTitles"]),
           "single-reason group title wrong: %s" % edges["groupTitles"])
 
+    # What UDP and pings saw. A row is worded from the protocol that decided
+    # it, no protocol its test covers goes unsaid, and only a control over
+    # the same protocol shows a target up.
+    protos = page.evaluate("""async () => {
+        const { rows, groups, sentence, ruleCoversTest } = await import('/model.mjs');
+        const view = {
+            devices: [{name: 'a'}, {name: 'b'}, {name: 'c'}],
+            rules: [
+                {id: 'grant 1', pointer: '/grants/0', src: ['a'], dst: ['b'], ports: ['udp:53']},
+                {id: 'grant 2', pointer: '/grants/1', src: ['a'], dst: ['b'], ports: ['tcp:80']},
+                {id: 'grant 3', pointer: '/grants/2', src: ['a'], dst: ['b'], ports: ['app']},
+            ],
+            paths: [{from: 'a', to: 'b', ports: ['udp:53', 'tcp:80', 'app'], rules: ['grant 1', 'grant 2', 'grant 3']}],
+            tests: [],
+        };
+        const by = (from, alive = true) => ({from, alive});
+        const row = (expect, result, port, halves, reason) => rows(view, {profile: 'default', tests: [{
+            name: 'x', from: 'a', to: 'b', port, protocols: halves.map(h => h.protocol), expect, source: 'policy',
+            where: '/tests/0/deny/0', result, reason,
+            pairs: [{from: 'a', to: 'b', probe: halves[0].probe || '', result, cause: 'halves', reason, halves}],
+        }]})[0];
+        const tcp = (saw, more) => ({protocol: 'tcp', probe: 'tcp', saw, ...more});
+        const udp = (saw, more) => ({protocol: 'udp', probe: 'udp', saw, ...more});
+        const icmp = (saw, more) => ({protocol: 'icmp', probe: 'icmp', saw, ...more});
+        const ping = (expect, result, half, reason) => row(expect, result, 0, [half], reason);
+        const unknown = (half, port = 53) => row('deny', 'UNKNOWN', port, [half]);
+        const sctp = unknown({protocol: 'sctp', saw: 'unknown', cause: 'no-probe', reason: 'r'});
+        const why = (r) => [r.why.title, r.why.text, r.why.prove].join(' | ');
+        const failedPing = ping('deny', 'FAIL', icmp('reached'));
+        return {
+            onlyUDP: row('deny', 'FAIL', 53, [tcp('blocked', {control: by('c')}), udp('reached')]).says,
+            onlyTCP: row('deny', 'FAIL', 80, [tcp('reached'), udp('unknown', {cause: 'no-listener'})]).says,
+            both: row('deny', 'FAIL', 9, [tcp('reached'), udp('reached')]).says,
+            held: row('deny', 'PASS', 9, [tcp('blocked', {control: by('c')}), udp('blocked', {control: by('c')})]).says,
+            heldTwo: row('deny', 'PASS', 9, [tcp('blocked', {control: by('c')}), udp('blocked', {control: by('b')})]).says,
+            heldOne: row('deny', 'PASS', 9, [tcp('blocked', {control: by('c')}), udp('blocked', {control: by('b', false)})]).says,
+            allow: row('allow', 'PASS', 53, [tcp('blocked'), udp('reached')]).says,
+            allowBlocked: row('allow', 'FAIL', 9, [tcp('blocked'), udp('blocked')], 'why').says,
+            pinged: ping('allow', 'PASS', icmp('reached')).says,
+            pingHeld: ping('deny', 'PASS', icmp('blocked', {control: by('b')})).says,
+            pingFailed: failedPing.says,
+            pingSentence: sentence(failedPing),
+            pingRules: ping('allow', 'PASS', icmp('reached')).rules,
+            pingApp: ruleCoversTest(view.rules[2], {protocols: ['icmp']}),
+            sctp: why(sctp),
+            udpRefused: why(unknown(udp('unknown', {cause: 'target-refused'}))),
+            udpDead: why(unknown(udp('unknown', {cause: 'control-dead', control: by('b', false)}))),
+            pingDead: why(unknown(icmp('unknown', {cause: 'control-dead', control: by('b', false)}), 0)),
+            pingFilter: why(unknown(icmp('unknown', {cause: 'filter-may-admit'}), 0)),
+            noneProven: row('deny', 'UNKNOWN', 9, [
+                tcp('unknown', {cause: 'control-dead', control: by('b', false)}),
+                udp('unknown', {cause: 'no-listener'})]).says,
+            split: groups([
+                unknown(udp('unknown', {cause: 'control-dead'})), unknown(tcp('unknown', {cause: 'control-dead'})),
+                unknown(udp('unknown', {cause: 'no-listener'})), unknown(udp('unknown', {cause: 'no-listener'}), 54),
+            ]).length,
+        };
+    }""")
+    ping_rule = "Tailscale lets a ping through when any rule opens anything from "
+    for key, want in {
+        "onlyUDP": "a connected to b on UDP 53. Grant 1 allows it. TCP was blocked.",
+        "onlyTCP": "a connected to b on TCP 80. Grant 2 allows it. "
+                   "UDP wasn't probed: nothing listens for it in the lab.",
+        "both": "a connected to b on port 9 (TCP and UDP). No rule on the page explains it.",
+        "held": "a couldn't connect to b on port 9 (TCP and UDP). "
+                "b was up (it answered c on TCP and UDP), so the block is real.",
+        "heldTwo": "a couldn't connect to b on port 9 (TCP and UDP). "
+                   "b was up (it answered c on TCP and itself on UDP), so the block is real.",
+        "heldOne": "a couldn't connect to b on port 9 (TCP and UDP).",
+        "allow": "a connected to b on UDP 53. TCP was blocked.",
+        "allowBlocked": "a couldn't connect to b on port 9 (TCP and UDP). Why.",
+        "pinged": "a pinged b.",
+        "pingHeld": "a couldn't ping b. b was up (it answered its own ping), so the block is real.",
+        "pingFailed": "a pinged b. Grant 1 and grant 2 allow it. " + ping_rule + "a to b.",
+        "pingSentence": "a should not ping b",
+        "pingRules": ["grant 1", "grant 2"],
+        "pingApp": False,
+        "sctp": "tailsuite has no SCTP probe | The test covers SCTP. tailsuite sends TCP, UDP and pings, "
+                "so SCTP wasn't probed and the test isn't proven. | ",
+        "noneProven": "",
+        "split": 4,
+    }.items():
+        check(protos[key] == want, "%s = %r, want %r" % (key, protos[key], want))
+    for key, wants in {
+        "udpRefused": ["Port unreachable came back", "lab.yaml declares a UDP listener there"],
+        "udpDead": ["on that UDP port, so a dead service can't be ruled out"],
+        "pingDead": ["didn't answer the positive control's ping", "Check that the target answers pings"],
+        "pingFilter": ["The ping was blocked", ping_rule + "the source to the target."],
+    }.items():
+        for want in wants:
+            check(want in protos[key], "%s = %r, lacks %r" % (key, protos[key], want))
+
     # Light and dark, at desktop and phone widths; no sideways scroll.
     shots_by = [("light", 1280, "desktop-light"), ("dark", 1280, "desktop-dark"),
                 ("light", 390, "phone-light"), ("dark", 390, "phone-dark")]
@@ -661,12 +790,12 @@ with sync_playwright() as p:
     page.evaluate("scrollTo(0, 0)")
     # A reload keeps the session, without trading again.
     page.reload()
-    expect(page.locator(".row")).to_have_count(10, timeout=10000)
+    expect(page.locator(".row")).to_have_count(12, timeout=10000)
     expect(page.locator(".A-head h1")).to_have_text("1 intent failed.", timeout=10000)
     # A fresh link pasted into the open tab is traded, and leaves the address bar.
     page.goto(link2)
     page.wait_for_function("location.hash === ''", timeout=10000)
-    expect(page.locator(".row")).to_have_count(10, timeout=10000)
+    expect(page.locator(".row")).to_have_count(12, timeout=10000)
     check(not page.locator("[role=alert]").is_visible(), "an error after pasting a fresh link")
 
     # Page runs (decision 0038): Run by mouse and keyboard, busy/disabled,

@@ -49,7 +49,7 @@ func (s *scripted) StartNode(context.Context, sandbox.NodeSpec) (sandbox.Node, e
 func (s *scripted) Teardown(context.Context) error { return nil }
 
 func (s *scripted) addr(node string) netip.Addr {
-	return netip.AddrFrom4([4]byte{100, 64, 0, byte(slices.Index(s.nodes, node) + 1)})
+	return netip.AddrFrom4([4]byte{100, 64, 0, byte(slices.Index(s.nodes, node) + 1)}) //nolint:gosec // G115: a scripted lab has a handful of nodes
 }
 
 func (s *scripted) Nodes() []engine.Node {

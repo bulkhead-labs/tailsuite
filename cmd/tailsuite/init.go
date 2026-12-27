@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strings"
 
 	"github.com/bulkhead-labs/tailsuite/internal/templates"
 	"github.com/bulkhead-labs/tailsuite/internal/tofu"
@@ -12,7 +13,7 @@ import (
 
 func cmdInit(args []string, stdout, stderr io.Writer) int {
 	fs := flags("init", stderr)
-	tmpl := fs.String("template", "startup", "the template to start from")
+	tmpl := fs.String("template", "startup", "the `name` of the template to start from: "+strings.Join(templates.Names(), " or "))
 	nix := fs.Bool("nix", false, "also write flake.nix, pinning this tailsuite and OpenTofu")
 	if ok, code := parse(fs, args, 1); !ok {
 		return code

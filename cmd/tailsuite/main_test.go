@@ -39,7 +39,7 @@ func TestRun(t *testing.T) {
 		wantStdout string
 		wantStderr string
 	}{
-		{"no arguments prints the usage", nil, 0, "tailsuite init --template startup", ""},
+		{"no arguments prints the usage", nil, 0, "tailsuite init [--template <name>]", ""},
 		{"version", []string{"version"}, 0, "tailsuite ", ""},
 		{"--version", []string{"--version"}, 0, runtime.Version(), ""},
 		{"help", []string{"help"}, 0, "tailsuite version", ""},

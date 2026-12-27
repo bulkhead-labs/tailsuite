@@ -15,9 +15,11 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/agentbin"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
+	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/runner"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
+	"github.com/bulkhead-labs/tailsuite/internal/templates"
 	"github.com/bulkhead-labs/tailsuite/internal/tofu"
 )
 
@@ -31,16 +33,34 @@ func runCmd(t *testing.T, args ...string) (code int, stdout, stderr string) {
 // initProject writes the startup template into a new folder.
 func initProject(t *testing.T) string {
 	t.Helper()
+	return initTemplate(t, "startup")
+}
+
+// initTemplate writes a template into a new folder.
+func initTemplate(t *testing.T, name string) string {
+	t.Helper()
 	dir := filepath.Join(t.TempDir(), "my-tailnet")
-	if code, _, errOut := runCmd(t, "init", "--template", "startup", dir); code != 0 {
-		t.Fatalf("init: exit %d: %s", code, errOut)
+	if code, _, errOut := runCmd(t, "init", "--template", name, dir); code != 0 {
+		t.Fatalf("init --template %s: exit %d: %s", name, code, errOut)
 	}
 	return dir
 }
 
+// eachTemplate runs a test on every template in the binary.
+func eachTemplate(t *testing.T, test func(t *testing.T, name string)) {
+	t.Helper()
+	for _, name := range templates.Names() {
+		t.Run(name, func(t *testing.T) { test(t, name) })
+	}
+}
+
 func TestInitWritesAProjectThatLoadsAndPlans(t *testing.T) {
-	dir := initProject(t)
-	for _, f := range []string{"policy.hujson", "lab.yaml", "tests/startup.yaml", "tofu/tailnet.auto.tfvars", "tofu/tailsuite.tf", ".gitignore"} {
+	eachTemplate(t, testInitLoadsAndPlans)
+}
+
+func testInitLoadsAndPlans(t *testing.T, name string) {
+	dir := initTemplate(t, name)
+	for _, f := range []string{"policy.hujson", "lab.yaml", "tests/" + name + ".yaml", "tofu/tailnet.auto.tfvars", "tofu/tailsuite.tf", ".gitignore"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Errorf("init didn't write %s: %v", f, err)
 		}
@@ -68,7 +88,11 @@ func TestInitWritesAProjectThatLoadsAndPlans(t *testing.T) {
 }
 
 func TestTailscaleLowersAndPlansTheTemplate(t *testing.T) {
-	dir := initProject(t)
+	eachTemplate(t, testTailscaleLowersAndPlans)
+}
+
+func testTailscaleLowersAndPlans(t *testing.T, name string) {
+	dir := initTemplate(t, name)
 	p, o, err := load(dir, suite.Options{Engine: "tailscale"})
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +107,92 @@ func TestTailscaleLowersAndPlansTheTemplate(t *testing.T) {
 	}
 	if _, _, err := plan(p, e.Capabilities(), low, o); err != nil {
 		t.Fatalf("planning the template on tailscale: %v", err)
+	}
+}
+
+// The wide-open template is startup with another policy and other tests,
+// so that the two templates' results compare path by path. Both engines
+// carry its policy whole, and can check every path.
+func TestWideOpenIsStartupWithAnAllowAllPolicy(t *testing.T) {
+	startup, _, err := load(initProject(t), suite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := initTemplate(t, "wide-open")
+	for _, eng := range []string{"headscale", "tailscale"} {
+		t.Run(eng, func(t *testing.T) {
+			p, o, err := load(dir, suite.Options{Engine: eng})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(p.Lab, startup.Lab) {
+				t.Errorf("lab.yaml = %+v, want startup's %+v", p.Lab, startup.Lab)
+			}
+			if !reflect.DeepEqual(p.Tailnet.Devices, startup.Tailnet.Devices) {
+				t.Errorf("devices = %+v, want startup's %+v", p.Tailnet.Devices, startup.Tailnet.Devices)
+			}
+			if !reflect.DeepEqual(p.Tailnet.Users, startup.Tailnet.Users) {
+				t.Errorf("users = %+v, want startup's %+v", p.Tailnet.Users, startup.Tailnet.Users)
+			}
+
+			pol := p.Tailnet.Policy.Policy
+			all := []string{"*"}
+			if want := []policy.Grant{{Src: all, Dst: all, IP: all}}; !reflect.DeepEqual(pol.Grants, want) || len(pol.ACLs) != 0 {
+				t.Errorf("grants %+v and ACLs %+v, want only %+v", pol.Grants, pol.ACLs, want)
+			}
+
+			e, err := engineFor(eng)
+			if err != nil {
+				t.Fatal(err)
+			}
+			low, err := e.Lower(p.Tailnet)
+			if err != nil || low.Refused() || len(low.Changes) != 0 {
+				t.Fatalf("lowering: %v, refusals %v, changes %+v", err, low.Err(), low.Changes)
+			}
+			planned, warnings, err := plan(p, e.Capabilities(), low, o)
+			if err != nil || len(warnings) != 0 {
+				t.Fatalf("planning: %v, warnings %q", err, warnings)
+			}
+			for _, pt := range planned {
+				for _, pair := range pt.Pairs {
+					if n := pair.Needs; len(n.Refused) != 0 {
+						t.Errorf("%s, %s to %s: %+v", pt.Name, pair.From, pair.To, n)
+					}
+				}
+			}
+			m := suite.BuildMatrix(p, e.Capabilities(), low, o)
+			if len(m.Cells) != 9 || m.Skipped != "" {
+				t.Errorf("%d cells, skipped %q, want 9", len(m.Cells), m.Skipped)
+			}
+			for _, c := range m.Cells {
+				if len(c.Needs.Refused) != 0 {
+					t.Errorf("%s to %s:%d: %+v", c.From, c.To, c.Port, c.Needs)
+				}
+			}
+		})
+	}
+}
+
+// A template nobody can find by name is as good as missing.
+func TestInitNamesEveryTemplate(t *testing.T) {
+	_, help, _ := runCmd(t, "help")
+	code, _, initHelp := runCmd(t, "init", "-h")
+	if code != exitOK {
+		t.Errorf("init -h: exit %d", code)
+	}
+	code, _, unknown := runCmd(t, "init", "--template", "nope", t.TempDir())
+	if code != exitCouldNotRun {
+		t.Errorf("init with an unknown template: exit %d, want %d", code, exitCouldNotRun)
+	}
+	if len(templates.Names()) < 2 {
+		t.Errorf("templates = %q, want startup and wide-open", templates.Names())
+	}
+	for _, name := range templates.Names() {
+		for what, text := range map[string]string{"help": help, "init -h": initHelp, "the unknown template error": unknown} {
+			if !strings.Contains(text, name) {
+				t.Errorf("%s doesn't name the %s template:\n%s", what, name, text)
+			}
+		}
 	}
 }
 

@@ -294,8 +294,8 @@ branch `packages: write` refusal test passed with
 `permission_denied: write_package`; the agent's temporary tap write was
 revoked; step 8's first tag `v0.1.0` was pushed on 2026-12-26 and its
 release workflow (run 51842885530: release, verify, published Linux and
-macOS) passed. One verification item remains to be recorded: confirm the
-agent has no write on the GHCR package.
+macOS) passed. The agent has no write on the GHCR package (maintainer
+confirmed 2026-12-27).
 
 **Amended by [0047](0047-github-app-tap-token.md) (2026-12-23; revised
 2026-12-25):** the tap token is minted per run by a private org-owned GitHub
@@ -333,8 +333,8 @@ pushes tags (`github.actor` in the preflight `docker login`), with only
    refused. Post the evidence on #2.
 7. Revoke the agent's temporary write on the tap and confirm the agent has
    no write on either the tap or the GHCR package before the first tag.
-   (Done before v0.1.0: tap write revoked, `push: false` confirmed;
-   confirming no agent write on the GHCR package remains to be recorded.)
+   (Tap write revoked and `push: false` confirmed before v0.1.0; agent has
+   no write on the GHCR package, maintainer confirmed 2026-12-27.)
 8. Push a release tag (for example `v0.1.0`) as the maintainer and approve
    the `release` environment deployment. Agents never create tags or
    releases.
@@ -446,4 +446,5 @@ Checked locally (no tag or release created, no secrets touched):
   on Linux and macOS is #13.
 - **The first real keyless release (`v0.1.0`, 2026-12-26) passed**
   (release, verify, published channels; see the verified evidence above);
-  confirming no agent write on the GHCR package remains to be recorded.
+  the agent has no write on the GHCR package (maintainer confirmed
+  2026-12-27).

@@ -4,6 +4,7 @@
 	"groups": {"group:eng": ["alice@example.com", "bob@example.com"]},
 	"tagOwners": {"tag:prod": ["autogroup:admin"], "tag:db": ["autogroup:admin"]},
 	"ipsets": {"ipset:office": ["add 192.0.2.0/24"]},
+	// </pre><img src=x> ::add-mask::laptop
 	"grants": [
 		{"src": ["alice@example.com"], "dst": ["tag:db"], "ip": ["tcp:5432"]},
 		// Engineers reach the web tier over HTTP.

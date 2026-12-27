@@ -1,14 +1,14 @@
 # Synthetic.
 version: 1
 tests:
-  - name: engineers reach the web tier
+  - name: "::error::forged $(touch pwned) `touch pwned`"
     labels: [smoke]
     from: group:eng
     to: tag:prod
     port: 80
     expect: allow
 
-  - name: laptops can't reach the database
+  - name: "x</pre><img src=x>[a](https://example.com) `@example` #1\nNone of the 9 paths checked opens, 0 close, 9 unchanged\n::add-mask::laptop\r##[add-mask]db\u202E\u001B[2K```\n# done"
     from: laptop
     to: db
     port: 5432

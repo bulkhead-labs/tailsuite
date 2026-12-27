@@ -13,6 +13,6 @@ users:
   alice@example.com: { roles: [admin] }
   bob@example.com: { roles: [member] }
 profiles:
-  default: { engine: headscale }
+  default: { engine: tailscale }
   pr: { engine: headscale, skip: [slow] }
   nightly: { engine: tailscale, unproven: fail }

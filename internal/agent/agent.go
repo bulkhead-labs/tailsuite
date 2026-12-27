@@ -240,7 +240,7 @@ func (a *Agent) handle(ctx context.Context, req Request) Response {
 	resp := Response{ID: req.ID}
 	switch req.Op {
 	case OpHello:
-		resp.Hello = &Hello{Version: ProtocolVersion, Node: a.node}
+		resp.Hello = &Hello{Version: ProtocolVersion, Node: a.node, Addrs: interfaceAddrs()}
 	case OpSetListeners:
 		open, gen, err := a.SetListeners(req.Want)
 		resp.Listeners, resp.Generation = open, gen

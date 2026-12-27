@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,6 +98,16 @@ func TestHello(t *testing.T) {
 	}
 	if h.Node != "laptop" || h.Version != ProtocolVersion {
 		t.Errorf("hello = %+v", h)
+	}
+	// It says which interface holds each address.
+	lo := ""
+	for name, addrs := range h.Addrs {
+		if slices.Contains(addrs, netip.MustParseAddr("127.0.0.1")) {
+			lo = name
+		}
+	}
+	if ifi, err := net.InterfaceByName(lo); err != nil || ifi.Flags&net.FlagLoopback == 0 {
+		t.Errorf("addresses %v put 127.0.0.1 on %q, want the loopback interface", h.Addrs, lo)
 	}
 }
 
@@ -610,6 +621,9 @@ func TestBadProbeSpecs(t *testing.T) {
 		"a path with a query":          {Proto: ProtoHTTP, Host: "127.0.0.1", Port: web.Port, Path: "/health?ready=1"},
 		"a path with a fragment":       {Proto: ProtoHTTP, Host: "127.0.0.1", Port: web.Port, Path: "/a#b"},
 		"a path with an escape":        {Proto: ProtoHTTP, Host: "127.0.0.1", Port: web.Port, Path: "/a%20b"},
+		"a via too long for a name":    {Proto: ProtoTCP, Host: "127.0.0.1", Port: web.Port, Via: "sixteen-letters0"},
+		"a via with a slash":           {Proto: ProtoTCP, Host: "127.0.0.1", Port: web.Port, Via: "../lo"},
+		"a via with a space":           {Proto: ProtoTCP, Host: "127.0.0.1", Port: web.Port, Via: "lo 0"},
 	}
 	for name, spec := range bad {
 		if res, err := c.Probe(ctx, spec); err == nil {

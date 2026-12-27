@@ -61,6 +61,9 @@ func CheckProbeSpec(spec ProbeSpec) error {
 	if strings.ContainsAny(spec.Path, "?#%") {
 		return fmt.Errorf("probe: path %q has a query, fragment or escape; want a plain path", spec.Path)
 	}
+	if spec.Via != "" && !interfaceName(spec.Via) {
+		return fmt.Errorf("probe: via %q isn't a network interface's name", spec.Via)
+	}
 	if spec.Timeout < 0 {
 		return errors.New("probe: negative timeout")
 	}
@@ -82,11 +85,13 @@ func Probe(ctx context.Context, spec ProbeSpec) ProbeResult {
 	defer cancel()
 
 	start := time.Now()
-	var res ProbeResult
-	if spec.Proto == ProtoHTTP {
-		res = probeHTTP(ctx, spec)
-	} else {
-		res = probeTCP(ctx, spec)
+	res, ok := checkRoute(ctx, spec)
+	if ok {
+		if spec.Proto == ProtoHTTP {
+			res = probeHTTP(ctx, spec)
+		} else {
+			res = probeTCP(ctx, spec)
+		}
 	}
 	res.Total = Duration(time.Since(start))
 	return res
@@ -98,8 +103,7 @@ func target(spec ProbeSpec) string {
 
 func probeTCP(ctx context.Context, spec ProbeSpec) ProbeResult {
 	start := time.Now()
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "tcp", target(spec))
+	conn, err := dialer(spec.Via).DialContext(ctx, "tcp", target(spec))
 	if err != nil {
 		return failed(err)
 	}
@@ -139,11 +143,11 @@ func probeHTTP(ctx context.Context, spec ProbeSpec) ProbeResult {
 		return connected, Duration(connect)
 	}
 	start := time.Now()
-	dialer := &net.Dialer{}
+	dial := dialer(spec.Via).DialContext
 	transport := &http.Transport{
 		Proxy: nil, // never through a proxy: the probe is the traffic under test
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			conn, err := dialer.DialContext(ctx, network, addr)
+			conn, err := dial(ctx, network, addr)
 			if err == nil {
 				mu.Lock()
 				connected, connect = true, time.Since(start)

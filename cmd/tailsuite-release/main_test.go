@@ -65,6 +65,18 @@ func TestRenderCommands(t *testing.T) {
 		t.Errorf("install script mode = %v, %v", fi, err)
 	}
 
+	workflow := filepath.Join(dir, "tailsuite-pr.yml")
+	workflowTemplate := filepath.Join("..", "..", "action", "tailsuite-pr.yml.in")
+	if code, _, errOut := call(t, "user-workflow", "--version", testTag, "--commit", testCommit, "--template", workflowTemplate, "--out", workflow); code != 0 {
+		t.Fatalf("user-workflow: exit %d: %s", code, errOut)
+	}
+	if b, err := os.ReadFile(workflow); err != nil || !strings.Contains(string(b), "tailsuite/action@"+testCommit+" # "+testTag+"\n") {
+		t.Errorf("workflow file = %q, %v", b, err)
+	}
+	if code, _, _ := call(t, "user-workflow", "--version", testTag, "--template", workflowTemplate, "--out", workflow); code != 1 {
+		t.Errorf("user-workflow with no commit: exit %d, want 1", code)
+	}
+
 	formula := filepath.Join(dir, "Formula", "tailsuite.rb")
 	if code, _, errOut := call(t, "formula", "--version", testTag, "--checksums", checksums, "--out", formula); code != 0 {
 		t.Fatalf("formula: exit %d: %s", code, errOut)

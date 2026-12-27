@@ -34,7 +34,7 @@ const bannerWait = 500 * time.Millisecond
 // and never reports it as an outcome.
 func CheckProbeSpec(spec ProbeSpec) error {
 	switch spec.Proto {
-	case ProtoTCP, ProtoHTTP:
+	case ProtoTCP, ProtoHTTP, ProtoUDP:
 	default:
 		return fmt.Errorf("probe: unknown protocol %q", spec.Proto)
 	}
@@ -51,6 +51,9 @@ func CheckProbeSpec(spec ProbeSpec) error {
 	}
 	if spec.Port < 1 || spec.Port > 65535 {
 		return fmt.Errorf("probe: port %d out of range", spec.Port)
+	}
+	if spec.Path != "" && spec.Proto != ProtoHTTP {
+		return fmt.Errorf("probe: path %q on a %s probe; only http has one", spec.Path, spec.Proto)
 	}
 	if spec.Path != "" && !strings.HasPrefix(spec.Path, "/") {
 		return fmt.Errorf("probe: path %q doesn't start with /", spec.Path)
@@ -72,24 +75,27 @@ func CheckProbeSpec(spec ProbeSpec) error {
 
 // Probe runs one probe and reports what it saw. It never returns an
 // error: everything the lab can do is an outcome, and a spec that fails
-// CheckProbeSpec is an Error outcome that runs nothing.
-func Probe(ctx context.Context, spec ProbeSpec) ProbeResult {
+// CheckProbeSpec is an Error outcome that runs nothing. It's the agent's,
+// because the agent remembers which UDP source ports its probes have used.
+func (a *Agent) Probe(ctx context.Context, spec ProbeSpec) ProbeResult {
 	if err := CheckProbeSpec(spec); err != nil {
 		return ProbeResult{Outcome: Error, Detail: "bad probe spec: " + err.Error()}
 	}
-	timeout := time.Duration(spec.Timeout)
-	if timeout <= 0 {
-		timeout = DefaultProbeTimeout
+	if spec.Timeout <= 0 {
+		spec.Timeout = Duration(DefaultProbeTimeout)
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(spec.Timeout))
 	defer cancel()
 
 	start := time.Now()
 	res, ok := checkRoute(ctx, spec)
 	if ok {
-		if spec.Proto == ProtoHTTP {
+		switch spec.Proto {
+		case ProtoHTTP:
 			res = probeHTTP(ctx, spec)
-		} else {
+		case ProtoUDP:
+			res = a.probeUDP(ctx, spec)
+		default:
 			res = probeTCP(ctx, spec)
 		}
 	}

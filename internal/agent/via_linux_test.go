@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"net"
-	"net/netip"
 	"strings"
 	"syscall"
 	"testing"
@@ -15,7 +14,7 @@ import (
 func TestProbesThroughAnInterface(t *testing.T) {
 	ctx := context.Background()
 	c := session(t, newAgent(t, "server"))
-	open := []Listener{local(ProtoTCP, freePort(t)), local(ProtoHTTP, freePort(t))}
+	open := []Listener{local(ProtoTCP, freePort(t)), local(ProtoHTTP, freePort(t)), local(ProtoUDP, freeUDPPort(t))}
 	if _, _, err := c.SetListeners(ctx, open); err != nil {
 		t.Fatal(err)
 	}
@@ -33,32 +32,41 @@ func TestProbesThroughAnInterface(t *testing.T) {
 	}
 }
 
-// ownAddress is an address of this machine that isn't on lo.
-func ownAddress(t *testing.T) netip.Addr {
+// ownAddresses are this machine's addresses that aren't on lo.
+func ownAddresses(t *testing.T) []string {
 	t.Helper()
+	var out []string
 	for name, addrs := range interfaceAddrs() {
 		for _, a := range addrs {
 			if name != "lo" && a.Is4() && !a.IsLoopback() {
-				return a
+				out = append(out, a.String())
 			}
 		}
 	}
-	t.Skip("this machine has no IPv4 address beyond loopback")
-	return netip.Addr{}
+	if len(out) == 0 {
+		t.Skip("this machine has no IPv4 address beyond loopback")
+	}
+	return out
 }
 
 // The route to an address on another interface doesn't go through lo, so a
 // probe held to lo isn't sent, though something would answer it.
 func TestNoRouteThroughTheInterface(t *testing.T) {
 	ctx := context.Background()
-	addr := ownAddress(t).String()
 	c := session(t, newAgent(t, "server"))
-	open := []Listener{{Proto: ProtoTCP, Port: freePort(t)}, {Proto: ProtoHTTP, Port: freePort(t)}}
+	// Each listener holds the address it's probed on. On every address, a
+	// UDP listener answers from the one the kernel picks, and the host's own
+	// NAT rules can make that another.
+	var open []Listener
+	tcp, web, udp := freePort(t), freePort(t), freeUDPPort(t)
+	for _, addr := range ownAddresses(t) {
+		open = append(open, Listener{Proto: ProtoTCP, Port: tcp, Addr: addr}, Listener{Proto: ProtoHTTP, Port: web, Addr: addr}, Listener{Proto: ProtoUDP, Port: udp, Addr: addr})
+	}
 	if _, _, err := c.SetListeners(ctx, open); err != nil {
 		t.Fatal(err)
 	}
 	for _, l := range open {
-		spec := ProbeSpec{Proto: l.Proto, Host: addr, Port: l.Port}
+		spec := ProbeSpec{Proto: l.Proto, Host: l.Addr, Port: l.Port}
 		if res, err := c.Probe(ctx, spec); err != nil || res.Outcome != Success || res.NoRoute {
 			t.Errorf("%s with no via = %+v, %v; want success", l.Proto, res, err)
 		}

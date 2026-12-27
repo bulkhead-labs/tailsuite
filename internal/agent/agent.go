@@ -26,6 +26,8 @@ type Agent struct {
 	mu         sync.Mutex
 	listeners  map[Listener]io.Closer
 	generation uint64 // counts changes to listeners
+
+	ports sourcePorts // for UDP probes
 }
 
 // New returns the agent for the node with the given name.
@@ -77,8 +79,9 @@ func (a *Agent) sortedLocked() []Listener {
 }
 
 // SetListeners makes the node's listeners exactly want: it closes those not
-// wanted, keeps those already open, and opens the rest. A listener that
-// differs only in protocol is replaced. It returns the listeners open
+// wanted, keeps those already open, and opens the rest. A port whose TCP
+// listener changes protocol, such as from tcp to http, is reopened; a UDP
+// listener can share a port with either. It returns the listeners open
 // afterwards, their generation, and an error naming any it couldn't open.
 // The generation moves whenever a listener opens or closes.
 func (a *Agent) SetListeners(want []Listener) ([]Listener, uint64, error) {
@@ -126,7 +129,7 @@ func (a *Agent) SetListeners(want []Listener) ([]Listener, uint64, error) {
 
 func checkListener(l Listener) error {
 	switch l.Proto {
-	case ProtoTCP, ProtoHTTP:
+	case ProtoTCP, ProtoHTTP, ProtoUDP:
 	default:
 		return fmt.Errorf("listener: unknown protocol %q", l.Proto)
 	}
@@ -139,6 +142,14 @@ func checkListener(l Listener) error {
 func (a *Agent) open(l Listener) (io.Closer, error) {
 	addr := net.JoinHostPort(l.Addr, strconv.Itoa(l.Port))
 	var lc net.ListenConfig
+	if l.Proto == ProtoUDP {
+		conn, err := lc.ListenPacket(context.Background(), "udp", addr)
+		if err != nil {
+			return nil, fmt.Errorf("listen %s on %s: %w", l.Proto, addr, err)
+		}
+		go a.serveUDP(conn)
+		return conn, nil
+	}
 	ln, err := lc.Listen(context.Background(), "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("listen %s on %s: %w", l.Proto, addr, err)
@@ -258,7 +269,7 @@ func (a *Agent) handle(ctx context.Context, req Request) Response {
 			resp.Error = err.Error()
 			break
 		}
-		result := Probe(ctx, *req.Probe)
+		result := a.Probe(ctx, *req.Probe)
 		resp.Probe = &result
 	default:
 		resp.Error = fmt.Sprintf("unknown op %q", req.Op)

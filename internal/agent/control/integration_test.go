@@ -138,12 +138,14 @@ func TestProbesBetweenNodes(t *testing.T) {
 		{Proto: agent.ProtoTCP, Port: 5432},
 		{Proto: agent.ProtoHTTP, Port: 80},
 		{Proto: agent.ProtoTCP, Port: 8081},
+		{Proto: agent.ProtoUDP, Port: 80},
+		{Proto: agent.ProtoUDP, Port: 8081},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	// The server drops port 8081, as a Tailscale filter drops a denied
 	// connection: silently.
-	l.sh(t, serverNode, "iptables -A INPUT -p tcp --dport 8081 -j DROP")
+	l.sh(t, serverNode, "iptables -A INPUT -p tcp --dport 8081 -j DROP && iptables -A INPUT -p udp --dport 8081 -j DROP")
 
 	host := lanAddr(serverNode)
 	cases := []struct {
@@ -161,9 +163,16 @@ func TestProbesBetweenNodes(t *testing.T) {
 		// TEST-NET-1: the internal network has no route to it, so no
 		// packet leaves the node.
 		{"no route", agent.ProbeSpec{Proto: agent.ProtoTCP, Host: "192.0.2.1", Port: 80, Timeout: agent.Duration(time.Second)}, agent.Error, false, ""},
+		{"udp, listening", agent.ProbeSpec{Proto: agent.ProtoUDP, Host: host, Port: 80}, agent.Success, false, "server"},
+		{"udp, nothing listening", agent.ProbeSpec{Proto: agent.ProtoUDP, Host: host, Port: 9}, agent.Refused, false, ""},
+		{"udp, dropped", agent.ProbeSpec{Proto: agent.ProtoUDP, Host: host, Port: 8081, Timeout: agent.Duration(time.Second)}, agent.Timeout, false, ""},
 		{"tcp, through the lab network", agent.ProbeSpec{Proto: agent.ProtoTCP, Host: host, Port: 5432, Via: lanInterface}, agent.Success, true, "server"},
 		{"http, through the lab network", agent.ProbeSpec{Proto: agent.ProtoHTTP, Host: host, Port: 80, Via: lanInterface}, agent.Success, true, "server"},
 		{"tcp, dropped, through the lab network", agent.ProbeSpec{Proto: agent.ProtoTCP, Host: host, Port: 8081, Via: lanInterface, Timeout: agent.Duration(time.Second)}, agent.Timeout, false, ""},
+		{"udp, through the lab network", agent.ProbeSpec{Proto: agent.ProtoUDP, Host: host, Port: 80, Via: lanInterface}, agent.Success, false, "server"},
+		{"udp, nothing listening, through the lab network", agent.ProbeSpec{Proto: agent.ProtoUDP, Host: host, Port: 9, Via: lanInterface}, agent.Refused, false, ""},
+		{"udp, dropped, through the lab network", agent.ProbeSpec{Proto: agent.ProtoUDP, Host: host, Port: 8081, Via: lanInterface, Timeout: agent.Duration(time.Second)}, agent.Timeout, false, ""},
+		{"udp, no route through the lab network", agent.ProbeSpec{Proto: agent.ProtoUDP, Host: "192.0.2.1", Port: 80, Via: lanInterface}, agent.Error, false, ""},
 		{"tcp, no route through the lab network", agent.ProbeSpec{Proto: agent.ProtoTCP, Host: "192.0.2.1", Port: 80, Via: lanInterface}, agent.Error, false, ""},
 		{"http, no route through the lab network", agent.ProbeSpec{Proto: agent.ProtoHTTP, Host: "192.0.2.1", Port: 80, Via: lanInterface}, agent.Error, false, ""},
 	}
@@ -176,8 +185,13 @@ func TestProbesBetweenNodes(t *testing.T) {
 			if res.Outcome != c.want || res.Connected != c.connected || res.Peer != c.peer {
 				t.Errorf("probe = %+v; want %s, connected %v, peer %q", res, c.want, c.connected, c.peer)
 			}
-			if c.want == agent.Success && res.Connect <= 0 {
+			if c.connected && res.Connect <= 0 {
 				t.Errorf("no connect time: %+v", res)
+			}
+			// A UDP probe that heard nothing says how often it asked, and that
+			// silence isn't a refusal.
+			if c.spec.Proto == agent.ProtoUDP && c.want == agent.Timeout && (res.Sent != 3 || res.Detail != "no reply to 3 datagrams in 1s: a timeout, not a refusal") {
+				t.Errorf("a UDP timeout reads %+v", res)
 			}
 			// Only the lookup of a route through an interface says NoRoute.
 			if want := c.want == agent.Error && c.spec.Via != ""; res.NoRoute != want {
@@ -191,6 +205,7 @@ func TestProbesBetweenNodes(t *testing.T) {
 	for _, spec := range []agent.ProbeSpec{
 		{Proto: agent.ProtoTCP, Host: host, Port: 5432, Via: lanInterface},
 		{Proto: agent.ProtoHTTP, Host: host, Port: 80, Via: lanInterface},
+		{Proto: agent.ProtoUDP, Host: host, Port: 80, Via: lanInterface},
 	} {
 		if res, err := b.Probe(ctx, spec); err != nil || res.Outcome != agent.Success || res.Peer != "server" {
 			t.Errorf("%s to itself: %+v, %v", spec.Proto, res, err)
@@ -204,6 +219,7 @@ func tailnetProbes(host string, timeout time.Duration) []agent.ProbeSpec {
 	specs := []agent.ProbeSpec{
 		{Proto: agent.ProtoTCP, Port: 80},
 		{Proto: agent.ProtoHTTP, Port: 8080},
+		{Proto: agent.ProtoUDP, Port: 80},
 	}
 	for i := range specs {
 		specs[i].Host, specs[i].Via, specs[i].Timeout = host, "tailscale0", agent.Duration(timeout)

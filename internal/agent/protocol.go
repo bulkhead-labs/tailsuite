@@ -69,6 +69,7 @@ type Hello struct {
 const (
 	ProtoTCP  = "tcp"
 	ProtoHTTP = "http"
+	ProtoUDP  = "udp"
 )
 
 // Listener is one listener on the node: wanted, in a set_listeners
@@ -107,15 +108,18 @@ type Outcome string
 
 const (
 	// Success: the connection opened, and for HTTP, a response came back.
+	// For UDP: a datagram came back from the probed address and port.
 	Success Outcome = "success"
-	// Refused: something answered with a refusal. Usually that's the
-	// target, with nothing listening on the port; a REJECT rule on the path
-	// answers the same way. It isn't a drop, and a Tailscale filter only
-	// drops, so it isn't the lab's deny either.
+	// Refused: something answered with a refusal; for UDP, a port
+	// unreachable. Usually that's the target, with nothing listening on the
+	// port; a REJECT rule on the path answers the same way. It isn't a
+	// drop, and a Tailscale filter only drops, so it isn't the lab's deny
+	// either.
 	Refused Outcome = "refused"
 	// Timeout: no answer within the timeout. A Tailscale filter drops
 	// denied packets silently, so a deny looks like this; so does a node
-	// that's down.
+	// that's down. For UDP it's all silence can mean: a closed port may
+	// stay silent too, since kernels limit how many refusals they send.
 	Timeout Outcome = "timeout"
 	// Error: anything else, such as no route to the address (NoRoute).
 	// Detail says what.
@@ -136,10 +140,14 @@ type ProbeResult struct {
 	// failed, such as an HTTP server that never answered.
 	Connected bool `json:"connected"`
 	// Peer is the node name the far end's tailsuite listener reported,
-	// if it reported one. It proves which node answered.
+	// if it reported one. It proves which node answered. For UDP it's
+	// only taken from an answer that carries this probe's random value;
+	// a Success without it means nothing that came back did.
 	Peer string `json:"peer,omitempty"`
 	// HTTPStatus is the response's status code, for HTTP.
 	HTTPStatus int `json:"http_status,omitempty"`
+	// Sent is how many datagrams went out, for UDP.
+	Sent int `json:"sent,omitempty"`
 	// Connect is how long the TCP connection took to open, if it did.
 	Connect Duration `json:"connect,omitempty"`
 	// Total is how long the whole probe took.

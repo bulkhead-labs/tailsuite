@@ -333,8 +333,8 @@ pushes tags (`github.actor` in the preflight `docker login`), with only
    refused. Post the evidence on #2.
 7. Revoke the agent's temporary write on the tap and confirm the agent has
    no write on either the tap or the GHCR package before the first tag.
-   (Done before v0.1.0: tap write revoked, `push: false` confirmed; agent
-   has no write on the GHCR package, maintainer confirmed 2026-12-27.)
+   (Tap write revoked and `push: false` confirmed before v0.1.0; agent has
+   no write on the GHCR package, maintainer confirmed 2026-12-27.)
 8. Push a release tag (for example `v0.1.0`) as the maintainer and approve
    the `release` environment deployment. Agents never create tags or
    releases.

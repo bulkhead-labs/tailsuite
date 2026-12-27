@@ -383,6 +383,122 @@ func TestMatrixOutOfTime(t *testing.T) {
 	}
 }
 
+// A caller whose own deadline passes drops the whole run, so the cells get
+// only what the checks after them and the save leave of it, and say so.
+func TestMatrixLeavesTimeToSaveTheRun(t *testing.T) {
+	const after = defaultMatrixChecks + matrixSave
+	for name, c := range map[string]struct {
+		left    time.Duration // the caller's
+		timeout time.Duration // the matrix's own
+		reason  string        // of the cell that hangs
+		open    CellState     // of the cell that doesn't
+		holds   int
+	}{
+		"the caller's limit comes first":  {after + 500*time.Millisecond, 0, "the run's own time limit left ", CellOpen, 2},
+		"the matrix's own comes first":    {after + time.Hour, 200 * time.Millisecond, "(200ms for all of it)", CellOpen, 2},
+		"there's no time for any cell":    {after - time.Second, 0, "the run's own time limit left no time", CellUnknown, 1},
+		"there's only time for the tests": {matrixSave / 2, 0, "the run's own time limit left no time", CellUnknown, 1},
+	} {
+		s := &scripted{nodes: []string{"laptop", "server"}, open: []string{"laptop>server:80"}, hang: []string{"laptop>server:7"}}
+		cfg := s.config(path("laptop>server:7"), path("laptop>server:80"), path("server>laptop:7", ruleLeftOut))
+		cfg.matrixTimeout = c.timeout
+		cfg.Holds = func(context.Context) error { s.note("holds"); return nil }
+		var done, total int
+		cfg.Progress = func(d, n int) { done, total = d, n }
+		probes := 0
+		cfg.afterTests = func() { probes = s.count("probe") }
+
+		ctx, cancel := context.WithTimeout(t.Context(), c.left)
+		run, err := Execute(ctx, cfg, []suite.Planned{plannedTest("allow", "laptop>server:80", suite.Allow)})
+		deadline, _ := ctx.Deadline()
+		left, dropped := time.Until(deadline), ctx.Err()
+		cancel()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		// runSuite drops a run whose context has ended.
+		if dropped != nil || left < min(c.left-time.Second, matrixSave) {
+			t.Errorf("%s: %s left to save the run (%v)", name, left, dropped)
+		}
+		if run.Exit != 0 || run.Summary.Pass != 1 || done != 4 || total != 4 {
+			t.Errorf("%s: exit %d %+v, progress %d of %d", name, run.Exit, run.Summary, done, total)
+		}
+		cut, fine, inexact := run.Matrix.Cells[0], run.Matrix.Cells[1], run.Matrix.Cells[2]
+		if cut.State != CellUnknown || cut.Cause != "out-of-time" || !strings.Contains(cut.Reason, c.reason) {
+			t.Errorf("%s: the cell that hangs is %s %q (%s), want the reason %q", name, cut.State, cut.Cause, cut.Reason, c.reason)
+		}
+		if fine.State != c.open || (fine.State != CellOpen && fine.Reason != cut.Reason) {
+			t.Errorf("%s: the cell that answers is %s %q (%s), want %s", name, fine.State, fine.Cause, fine.Reason, c.open)
+		}
+		if inexact.State != CellRefused {
+			t.Errorf("%s: the cell past a left-out rule is %s", name, inexact.State)
+		}
+		if n := s.count("holds"); n != c.holds {
+			t.Errorf("%s: the lab was checked %d times, want %d", name, n, c.holds)
+		}
+		if n := s.count("probe") - probes; c.open != CellOpen && n != 0 {
+			t.Errorf("%s: %d probes with no time for any", name, n)
+		}
+	}
+}
+
+// The checks after the cells have a limit too: a node that never answers
+// them takes back the cells, and never holds up the tests' results.
+func TestMatrixChecksThatNeverFinish(t *testing.T) {
+	for name, stuck := range map[string]func(*scripted, *Config){
+		"the listeners": func(s *scripted, cfg *Config) {
+			cfg.afterTests = func() { s.muteListeners("db") }
+		},
+		"the policy": func(_ *scripted, cfg *Config) {
+			asked := 0
+			cfg.Holds = func(ctx context.Context) error {
+				if asked++; asked == 1 {
+					return nil
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			}
+		},
+	} {
+		s := &scripted{nodes: []string{"laptop", "server", "db"}, open: []string{"laptop>server:80", "server>db:5432"},
+			answer: func(_, _ string, port int) *agent.ProbeResult {
+				if port == 9 {
+					return &agent.ProbeResult{Outcome: agent.Refused}
+				}
+				return nil
+			}}
+		cfg := s.config(path("laptop>server:80"), path("laptop>db:5432"), path("laptop>db:9"), path("server>db:5432", ruleLeftOut))
+		cfg.matrixChecks = 100 * time.Millisecond
+		stuck(s, &cfg)
+		// Without the limit, only this ends the run.
+		ctx, cancel := context.WithCancel(t.Context())
+		giveUp := time.AfterFunc(10*time.Second, cancel)
+		run, err := Execute(ctx, cfg, []suite.Planned{plannedTest("allow", "laptop>server:80", suite.Allow)})
+		if !giveUp.Stop() {
+			t.Errorf("%s: the run never ended by itself", name)
+		}
+		cancel()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if run.Exit != 0 || run.Summary.Pass != 1 {
+			t.Errorf("%s: exit %d %+v", name, run.Exit, run.Summary)
+		}
+		for i, want := range []string{"UNKNOWN out-of-time", "UNKNOWN out-of-time", "UNKNOWN target-refused", "REFUSED engine"} {
+			c := run.Matrix.Cells[i]
+			if got := string(c.State) + " " + c.Cause; got != want {
+				t.Errorf("%s: cell %d is %s (%s), want %s", name, i, got, c.Reason, want)
+			}
+		}
+		if r := run.Matrix.Cells[0].Reason; !strings.Contains(r, "checks") || !strings.Contains(r, "100ms") {
+			t.Errorf("%s: the reason doesn't name the limit: %q", name, r)
+		}
+		if want := (MatrixSummary{Unknown: 3, Refused: 1}); *run.Matrix.Summary != want {
+			t.Errorf("%s: %+v", name, *run.Matrix.Summary)
+		}
+	}
+}
+
 // A node's filter is read once, and a port's control probed once, however
 // many cells want them at the same moment. A read that failed isn't kept.
 func TestOneFilterReadAndOneControl(t *testing.T) {

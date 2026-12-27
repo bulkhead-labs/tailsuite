@@ -229,7 +229,10 @@ protocol, and ends in one of four states:
 - **It can't touch the tests.** It runs after their results, the summary
   and the exit code are settled, and has no error of its own: whatever
   goes wrong makes cells UNKNOWN.
-- **Limits:** 64 cells at a time, five minutes in all.
+- **Limits:** 64 cells at a time, five minutes in all. A page run also has
+  its own 15 minutes, and the matrix stops probing a minute and a half
+  before they end, so that the run can be checked and saved. A cell it had
+  no time for isn't proven, and its `reason` names the limit.
 - **`--run`, `--only`, a profile's `only:` and the page's "Run this test"
   leave the matrix out**, and the output says so. `--skip` doesn't.
 

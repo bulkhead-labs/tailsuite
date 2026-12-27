@@ -37,6 +37,7 @@ type scripted struct {
 	mu   sync.Mutex
 	log  []string
 	gens map[string]uint64
+	mute map[string]bool
 }
 
 func (s *scripted) RunID() string { return "0a1b2c3d" }
@@ -153,7 +154,11 @@ func (s *scripted) Exec(ctx context.Context, node sandbox.Node, spec sandbox.Exe
 			s.note("%s %s", req.Op, node.Name)
 			s.mu.Lock()
 			resp.Listeners, resp.Generation = req.Want, s.gens[node.Name]
+			mute := s.mute[node.Name]
 			s.mu.Unlock()
+			if mute {
+				continue
+			}
 		case agent.OpProbe:
 			wg.Go(func() {
 				path := fmt.Sprintf("%s>%s:%d", node.Name, s.nameOf(req.Probe.Host), req.Probe.Port)
@@ -193,6 +198,14 @@ func (s *scripted) moveListeners(node string) {
 		s.gens = map[string]uint64{}
 	}
 	s.gens[node]++
+}
+
+// muteListeners makes a node's agent stop saying what it listens on, though
+// its session stays open.
+func (s *scripted) muteListeners(node string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mute = map[string]bool{node: true}
 }
 
 func (s *scripted) config(cells ...suite.Cell) Config {

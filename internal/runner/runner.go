@@ -66,10 +66,11 @@ type Config struct {
 	// afterTests once the tests' results are settled, before the matrix.
 	afterDeclare func()
 	afterTests   func()
-	// matrixParallel and matrixTimeout, for tests, replace the matrix's
-	// limits.
+	// matrixParallel, matrixTimeout and matrixChecks, for tests, replace the
+	// matrix's limits.
 	matrixParallel int
 	matrixTimeout  time.Duration
+	matrixChecks   time.Duration
 }
 
 // Defaults.
@@ -202,6 +203,9 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	}
 	if cfg.matrixTimeout == 0 {
 		cfg.matrixTimeout = defaultMatrixTimeout
+	}
+	if cfg.matrixChecks == 0 {
+		cfg.matrixChecks = defaultMatrixChecks
 	}
 	r := &runner{cfg: cfg, nodes: map[string]engine.Node{}, sessions: map[string]*control.Session{},
 		gens: map[string]uint64{}, controls: map[string]*Control{}, filters: map[string]engine.Filter{}, busy: map[string]*sync.Mutex{}}

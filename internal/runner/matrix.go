@@ -33,9 +33,15 @@ const (
 	// defaultMatrixParallel bounds cells in flight. A drop takes the whole
 	// probe timeout, so the tests' 8 would make a large lab slow.
 	defaultMatrixParallel = 64
-	// defaultMatrixTimeout bounds the whole matrix, well inside the page's
-	// limit for a run, which would drop the tests' results too.
+	// defaultMatrixTimeout bounds the cells. A caller's own deadline can
+	// leave them less: see matrixTime.
 	defaultMatrixTimeout = 5 * time.Minute
+	// defaultMatrixChecks bounds the checks after the cells, which ask every
+	// node twice. An agent that never answers would hold the run for good.
+	defaultMatrixChecks = time.Minute
+	// matrixSave is what the run still needs once the matrix is over: to end
+	// its sessions, and for the caller to save the results.
+	matrixSave = 30 * time.Second
 )
 
 // Matrix is what reaches what: every ordered pair of different devices, on
@@ -103,25 +109,53 @@ func newMatrix(planned *suite.Matrix) *Matrix {
 	return m
 }
 
+// matrixTime is how long the cells may take, and what to say of those that
+// don't make it. A caller whose own deadline passes drops the whole run, the
+// tests' results with it, so the cells must end early enough for their
+// checks and for saving the run. With too little left there's no time for
+// any cell: zero or less.
+func (r *runner) matrixTime(ctx context.Context) (limit time.Duration, late string) {
+	limit = r.cfg.matrixTimeout
+	late = "the matrix ran out of time (" + limit.String() + " for all of it)"
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return limit, late
+	}
+	left := time.Until(deadline) - r.cfg.matrixChecks - matrixSave
+	switch {
+	case left <= 0:
+		return 0, "the run's own time limit left no time for the matrix"
+	case left < limit:
+		return left, "the matrix ran out of time (the run's own time limit left " + left.Round(100*time.Millisecond).String() + " for all of it)"
+	}
+	return limit, late
+}
+
 // matrix probes every cell, and takes back what the lab can't vouch for
 // afterwards. It has no error of its own: whatever goes wrong makes a cell
-// UNKNOWN or REFUSED, and touches nothing else in the run. A lab already
-// unproved, for the reason given, is not probed.
+// UNKNOWN or REFUSED, and touches nothing else in the run. It ends in time
+// for the run to be saved. A lab already unproved, for the reason given, is
+// not probed.
 func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progress, unproved string) *Matrix {
 	m := newMatrix(planned)
 	if m.Skipped != "" {
 		return m
 	}
 	defer m.count()
-	if unproved != "" {
+	limit, late := r.matrixTime(ctx)
+	cause, why := "unproved", unproved
+	if why == "" && limit <= 0 {
+		cause, why = "out-of-time", late
+	}
+	if why != "" {
 		for i := range m.Cells {
-			m.Cells[i].notProven("unproved", unproved)
+			m.Cells[i].notProven(cause, why)
 			prog.one()
 		}
 		return m
 	}
 
-	cells, cancel := context.WithTimeout(ctx, r.cfg.matrixTimeout)
+	cells, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	sem := make(chan struct{}, r.cfg.matrixParallel)
 	var wg sync.WaitGroup
@@ -136,7 +170,7 @@ func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progre
 			// What the limit cut short looks like a failed probe, or a dead
 			// control. A cell that has all its evidence keeps it.
 			if cells.Err() != nil && c.State != CellOpen && c.State != CellClosed {
-				c.notProven("out-of-time", "the matrix ran out of time ("+r.cfg.matrixTimeout.String()+" for all of it)")
+				c.notProven("out-of-time", late)
 			}
 			prog.one()
 		})
@@ -147,8 +181,19 @@ func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progre
 		return m
 	}
 	// As for the tests (0020, 0030): listeners that changed, or a policy
-	// another process replaced, take back what was read off them.
-	moved := r.moved(ctx)
+	// another process replaced, take back what was read off them. Checks
+	// that don't finish vouch for nothing.
+	checks, cancel := context.WithTimeout(ctx, r.cfg.matrixChecks)
+	defer cancel()
+	moved := r.moved(checks)
+	var replaced error
+	if r.cfg.Holds != nil {
+		replaced = r.cfg.Holds(checks)
+	}
+	if checks.Err() != nil {
+		m.takeBack("out-of-time", "the checks after the matrix didn't finish in "+r.cfg.matrixChecks.String()+", so its cells can't be vouched for")
+		return m
+	}
 	for i := range m.Cells {
 		c := &m.Cells[i]
 		why, ok := moved[c.To]
@@ -159,10 +204,8 @@ func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progre
 			c.notProven("moved", why)
 		}
 	}
-	if r.cfg.Holds != nil {
-		if err := r.cfg.Holds(ctx); err != nil {
-			m.unprove(notUnderThisPolicy(err))
-		}
+	if replaced != nil {
+		m.unprove(notUnderThisPolicy(replaced))
 	}
 	return m
 }
@@ -226,12 +269,16 @@ func (c *CellResult) notProven(cause, reason string) {
 	}
 }
 
-// unprove takes back every open and closed cell, with the reason. An
-// UNKNOWN cell keeps its own.
-func (m *Matrix) unprove(reason string) {
+// unprove takes back every open and closed cell: they weren't read under
+// this run's policy, for the reason given.
+func (m *Matrix) unprove(reason string) { m.takeBack("unproved", reason) }
+
+// takeBack makes every open and closed cell not proven, for the cause and
+// the reason. An UNKNOWN cell keeps its own.
+func (m *Matrix) takeBack(cause, reason string) {
 	for i := range m.Cells {
 		if c := &m.Cells[i]; c.State == CellOpen || c.State == CellClosed {
-			c.notProven("unproved", reason)
+			c.notProven(cause, reason)
 		}
 	}
 	m.count()

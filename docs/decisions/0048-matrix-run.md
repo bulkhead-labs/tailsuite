@@ -90,9 +90,20 @@ itself, not at something inside it.
   session or an unreadable filter makes that cell UNKNOWN. A `tofu/` that
   applies more than tailsuite's module makes every cell REFUSED.
 - **64 cells at a time, five minutes in all.** What isn't settled by then
-  is UNKNOWN (`out-of-time`). That keeps a page run inside its 15 minutes
-  (0038), past which the tests' results would be lost too. The tests keep
-  their 8 at a time.
+  is UNKNOWN (`out-of-time`). The tests keep their 8 at a time.
+- **The matrix ends in time to save the run.** A run that outlasts its
+  caller's own limit is dropped whole, the tests' settled results with it.
+  Only a page run has such a limit, 15 minutes (0038). So the cells get
+  five minutes, or what the caller has left less a minute and a half,
+  whichever is shorter:
+  - **a minute for the checks after the cells.** They have that limit in
+    every run, because a node that never answers would hold up the results
+    for good. If they don't finish, every open or closed cell is taken
+    back (`out-of-time`);
+  - **half a minute to end the sessions and save the results.**
+
+  With less than that left, no cell is probed. The reason on each cell
+  names the limit that applied.
 - **A node's filter is read, and a control probed, by one caller at a
   time**, so 64 cells don't all do the same work.
 - **`--run`, `--only`, a profile's `only:` and the page's one-test run
@@ -156,6 +167,12 @@ All on a real headscale 0.29.6 lab with the `startup` template, on
   | A matrix failure changing the exit code | `TestMatrixNeverChangesTheExit`, `TestMatrixRunOrder` |
   | A skipped matrix read as 0 open | `TestMatrixJSON` |
 
+- **The minute and a half is generous.** On that lab `StillHolds` took
+  0.14 to 0.23 s for four devices, and it asks them one after the other, so
+  a minute covers about a thousand. Ending the sessions took 5 ms.
+  `TestMatrixLeavesTimeToSaveTheRun` and `TestMatrixChecksThatNeverFinish`
+  check the limits on a scripted lab. With the caller's limit ignored, or
+  the checks unbounded, they fail.
 - **How many at once.** In a trial while this was planned, 384 probes (256
   of them dropped) on one four-device lab were all read correctly at 8,
   32, 64 and 128 at a time, in 96, 24, 12 and 6 seconds. An overloaded
@@ -193,6 +210,8 @@ All on a real headscale 0.29.6 lab with the `startup` template, on
   REFUSED**, though it could never allow TCP on that port. Tests have the
   same over-approximation (0026).
 - **Runs take longer**: three seconds for each round of 64 dropped probes.
+- **A page run whose tests end after 8½ minutes gets a shorter matrix.**
+  After 13½ minutes it gets none: no cell is proven.
 - **Undeclared ports and ICMP have no cell**, and nor does UDP until #56
   adds listeners and probes for it.
 - **Every pair is probed.** Grouping like devices is #22.

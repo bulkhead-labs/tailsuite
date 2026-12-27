@@ -5,6 +5,8 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -17,7 +19,8 @@ func WriteJSON(w io.Writer, r *Run) error {
 }
 
 // WriteText writes the run for a person: every test with its result, then
-// the unproven ones listed apart, so they're never read as passes (0015).
+// the unproven ones listed apart, so they're never read as passes (0015),
+// then what reaches what, with the unproven paths apart too (0048).
 func WriteText(w io.Writer, r *Run) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "tailsuite test: %s, profile %s", r.Version, r.Profile)
@@ -49,6 +52,12 @@ func WriteText(w io.Writer, r *Run) error {
 	}
 	s := r.Summary
 	fmt.Fprintf(&b, "\n%d passed, %d failed, %d unknown, %d refused, %d skipped\n", s.Pass, s.Fail, s.Unknown, s.Refused, s.Skipped)
+	if r.Matrix != nil {
+		writeMatrix(&b, r.Matrix)
+		if len(r.Warnings) > 0 || r.Exit == 1 || r.Exit == 2 {
+			b.WriteString("\n")
+		}
+	}
 	for _, warn := range r.Warnings {
 		fmt.Fprintf(&b, "warning: %s\n", warn)
 	}
@@ -57,13 +66,118 @@ func WriteText(w io.Writer, r *Run) error {
 		b.WriteString("FAIL\n")
 	case 2:
 		if s.Pass+s.Fail == 0 {
-			b.WriteString("nothing was proven\n")
+			b.WriteString("no test was proven\n")
 		} else {
 			b.WriteString("unproven results under strict\n")
 		}
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// maxNames is how many devices or ports a line of the matrix names before
+// it only counts the rest. The JSON has every cell.
+const maxNames = 8
+
+// listed joins names, up to maxNames of them.
+func listed(names []string) string {
+	if len(names) <= maxNames {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:maxNames], ", "), len(names)-maxNames)
+}
+
+// target names a cell's destination and port, and its protocol when it
+// isn't TCP.
+func (c CellResult) target() string {
+	t := fmt.Sprintf("%s:%d", c.To, c.Port)
+	if c.Protocol != "tcp" {
+		t += "/" + c.Protocol
+	}
+	return t
+}
+
+// writeMatrix writes a line for each declared port, with who reaches it,
+// then the paths that weren't proven, by reason.
+func writeMatrix(b *strings.Builder, m *Matrix) {
+	b.WriteString("\nWhat reaches what: ")
+	switch {
+	case m.Skipped != "":
+		fmt.Fprintf(b, "not checked (%s)\n", m.Skipped)
+		return
+	case len(m.Cells) == 0 || m.Summary == nil:
+		b.WriteString("no path to check: that takes two devices, and a listen: entry in lab.yaml\n")
+		return
+	}
+	fmt.Fprintf(b, "%d open, %d closed, %d unknown, %d refused\n", m.Summary.Open, m.Summary.Closed, m.Summary.Unknown, m.Summary.Refused)
+
+	var targets []string
+	byTarget := map[string][]CellResult{}
+	width := 0
+	for _, c := range m.Cells {
+		t := c.target()
+		if _, ok := byTarget[t]; !ok {
+			targets = append(targets, t)
+			width = max(width, len(t))
+		}
+		byTarget[t] = append(byTarget[t], c)
+	}
+	for _, t := range targets {
+		var parts []string
+		for _, state := range []CellState{CellOpen, CellClosed, CellUnknown, CellRefused} {
+			var from []string
+			control := ""
+			for _, c := range byTarget[t] {
+				if c.State != state {
+					continue
+				}
+				from = append(from, c.From)
+				if state == CellClosed && c.Control != nil {
+					control = " (control: " + c.Control.From + ")"
+					if c.Control.From == c.To {
+						control = " (control: " + c.To + " itself)"
+					}
+				}
+			}
+			if len(from) > 0 {
+				parts = append(parts, string(state)+" from "+listed(from)+control)
+			}
+		}
+		fmt.Fprintf(b, "  %-*s  %s\n", width, t, strings.Join(parts, "; "))
+	}
+
+	// The unproven paths, together when they share a reason.
+	type why struct {
+		state  CellState
+		reason string
+	}
+	var whys []why
+	paths := map[why]map[string][]string{} // by source, its targets
+	for _, c := range m.Cells {
+		if c.State == CellOpen || c.State == CellClosed {
+			continue
+		}
+		w := why{c.State, c.Reason}
+		if paths[w] == nil {
+			whys = append(whys, w)
+			paths[w] = map[string][]string{}
+		}
+		paths[w][c.From] = append(paths[w][c.From], c.target())
+	}
+	if len(whys) == 0 {
+		return
+	}
+	b.WriteString("\nPaths not proven in this lab (never open, never closed):\n")
+	for _, w := range whys {
+		sources := slices.Sorted(maps.Keys(paths[w]))
+		for _, from := range sources[:min(len(sources), maxNames)] {
+			fmt.Fprintf(b, "  %-7s %s → %s\n", w.state, from, listed(paths[w][from]))
+		}
+		if more := len(sources) - maxNames; more > 0 {
+			fmt.Fprintf(b, "          and from %d more\n", more)
+		}
+		fmt.Fprintf(b, "          %s\n", w.reason)
+	}
 }
 
 type junitSuites struct {

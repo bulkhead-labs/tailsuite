@@ -9,6 +9,8 @@ Status: **accepted** (2026-10-26). Built in #5. Builds on
 - **Pinned IPv4 addresses are refused on headscale** until #67, not
   native.
 
+Amended by [0048](0048-matrix-run.md): #67 is on M4, not M2.
+
 It also settles 0021's open point: the readiness marker's source is
 `192.0.2.77/32`, outside the tailnet's range.
 
@@ -192,6 +194,7 @@ needs a restart. So:
 - **tests name devices**, and the runner probes each device's lab
   address, so a device's address matters only where a rule names it;
 - #67 (M2) restores it, likely by one restart during `Start`.
+  **Amended by 0048:** #67 is on M4.
 
 ### Readiness
 

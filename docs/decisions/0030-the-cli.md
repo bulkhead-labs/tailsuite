@@ -1,6 +1,6 @@
 # 0030: The CLI, and how its commands share a lab
 
-Status: **accepted** (2026-10-26); amended by [0033](0033-up-start-and-stop-options.md) and [0032](0032-the-opentofu-module.md) (`init` writes `tofu/tailsuite.tf`; `upgrade tofu` is built), and by [0038](0038-page-runs.md) (`up` can also run the suite, in its own process). Amended by [0043](0043-tailscale-engine-and-cleanup.md): both engines are built, a `test` attaching to a Tailscale lab is read-only and refuses a changed policy by its recorded hash and marker, and `down --run` cannot delete a leaked Tailscale tailnet (the nightly cleanup job does). Amended by [0044](0044-tofu-export-and-roundtrip.md): `export tofu` is built, with its source/destination flags, overwrite rules and output. Settles #12. Amends
+Status: **accepted** (2026-10-26); amended by [0033](0033-up-start-and-stop-options.md) and [0032](0032-the-opentofu-module.md) (`init` writes `tofu/tailsuite.tf`; `upgrade tofu` is built), and by [0038](0038-page-runs.md) (`up` can also run the suite, in its own process). Amended by [0043](0043-tailscale-engine-and-cleanup.md): both engines are built, a `test` attaching to a Tailscale lab is read-only and refuses a changed policy by its recorded hash and marker, and `down --run` cannot delete a leaked Tailscale tailnet (the nightly cleanup job does). Amended by [0044](0044-tofu-export-and-roundtrip.md): `export tofu` is built, with its source/destination flags, overwrite rules and output. Amended by [0048](0048-matrix-run.md): `test` also runs the matrix, and `StillHolds` is asked twice. Settles #12. Amends
 [0019](0019-docker-sandbox.md) and [0020](0020-node-agent.md): the lab
 outlives `test`, not `up`, which holds it until Ctrl-C. Names the commands
 [0014](0014-tailnet-model-and-project-layout.md) and
@@ -125,7 +125,9 @@ outlives `test`, not `up`, which holds it until Ctrl-C. Names the commands
 - **After the probes, every node must still hold that marker**
   (`StillHolds`). If another process applied a policy meanwhile, as a
   second `test` would, every PASS and FAIL becomes UNKNOWN: they weren't
-  read under this run's policy (0001).
+  read under this run's policy (0001). **Amended by 0048:** it's asked
+  after the tests, and again after the matrix, where it takes back only
+  the matrix's cells.
 - **With no lab up, `test` starts one of its own** and tears it down
   however the run ends. A state file whose run is gone is removed, and
   said.

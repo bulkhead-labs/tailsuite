@@ -53,12 +53,12 @@ Live progress is on the
 | | Milestone | Status | What ships | How a user starts here |
 |---|---|---|---|---|
 | **M1** | [Walking skeleton](https://github.com/bulkhead-labs/tailsuite/milestone/1) | In progress | 3 nodes (laptop, server, db), a policy, 3 tests (allow, deny, positive control), both engines, the local UI, the OpenTofu module that configures the lab, the round-trip check, the release pipeline, the user-journey suite | `brew install` → `tailsuite init` → `tailsuite up`, about 5 minutes |
-| **M2** | [Tags, grants and the diff](https://github.com/bulkhead-labs/tailsuite/milestone/2) | Not started | Tags, grants and ports; the reachability matrix; the blast-radius diff; the headline (#33); the baseline pack (#32), with any additions it needs in the test format (0015); the GitHub Action; the generated quick-start repo; the first sample configs | Add tailsuite to their repo's CI |
+| **M2** | [Tags, grants and the diff](https://github.com/bulkhead-labs/tailsuite/milestone/2) | In progress | Tags, grants and ports; the reachability matrix; the blast-radius diff, in the terminal and in CI; the headline (#33); the baseline pack (#32), with any additions it needs in the test format (0015); the GitHub Action; the first sample configs | Add tailsuite to their repo's CI |
 | **M3** | [SSH, subnets and exit nodes](https://github.com/bulkhead-labs/tailsuite/milestone/3) | Not started | Tailscale SSH (root vs nonroot, check mode, session recording); subnet routers with fake LANs; exit nodes with a fake internet; differential fuzzing across the engines (#42); **engine scorecard #1** | The scenarios people get burned by |
-| **M4** | [Users and posture](https://github.com/bulkhead-labs/tailsuite/milestone/4) | Not started | Users and groups; posture (OS mimicked, real client versions) and `attrConfig`; equivalence classes; **engine scorecard #2**. The lab is feature complete | |
+| **M4** | [Users and posture](https://github.com/bulkhead-labs/tailsuite/milestone/4) | Not started | Users and groups; IP sets and app grants (#144); pinned addresses on headscale (#67); posture (OS mimicked, real client versions) and `attrConfig`; equivalence classes; **engine scorecard #2**. The lab is feature complete | |
 | **M5** | [Import](https://github.com/bulkhead-labs/tailsuite/milestone/5) | Not started | Read-only import from the Tailscale API or an OpenTofu plan (#36); onboarding with no credentials: a pasted policy or a demo (#35); a library of synthetic sample configs (a wide-open startup, a homelab, a segmented startup, contractors, subnet-heavy); import to OpenTofu with a zero-change plan as the proof | Connect read-only: their tailnet in 2 minutes, on IaC in 10 |
-| **M6** | [Deploy](https://github.com/bulkhead-labs/tailsuite/milestone/6) | Not started | Editing the policy in the UI (#34); `tailsuite deploy` with the apply gates; PR mode for GitOps or Terraform-managed tailnets; deploy from the Action | Ship a change safely |
-| **M7** | [Public launch](https://github.com/bulkhead-labs/tailsuite/milestone/7) | Not started | Docs site, the in-browser paste page, the launch post | Zero install |
+| **M6** | [Deploy](https://github.com/bulkhead-labs/tailsuite/milestone/6) | Not started | Editing the policy in the UI, and the diff on the page (#34); `tailsuite deploy` with the apply gates; PR mode for GitOps or Terraform-managed tailnets; deploy from the Action | Ship a change safely |
+| **M7** | [Public launch](https://github.com/bulkhead-labs/tailsuite/milestone/7) | Not started | Docs site, the in-browser paste page, the generated quick-start repo (#148), the launch post | Zero install |
 
 Status values: Not started, In progress, Done. A milestone is Done when
 every issue in it is closed **and** the user-journey suite passes on a
@@ -104,7 +104,7 @@ this list, and the `pr-ready` skill checks it before review
 |---|---|---|
 | Lint and unit | Every push to a PR or to `main` | Go tests, linters, the release helper and install-script tests, shellcheck on the release scripts, the status page tests (`node --test`), the docs link check, the workflow audit, the Nix build, the release snapshot build and its artifact checks; also a plain `go build` without Nix; the DCO sign-off check on PRs |
 | Integration | Every push to a ready PR, and on demand (`workflow_dispatch`) | The lab on headscale/Docker/OpenTofu: `go test -p 1 -count=1 -tags integration ./...` (serialized so integration packages don't see each other's Docker labs), including 0021's headscale bare-grants test |
-| **User journey** | When a PR is marked ready, on every push to a ready PR, on demand for any branch (`journey.yml`, no secrets) | Installs the binary **from the GoReleaser snapshot archive**, whose checksums, snapshot version and both embedded node agents are verified: `init --template startup` → `up --detach` with the UI link answering → `test --json` (records the template's UNKNOWN/REFUSED) → `export tofu` into a fresh copy of the project → `test --json` there → `runner.Compare` agrees → a scripted change makes the deny test FAIL (exit 1) → `down` and no leftover labelled Docker resources. Pending steps (`import` #36/M5, `tofu plan` zero changes #36/#20, blast-radius `diff` #33/M2, `deploy` #34/M6, re-import #36/M5) are explicit SKIPPED stubs marked unproven; a pending command appearing fails until promoted. Plus a Playwright UI smoke test in the same workflow (0046) |
+| **User journey** | When a PR is marked ready, on every push to a ready PR, on demand for any branch (`journey.yml`, no secrets) | Installs the binary **from the GoReleaser snapshot archive**, whose checksums, snapshot version and both embedded node agents are verified: `init --template startup` → `up --detach` with the UI link answering → `test --json` (records the template's UNKNOWN/REFUSED, and checks its three open paths) → `export tofu` into a fresh copy of the project → `test --json` there → `runner.Compare` agrees → a scripted change makes the deny test FAIL (exit 1) and opens one more path → `down` and no leftover labelled Docker resources. Pending steps (`import` #36/M5, `tofu plan` zero changes #36/#20, blast-radius `diff` #33/M2, `deploy` #34/M6, re-import #36/M5) are explicit SKIPPED stubs marked unproven; a pending command appearing fails until promoted. Plus a Playwright UI smoke test in the same workflow (0046) |
 | Real Tailscale | Nightly on `main`, and on demand on a branch through `branch-run` with the maintainer's approval each run (`tailscale.yml`) | The same journey on throwaway Tailscale tailnets, re-recording the sanitized API fixture the per-PR import step will use (compared, never auto-committed; a first or changed recording fails and uploads the sanitized candidate for a PR; the first sanitized recording is committed). Also `TestBareGrantsCompiledFilter`: two pinned-image nodes, a positive control (8080 allowed, 8081 denied), then bare `{"grants": []}` with no `acls` set directly through the API, bounded poll for an empty compiled filter and 8080 closed, always tearing down the tailnet (0021, 0046). The `branch-run` job also runs the full `tailscale`-tagged engine integration suite (`TestTailscaleEngineEndToEnd`, `TestCreateTailnetNameCollision500`, `TestEmptyGrantsValidateRealAnswers`; passed 2026-12-25 in run 51834494559, #110 closed); the cleanup test skips there without the cleanup secrets |
 | Cleanup | Nightly on `main`, and by hand | Deletes leaked `tailsuite-<runID>` tailnets older than 6 h by default (`TS_CLEANUP_MIN_AGE` can raise it), never the explicitly protected original tailnet (`TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` required), with the nightly-only all-scope OAuth client (0043). Then proves real cleanup deletion with `TestCleanupDeletesCreatedTailnet` (passed 2026-12-25 in run 51834479298, #110 closed); a credential guard fails the job if any OAuth variable is missing. Age isn't a lab-lifetime bound: `up` can run longer; protect long-lived labs or raise the age. |
 | Upstream canary | Nightly | Latest headscale and Tailscale client images |
@@ -215,7 +215,7 @@ run by the maintainer.
    - #58, the tailnet model and loading a project: done
      ([0022](decisions/0022-reading-a-project.md));
    - #5, headscale: done ([0025](decisions/0025-headscale-engine.md)).
-     Pinned addresses on headscale are #67, on M2; headscale 0.29.6 is
+     Pinned addresses on headscale are #67, on M4; headscale 0.29.6 is
      #68: done (pinned 2026-12-20, under the two-week rule);
    - #7, the node agent: done
      ([0020](decisions/0020-node-agent.md));
@@ -238,8 +238,9 @@ run by the maintainer.
      device pair matching a chip on the map, shape for intent and color
      for the verdict, a self-laid-out map with no zoom or drag, and no
      Cytoscape; amends 0017, 0031 and 0035 in 0036 ([0036](decisions/0036-intents-first-verdict-and-map.md)):
-     done (2026-12-21, #95). The M2 headline (#33) and reachability
-     matrix stay open;
+     done (2026-12-21, #95). The matrix run is built (#138,
+     [0048](decisions/0048-matrix-run.md)); the M2 headline (#33) and the
+     matrix on the page (#142) stay open;
    - #92, the CLI says there's no project in this folder: done
      (2026-12-21, #94);
    - #49, the sandbox follows the current Docker context: done

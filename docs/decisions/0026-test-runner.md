@@ -1,6 +1,9 @@
 # 0026: The test runner: reading traffic into results
 
-Status: **accepted** (2026-10-26). Built in #8. Implements
+Status: **accepted** (2026-10-26); amended by
+[0048](0048-matrix-run.md): a run also checks every pair on every declared
+port, and there a path can be proven open past a rule the engine's copy
+leaves out. Built in #8. Implements
 [0015](0015-test-file-labels-profiles.md) (the test file, labels,
 profiles, results and exit codes) and the needs computation of
 [0016](0016-engine-interface-capabilities.md), on the node agent
@@ -194,7 +197,8 @@ The needs become `needs:` labels.
 ## Given up
 
 - **More REFUSED results than strictly needed**, from over-approximation:
-  an IP set is taken to hold any device.
+  an IP set is taken to hold any device. **Amended by 0048:** a cell of
+  the matrix can still be proven open there; a test stays REFUSED.
 - **A control from the target itself** proves the service is up, not that
   any path to it works.
 - **UDP halves are UNKNOWN** until #56.

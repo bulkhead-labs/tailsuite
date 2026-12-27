@@ -10,6 +10,7 @@ can also run it after a crash" doesn't hold on the Tailscale engine until
 #6 settles how lost throwaway tailnets are deleted. Amended by
 [0025](0025-headscale-engine.md): on headscale, role autogroups are
 lowered from M1, and pinned IPv4 addresses are refused until #67.
+Amended by [0048](0048-matrix-run.md): IP sets are M4 (#144), not M2.
 Amended by [0043](0043-tailscale-engine-and-cleanup.md): the Tailscale
 engine is built for M1 with the rows below; a crashed run's leaked
 tailnet is deleted by the scheduled cleanup job instead of `down`, and
@@ -151,7 +152,7 @@ table shows each one's target, and its milestone where that's after M1:
   - pinned IPv4 addresses;
   - the compiled filter.
 - **M2** completes tags, grants and ports: every port and protocol form,
-  and IP sets.
+  and IP sets. **Amended by 0048:** IP sets are M4 (#144).
 - **M3** adds SSH, `via`, subnet routes, exit nodes, `autogroup:internet`
   and session recording.
 - **M4** completes users and groups (`autogroup:member`, `self` and
@@ -169,7 +170,7 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 | `autogroup:shared`, groups synced from an identity provider | refused | refused |
 | Role autogroups (`autogroup:admin`…) | lowered from M4: as tag owners, to the lab's admin, which can't change who reaches what because tags come from `tofu/`; in rules, to the users with that role in `lab.yaml`, else refused | refused: no human users (Tailscale says users are coming) |
 | Posture (`postures`, `srcPosture`, `defaultSrcPosture`) | refused; declined upstream ([headscale#2458](https://github.com/juanfont/headscale/issues/2458)) | native from M4, with `node:os` mimicked |
-| IP sets | lowered from M2: expanded to addresses; refused when a set includes an autogroup or a host | native from M2 |
+| IP sets (**amended by 0048:** M4, not M2) | lowered from M2: expanded to addresses; refused when a set includes an autogroup or a host | native from M2 |
 | `via`, `autogroup:internet`, subnet routes, exit nodes | native from M3 | native from M3 |
 | SSH accept and deny | native from M3 | native from M3 |
 | SSH logins tied to the source's login (`localpart:*@<domain>`) | refused; headscale's support isn't verified | refused: a tagged device has no login (#21) |

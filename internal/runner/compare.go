@@ -1,7 +1,9 @@
 package runner
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -18,7 +20,9 @@ import (
 //   - each test by Name: Result, Cause, Skipped and SkippedBy (its Flag and
 //     Value);
 //   - each pair keyed by (From, To, Probe): Result, Cause, and Refusals as
-//     structured fields (Engine, Capability, Rule, Change).
+//     structured fields (Engine, Capability, Rule, Change);
+//   - the matrix (0048): whether there is one, why it was skipped, and each
+//     cell keyed by (From, To, Protocol, Port): State, Cause and Refusals.
 //
 // It ignores prose Reason, probe Outcome and Control, half-level detail,
 // timings, run IDs and marker ports: those explain a verdict or vary
@@ -114,6 +118,7 @@ func Compare(a, b *Run) []string {
 		}
 		comparePairs(name, aTest.Pairs, bTest.Pairs, add)
 	}
+	compareMatrices(a.Matrix, b.Matrix, add)
 	return diffs
 }
 
@@ -220,4 +225,67 @@ func refusalStrings(refusals []suite.Refusal) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// cellKey is one path of the matrix.
+type cellKey struct {
+	from, to, protocol string
+	port               int
+}
+
+func (k cellKey) String() string {
+	return fmt.Sprintf("(%s -> %s:%d/%s)", k.from, k.to, k.port, k.protocol)
+}
+
+func compareMatrices(a, b *Matrix, add func(string, ...any)) {
+	switch {
+	case a == nil && b == nil:
+		return
+	case b == nil:
+		add("matrix is only in the first run")
+		return
+	case a == nil:
+		add("matrix is only in the second run")
+		return
+	}
+	if a.Skipped != b.Skipped || !sameSkip(a.SkippedBy, b.SkippedBy) {
+		add("matrix skipped: %s != %s", skipString(a.Skipped, a.SkippedBy), skipString(b.Skipped, b.SkippedBy))
+	}
+	index := func(which string, m *Matrix) map[cellKey]CellResult {
+		out := map[cellKey]CellResult{}
+		for _, c := range m.Cells {
+			k := cellKey{c.From, c.To, c.Protocol, c.Port}
+			if _, ok := out[k]; ok {
+				add("matrix cell %s is twice in the %s run", k, which)
+			}
+			out[k] = c
+		}
+		return out
+	}
+	ia, ib := index("first", a), index("second", b)
+	both := maps.Clone(ia)
+	maps.Copy(both, ib)
+	for _, k := range slices.SortedFunc(maps.Keys(both), func(x, y cellKey) int {
+		return cmp.Or(strings.Compare(x.to, y.to), cmp.Compare(x.port, y.port), strings.Compare(x.protocol, y.protocol), strings.Compare(x.from, y.from))
+	}) {
+		x, inA := ia[k]
+		y, inB := ib[k]
+		switch {
+		case !inA:
+			add("matrix cell %s is only in the second run", k)
+			continue
+		case !inB:
+			add("matrix cell %s is only in the first run", k)
+			continue
+		}
+		if x.State != y.State {
+			add("matrix cell %s state: %s != %s", k, x.State, y.State)
+		}
+		if x.Cause != y.Cause {
+			add("matrix cell %s cause: %q != %q", k, x.Cause, y.Cause)
+		}
+		if ra, rb := refusalStrings(x.Refusals), refusalStrings(y.Refusals); !slices.Equal(ra, rb) {
+			add("matrix cell %s refusals: %v != %v", k, ra, rb)
+		}
+	}
 }

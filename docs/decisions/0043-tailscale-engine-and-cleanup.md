@@ -4,7 +4,8 @@ Status: **accepted** (2026-12-21). Settles the engine design for #6 and
 amends [0016](0016-engine-interface-capabilities.md),
 [0021](0021-empty-grants-and-the-marker-on-tailscale.md),
 [0030](0030-the-cli.md), [0032](0032-the-opentofu-module.md) and
-[0038](0038-page-runs.md). Builds on
+[0038](0038-page-runs.md). Amended by [0048](0048-matrix-run.md): IP sets
+and app grants are M4 (#144). Builds on
 [research 0006](../research/0006-throwaway-tailnets-spike.md).
 
 ## Context
@@ -165,7 +166,8 @@ The Tailscale engine declares the 0016 matrix, with a milestone and note
 on every row. Native in M1: `grants-acls` basics, `pinned-ipv4`,
 `compiled-filter-dump`. Lowered: `users-groups` (one user to one tag).
 Refused with targets: posture/attr-config (M4; #57 settles `attrConfig`
-in API-only tailnets), IP sets/app-grants/Funnel (M2), routing/SSH/
+in API-only tailnets), IP sets/app-grants/Funnel (M2; **amended by
+0048:** IP sets and app grants are M4, #144), routing/SSH/
 recording/node-attrs (M3). Refused for M1 hard cases: `autogroup:member`/
 `self`/`tagged`, `autogroup:shared`, role autogroups, SSH `localpart` and
 check, services, external tailnets, pinned IPv6, `disableIPv4` and the

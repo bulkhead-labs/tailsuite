@@ -152,6 +152,11 @@ const (
 // exactly. Every test whose source and destination it could touch is
 // REFUSED on this engine, naming Capability.
 type Change struct {
+	// Pointer is the place, in the file's own spelling. A Removed change
+	// that points at a rule itself (/grants/2) leaves the whole rule out,
+	// so the copy allows no more than the user's file. One that points
+	// inside a rule (/grants/2/srcPosture) keeps the rule without that
+	// part, so the copy may allow more.
 	Pointer    string     `json:"pointer"`
 	Kind       ChangeKind `json:"kind"`
 	Capability Capability `json:"capability"`

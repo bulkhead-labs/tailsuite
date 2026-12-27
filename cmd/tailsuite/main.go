@@ -40,7 +40,8 @@ Usage:
                                                     tears it down
   tailsuite test [--profile <name>] [--engine <name>] [--only <label>]
                  [--skip <label>] [--run <regex>] [--strict] [--json] [--junit <file>]
-                                                    run the suite
+                                                    run the suite, then every device
+                                                    against every declared port
   tailsuite down [--run <id> | --all]                tear down the lab, a run, or every run
   tailsuite upgrade tofu [--force]                   put this release's tofu/tailsuite.tf in
                                                     place, keeping tailnet.auto.tfvars
@@ -51,10 +52,12 @@ Usage:
 
 up, test, down and export tofu work on the project in the current folder,
 or the one --dir names. test uses the lab up holds, or starts one for the
-run.
+run. --run and --only leave the check of every device against every
+declared port out.
 
-Exit codes: 0 fine, 1 a test failed, 2 nothing proven (or unproven results
-under --strict), 3 tailsuite couldn't run.
+Exit codes: 0 fine, 1 a test failed, 2 no test proven (or unproven results
+under --strict), 3 tailsuite couldn't run. Only tests decide between 0, 1
+and 2: a path that's open or closed never fails a run.
 
 The plan: https://github.com/bulkhead-labs/tailsuite/blob/main/docs/plan.md
 `

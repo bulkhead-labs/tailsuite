@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -50,10 +52,12 @@ func TestInitUpTestDown(t *testing.T) {
 		t.Fatalf("test with no lab up: exit %d\n%s\n%s", code, out, errOut)
 	}
 	checkGatewayWarning(t, "test's own lab", gap, out, errOut, 1)
+	checkMatrixStarts(t, "test's own lab", errOut, 1)
 	own := results(t, out)
 	if own.Summary.Pass == 0 || own.Summary.Fail != 0 {
 		t.Errorf("the template's suite: %+v", own.Summary)
 	}
+	checkTemplateMatrix(t, "test's own lab", own)
 	if _, ok, _ := readState(dir); ok {
 		t.Error("test's own lab left a lab state")
 	}
@@ -74,14 +78,17 @@ func TestInitUpTestDown(t *testing.T) {
 		t.Fatalf("test on the lab: exit %d\n%s", code, errOut)
 	}
 	checkGatewayWarning(t, "test on up's lab", gap, out, errOut, 0)
+	checkMatrixStarts(t, "test on up's lab", errOut, 1)
 	if strings.Contains(errOut, "starting one") {
 		t.Fatalf("test started its own lab with up's running: %s", errOut)
 	}
 	// up serves the local UI: the map, then that run's results (#11).
 	base, sess := checkUI(t, upOut.String())
-	if got := results(t, out); got.Summary != own.Summary {
-		t.Errorf("on the lab that's up: %+v; on its own lab: %+v", got.Summary, own.Summary)
+	onUp := results(t, out)
+	if onUp.Summary != own.Summary {
+		t.Errorf("on the lab that's up: %+v; on its own lab: %+v", onUp.Summary, own.Summary)
 	}
+	checkTemplateMatrix(t, "up's lab", onUp)
 	if code, _, _ := runCmd(t, "test", "--dir", dir, "--strict"); code != 2 {
 		t.Errorf("test --strict with unproven results: exit %d, want 2", code)
 	}
@@ -117,6 +124,7 @@ func TestInitUpTestDown(t *testing.T) {
 	if page.Summary != own.Summary || page.Exit != own.Exit {
 		t.Errorf("page run on up's lab: %+v exit %d; test's own lab: %+v exit %d", page.Summary, page.Exit, own.Summary, own.Exit)
 	}
+	checkTemplateMatrix(t, "the page's run", page)
 
 	// One test by exact name: only it runs, and the others are skipped by
 	// the test flag.
@@ -129,6 +137,9 @@ func TestInitUpTestDown(t *testing.T) {
 		t.Errorf("one-test run id = %d, want 2", done.ID)
 	}
 	oneRun := savedResults(t, dir)
+	if m := oneRun.Matrix; m == nil || len(m.Cells) != 0 || m.Summary != nil || m.SkippedBy == nil || m.SkippedBy.Flag != "test" || m.SkippedBy.Value != one {
+		t.Errorf("a one-test run's matrix isn't left out by the test flag: %+v", m)
+	}
 	for _, tr := range oneRun.Tests {
 		if tr.Name == one {
 			if tr.Skipped != "" || tr.Result != runner.Pass {
@@ -216,7 +227,8 @@ func TestInitUpTestDown(t *testing.T) {
 	if err := os.WriteFile(pol, []byte(strings.Replace(string(b), grant, "", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, out, _ = runCmd(t, "test", "--dir", dir, "--json", "--run", "engineers reach the web tier")
+	code, out, errOut = runCmd(t, "test", "--dir", dir, "--json", "--run", "engineers reach the web tier")
+	checkMatrixStarts(t, "a narrowed run", errOut, 0)
 	if code != 1 {
 		t.Errorf("test after the grant was removed: exit %d, want 1\n%s", code, out)
 	}
@@ -296,6 +308,31 @@ func TestInitUpTestDown(t *testing.T) {
 	}
 }
 
+// checkTemplateMatrix checks the nine paths of the startup template.
+func checkTemplateMatrix(t *testing.T, what string, r runner.Run) {
+	t.Helper()
+	if r.Matrix == nil || r.Matrix.Summary == nil {
+		t.Errorf("%s: no matrix: %+v", what, r.Matrix)
+		return
+	}
+	got := map[string]runner.CellState{}
+	for _, c := range r.Matrix.Cells {
+		got[fmt.Sprintf("%s>%s:%d", c.From, c.To, c.Port)] = c.State
+	}
+	want := map[string]runner.CellState{
+		"laptop>server:80": runner.CellOpen, "bobs-laptop>server:80": runner.CellOpen, "server>db:5432": runner.CellOpen,
+		"laptop>db:5432": runner.CellClosed, "db>server:80": runner.CellClosed,
+		"laptop>server:9000": runner.CellClosed, "db>server:9000": runner.CellClosed,
+		"bobs-laptop>db:5432": runner.CellRefused, "bobs-laptop>server:9000": runner.CellRefused,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("%s: the matrix is %v, want %v", what, got, want)
+	}
+	if s := *r.Matrix.Summary; s != (runner.MatrixSummary{Open: 3, Closed: 4, Refused: 2}) {
+		t.Errorf("%s: matrix summary %+v", what, s)
+	}
+}
+
 // stillHolds attaches to the lab twice, as two test processes would, and
 // checks the first sees the second's apply.
 func stillHolds(t *testing.T, st labState) {
@@ -326,6 +363,17 @@ func stillHolds(t *testing.T, st labState) {
 	}
 	if err := first.StillHolds(ctx); err == nil {
 		t.Error("StillHolds didn't see another process's apply")
+	}
+}
+
+// checkMatrixStarts checks that a run in a terminal says on stderr that its
+// matrix starts, as often as it has one. results fails on a line that
+// reaches stdout.
+func checkMatrixStarts(t *testing.T, what, errOut string, want int) {
+	t.Helper()
+	const line = "The tests are done. Checking every device against every declared port before the results: 9 paths, 5m0s at most.\n"
+	if n := strings.Count(errOut, line); n != want || strings.Count(errOut, "The tests are done") != want {
+		t.Errorf("%s: says %d times that the matrix starts, want %d:\n%s", what, n, want, errOut)
 	}
 }
 

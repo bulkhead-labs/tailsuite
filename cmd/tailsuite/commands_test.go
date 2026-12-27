@@ -643,6 +643,19 @@ func TestAProjectThatAppliesMoreIsRefused(t *testing.T) {
 			t.Errorf("%s: %s %q", tr.Name, tr.Result, tr.Reason)
 		}
 	}
+	// So is every cell of the matrix, whatever the engine could have done.
+	if r.Matrix == nil || r.Matrix.Summary == nil || *r.Matrix.Summary != (runner.MatrixSummary{Refused: 9}) {
+		t.Errorf("matrix %+v: every cell must be REFUSED", r.Matrix)
+	} else {
+		for _, c := range r.Matrix.Cells {
+			if c.State != runner.CellRefused || c.Cause != "tofu" || !strings.Contains(c.Reason, "resource block") {
+				t.Errorf("%s to %s:%d: %+v", c.From, c.To, c.Port, c)
+			}
+		}
+	}
+	if code, out, _ := runCmd(t, "test", "--dir", dir, "--run", "engineers"); code != 2 || !strings.Contains(out, "What reaches what: not checked (--run engineers)") || !strings.Contains(out, "no test was proven") {
+		t.Errorf("test --run on a refused project: exit %d\n%s", code, out)
+	}
 	if strings.Contains(errOut, "starting one") {
 		t.Error("test started a lab for a refused project")
 	}

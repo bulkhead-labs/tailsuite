@@ -90,7 +90,7 @@ func TestPairAndHalfCauses(t *testing.T) {
 	}
 	// A protocol with no probe yet is no-probe with its issue.
 	pp.Probe = "tcp"
-	h := r.half(t.Context(), pt, pp, "udp")
+	h := r.half(t.Context(), pp, 53, "udp")
 	if h.Saw != sawUnknown || h.Cause != "no-probe" || h.Issue != 56 {
 		t.Errorf("udp half: %+v", h)
 	}
@@ -169,6 +169,16 @@ func TestWriteJUnit(t *testing.T) {
 		}
 		if s.Errors != wantErrors || s.Skipped != wantSkipped {
 			t.Errorf("strict %v: errors %d skipped %d", strict, s.Errors, s.Skipped)
+		}
+		// A cell is not a test: the matrix adds nothing.
+		run := sampleRun(strict)
+		run.Matrix = startupMatrix()
+		var with bytes.Buffer
+		if err := WriteJUnit(&with, run); err != nil {
+			t.Fatal(err)
+		}
+		if with.String() != b.String() {
+			t.Errorf("strict %v: a matrix changed the JUnit:\n%s", strict, with.String())
 		}
 	}
 }
@@ -308,6 +318,41 @@ func TestUnprove(t *testing.T) {
 	if run.Tests[2].Reason != "posture" {
 		t.Error("a REFUSED result lost its reason")
 	}
+
+	// The matrix is taken back too: open and closed cells, and no others.
+	// It changes nothing else.
+	summary, exit := run.Summary, run.Exit
+	run.Matrix = startupMatrix()
+	dead := newCell(path("laptop>db:9"))
+	dead.notProven("control-dead", "no control")
+	past := newCell(path("bobs-laptop>server:81", ruleLeftOut))
+	past.settle(HalfResult{Saw: sawReached})
+	run.Matrix.Cells = append(run.Matrix.Cells, dead, past)
+	run.Unprove("the policy changed")
+	if want := (MatrixSummary{Unknown: 8, Refused: 3}); *run.Matrix.Summary != want {
+		t.Errorf("matrix %+v, want %+v", *run.Matrix.Summary, want)
+	}
+	for _, c := range run.Matrix.Cells {
+		switch {
+		case c.State == CellRefused:
+			if c.Cause != "engine" || len(c.Refusals) == 0 {
+				t.Errorf("%+v", c)
+			}
+		case c.Port == 9:
+			if c.Cause != "control-dead" || c.Reason != "no control" {
+				t.Errorf("an UNKNOWN cell lost its cause: %+v", c)
+			}
+		case c.State != CellUnknown || c.Cause != "unproved" || c.Reason != "the policy changed" || c.Control != nil:
+			t.Errorf("%+v", c)
+		}
+	}
+	if run.Summary != summary || run.Exit != exit {
+		t.Errorf("the matrix changed the summary or the exit: %+v %d", run.Summary, run.Exit)
+	}
+	run.Matrix = skippedMatrix()
+	if run.Unprove("again"); run.Matrix.Summary != nil {
+		t.Errorf("a skipped matrix got a summary: %+v", run.Matrix.Summary)
+	}
 }
 
 func TestRefuseAll(t *testing.T) {
@@ -316,7 +361,7 @@ func TestRefuseAll(t *testing.T) {
 		{Test: suite.Test{Name: "b"}, Skipped: "skip slow", SkippedBy: &suite.Skip{Flag: "skip", Value: "slow"}},
 		{Test: suite.Test{Name: "c", From: "laptop", To: "tag:db"}, Cause: "unresolved", Identity: "no-device", Side: "to"},
 	}
-	run := RefuseAll("headscale", "headscale 0.29.5", suite.Options{Profile: "default"}, planned, "tofu/ applies more")
+	run := RefuseAll("headscale", "headscale 0.29.5", suite.Options{Profile: "default"}, planned, nil, "tofu/ applies more")
 	if want := (Summary{Refused: 2, Skipped: 1}); run.Summary != want || run.Exit != 2 {
 		t.Errorf("summary %+v exit %d", run.Summary, run.Exit)
 	}
@@ -342,6 +387,28 @@ func TestRefuseAll(t *testing.T) {
 	if p := run.Tests[0].Protocols; len(p) != 1 || p[0] != "udp" {
 		t.Errorf("protocols = %v", p)
 	}
+	// Every cell is REFUSED for the same reason, whatever the engine could
+	// have done; it counts in the matrix's own summary only.
+	if run.Matrix != nil {
+		t.Errorf("a run with no planned matrix has %+v", run.Matrix)
+	}
+	m := &suite.Matrix{Cells: []suite.Cell{path("laptop>db:5432"), path("laptop>server:80", ruleLeftOut)}}
+	run = RefuseAll("headscale", "headscale 0.29.5", suite.Options{Profile: "default"}, planned, m, "tofu/ applies more")
+	if want := (MatrixSummary{Refused: 2}); *run.Matrix.Summary != want {
+		t.Errorf("matrix %+v", *run.Matrix.Summary)
+	}
+	for _, c := range run.Matrix.Cells {
+		if c.State != CellRefused || c.Cause != "tofu" || c.Reason != "tofu/ applies more" || c.Outcome != nil {
+			t.Errorf("%+v", c)
+		}
+	}
+	if want := (Summary{Refused: 2, Skipped: 1}); run.Summary != want || run.Exit != 2 {
+		t.Errorf("with a matrix: summary %+v exit %d", run.Summary, run.Exit)
+	}
+	m = &suite.Matrix{Skipped: "--run web", SkippedBy: &suite.Skip{Flag: "run", Value: "web"}}
+	if run := RefuseAll("headscale", "headscale 0.29.5", suite.Options{}, planned, m, "tofu/ applies more"); run.Matrix.Skipped != "--run web" || run.Matrix.Summary != nil {
+		t.Errorf("a skipped matrix: %+v", run.Matrix)
+	}
 	// Side is additive OMIT-empty JSON.
 	b, err := json.Marshal(TestResult{Name: "x"})
 	if err != nil || strings.Contains(string(b), `"side"`) {
@@ -362,11 +429,33 @@ func TestJSONCompatibility(t *testing.T) {
 	if len(run.Tests) != 1 || run.Tests[0].Result != Pass || run.Tests[0].Cause != "" || run.Tests[0].Pairs[0].Cause != "" {
 		t.Errorf("old JSON: %+v", run)
 	}
+	// Nor does it have a matrix, which isn't the same as an empty one.
+	if run.Matrix != nil {
+		t.Errorf("old JSON has the matrix %+v", run.Matrix)
+	}
 	b, err := json.Marshal(sampleRun(false))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(b), `"skippedBy"`) || !strings.Contains(string(b), `"result":"PASS"`) {
 		t.Errorf("new JSON: %s", b)
+	}
+	if strings.Contains(string(b), `"matrix"`) {
+		t.Errorf("a run with no matrix writes one: %s", b)
+	}
+	// A matrix is one more key, and reads back as it was.
+	full := sampleRun(false)
+	full.Matrix = startupMatrix()
+	with, err := json.Marshal(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Run
+	if err := json.Unmarshal(with, &back); err != nil || Compare(full, &back) != nil || back.Matrix.Summary.Open != 3 {
+		t.Errorf("a matrix read back: %v %+v", err, back.Matrix)
+	}
+	back.Matrix = nil
+	if without, _ := json.Marshal(back); string(without) != string(b) {
+		t.Errorf("a matrix changes the rest of the JSON:\n%s\n%s", without, b)
 	}
 }

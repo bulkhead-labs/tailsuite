@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +18,7 @@ func sampleCompareRun() *Run {
 		Strict:   false,
 		Warnings: []string{"second warning", "first warning"},
 		Summary:  Summary{Pass: 1, Unknown: 1, Refused: 1, Skipped: 1},
+		Matrix:   startupMatrix(),
 		Exit:     0,
 		Tests: []TestResult{
 			{
@@ -79,6 +81,7 @@ func TestCompareIdenticalAndReordered(t *testing.T) {
 			b.Tests[i].Pairs[0].Refusals = []suite.Refusal{r[1], r[0]}
 		}
 	}
+	slices.Reverse(b.Matrix.Cells)
 	if diffs := Compare(a, b); diffs != nil {
 		t.Errorf("reordered runs differ: %q", diffs)
 	}
@@ -103,6 +106,9 @@ func TestCompareIdenticalAndReordered(t *testing.T) {
 	c.Tests[2].Identity = "other"
 	c.Tests[2].Side = "to"
 	c.Tests[3].Comment = "another comment"
+	c.Matrix.Cells[1].Outcome = &agent.ProbeResult{Outcome: agent.Timeout}
+	c.Matrix.Cells[1].Control = &Control{From: "db", Alive: true}
+	c.Matrix.Cells[0].Reason = "different cell prose"
 	if diffs := Compare(a, c); diffs != nil {
 		t.Errorf("ignored fields changed the comparison: %q", diffs)
 	}
@@ -151,6 +157,15 @@ func TestCompareReportsEachStructuredChange(t *testing.T) {
 		{"refusal added", func(r *Run) {
 			r.Tests[1].Pairs[0].Refusals = append(r.Tests[1].Pairs[0].Refusals, suite.Refusal{Engine: "headscale", Capability: engine.UsersGroups})
 		}, "refusals"},
+		{"matrix missing", func(r *Run) { r.Matrix = nil }, "matrix is only in the first run"},
+		{"matrix skipped", func(r *Run) { r.Matrix = skippedMatrix() }, `matrix skipped: "" != "--run web" (by run "web")`},
+		{"cell missing", func(r *Run) { r.Matrix.Cells = r.Matrix.Cells[:8] }, "matrix cell (laptop -> server:9000/tcp) is only in the first run"},
+		{"cell twice", func(r *Run) { r.Matrix.Cells = append(r.Matrix.Cells, r.Matrix.Cells[8]) }, "matrix cell (laptop -> server:9000/tcp) is twice"},
+		{"cell port", func(r *Run) { r.Matrix.Cells[1].Port = 5433 }, "matrix cell (laptop -> db:5433/tcp) is only in the second run"},
+		{"cell protocol", func(r *Run) { r.Matrix.Cells[1].Protocol = "udp" }, "matrix cell (laptop -> db:5432/udp) is only in the second run"},
+		{"cell state", func(r *Run) { r.Matrix.Cells[1].State = CellOpen }, "matrix cell (laptop -> db:5432/tcp) state: closed != open"},
+		{"cell cause", func(r *Run) { r.Matrix.Cells[0].Cause = "tofu" }, "matrix cell (bobs-laptop -> db:5432/tcp) cause"},
+		{"cell refusals", func(r *Run) { r.Matrix.Cells[0].Refusals = nil }, "matrix cell (bobs-laptop -> db:5432/tcp) refusals"},
 		{"refusal removed", func(r *Run) { r.Tests[1].Pairs[0].Refusals = r.Tests[1].Pairs[0].Refusals[:1] }, "refusals"},
 	}
 	for _, tc := range mutations {

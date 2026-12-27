@@ -1,0 +1,277 @@
+package runner
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bulkhead-labs/tailsuite/internal/agent"
+	"github.com/bulkhead-labs/tailsuite/internal/suite"
+)
+
+// CellState is what a cell of the matrix says (decision 0048).
+type CellState string
+
+// The four states. A cell has no expectation, so it never passes or fails.
+const (
+	// CellOpen: the destination answered, as itself.
+	CellOpen CellState = "open"
+	// CellClosed: the traffic was blocked, the destination's compiled filter
+	// admits nothing that could have let it in, the positive control
+	// answered, and the engine's copy of the policy is exact for the pair.
+	CellClosed CellState = "closed"
+	// CellUnknown: the lab couldn't show either.
+	CellUnknown CellState = "UNKNOWN"
+	// CellRefused: the engine's copy of the policy isn't exact for the pair,
+	// and no traffic got through.
+	CellRefused CellState = "REFUSED"
+)
+
+// The matrix's limits. They don't touch the tests.
+const (
+	// defaultMatrixParallel bounds cells in flight. A drop takes the whole
+	// probe timeout, so the tests' 8 would make a large lab slow.
+	defaultMatrixParallel = 64
+	// defaultMatrixTimeout bounds the whole matrix, well inside the page's
+	// limit for a run, which would drop the tests' results too.
+	defaultMatrixTimeout = 5 * time.Minute
+)
+
+// Matrix is what reaches what: every ordered pair of different devices, on
+// every port lab.yaml declares.
+type Matrix struct {
+	// Cells are sorted by destination, port, protocol and source. Every
+	// declared path has one, whatever its state.
+	Cells []CellResult `json:"cells"`
+	// Skipped says why the run left the matrix out, as a test's does.
+	Skipped   string      `json:"skipped,omitempty"`
+	SkippedBy *suite.Skip `json:"skippedBy,omitempty"`
+	// Summary is nil when the matrix is skipped, so it can't read as
+	// nothing open.
+	Summary *MatrixSummary `json:"summary,omitempty"`
+}
+
+// MatrixSummary counts the cells by state.
+type MatrixSummary struct {
+	Open    int `json:"open"`
+	Closed  int `json:"closed"`
+	Unknown int `json:"unknown"`
+	Refused int `json:"refused"`
+}
+
+// CellResult is one path. From, To, Protocol and Port are its key.
+type CellResult struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	// Protocol is what a rule allows, tcp; Probe is what was sent over it,
+	// tcp or http.
+	Protocol string `json:"protocol"`
+	Port     int    `json:"port"`
+	Probe    string `json:"probe"`
+	// State is the only verdict. Outcome is evidence, and on an UNKNOWN or
+	// REFUSED cell it decides nothing.
+	State CellState `json:"state"`
+	// Cause is why a cell is UNKNOWN or REFUSED: engine, tofu, moved,
+	// unproved, out-of-time, or one of a half's causes.
+	Cause  string `json:"cause,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// Refusals are a REFUSED cell's reasons as fields.
+	Refusals []suite.Refusal `json:"refusals,omitempty"`
+	// Issue is the issue that adds the probe, with the cause no-probe.
+	Issue   int                `json:"issue,omitempty"`
+	Outcome *agent.ProbeResult `json:"outcome,omitempty"`
+	// Control is the positive control behind a closed cell, or the one that
+	// didn't answer (control-dead).
+	Control *Control `json:"control,omitempty"`
+
+	// needs is what the pair needs, so that a state taken back later still
+	// says whether the engine's copy is exact for it.
+	needs suite.Needs
+}
+
+func newCell(c suite.Cell) CellResult {
+	return CellResult{From: c.From, To: c.To, Protocol: c.Protocol, Port: c.Port, Probe: c.Probe, needs: c.Needs}
+}
+
+// newMatrix is a planned matrix's result, before anything is probed.
+func newMatrix(planned *suite.Matrix) *Matrix {
+	m := &Matrix{Cells: make([]CellResult, len(planned.Cells)), Skipped: planned.Skipped, SkippedBy: planned.SkippedBy}
+	for i, c := range planned.Cells {
+		m.Cells[i] = newCell(c)
+	}
+	return m
+}
+
+// matrix probes every cell, and takes back what the lab can't vouch for
+// afterwards. It has no error of its own: whatever goes wrong makes a cell
+// UNKNOWN or REFUSED, and touches nothing else in the run. A lab already
+// unproved, for the reason given, is not probed.
+func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progress, unproved string) *Matrix {
+	m := newMatrix(planned)
+	if m.Skipped != "" {
+		return m
+	}
+	defer m.count()
+	if unproved != "" {
+		for i := range m.Cells {
+			m.Cells[i].notProven("unproved", unproved)
+			prog.one()
+		}
+		return m
+	}
+
+	cells, cancel := context.WithTimeout(ctx, r.cfg.matrixTimeout)
+	defer cancel()
+	sem := make(chan struct{}, r.cfg.matrixParallel)
+	var wg sync.WaitGroup
+	for i := range m.Cells {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			c := &m.Cells[i]
+			if cells.Err() == nil {
+				r.cell(cells, c)
+			}
+			// What the limit cut short looks like a failed probe, or a dead
+			// control. A cell that has all its evidence keeps it.
+			if cells.Err() != nil && c.State != CellOpen && c.State != CellClosed {
+				c.notProven("out-of-time", "the matrix ran out of time ("+r.cfg.matrixTimeout.String()+" for all of it)")
+			}
+			prog.one()
+		})
+	}
+	wg.Wait()
+
+	if len(m.Cells) == 0 {
+		return m
+	}
+	// As for the tests (0020, 0030): listeners that changed, or a policy
+	// another process replaced, take back what was read off them.
+	moved := r.moved(ctx)
+	for i := range m.Cells {
+		c := &m.Cells[i]
+		why, ok := moved[c.To]
+		if !ok && c.Control != nil {
+			why, ok = moved[c.Control.From]
+		}
+		if ok {
+			c.notProven("moved", why)
+		}
+	}
+	if r.cfg.Holds != nil {
+		if err := r.cfg.Holds(ctx); err != nil {
+			m.unprove(notUnderThisPolicy(err))
+		}
+	}
+	return m
+}
+
+// cell probes one path, as a test's pair is probed. When the engine's copy
+// of the policy isn't exact for the pair, it's probed only if what gets
+// through would still prove something.
+func (r *runner) cell(ctx context.Context, c *CellResult) {
+	if len(c.needs.Refused) > 0 && !c.needs.OpenProvable {
+		c.refuse("")
+		return
+	}
+	pp := suite.PlannedPair{Pair: suite.Pair{From: c.From, To: c.To}, Probe: c.Probe, Needs: c.needs}
+	c.settle(r.half(ctx, pp, c.Port, c.Protocol))
+}
+
+// settle turns what the traffic did into the cell's state. Closed asks for
+// all of it: the half was blocked, which half says only when the
+// destination's filter was read and might not have admitted the source; its
+// control answered; and the engine's copy is exact for the pair.
+func (c *CellResult) settle(h HalfResult) {
+	c.Outcome = h.Outcome
+	switch {
+	case h.Saw == sawReached:
+		c.State = CellOpen
+	case len(c.needs.Refused) > 0:
+		if h.Saw == sawBlocked {
+			c.refuse("blocked, but ")
+		} else {
+			c.refuse(h.Reason + "; ")
+		}
+	case h.Saw == sawBlocked && h.Control != nil && h.Control.Alive:
+		c.State, c.Control = CellClosed, h.Control
+	case h.Saw == sawBlocked:
+		c.State, c.Cause, c.Reason = CellUnknown, "control-dead", "blocked, with no positive control"
+		c.Control = h.Control
+	default:
+		c.State, c.Cause, c.Reason, c.Issue, c.Control = CellUnknown, h.Cause, h.Reason, h.Issue, h.Control
+	}
+}
+
+// refuse makes the cell REFUSED: the engine's copy of the policy isn't
+// exact for the pair. saw leads the reason, with what a probe saw.
+func (c *CellResult) refuse(saw string) {
+	c.State, c.Cause, c.Reason, c.Refusals = CellRefused, "engine", saw+strings.Join(c.needs.Refused, "; "), c.needs.Refusals
+	c.Issue, c.Control = 0, nil
+}
+
+// notProven takes back what the cell says, or stands for what was never
+// probed. The cell is UNKNOWN, or REFUSED when the engine's copy isn't
+// exact for the pair: nothing proved its path open.
+func (c *CellResult) notProven(cause, reason string) {
+	switch {
+	case c.State == CellRefused:
+		// Its reason holds whatever happened since.
+	case len(c.needs.Refused) > 0:
+		c.refuse(reason + "; ")
+	default:
+		c.State, c.Cause, c.Reason = CellUnknown, cause, reason
+		c.Issue, c.Control = 0, nil
+	}
+}
+
+// unprove takes back every open and closed cell, with the reason. An
+// UNKNOWN cell keeps its own.
+func (m *Matrix) unprove(reason string) {
+	for i := range m.Cells {
+		if c := &m.Cells[i]; c.State == CellOpen || c.State == CellClosed {
+			c.notProven("unproved", reason)
+		}
+	}
+	m.count()
+}
+
+// count sums the cells, unless the matrix was skipped.
+func (m *Matrix) count() {
+	if m.Skipped != "" {
+		return
+	}
+	s := MatrixSummary{}
+	for _, c := range m.Cells {
+		switch c.State {
+		case CellOpen:
+			s.Open++
+		case CellClosed:
+			s.Closed++
+		case CellRefused:
+			s.Refused++
+		default:
+			s.Unknown++
+		}
+	}
+	m.Summary = &s
+}
+
+// refuseMatrix is the matrix of a run no lab can stand in for: every cell
+// is REFUSED, for the reason given.
+func refuseMatrix(planned *suite.Matrix, reason string) *Matrix {
+	m := newMatrix(planned)
+	for i := range m.Cells {
+		c := &m.Cells[i]
+		c.State, c.Cause, c.Reason = CellRefused, "tofu", reason
+	}
+	m.count()
+	return m
+}
+
+// notUnderThisPolicy is why nothing read on a lab whose policy was replaced
+// is proven.
+func notUnderThisPolicy(err error) string {
+	return "not read under this run's policy: " + err.Error()
+}

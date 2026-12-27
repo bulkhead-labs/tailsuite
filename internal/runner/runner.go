@@ -50,12 +50,26 @@ type Config struct {
 	// Parallel bounds probes in flight; zero means DefaultParallel.
 	Parallel int
 	// Progress, if set, is told (0, total) once the listeners are declared
-	// and after each pair completes, never with a result. It is for the
-	// page's count while a run is on.
+	// and after each pair completes, never with a result: the tests' pairs,
+	// then the matrix's cells, as one total. It is for the page's count
+	// while a run is on.
 	Progress func(done, total int)
+	// Matrix is what to check after the tests: every device pair on every
+	// declared port (0048). Nil checks nothing, and leaves Run.Matrix nil.
+	Matrix *suite.Matrix
+	// Holds, if set, says whether the lab still holds this run's policy. A
+	// lab other processes can reach sets it (0030). It's asked after the
+	// tests, and again after the matrix.
+	Holds func(context.Context) error
 
-	// afterDeclare, for tests, runs once the listeners are declared.
+	// afterDeclare, for tests, runs once the listeners are declared, and
+	// afterTests once the tests' results are settled, before the matrix.
 	afterDeclare func()
+	afterTests   func()
+	// matrixParallel and matrixTimeout, for tests, replace the matrix's
+	// limits.
+	matrixParallel int
+	matrixTimeout  time.Duration
 }
 
 // Defaults.
@@ -73,7 +87,10 @@ type Run struct {
 	Tests    []TestResult `json:"tests"`
 	Warnings []string     `json:"warnings,omitempty"`
 	Summary  Summary      `json:"summary"`
-	// Exit is the exit code (0015): 0 fine, 1 a FAIL, 2 nothing proven or
+	// Matrix is what reaches what (0048). It never counts in Summary or
+	// Exit. It's nil in a run saved before it existed.
+	Matrix *Matrix `json:"matrix,omitempty"`
+	// Exit is the exit code (0015): 0 fine, 1 a FAIL, 2 no test proven or
 	// unproven results under strict.
 	Exit int `json:"exit"`
 }
@@ -166,10 +183,13 @@ type runner struct {
 	mu       sync.Mutex
 	controls map[string]*Control // by "to:port:probe"
 	filters  map[string]engine.Filter
+	busy     map[string]*sync.Mutex // see turn
 }
 
-// Execute runs the planned tests. A lab that can't be driven (a session
-// that won't open, listeners that can't be declared) is an error: exit 3.
+// Execute runs the planned tests, then the matrix, which can't change the
+// tests' results, the summary or the exit code. A lab that can't be driven
+// (a session that won't open, listeners that can't be declared) is an
+// error: exit 3.
 func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, error) {
 	if cfg.ProbeTimeout == 0 {
 		cfg.ProbeTimeout = DefaultProbeTimeout
@@ -177,8 +197,14 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	if cfg.Parallel == 0 {
 		cfg.Parallel = DefaultParallel
 	}
+	if cfg.matrixParallel == 0 {
+		cfg.matrixParallel = defaultMatrixParallel
+	}
+	if cfg.matrixTimeout == 0 {
+		cfg.matrixTimeout = defaultMatrixTimeout
+	}
 	r := &runner{cfg: cfg, nodes: map[string]engine.Node{}, sessions: map[string]*control.Session{},
-		gens: map[string]uint64{}, controls: map[string]*Control{}, filters: map[string]engine.Filter{}}
+		gens: map[string]uint64{}, controls: map[string]*Control{}, filters: map[string]engine.Filter{}, busy: map[string]*sync.Mutex{}}
 	for _, n := range cfg.Lab.Nodes() {
 		r.nodes[n.Name] = n
 	}
@@ -208,7 +234,11 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 		}
 	}
 	prog := newProgress(cfg.Progress)
-	prog.start(len(jobs))
+	total := len(jobs)
+	if cfg.Matrix != nil {
+		total += len(cfg.Matrix.Cells)
+	}
+	prog.start(total)
 	sem := make(chan struct{}, cfg.Parallel)
 	var wg sync.WaitGroup
 	for _, j := range jobs {
@@ -264,6 +294,22 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	}
 	run.Tests = results
 	run.Exit = exitCode(run.Summary, run.Strict)
+
+	// Another process may have applied its own policy while the tests
+	// probed: then no result here was read under this run's policy.
+	unproved := ""
+	if cfg.Holds != nil {
+		if err := cfg.Holds(ctx); err != nil {
+			unproved = notUnderThisPolicy(err)
+			run.Unprove(unproved)
+		}
+	}
+	if cfg.afterTests != nil {
+		cfg.afterTests()
+	}
+	if cfg.Matrix != nil {
+		run.Matrix = r.matrix(ctx, cfg.Matrix, prog, unproved)
+	}
 	return run, nil
 }
 
@@ -317,10 +363,10 @@ func resultFor(pt suite.Planned) TestResult {
 }
 
 // RefuseAll is a run in which nothing could be proven at all: every test
-// the options select is REFUSED, with the reason, and no lab is touched.
-// It's for a project the lab can't stand in for, such as one whose tofu/
-// applies more than tailsuite's module (0014).
-func RefuseAll(engine, version string, o suite.Options, planned []suite.Planned, reason string) *Run {
+// the options select, and every cell of the matrix, is REFUSED, with the
+// reason, and no lab is touched. It's for a project the lab can't stand in
+// for, such as one whose tofu/ applies more than tailsuite's module (0014).
+func RefuseAll(engine, version string, o suite.Options, planned []suite.Planned, matrix *suite.Matrix, reason string) *Run {
 	run := &Run{Engine: engine, Version: version, Profile: o.Profile, Strict: o.Strict}
 	for _, pt := range planned {
 		tr := resultFor(pt)
@@ -329,14 +375,17 @@ func RefuseAll(engine, version string, o suite.Options, planned []suite.Planned,
 		}
 		run.Tests = append(run.Tests, tr)
 	}
+	if matrix != nil {
+		run.Matrix = refuseMatrix(matrix, reason)
+	}
 	run.Unprove(reason) // counts the summary and sets the exit; nothing is PASS or FAIL
 	return run
 }
 
 // Unprove turns every PASS and FAIL into UNKNOWN, with the reason, and
-// recomputes the summary and the exit code. It's for a run whose results
-// the lab can no longer vouch for, such as one whose policy changed under
-// it (0001).
+// recomputes the summary and the exit code. A matrix's open and closed
+// cells are taken back too. It's for a run whose results the lab can no
+// longer vouch for, such as one whose policy changed under it (0001).
 func (run *Run) Unprove(reason string) {
 	run.Summary = Summary{}
 	for i := range run.Tests {
@@ -363,6 +412,9 @@ func (run *Run) Unprove(reason string) {
 		}
 	}
 	run.Exit = exitCode(run.Summary, run.Strict)
+	if run.Matrix != nil {
+		run.Matrix.unprove(reason)
+	}
 }
 
 // declare makes every node's listeners exactly lab.yaml's, on one session
@@ -421,13 +473,13 @@ func (r *runner) pair(ctx context.Context, pt suite.Planned, pp suite.PlannedPai
 		return pr
 	}
 	for _, proto := range pt.Protocols {
-		pr.Halves = append(pr.Halves, r.half(ctx, pt, pp, proto))
+		pr.Halves = append(pr.Halves, r.half(ctx, pp, pt.Port, proto))
 	}
 	pr.Result, pr.Reason, pr.Cause = judge(pt.Expect, pr.Halves)
 	return pr
 }
 
-func (r *runner) half(ctx context.Context, pt suite.Planned, pp suite.PlannedPair, proto string) HalfResult {
+func (r *runner) half(ctx context.Context, pp suite.PlannedPair, port int, proto string) HalfResult {
 	h := HalfResult{Protocol: proto}
 	if pp.Probe == "ssh" {
 		h.Saw, h.Reason, h.Cause, h.Issue = sawUnknown, "there's no SSH probe yet (#59)", "no-probe", 59
@@ -437,7 +489,7 @@ func (r *runner) half(ctx context.Context, pt suite.Planned, pp suite.PlannedPai
 		h.Saw, h.Reason, h.Cause, h.Issue = sawUnknown, fmt.Sprintf("there's no %s probe yet (#56)", proto), "no-probe", 56
 		return h
 	}
-	res, err := r.probe(ctx, pp.From, pp.To, pt.Port, pp.Probe)
+	res, err := r.probe(ctx, pp.From, pp.To, port, pp.Probe)
 	if err != nil {
 		h.Saw, h.Reason, h.Cause = sawUnknown, err.Error(), "probe-error"
 		return h
@@ -449,12 +501,12 @@ func (r *runner) half(ctx context.Context, pt suite.Planned, pp suite.PlannedPai
 	// can't be a proven deny.
 	if h.Saw == sawBlocked {
 		f, err := r.filter(ctx, pp.To)
-		if cause, why := labsFault(f, err, uint16(pt.Port), r.nodes[pp.From].IPv4, r.nodes[pp.To].IPv4); why != "" { //nolint:gosec // G115: checked when the suite loaded
+		if cause, why := labsFault(f, err, uint16(port), r.nodes[pp.From].IPv4, r.nodes[pp.To].IPv4); why != "" { //nolint:gosec // G115: checked when the suite loaded
 			h.Saw, h.Reason, h.Cause = sawUnknown, "blocked, but "+why+", so the block may not be the policy's", cause
 		}
 	}
 	if h.Saw == sawBlocked {
-		c := r.control(ctx, pp, pt.Port)
+		c := r.control(ctx, pp, port)
 		h.Control = c
 		if !c.Alive {
 			h.Saw, h.Reason, h.Cause = sawUnknown, "blocked, but the positive control couldn't show "+pp.To+" alive on that port, so a dead service can't be ruled out", "control-dead"
@@ -508,6 +560,7 @@ func read(res agent.ProbeResult, to string) (saw, reason, cause string) {
 // address never meets the filter. It's done once per target and port.
 func (r *runner) control(ctx context.Context, pp suite.PlannedPair, port int) *Control {
 	key := fmt.Sprintf("%s:%d:%s", pp.To, port, pp.Probe)
+	defer r.turn("control " + key)()
 	r.mu.Lock()
 	if c, ok := r.controls[key]; ok {
 		r.mu.Unlock()
@@ -557,8 +610,25 @@ func (r *runner) admitted(ctx context.Context, to string, port uint16) []string 
 	return filterAdmits(f, port, addrs, r.nodes[to].IPv4)
 }
 
-// filter reads a node's compiled filter, once per run.
+// turn waits until no one else is working out what key names, and returns
+// what ends the caller's turn. Whoever waited finds the answer already
+// there, instead of every probe to a node reading its filter at once.
+func (r *runner) turn(key string) (done func()) {
+	r.mu.Lock()
+	m := r.busy[key]
+	if m == nil {
+		m = &sync.Mutex{}
+		r.busy[key] = m
+	}
+	r.mu.Unlock()
+	m.Lock()
+	return m.Unlock
+}
+
+// filter reads a node's compiled filter, once per run. A read that failed
+// isn't kept: the next caller tries again.
 func (r *runner) filter(ctx context.Context, name string) (engine.Filter, error) {
+	defer r.turn("filter " + name)()
 	r.mu.Lock()
 	f, ok := r.filters[name]
 	r.mu.Unlock()

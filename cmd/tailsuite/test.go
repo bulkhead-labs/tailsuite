@@ -96,7 +96,7 @@ func runSuite(ctx context.Context, dir string, flags suite.Options, on labFunc) 
 	// A lab can stand in for production only if tofu/ applies nothing but
 	// tailsuite's module (0014, 0032): otherwise nothing here is proven.
 	if problems := tofu.CheckProject(filepath.Join(p.Dir, "tofu")); len(problems) > 0 {
-		r := runner.RefuseAll(e.Name(), e.Version(), o, planned, refusedTofu(problems))
+		r := runner.RefuseAll(e.Name(), e.Version(), o, planned, nil, refusedTofu(problems))
 		r.Warnings = append(r.Warnings, warnings...)
 		sr.Run = r
 		return sr, nil

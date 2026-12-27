@@ -217,9 +217,13 @@ protocol, and ends in one of four states:
 | `UNKNOWN` | Anything else: a dead service or control, an unreadable filter, a filter that may admit the source, listeners or a policy that changed during the run, or no time left |
 
 - **The positive control** is a lab device the destination's filter
-  admits. When it admits none, the destination probes its own tailnet
-  address, which never meets the filter: that proves the service is up,
-  not that any path to it works.
+  admits. When it admits no other device, or none of those it admits got
+  through, the destination probes its own tailnet address, which never
+  meets the filter.
+- **When `control.from` equals `to`**, all the control proves is that the
+  service was up: not that the policy lets nobody in, nor that any path to
+  the service works. What shows that no lab device may reach a port is
+  every cell to it being `closed`.
 - **A REFUSED cell may have been probed.** When the engine's copy only
   leaves out whole rules, it allows no more than the policy does. So
   traffic that gets through proves the path `open`, and a block proves

@@ -51,9 +51,19 @@ the listener's own protocol.
 | `REFUSED` | The copy isn't exact for the pair, and no traffic got through |
 | `UNKNOWN` | Everything else, with its cause |
 
-**The control when the policy lets nobody in** is a deny test's (0026):
-the destination probes its own tailnet address. That shows the service is
-up, not that a path to it works.
+**The positive control** is a deny test's (0026): a lab device the
+destination's filter admits on that port. The destination is its own
+control, probing its own tailnet address, in two cases:
+
+- the filter admits no other lab device;
+- it admits some, and none of them got through. The lab couldn't deliver
+  traffic the policy allows.
+
+So when `control.from` equals `to`, a reader may conclude that the service
+was up, and nothing more: not that the policy lets nobody in, nor that any
+path to the service works. The cell is still `closed`, because the filter
+doesn't admit its source. What shows that no lab device may reach a port is
+every cell to it being `closed`.
 
 ### A rule the engine's copy leaves out
 
@@ -190,6 +200,10 @@ All on a real headscale 0.29.6 lab with the `startup` template, on
 - **Mix the cells in with the tests.** Paths a test covers would be probed
   once, not twice. But trouble in the matrix could then touch a test.
 - **PASS and FAIL for cells.** Nobody said what a cell should do.
+- **UNKNOWN when the filter admits a device and none got through.**
+  Stricter, but the same path would then be a PASS as a deny test (0001,
+  0026) and UNKNOWN as a cell. The filter was read in this run, and it
+  doesn't admit the source.
 - **A flag to turn the matrix on or off.** Asking for some tests already
   says it: whoever wants one test shouldn't wait for every pair.
 - **A sample when there are too many cells.** It would hide paths. A time
@@ -200,7 +214,8 @@ All on a real headscale 0.29.6 lab with the `startup` template, on
 - **Two of `startup`'s nine cells stay REFUSED** until #144:
   `bobs-laptop` to `db:5432` and to `server:9000`.
 - **A closed cell whose control is the destination itself** shows that the
-  service is up, not that any path to it works.
+  service is up. It doesn't say which of the two cases it was: the other
+  cells to that port do.
 - **A test and a cell can say different things about one path.** On
   `startup`, `bobs-laptop` to `server:80` is an open cell, while the test
   that names it stays REFUSED. Both are true. Reading a test's traffic the

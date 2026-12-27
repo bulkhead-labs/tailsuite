@@ -129,6 +129,36 @@ func TestClosedNeedsAllFour(t *testing.T) {
 	}
 }
 
+// The destination is its own control in two cases (0048): its filter admits
+// no other device, or admits one whose traffic didn't get through. Only the
+// other cells to the port tell them apart.
+func TestTheDestinationAsItsOwnControl(t *testing.T) {
+	for name, c := range map[string]struct {
+		open   []string
+		server CellState
+		cause  string
+	}{
+		"the filter admits nobody":           {nil, CellClosed, ""},
+		"what it admits doesn't get through": {[]string{"server>db:5432"}, CellUnknown, "filter-may-admit"},
+	} {
+		s := &scripted{nodes: []string{"laptop", "server", "db"}, open: c.open}
+		s.answer = func(from, _ string, _ int) *agent.ProbeResult {
+			if from == "server" {
+				return &agent.ProbeResult{Outcome: agent.Timeout}
+			}
+			return nil
+		}
+		run := execute(t, s.config(path("laptop>db:5432"), path("server>db:5432")))
+		laptop, server := run.Matrix.Cells[0], run.Matrix.Cells[1]
+		if laptop.State != CellClosed || laptop.Control == nil || laptop.Control.From != "db" || !laptop.Control.Alive {
+			t.Errorf("%s: %+v control %+v", name, laptop, laptop.Control)
+		}
+		if server.State != c.server || server.Cause != c.cause {
+			t.Errorf("%s: the server's cell is %s %q, want %s %q", name, server.State, server.Cause, c.server, c.cause)
+		}
+	}
+}
+
 // A pair whose copy may allow more than the policy isn't probed at all:
 // even traffic that gets through would prove nothing.
 func TestACopyThatMayAllowMoreIsNotProbed(t *testing.T) {

@@ -163,6 +163,9 @@ type HalfResult struct {
 // Control is a positive control: the target answered, from an allowed
 // source or from itself (0001).
 type Control struct {
+	// From is the target itself when its filter admits no other lab node,
+	// or when none of those it admits got through. So it shows that the
+	// service was up, never that the policy lets nobody in.
 	From    string             `json:"from"`
 	Alive   bool               `json:"alive"`
 	Outcome *agent.ProbeResult `json:"outcome,omitempty"`
@@ -560,8 +563,9 @@ func read(res agent.ProbeResult, to string) (saw, reason, cause string) {
 
 // control proves the target is alive on the port (0001): from a lab node
 // the target's compiled filter admits on that port, other than the
-// test's source, or else from the target itself, whose traffic to its own
-// address never meets the filter. It's done once per target and port.
+// test's source. When there's no such node, or none of them gets through,
+// it's the target itself, whose traffic to its own address never meets the
+// filter. It's done once per target and port.
 func (r *runner) control(ctx context.Context, pp suite.PlannedPair, port int) *Control {
 	key := fmt.Sprintf("%s:%d:%s", pp.To, port, pp.Probe)
 	defer r.turn("control " + key)()

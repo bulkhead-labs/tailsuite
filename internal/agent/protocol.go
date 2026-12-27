@@ -65,11 +65,13 @@ type Hello struct {
 	Addrs map[string][]netip.Addr `json:"addrs,omitempty"`
 }
 
-// Protocols a listener serves or a probe speaks.
+// Protocols a listener serves or a probe speaks. ICMP is a probe's only: a
+// ping, which every node's own kernel answers.
 const (
 	ProtoTCP  = "tcp"
 	ProtoHTTP = "http"
 	ProtoUDP  = "udp"
+	ProtoICMP = "icmp"
 )
 
 // Listener is one listener on the node: wanted, in a set_listeners
@@ -86,7 +88,8 @@ type Listener struct {
 type ProbeSpec struct {
 	Proto string `json:"proto"`
 	Host  string `json:"host"`
-	Port  int    `json:"port"`
+	// Port is 0 for a ping, which has none.
+	Port int `json:"port"`
 	// Path is the HTTP request's path, a plain path with no query,
 	// fragment or escape. Empty means "/".
 	Path string `json:"path,omitempty"`
@@ -108,13 +111,14 @@ type Outcome string
 
 const (
 	// Success: the connection opened, and for HTTP, a response came back.
-	// For UDP: a datagram came back from the probed address and port.
+	// For UDP: a datagram came back from the probed address and port. For
+	// ICMP: the reply to this probe's ping came back from the address.
 	Success Outcome = "success"
 	// Refused: something answered with a refusal; for UDP, a port
 	// unreachable. Usually that's the target, with nothing listening on the
 	// port; a REJECT rule on the path answers the same way. It isn't a
 	// drop, and a Tailscale filter only drops, so it isn't the lab's deny
-	// either.
+	// either. ICMP has no port to refuse, so it never says this.
 	Refused Outcome = "refused"
 	// Timeout: no answer within the timeout. A Tailscale filter drops
 	// denied packets silently, so a deny looks like this; so does a node
@@ -142,11 +146,12 @@ type ProbeResult struct {
 	// Peer is the node name the far end's tailsuite listener reported,
 	// if it reported one. It proves which node answered. For UDP it's
 	// only taken from an answer that carries this probe's random value;
-	// a Success without it means nothing that came back did.
+	// a Success without it means nothing that came back did. ICMP never
+	// has one: a kernel's reply names no node.
 	Peer string `json:"peer,omitempty"`
 	// HTTPStatus is the response's status code, for HTTP.
 	HTTPStatus int `json:"http_status,omitempty"`
-	// Sent is how many datagrams went out, for UDP.
+	// Sent is how many datagrams or pings went out, for UDP and ICMP.
 	Sent int `json:"sent,omitempty"`
 	// Connect is how long the TCP connection took to open, if it did.
 	Connect Duration `json:"connect,omitempty"`

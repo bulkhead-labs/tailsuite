@@ -247,6 +247,7 @@ func TestSetListenersErrors(t *testing.T) {
 	c := session(t, newAgent(t, "server"))
 	for name, want := range map[string][]Listener{
 		"unknown protocol": {{Proto: "sctp", Port: 53}},
+		"a ping":           {{Proto: ProtoICMP, Port: 53}},
 		"port 0":           {{Proto: ProtoTCP, Port: 0}},
 		"port too big":     {{Proto: ProtoTCP, Port: 70000}},
 		"wanted twice":     {local(ProtoTCP, 4000), local(ProtoTCP, 4000)},
@@ -623,6 +624,10 @@ func TestBadProbeSpecs(t *testing.T) {
 		"a path with an escape":        {Proto: ProtoHTTP, Host: "127.0.0.1", Port: web.Port, Path: "/a%20b"},
 		"a path on a UDP probe":        {Proto: ProtoUDP, Host: "127.0.0.1", Port: web.Port, Path: "/"},
 		"UDP port 0":                   {Proto: ProtoUDP, Host: "127.0.0.1", Port: 0},
+		"a ping with a port":           {Proto: ProtoICMP, Host: "127.0.0.1", Port: web.Port},
+		"a ping with a path":           {Proto: ProtoICMP, Host: "127.0.0.1", Path: "/"},
+		"a ping over IPv6":             {Proto: ProtoICMP, Host: "::1"},
+		"a ping to 0.0.0.0":            {Proto: ProtoICMP, Host: "0.0.0.0"},
 		"a via too long for a name":    {Proto: ProtoTCP, Host: "127.0.0.1", Port: web.Port, Via: "sixteen-letters0"},
 		"a via with a slash":           {Proto: ProtoTCP, Host: "127.0.0.1", Port: web.Port, Via: "../lo"},
 		"a via with a space":           {Proto: ProtoTCP, Host: "127.0.0.1", Port: web.Port, Via: "lo 0"},

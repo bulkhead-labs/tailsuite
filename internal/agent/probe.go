@@ -34,7 +34,7 @@ const bannerWait = 500 * time.Millisecond
 // and never reports it as an outcome.
 func CheckProbeSpec(spec ProbeSpec) error {
 	switch spec.Proto {
-	case ProtoTCP, ProtoHTTP, ProtoUDP:
+	case ProtoTCP, ProtoHTTP, ProtoUDP, ProtoICMP:
 	default:
 		return fmt.Errorf("probe: unknown protocol %q", spec.Proto)
 	}
@@ -49,7 +49,12 @@ func CheckProbeSpec(spec ProbeSpec) error {
 	if addr.Unmap().IsUnspecified() {
 		return fmt.Errorf("probe: host %q is the unspecified address", spec.Host)
 	}
-	if spec.Port < 1 || spec.Port > 65535 {
+	switch {
+	case spec.Proto == ProtoICMP && spec.Port != 0:
+		return fmt.Errorf("probe: port %d on a ping, which has none", spec.Port)
+	case spec.Proto == ProtoICMP && !addr.Unmap().Is4():
+		return fmt.Errorf("probe: host %q isn't an IPv4 address, and pings are IPv4 only", spec.Host)
+	case spec.Proto != ProtoICMP && (spec.Port < 1 || spec.Port > 65535):
 		return fmt.Errorf("probe: port %d out of range", spec.Port)
 	}
 	if spec.Path != "" && spec.Proto != ProtoHTTP {
@@ -95,6 +100,8 @@ func (a *Agent) Probe(ctx context.Context, spec ProbeSpec) ProbeResult {
 			res = probeHTTP(ctx, spec)
 		case ProtoUDP:
 			res = a.probeUDP(ctx, spec)
+		case ProtoICMP:
+			res = probeICMP(ctx, spec)
 		default:
 			res = probeTCP(ctx, spec)
 		}

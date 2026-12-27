@@ -52,7 +52,11 @@ func checkRoute(ctx context.Context, spec ProbeSpec) (ProbeResult, bool) {
 		return fail(err)
 	}
 	// Connecting a UDP socket sends nothing. It makes the kernel look the
-	// route up, and pick the address the node would send from.
+	// route up, and pick the address the node would send from. A ping has no
+	// port, so its lookup uses one no probe does: discard's.
+	if spec.Port == 0 {
+		spec.Port = 9
+	}
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "udp", target(spec))
 	switch {

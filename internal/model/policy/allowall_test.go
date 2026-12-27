@@ -1,0 +1,115 @@
+package policy
+
+import "testing"
+
+// Every form in decision 0050's table, and what tailsuite says of it.
+func TestAllowAll(t *testing.T) {
+	found := func(rule string) AllowAll { return AllowAll{State: AllowAllFound, Rule: rule} }
+	noSection := AllowAll{State: AllowAllFound, Cause: CauseNoSection}
+	unclear := func(rule, cause string) AllowAll {
+		return AllowAll{State: AllowAllUnclear, Rule: rule, Cause: cause}
+	}
+	notFound := AllowAll{State: AllowAllNotFound}
+	grant := func(ip string) string { return `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ` + ip + `}]}` }
+	acl := func(rest string) string { return `{"acls": [{"action": "accept", "src": ["*"], ` + rest + `}]}` }
+
+	for _, c := range []struct {
+		name, policy string
+		want         AllowAll
+	}{
+		// Found: forms the docs call allow-all.
+		{"a grant", grant(`["*"]`), found("/grants/0")},
+		{"an ACL", acl(`"dst": ["*:*"]`), found("/acls/0")},
+		{"an ACL in the older spelling", `{"acls": [{"action": "accept", "users": ["*"], "ports": ["*:*"]}]}`, found("/acls/0")},
+		{"capitalised, as older files are", `{"ACLs": [{"Action": "accept", "Src": ["*"], "Dst": ["*:*"]}]}`, found("/acls/0")},
+		{"neither section", `{}`, noSection},
+		{"neither section, beside others", `{"groups": {"group:eng": ["alice@example.com"]}, "tests": []}`, noSection},
+		{"a grant beside an empty acls", `{"acls": [], "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, found("/grants/0")},
+		{"every port, as a range", grant(`["1-65535"]`), found("/grants/0")},
+		{"every port, from 0", grant(`["0-65535"]`), found("/grants/0")},
+		{"every port, in two ranges of one rule", grant(`["1000-65535", "1-1023"]`), found("/grants/0")},
+		{"every port of each protocol", grant(`["tcp:*", "udp:*"]`), found("/grants/0")},
+		{"the protocols by number", grant(`["6:*", "17:1-65535"]`), found("/grants/0")},
+		{"beside another protocol", grant(`["*", "icmp:*", "132:*"]`), found("/grants/0")},
+		{"an ACL's list of ranges", acl(`"dst": ["*:1-79,80-65535"]`), found("/acls/0")},
+		{"among other sources and destinations", `{"grants": [{"src": ["group:eng", "*"], "dst": ["tag:db", "*"], "ip": ["*"]}], "groups": {"group:eng": []}}`, found("/grants/0")},
+		{"an empty via", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "via": []}]}`, found("/grants/0")},
+		{"an empty srcPosture", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": []}]}`, found("/grants/0")},
+		{"an empty srcPosture turns the default off", `{"defaultSrcPosture": ["posture:p"], "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": []}]}`, found("/grants/0")},
+		{"an empty defaultSrcPosture", `{"defaultSrcPosture": [], "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, found("/grants/0")},
+		{"with an app too", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "app": {"example.com/cap/x": [{}]}}]}`, found("/grants/0")},
+		{"from autogroup:danger-all", `{"grants": [{"src": ["autogroup:danger-all"], "dst": ["*"], "ip": ["*"]}]}`, found("/grants/0")},
+		{"the second rule", `{"grants": [{"src": ["tag:a"], "dst": ["*"], "ip": ["*"]}, {"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, found("/grants/1")},
+		{"the first of two", `{"acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}], "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, found("/grants/0")},
+		{"a rule with no condition, after one with", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "via": ["tag:r"]}, {"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, found("/grants/1")},
+
+		// Can't tell: a condition, or something that can't be read.
+		{"a srcPosture", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": ["posture:p"]}]}`, unclear("/grants/0", CausePosture)},
+		{"an ACL's srcPosture", acl(`"dst": ["*:*"], "srcPosture": ["posture:p"]`), unclear("/acls/0", CausePosture)},
+		{"a defaultSrcPosture", `{"defaultSrcPosture": ["posture:p"], "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, unclear("/grants/0", CauseDefaultPosture)},
+		{"a defaultSrcPosture with neither section", `{"defaultSrcPosture": ["posture:p"]}`, unclear("", CauseDefaultPosture)},
+		{"a via", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "via": ["tag:router"]}]}`, unclear("/grants/0", CauseVia)},
+		{"the first of two conditions", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "via": ["tag:r"]}, {"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": ["posture:p"]}]}`, unclear("/grants/0", CauseVia)},
+		{"a null via", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "via": null}]}`, unclear("/grants/0", CauseNull)},
+		{"a null srcPosture", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": null}]}`, unclear("/grants/0", CauseNull)},
+		{"a null defaultSrcPosture", `{"defaultSrcPosture": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, unclear("/grants/0", CauseNull)},
+		{"a null grants", `{"grants": null}`, unclear("", CauseNull)},
+		{"a null acls, beside an allow-all grant", `{"acls": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, unclear("", CauseNull)},
+		{"a key we don't know in the rule", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "futureField": 1}]}`, unclear("", CauseUnknownKey)},
+		{"a section we don't know", `{"futureSection": {}}`, unclear("", CauseUnknownKey)},
+		{"an ACL's via, which ACLs don't have", acl(`"dst": ["*:*"], "via": ["tag:r"]`), unclear("", CauseUnknownKey)},
+		{"a section written twice", `{"grants": [], "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, unclear("", CauseDuplicateKey)},
+		{"a port we can't read", grant(`["http"]`), unclear("/grants/0", CausePorts)},
+		{"a port we can't read, beside every port", grant(`["*", "tcp:http"]`), unclear("/grants/0", CausePorts)},
+		{"a protocol we don't know", grant(`["quic:*"]`), unclear("/grants/0", CausePorts)},
+		{"no protocol before the colon", grant(`[":*"]`), unclear("/grants/0", CausePorts)},
+		{"a list of ports, which grants don't have", grant(`["1-79,80-65535"]`), unclear("/grants/0", CausePorts)},
+		{"a range the wrong way round", grant(`["65535-1"]`), unclear("/grants/0", CausePorts)},
+		{"a port past the last", grant(`["1-65536"]`), unclear("/grants/0", CausePorts)},
+		{"an ACL's protocol we don't know", acl(`"proto": "quic", "dst": ["*:*"]`), unclear("/acls/0", CausePorts)},
+		{"an ACL's destination with no port", acl(`"dst": ["*"]`), unclear("/acls/0", CausePorts)},
+
+		// Not found: anything else, a policy that's open all the same included.
+		{"an empty grants", `{"grants": []}`, notFound},
+		{"an empty acls", `{"acls": []}`, notFound},
+		{"both empty", `{"acls": [], "grants": []}`, notFound},
+		{"TCP only", grant(`["tcp:*"]`), notFound},
+		{"UDP only", grant(`["udp:*"]`), notFound},
+		{"an ACL for TCP only", acl(`"proto": "tcp", "dst": ["*:*"]`), notFound},
+		{"an ACL for TCP only, by number", acl(`"proto": "6", "dst": ["*:*"]`), notFound},
+		{"ICMP only", grant(`["icmp:*"]`), notFound},
+		{"every port but the last", grant(`["1-65534"]`), notFound},
+		{"every port but one", grant(`["1-79", "81-65535"]`), notFound},
+		{"every port but a few of UDP's", grant(`["tcp:*", "udp:1-1023"]`), notFound},
+		{"no port", grant(`[]`), notFound},
+		{"only an app", `{"grants": [{"src": ["*"], "dst": ["*"], "app": {"example.com/cap/x": [{}]}}]}`, notFound},
+		{"two rules that add up", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["1-1023"]}, {"src": ["*"], "dst": ["*"], "ip": ["1024-65535"]}]}`, notFound},
+		{"a rule for each protocol", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["tcp:*"]}, {"src": ["*"], "dst": ["*"], "ip": ["udp:*"]}]}`, notFound},
+		{"every member and every tagged device", `{"grants": [{"src": ["autogroup:member", "autogroup:tagged"], "dst": ["*"], "ip": ["*"]}]}`, notFound},
+		{"to one tag", `{"grants": [{"src": ["*"], "dst": ["tag:db"], "ip": ["*"]}]}`, notFound},
+		{"to autogroup:danger-all, which is only a source", `{"grants": [{"src": ["*"], "dst": ["autogroup:danger-all"], "ip": ["*"]}]}`, notFound},
+		{"an ACL to every port of one tag", acl(`"dst": ["*:22", "tag:db:*"]`), notFound},
+		{"an ACL that doesn't accept", `{"acls": [{"action": "drop", "src": ["*"], "dst": ["*:*"]}]}`, notFound},
+		{"a condition on a rule that isn't allow-all", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["tcp:22"], "via": ["tag:r"]}]}`, notFound},
+		{"an SSH rule", `{"grants": [], "ssh": [{"action": "accept", "src": ["*"], "dst": ["*"], "users": ["root"]}]}`, notFound},
+	} {
+		f, err := Parse([]byte(c.policy))
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if got := f.AllowAll(); got != c.want {
+			t.Errorf("%s: %+v, want %+v\n%s", c.name, got, c.want, c.policy)
+		}
+	}
+
+	if got := (*File)(nil).AllowAll(); got != unclear("", CauseNoPolicy) {
+		t.Errorf("no policy: %+v", got)
+	}
+	// The three synthetic policies of research 0005.
+	for name, want := range map[string]AllowAll{"default": found("/grants/0"), "segmented": notFound, "everything": notFound} {
+		if got := load(t, name).AllowAll(); got != want {
+			t.Errorf("%s: %+v, want %+v", name, got, want)
+		}
+	}
+}

@@ -52,6 +52,7 @@ func TestInitUpTestDown(t *testing.T) {
 		t.Fatalf("test with no lab up: exit %d\n%s\n%s", code, out, errOut)
 	}
 	checkGatewayWarning(t, "test's own lab", gap, out, errOut, 1)
+	checkMatrixStarts(t, "test's own lab", errOut, 1)
 	own := results(t, out)
 	if own.Summary.Pass == 0 || own.Summary.Fail != 0 {
 		t.Errorf("the template's suite: %+v", own.Summary)
@@ -77,6 +78,7 @@ func TestInitUpTestDown(t *testing.T) {
 		t.Fatalf("test on the lab: exit %d\n%s", code, errOut)
 	}
 	checkGatewayWarning(t, "test on up's lab", gap, out, errOut, 0)
+	checkMatrixStarts(t, "test on up's lab", errOut, 1)
 	if strings.Contains(errOut, "starting one") {
 		t.Fatalf("test started its own lab with up's running: %s", errOut)
 	}
@@ -225,7 +227,8 @@ func TestInitUpTestDown(t *testing.T) {
 	if err := os.WriteFile(pol, []byte(strings.Replace(string(b), grant, "", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, out, _ = runCmd(t, "test", "--dir", dir, "--json", "--run", "engineers reach the web tier")
+	code, out, errOut = runCmd(t, "test", "--dir", dir, "--json", "--run", "engineers reach the web tier")
+	checkMatrixStarts(t, "a narrowed run", errOut, 0)
 	if code != 1 {
 		t.Errorf("test after the grant was removed: exit %d, want 1\n%s", code, out)
 	}
@@ -360,6 +363,17 @@ func stillHolds(t *testing.T, st labState) {
 	}
 	if err := first.StillHolds(ctx); err == nil {
 		t.Error("StillHolds didn't see another process's apply")
+	}
+}
+
+// checkMatrixStarts checks that a run in a terminal says on stderr that its
+// matrix starts, as often as it has one. results fails on a line that
+// reaches stdout.
+func checkMatrixStarts(t *testing.T, what, errOut string, want int) {
+	t.Helper()
+	const line = "The tests are done. Checking every device against every declared port before the results: 9 paths, 5m0s at most.\n"
+	if n := strings.Count(errOut, line); n != want || strings.Count(errOut, "The tests are done") != want {
+		t.Errorf("%s: says %d times that the matrix starts, want %d:\n%s", what, n, want, errOut)
 	}
 }
 

@@ -154,6 +154,12 @@ func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progre
 		}
 		return m
 	}
+	if len(m.Cells) == 0 {
+		return m
+	}
+	if r.cfg.MatrixStarts != nil {
+		r.cfg.MatrixStarts(len(m.Cells), limit)
+	}
 
 	cells, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -173,9 +179,6 @@ func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progre
 	}
 	wg.Wait()
 
-	if len(m.Cells) == 0 {
-		return m
-	}
 	// As for the tests (0020, 0030): listeners that changed, or a policy
 	// another process replaced, take back what was read off them. Checks
 	// that don't finish vouch for nothing.

@@ -130,6 +130,8 @@ itself, not at something inside it.
 - **Text:** a line per declared port with who reaches it, then the paths
   that weren't proven, with why.
 - **JUnit** has no cells: they have no expectation to pass or fail.
+- **On stderr**, `tailsuite test` says when the matrix starts, how many
+  paths it has and how long it may take. The results only print after it.
 - **Exit code 2 now says "no test was proven"**, not "nothing": the
   matrix may have proven paths.
 - **`Compare`** checks each cell's state, cause and refusals, so the

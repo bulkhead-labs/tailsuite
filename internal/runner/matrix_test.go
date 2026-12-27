@@ -307,6 +307,7 @@ func TestMatrixRunOrder(t *testing.T) {
 	var progress [][2]int
 	cfg.Progress = func(done, total int) { progress = append(progress, [2]int{done, total}) }
 	cfg.afterTests = func() { s.note("after the tests") }
+	cfg.MatrixStarts = func(n int, limit time.Duration) { s.note("starts: %d cells, %s", n, limit) }
 	run := execute(t, cfg, tests...)
 	if got, want := states(run), "open , closed , UNKNOWN target-refused, open "; got != want {
 		t.Errorf("cells %q, want %q", got, want)
@@ -322,6 +323,9 @@ func TestMatrixRunOrder(t *testing.T) {
 	if slices.Contains(before, "probe "+pastRule) || !slices.Contains(after, "probe "+pastRule) || !slices.Contains(after, "listeners db") {
 		t.Errorf("cells and their checks don't come after the tests:\n%s", strings.Join(s.log, "\n"))
 	}
+	if after[0] != "starts: 4 cells, 5m0s" || s.count("starts") != 1 {
+		t.Errorf("the matrix's start isn't told once, before the first cell:\n%s", strings.Join(s.log, "\n"))
+	}
 	// The page's count is one total for both.
 	if first, last := progress[0], progress[len(progress)-1]; first != [2]int{0, 6} || last != [2]int{6, 6} || len(progress) != 7 {
 		t.Errorf("progress %v", progress)
@@ -332,6 +336,7 @@ func TestMatrixRunOrder(t *testing.T) {
 	s = lab()
 	cfg = s.config(cells...)
 	cfg.Holds = holdsOn(s, 1)
+	cfg.MatrixStarts = func(int, time.Duration) { t.Error("told that a matrix starts when no cell is probed") }
 	progress = nil
 	cfg.Progress = func(done, total int) { progress = append(progress, [2]int{done, total}) }
 	run = execute(t, cfg, tests...)
@@ -455,6 +460,7 @@ func TestMatrixLeavesTimeToSaveTheRun(t *testing.T) {
 		cfg := s.config(path("laptop>server:7"), path("laptop>server:80"), path("server>laptop:7", ruleLeftOut))
 		cfg.matrixTimeout = c.timeout
 		cfg.Holds = func(context.Context) error { s.note("holds"); return nil }
+		cfg.MatrixStarts = func(int, time.Duration) { s.note("starts") }
 		var done, total int
 		cfg.Progress = func(d, n int) { done, total = d, n }
 		probes := 0
@@ -488,8 +494,8 @@ func TestMatrixLeavesTimeToSaveTheRun(t *testing.T) {
 		if n := s.count("holds"); n != c.holds {
 			t.Errorf("%s: the lab was checked %d times, want %d", name, n, c.holds)
 		}
-		if n := s.count("probe") - probes; c.open != CellOpen && n != 0 {
-			t.Errorf("%s: %d probes with no time for any", name, n)
+		if n := s.count("probe") - probes; c.open != CellOpen && (n != 0 || s.count("starts") != 0) {
+			t.Errorf("%s: %d probes with no time for any:\n%s", name, n, strings.Join(s.log, "\n"))
 		}
 	}
 }
@@ -650,7 +656,9 @@ func TestMatrixJSON(t *testing.T) {
 	}
 	// Nothing to check: an empty list, never null, and a summary.
 	s := &scripted{nodes: []string{"only"}}
-	run := execute(t, s.config())
+	empty := s.config()
+	empty.MatrixStarts = func(int, time.Duration) { t.Error("told that an empty matrix starts") }
+	run := execute(t, empty)
 	if got, want := marshal(run.Matrix), `{"cells":[],"summary":{"open":0,"closed":0,"unknown":0,"refused":0}}`; got != want {
 		t.Errorf("empty: %s, want %s", got, want)
 	}
@@ -659,6 +667,7 @@ func TestMatrixJSON(t *testing.T) {
 	cfg := s.config()
 	cfg.Matrix = &suite.Matrix{Skipped: "--run web", SkippedBy: &suite.Skip{Flag: "run", Value: "web"}}
 	cfg.Holds = func(context.Context) error { s.note("holds"); return nil }
+	cfg.MatrixStarts = func(int, time.Duration) { t.Error("told that a skipped matrix starts") }
 	if got := marshal(execute(t, cfg).Matrix); !strings.Contains(got, `"skipped"`) || strings.Contains(got, `"summary"`) || s.count("probe") != 0 || s.count("holds") != 1 {
 		t.Errorf("skipped through a run: %s\n%v", got, s.log)
 	}

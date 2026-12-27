@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agentbin"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
@@ -146,7 +147,8 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 	if err != nil {
 		return nil, err
 	}
-	cfg := runner.Config{Engine: e.Name(), Version: e.Version(), Project: p, Options: o, Matrix: suite.BuildMatrix(p, e.Capabilities(), low, o)}
+	cfg := runner.Config{Engine: e.Name(), Version: e.Version(), Project: p, Options: o,
+		Matrix: suite.BuildMatrix(p, e.Capabilities(), low, o), MatrixStarts: sayMatrixStarts(stderr)}
 	plan := engine.PlanEveryDevice(p.Tailnet)
 
 	st, up, err := readState(dir)
@@ -179,6 +181,14 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 		return nil, fmt.Errorf("interrupted: %w", ctx.Err())
 	}
 	return r, err
+}
+
+// sayMatrixStarts tells whoever waits at a terminal why the results aren't
+// out yet. It goes to stderr: stdout is the results, often JSON.
+func sayMatrixStarts(stderr io.Writer) func(cells int, limit time.Duration) {
+	return func(cells int, limit time.Duration) {
+		_, _ = fmt.Fprintf(stderr, "The tests are done. Checking every device against every declared port before the results: %d paths, %s at most.\n", cells, limit)
+	}
 }
 
 // onUpsLab runs on the lab `up` started, after checking it's still what

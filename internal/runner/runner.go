@@ -57,6 +57,10 @@ type Config struct {
 	// Matrix is what to check after the tests: every device pair on every
 	// declared port (0048). Nil checks nothing, and leaves Run.Matrix nil.
 	Matrix *suite.Matrix
+	// MatrixStarts, if set, is told how many cells there are, and how long
+	// they get at most, just before the first is probed. It isn't called
+	// when none will be.
+	MatrixStarts func(cells int, limit time.Duration)
 	// Holds, if set, says whether the lab still holds this run's policy. A
 	// lab other processes can reach sets it (0030). It's asked after the
 	// tests, and again after the matrix.

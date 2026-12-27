@@ -163,21 +163,23 @@ func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progre
 
 	cells, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	sem := make(chan struct{}, r.cfg.matrixParallel)
-	var wg sync.WaitGroup
-	for i := range m.Cells {
-		sem <- struct{}{}
-		wg.Go(func() {
-			defer func() { <-sem }()
-			if c := &m.Cells[i]; cells.Err() == nil {
-				r.cell(cells, c, late)
-			} else {
-				c.notProven("out-of-time", late)
-			}
-			prog.one()
-		})
+	for _, wave := range waves(m.Cells) {
+		sem := make(chan struct{}, r.cfg.matrixParallel)
+		var wg sync.WaitGroup
+		for _, i := range wave {
+			sem <- struct{}{}
+			wg.Go(func() {
+				defer func() { <-sem }()
+				if c := &m.Cells[i]; cells.Err() == nil {
+					r.cell(cells, c, late)
+				} else {
+					c.notProven("out-of-time", late)
+				}
+				prog.one()
+			})
+		}
+		wg.Wait()
 	}
-	wg.Wait()
 
 	// As for the tests (0020, 0030): listeners that changed, or a policy
 	// another process replaced, take back what was read off them. Checks
@@ -209,12 +211,41 @@ func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progre
 	return m
 }
 
-// cell probes one path, as a test's pair is probed. When the engine's copy
-// of the policy isn't exact for the pair, it's probed only if what gets
-// through would still prove something. late is what to say if ctx ends
-// before the cell has its evidence.
+// waves is the order the cells are probed in, by index: one cell for each
+// pair of devices, whichever way it goes, and then the rest. Two devices
+// that both send while the tunnel between them is down can each wait on the
+// other for longer than a probe lasts, and an allowed path then reads
+// UNKNOWN (#155). With one end sending first, the tunnel is up before the
+// other does, whether or not the policy lets the probe in.
+//
+// It's only an order: each cell is still probed once, and what proves it is
+// the same. A cell that won't be probed can't bring up a tunnel, so it never
+// stands for its pair.
+func waves(cells []CellResult) [2][]int {
+	var out [2][]int
+	seen := map[[2]string]bool{}
+	for i, c := range cells {
+		pair := [2]string{min(c.From, c.To), max(c.From, c.To)}
+		if seen[pair] || !c.probed() {
+			out[1] = append(out[1], i)
+			continue
+		}
+		seen[pair] = true
+		out[0] = append(out[0], i)
+	}
+	return out
+}
+
+// probed says whether the cell is worth a probe. When the engine's copy of
+// the policy isn't exact for the pair, it is only if what gets through would
+// still prove something.
+func (c *CellResult) probed() bool { return len(c.needs.Refused) == 0 || c.needs.OpenProvable }
+
+// cell probes one path, as a test's pair is probed, or refuses it
+// unprobed. late is what to say if ctx ends before the cell has its
+// evidence.
 func (r *runner) cell(ctx context.Context, c *CellResult, late string) {
-	if len(c.needs.Refused) > 0 && !c.needs.OpenProvable {
+	if !c.probed() {
 		c.refuse("")
 		return
 	}

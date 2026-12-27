@@ -55,7 +55,7 @@ func BuildMatrix(p *project.Project, caps engine.Capabilities, low engine.Loweri
 					continue // its traffic to itself never meets a filter
 				}
 				pair := Pair{From: from, To: to}
-				c := Cell{Protocol: protocolOf(l.Proto), Port: l.Port}
+				c := Cell{Protocol: ProtocolOf(l.Proto), Port: l.Port}
 				c.PlannedPair = PlannedPair{Pair: pair, Probe: l.Proto}
 				c.Needs = pl.sayOnce(pl.Needs(Test{Port: l.Port, Protocols: []string{c.Protocol}}, pair))
 				m.Cells = append(m.Cells, c)
@@ -68,8 +68,8 @@ func BuildMatrix(p *project.Project, caps engine.Capabilities, low engine.Loweri
 	return m
 }
 
-// protocolOf is what carries a listener's traffic.
-func protocolOf(listener string) string {
+// ProtocolOf is what carries a listener's traffic.
+func ProtocolOf(listener string) string {
 	if listener == "http" {
 		return "tcp"
 	}

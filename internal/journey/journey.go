@@ -69,6 +69,7 @@ var RequiredSteps = []RequiredStep{
 	{Name: "ui_link_serves_page", Description: "the built binary's local UI link serves the page and trades its one-time link"},
 	{Name: "export_tofu_roundtrip", Description: "export tofu to a fresh project, test it, and runner.Compare agrees with the baseline"},
 	{Name: "scripted_change_detected", Description: "a scripted laptop->db TCP 5432 grant makes the deny test FAIL with exit 1"},
+	{Name: "blast_radius_diff", Description: "diff --base HEAD --json on the scripted change, uncommitted, reports one path opening and the two unproven paths apart"},
 	{Name: "wide_open_template", Description: "init --template wide-open, then test --json --strict on its own lab proves all nine declared paths open"},
 	{Name: "teardown", Description: "down exits 0, removes .tailsuite/lab.json and leaves no labelled Docker resources"},
 }
@@ -109,14 +110,6 @@ var PendingSteps = []PendingStep{
 		Issue:         issueURL(36),
 		Milestone:     "M5",
 		Command:       "import",
-	},
-	{
-		Name:        "blast_radius_diff",
-		Description: "show the blast-radius diff for the scripted change",
-		IssueNumber: 140,
-		Issue:       issueURL(140),
-		Milestone:   "M2",
-		Command:     "diff",
 	},
 	{
 		Name:        "deploy_second_headscale",

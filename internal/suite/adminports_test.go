@@ -18,7 +18,7 @@ func TestAdminPort(t *testing.T) {
 		}
 	}
 	// A cell's protocol is what carries its listener's traffic.
-	if name, ok := AdminPort(protocolOf("http"), 9200); !ok || name != "Elasticsearch" {
+	if name, ok := AdminPort(ProtocolOf("http"), 9200); !ok || name != "Elasticsearch" {
 		t.Errorf("an http listener on 9200: %q %v", name, ok)
 	}
 }

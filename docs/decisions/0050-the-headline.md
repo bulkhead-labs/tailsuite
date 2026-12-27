@@ -16,8 +16,9 @@ first) and [0044](0044-tofu-export-and-roundtrip.md) (`Compare` covers it).
   matter of traffic. Whether the policy is allow-all is a matter of what its
   file says. A policy can open every declared path and still have no
   allow-all rule.
-- **Three things show it**: the terminal, the JSON and the page. #140 and
-  #143 will too.
+- **Three things show it**: the terminal, the JSON and the page. #143 will
+  too. `tailsuite diff` doesn't: it has a first line of its own, which counts
+  what changed, not what's open ([0051](0051-the-diff.md)).
 
 ## Decision
 

@@ -1,0 +1,101 @@
+package suite
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/project"
+)
+
+// Matrix is what a run checks after the tests: which device reaches which
+// declared port (decision 0048). It's the reachability matrix, not 0016's
+// capability matrix.
+type Matrix struct {
+	// Cells are sorted by destination, port, protocol and source. A lab
+	// with one device, or with nothing listening, has none.
+	Cells []Cell
+	// Skipped says why the run leaves the matrix out, as a test's does; a
+	// skipped matrix has no cells. SkippedBy is the same as fields.
+	Skipped   string
+	SkippedBy *Skip
+}
+
+// Cell is one path: a device to one declared port of another.
+type Cell struct {
+	// PlannedPair's Probe is what listens on the port: tcp or http.
+	PlannedPair
+	// Protocol is what carries the traffic, and what a rule allows: tcp.
+	Protocol string
+	Port     int
+}
+
+// BuildMatrix plans a cell for every ordered pair of different devices and
+// every listen: entry of the destination. Both come from lab.yaml alone,
+// never from what happens to listen in the lab. A run narrowed to some
+// tests (Test, Run or Only) leaves the matrix out: whoever asks for one
+// test shouldn't wait for every pair. Skip leaves out tests, not paths.
+func BuildMatrix(p *project.Project, caps engine.Capabilities, low engine.Lowering, o Options) *Matrix {
+	switch {
+	case o.Test != "":
+		return &Matrix{Skipped: "test " + o.Test, SkippedBy: &Skip{Flag: "test", Value: o.Test}}
+	case o.Run != "":
+		return &Matrix{Skipped: "--run " + o.Run, SkippedBy: &Skip{Flag: "run", Value: o.Run}}
+	case len(o.Only) > 0:
+		only := strings.Join(o.Only, ", ")
+		return &Matrix{Skipped: "only " + only, SkippedBy: &Skip{Flag: "only", Value: only}}
+	}
+	pl := NewPlanner(p.Tailnet, caps, low)
+	m := &Matrix{}
+	for to, d := range p.Lab.Devices {
+		for _, l := range d.Listen {
+			for from := range p.Lab.Devices {
+				if from == to {
+					continue // its traffic to itself never meets a filter
+				}
+				pair := Pair{From: from, To: to}
+				c := Cell{Protocol: protocolOf(l.Proto), Port: l.Port}
+				c.PlannedPair = PlannedPair{Pair: pair, Probe: l.Proto}
+				c.Needs = pl.sayOnce(pl.Needs(Test{Port: l.Port, Protocols: []string{c.Protocol}}, pair))
+				m.Cells = append(m.Cells, c)
+			}
+		}
+	}
+	slices.SortFunc(m.Cells, func(a, b Cell) int {
+		return cmp.Or(cmp.Compare(a.To, b.To), cmp.Compare(a.Port, b.Port), cmp.Compare(a.Protocol, b.Protocol), cmp.Compare(a.From, b.From))
+	})
+	return m
+}
+
+// protocolOf is what carries a listener's traffic.
+func protocolOf(listener string) string {
+	if listener == "http" {
+		return "tcp"
+	}
+	return listener
+}
+
+// sayOnce drops a reason that says a rule needs a capability the engine
+// refuses, when another says the engine's copy leaves out that very rule
+// for want of it. It never drops the last reason: the one it keeps is
+// what makes the other a repeat.
+func (pl *Planner) sayOnce(n Needs) Needs {
+	repeat := func(r Refusal) bool {
+		if r.Change != "" || !pl.leftOut[r.Rule] {
+			return false
+		}
+		at := pl.filePointer(r.Rule)
+		return slices.ContainsFunc(n.Refusals, func(x Refusal) bool {
+			return x.Change != "" && x.Rule == at && x.Capability == r.Capability
+		})
+	}
+	out := n
+	out.Refused, out.Refusals = nil, nil
+	for i, r := range n.Refusals {
+		if !repeat(r) {
+			out.Refused, out.Refusals = append(out.Refused, n.Refused[i]), append(out.Refusals, r)
+		}
+	}
+	return out
+}

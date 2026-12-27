@@ -763,7 +763,7 @@ func TestAProjectThatAppliesMoreIsRefused(t *testing.T) {
 			}
 		}
 	}
-	if code, out, _ := runCmd(t, "test", "--dir", dir, "--run", "engineers"); code != 2 || !strings.Contains(out, "What reaches what: not checked (--run engineers)") || !strings.Contains(out, "no test was proven") {
+	if code, out, _ := runCmd(t, "test", "--dir", dir, "--run", "engineers"); code != 2 || !strings.Contains(out, "\nOpen paths weren't checked in this run (--run engineers).\n") || !strings.Contains(out, "no test was proven") {
 		t.Errorf("test --run on a refused project: exit %d\n%s", code, out)
 	}
 	if strings.Contains(errOut, "starting one") {

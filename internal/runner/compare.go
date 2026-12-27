@@ -22,7 +22,8 @@ import (
 //   - each pair keyed by (From, To, Probe): Result, Cause, and Refusals as
 //     structured fields (Engine, Capability, Rule, Change);
 //   - the matrix (0048): whether there is one, why it was skipped, and each
-//     cell keyed by (From, To, Protocol, Port): State, Cause and Refusals.
+//     cell keyed by (From, To, Protocol, Port): State, Cause and Refusals;
+//   - the headline (0050), all of it, its sentences included.
 //
 // It ignores prose Reason, probe Outcome and Control, half-level detail,
 // timings, run IDs and marker ports: those explain a verdict or vary
@@ -119,7 +120,39 @@ func Compare(a, b *Run) []string {
 		comparePairs(name, aTest.Pairs, bTest.Pairs, add)
 	}
 	compareMatrices(a.Matrix, b.Matrix, add)
+	compareHeadlines(a.Headline, b.Headline, add)
 	return diffs
+}
+
+func compareHeadlines(a, b *Headline, add func(string, ...any)) {
+	switch {
+	case a == nil && b == nil:
+		return
+	case b == nil:
+		add("headline is only in the first run")
+		return
+	case a == nil:
+		add("headline is only in the second run")
+		return
+	}
+	if a.Title != b.Title {
+		add("headline title: %q != %q", a.Title, b.Title)
+	}
+	if a.Detail != b.Detail {
+		add("headline detail: %q != %q", a.Detail, b.Detail)
+	}
+	if a.Policy != b.Policy {
+		add("headline policy: %q != %q", a.Policy, b.Policy)
+	}
+	if a.Leads != b.Leads {
+		add("headline leads: %v != %v", a.Leads, b.Leads)
+	}
+	if !slices.Equal(a.AdminPorts, b.AdminPorts) {
+		add("headline admin ports: %+v != %+v", a.AdminPorts, b.AdminPorts)
+	}
+	if a.AllowAll != b.AllowAll {
+		add("headline allow-all: %+v != %+v", a.AllowAll, b.AllowAll)
+	}
 }
 
 func indexTests(tests []TestResult) (map[string]TestResult, []string) {

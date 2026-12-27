@@ -85,6 +85,10 @@ func TestRunFromPageRefusedTofuSavesAllRefused(t *testing.T) {
 			t.Errorf("%s: %s cause %q", tr.Name, tr.Result, tr.Cause)
 		}
 	}
+	if h := r.Headline; h == nil || h.Title != "None of the 9 paths could be proven open or closed." ||
+		h.Policy != "Can't tell whether this policy is allow-all: tofu/ applies more than this policy." {
+		t.Errorf("headline = %+v, want no path proven, and no claim about a policy that isn't all of tofu/", h)
+	}
 	results := filepath.Join(dir, stateDir, "results.json")
 	b, err := os.ReadFile(results)
 	if err != nil {

@@ -20,6 +20,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/agent/control"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
@@ -95,9 +96,15 @@ type Run struct {
 	// Matrix is what reaches what (0048). It never counts in Summary or
 	// Exit. It's nil in a run saved before it existed.
 	Matrix *Matrix `json:"matrix,omitempty"`
+	// Headline sums up Matrix and how the policy reads (0050). It's nil
+	// without a matrix, and in a run saved before it existed.
+	Headline *Headline `json:"headline,omitempty"`
 	// Exit is the exit code (0015): 0 fine, 1 a FAIL, 2 no test proven or
 	// unproven results under strict.
 	Exit int `json:"exit"`
+
+	// allowAll is how the policy reads, before what traffic says of it.
+	allowAll policy.AllowAll
 }
 
 // Summary counts the tests by result. Positive controls aren't tests, and
@@ -321,8 +328,13 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	if cfg.Matrix != nil {
 		run.Matrix = r.matrix(ctx, cfg.Matrix, prog, unproved)
 	}
+	run.allowAll = cfg.Project.Tailnet.Policy.AllowAll()
+	run.sumUp()
 	return run, nil
 }
+
+// sumUp writes the headline from the matrix and the tests as they are now.
+func (run *Run) sumUp() { run.Headline = NewHeadline(run.Matrix, run.allowAll, run.Summary.Fail > 0) }
 
 // progress reports how many of a run's pairs are done, monotonically, to
 // the page's count. Callbacks are serialised so they never go backwards.
@@ -389,13 +401,15 @@ func RefuseAll(engine, version string, o suite.Options, planned []suite.Planned,
 	if matrix != nil {
 		run.Matrix = refuseMatrix(matrix, reason)
 	}
-	run.Unprove(reason) // counts the summary and sets the exit; nothing is PASS or FAIL
+	run.allowAll = policy.AllowAll{State: policy.AllowAllUnclear, Cause: causeTofu}
+	run.Unprove(reason) // counts the summary, sets the exit and sums up; nothing is PASS or FAIL
 	return run
 }
 
 // Unprove turns every PASS and FAIL into UNKNOWN, with the reason, and
 // recomputes the summary and the exit code. A matrix's open and closed
-// cells are taken back too. It's for a run whose results the lab can no
+// cells are taken back too, and the headline is written again, so it can't
+// outlive the cells it counted. It's for a run whose results the lab can no
 // longer vouch for, such as one whose policy changed under it (0001).
 func (run *Run) Unprove(reason string) {
 	run.Summary = Summary{}
@@ -426,6 +440,7 @@ func (run *Run) Unprove(reason string) {
 	if run.Matrix != nil {
 		run.Matrix.unprove(reason)
 	}
+	run.sumUp()
 }
 
 // declare makes every node's listeners exactly lab.yaml's, on one session

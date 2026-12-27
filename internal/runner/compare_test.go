@@ -7,11 +7,12 @@ import (
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
 func sampleCompareRun() *Run {
-	return &Run{
+	run := &Run{
 		Engine:   "headscale",
 		Version:  "headscale 0.29.6",
 		Profile:  "default",
@@ -54,6 +55,8 @@ func sampleCompareRun() *Run {
 			},
 		},
 	}
+	run.sumUp()
+	return run
 }
 
 func TestCompareIdenticalAndReordered(t *testing.T) {
@@ -166,6 +169,13 @@ func TestCompareReportsEachStructuredChange(t *testing.T) {
 		{"cell state", func(r *Run) { r.Matrix.Cells[1].State = CellOpen }, "matrix cell (laptop -> db:5432/tcp) state: closed != open"},
 		{"cell cause", func(r *Run) { r.Matrix.Cells[0].Cause = "tofu" }, "matrix cell (bobs-laptop -> db:5432/tcp) cause"},
 		{"cell refusals", func(r *Run) { r.Matrix.Cells[0].Refusals = nil }, "matrix cell (bobs-laptop -> db:5432/tcp) refusals"},
+		{"headline missing", func(r *Run) { r.Headline = nil }, "headline is only in the first run"},
+		{"headline title", func(r *Run) { r.Headline.Title = "All 9 paths checked are open." }, "headline title"},
+		{"headline detail", func(r *Run) { r.Headline.Detail = "4 devices." }, "headline detail"},
+		{"headline policy", func(r *Run) { r.Headline.Policy = "This policy is allow-all." }, "headline policy"},
+		{"headline leads", func(r *Run) { r.Headline.Leads = false }, "headline leads"},
+		{"headline admin ports", func(r *Run) { r.Headline.AdminPorts[0].Open = 2 }, "headline admin ports"},
+		{"headline allow-all", func(r *Run) { r.Headline.AllowAll.State = policy.AllowAllFound }, "headline allow-all"},
 		{"refusal removed", func(r *Run) { r.Tests[1].Pairs[0].Refusals = r.Tests[1].Pairs[0].Refusals[:1] }, "refusals"},
 	}
 	for _, tc := range mutations {

@@ -63,11 +63,16 @@ type fixture struct {
 
 func startLab(t *testing.T, extra ...suite.Test) *fixture {
 	t.Helper()
-	ctx := context.Background()
 	p, err := project.Load("../suite/testdata/startup")
 	if err != nil {
 		t.Fatal(err)
 	}
+	return startLabFor(t, p, extra...)
+}
+
+func startLabFor(t *testing.T, p *project.Project, extra ...suite.Test) *fixture {
+	t.Helper()
+	ctx := context.Background()
 	low, err := headscale.Lower(p.Tailnet)
 	if err != nil {
 		t.Fatal(err)
@@ -370,6 +375,26 @@ func TestTheStartupMatrix(t *testing.T) {
 	run.Matrix, run.Headline = nil, nil // the headline is the matrix's, summed up
 	if diffs := Compare(without, run); diffs != nil || run.Exit != 0 {
 		t.Errorf("the matrix changed the tests' run (exit %d): %q", run.Exit, diffs)
+	}
+}
+
+// With no test before it to bring the tunnels up, the matrix still proves
+// both directions between two devices on a lab that has just started (#155).
+func TestMatrixAloneProvesBothDirections(t *testing.T) {
+	f := startLabFor(t, loadTemplate(t, "wide-open", nil))
+	cfg := f.config()
+	cfg.Matrix = f.matrix()
+	run, err := Execute(context.Background(), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range run.Matrix.Cells {
+		if c.State != CellOpen {
+			t.Errorf("%s to %s:%d is %s (%s %s), and the policy allows all", c.From, c.To, c.Port, c.State, c.Cause, c.Reason)
+		}
+	}
+	if want := (MatrixSummary{Open: 9}); *run.Matrix.Summary != want {
+		t.Errorf("summary %+v, want %+v", *run.Matrix.Summary, want)
 	}
 }
 

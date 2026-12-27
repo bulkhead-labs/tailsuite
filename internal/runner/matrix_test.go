@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -456,8 +457,10 @@ func TestMatrixLeavesTimeToSaveTheRun(t *testing.T) {
 		"there's no time for any cell":    {after - time.Second, 0, "the run's own time limit left no time", CellUnknown, 1},
 		"there's only time for the tests": {matrixSave / 2, 0, "the run's own time limit left no time", CellUnknown, 1},
 	} {
-		s := &scripted{nodes: []string{"laptop", "server"}, open: []string{"laptop>server:80"}, hang: []string{"laptop>server:7"}}
-		cfg := s.config(path("laptop>server:7"), path("laptop>server:80"), path("server>laptop:7", ruleLeftOut))
+		// The two are between different devices: a pair's second path waits
+		// for its first.
+		s := &scripted{nodes: []string{"laptop", "phone", "server"}, open: []string{"laptop>server:80"}, hang: []string{"phone>server:7"}}
+		cfg := s.config(path("phone>server:7"), path("laptop>server:80"), path("server>laptop:7", ruleLeftOut))
 		cfg.matrixTimeout = c.timeout
 		cfg.Holds = func(context.Context) error { s.note("holds"); return nil }
 		cfg.MatrixStarts = func(int, time.Duration) { s.note("starts") }
@@ -746,5 +749,53 @@ FAIL
 	run = &Run{Matrix: startupMatrix(), Exit: 2}
 	if out := text(run); !strings.HasSuffix(out, "\n\nno test was proven\n") {
 		t.Errorf("no test:\n%s", out)
+	}
+}
+
+// The first cell probed between two devices is on its own: nothing else goes
+// between them, either way, until it's done (#155). Every cell is probed
+// once, whatever wave it's in.
+func TestMatrixProbesOnePathPerPairFirst(t *testing.T) {
+	const first, back, again, other = "a>b:80", "b>a:80", "a>b:81", "a>c:80"
+	s := &scripted{nodes: []string{"a", "b", "c"}, open: []string{back, again, first, other}}
+	var mu sync.Mutex
+	inFlight, overlapped := 0, false
+	s.answer = func(from, to string, port int) *agent.ProbeResult {
+		p := fmt.Sprintf("%s>%s:%d", from, to, port)
+		mu.Lock()
+		if p == first || p == other {
+			inFlight++
+		} else if inFlight > 0 {
+			overlapped = true
+		}
+		mu.Unlock()
+		if p == first || p == other {
+			time.Sleep(50 * time.Millisecond) // long enough for the rest to start, if nothing held them
+			mu.Lock()
+			inFlight--
+			mu.Unlock()
+		}
+		return nil
+	}
+	run := execute(t, s.config(path(first), path(again), path(back), path(other)))
+	if run.Matrix.Summary.Open != 4 || s.count("probe ") != 4 {
+		t.Errorf("%+v, with %d probes for 4 cells", *run.Matrix.Summary, s.count("probe "))
+	}
+	if overlapped {
+		t.Errorf("a pair's second path started before the first wave was done:\n%s", strings.Join(s.log, "\n"))
+	}
+
+	for name, c := range map[string]struct {
+		cells []suite.Cell
+		want  [2][]int
+	}{
+		"both ways are one pair":          {[]suite.Cell{path("a>b:1"), path("b>a:1"), path("b>a:2")}, [2][]int{{0}, {1, 2}}},
+		"each pair has its own":           {[]suite.Cell{path("a>b:1"), path("a>c:1"), path("c>b:1"), path("c>a:1")}, [2][]int{{0, 1, 2}, {3}}},
+		"one that isn't probed waits":     {[]suite.Cell{path("a>b:1", conditionRemoved), path("b>a:1"), path("a>b:2")}, [2][]int{{1}, {0, 2}}},
+		"past a rule left out, it can go": {[]suite.Cell{path("a>b:1", ruleLeftOut), path("b>a:1")}, [2][]int{{0}, {1}}},
+	} {
+		if got := waves(newMatrix(&suite.Matrix{Cells: c.cells}).Cells); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
 	}
 }

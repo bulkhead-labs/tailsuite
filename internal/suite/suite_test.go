@@ -61,7 +61,11 @@ func TestReadFileRefusesWhatDoesntMakeSense(t *testing.T) {
 		"no name":        "version: 1\ntests:\n  - {from: x, to: y, port: 1, expect: allow}\n",
 		"bad port":       "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 70000, expect: allow}\n",
 		"check, not SSH": "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 22, expect: check}\n",
-		"udp probe":      "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 53, probe: udp, expect: allow}\n",
+		"later probe":    "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 443, probe: https, expect: allow}\n",
+		"no such probe":  "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 53, probe: sctp, expect: allow}\n",
+		"udp, no port":   "version: 1\ntests:\n  - {name: a, from: x, to: y, probe: udp, expect: allow}\n",
+		"ping on a port": "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 53, probe: icmp, expect: allow}\n",
+		"ping over SSH":  "version: 1\ntests:\n  - {name: a, from: x, to: y, ssh: root, probe: icmp, expect: allow}\n",
 		"posture when":   "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 1, expect: allow, when: {custom:tier: gold}}\n",
 		"our label":      "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 1, expect: allow, labels: [needs:ssh]}\n",
 	} {

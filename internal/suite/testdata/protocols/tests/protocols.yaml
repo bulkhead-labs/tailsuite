@@ -1,0 +1,43 @@
+# Synthetic.
+version: 1
+tests:
+  - name: laptops can ask the DNS server
+    from: laptop
+    to: dns
+    port: 53
+    probe: udp
+    expect: allow
+
+  - name: laptops can't reach the DNS server over TCP
+    from: laptop
+    to: dns
+    port: 53
+    probe: tcp
+    expect: deny
+
+  - name: laptops can't ask the database over UDP
+    from: laptop
+    to: db
+    port: 5432
+    probe: udp
+    expect: deny
+
+  # Tailscale lets a ping through when any rule opens anything between the
+  # two, and udp:53 does.
+  - name: laptops can ping the DNS server
+    from: laptop
+    to: dns
+    probe: icmp
+    expect: allow
+
+  - name: laptops can't ping the database
+    from: laptop
+    to: db
+    probe: icmp
+    expect: deny
+
+  - name: the database can't ping the DNS server
+    from: db
+    to: dns
+    probe: icmp
+    expect: deny

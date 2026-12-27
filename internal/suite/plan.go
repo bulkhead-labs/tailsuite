@@ -45,9 +45,30 @@ type Skip struct {
 type PlannedPair struct {
 	Pair
 	// Probe is the protocol to probe with: the test's, or what listens
-	// on the port in lab.yaml.
+	// on the port in lab.yaml. In a test of two protocols it's the first
+	// one's that something listens for; UDP is always probed as udp, and a
+	// ping as icmp. It's empty when there's no probe for what the test names.
 	Probe string `json:"probe"`
-	Needs Needs  `json:"-"`
+	// NoListener are the test's protocols that nothing listens for on the
+	// port in lab.yaml. They can't be probed: silence there couldn't tell a
+	// deny from a service that isn't running.
+	NoListener []string `json:"-"`
+	Needs      Needs    `json:"-"`
+}
+
+// probes are what the pair is probed with, one for each protocol that can
+// be.
+func (pp PlannedPair) probes(protocols []string) []string {
+	var out []string
+	if pp.Probe != "" {
+		out = append(out, pp.Probe)
+	}
+	for _, proto := range protocols {
+		if (proto == "udp" || proto == "icmp") && proto != pp.Probe && !slices.Contains(pp.NoListener, proto) {
+			out = append(out, proto)
+		}
+	}
+	return out
 }
 
 // LoadError is a suite that can't run: exit 3 (0015). It lists every
@@ -63,7 +84,8 @@ func (e *LoadError) Error() string {
 }
 
 // Build plans every test against the project and one engine: it resolves
-// identities, picks each pair's probe, computes needs, and labels. Tests
+// identities, picks each pair's probe, computes needs, and labels. A test
+// without a probe: is about what listens on its port. Tests
 // from tests/ that can't be resolved are load errors; the policy's own
 // are UNKNOWN instead, since the user didn't write them for the lab.
 func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engine.Lowering) ([]Planned, error) {
@@ -97,7 +119,7 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 		case errTo != nil:
 			pt.Cause, pt.Identity, pt.Side = "unresolved", resolveKind(errTo), "to"
 			fail(fmt.Errorf("to %w", errTo))
-		case t.Port == 0:
+		case t.Port == 0 && needsPort(t):
 			pt.Cause = "no-port"
 			fail(fmt.Errorf("its port can't be probed: a test needs one port"))
 		default:
@@ -106,14 +128,23 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 				pt.Cause = "same-device"
 				fail(errors.New("its source and destination are the same device, whose traffic to itself never meets a filter"))
 			}
+			if len(t.Protocols) == 0 {
+				proto, err := settle(p.Lab, t.Port, pairs)
+				if err != nil {
+					fail(err)
+					break
+				}
+				t.Protocols = []string{proto}
+				pt.Test = t
+			}
 			for _, pair := range pairs {
-				probe, err := probeFor(p.Lab, t, pair.To)
+				probe, noListener, err := probeFor(p.Lab, t, pair.To)
 				if err != nil {
 					pt.Cause = "no-listener"
 					fail(err)
 					continue
 				}
-				pt.Pairs = append(pt.Pairs, PlannedPair{Pair: pair, Probe: probe, Needs: pl.Needs(t, pair)})
+				pt.Pairs = append(pt.Pairs, PlannedPair{Pair: pair, Probe: probe, NoListener: noListener, Needs: pl.Needs(t, pair)})
 			}
 		}
 		pt.AllLabels = labels(pt)
@@ -134,23 +165,95 @@ func resolveKind(err error) string {
 	return ResolveUnknownIdentity
 }
 
-// probeFor picks a pair's probe: the test's own, or the protocol of what
-// lab.yaml says listens on the port over TCP. A port where nothing listens
-// can't tell a deny from a dead service, and a UDP listener says nothing
-// about TCP.
-func probeFor(lab project.Lab, t Test, device string) (string, error) {
-	if t.SSH != "" {
-		return "ssh", nil
-	}
+// transport is what carries a probe: tcp for http, and otherwise itself.
+func transport(probe string) string { return project.Listen{Proto: probe}.Transport() }
+
+// needsPort says whether a test can't be probed without a port. A ping has
+// none, and nor may a protocol there's no probe for.
+func needsPort(t Test) bool {
+	return len(t.Protocols) == 0 || slices.ContainsFunc(t.Protocols, func(p string) bool { return p == "tcp" || p == "udp" })
+}
+
+// listenersOn are what lab.yaml says listens on a device's port: at most
+// one on each transport.
+func listenersOn(lab project.Lab, device string, port int) []project.Listen {
+	var out []project.Listen
 	for _, l := range lab.Devices[device].Listen {
-		if l.Port == t.Port && l.Transport() == "tcp" {
-			if t.Probe != "" {
-				return t.Probe, nil
-			}
-			return l.Proto, nil
+		if l.Port == port {
+			out = append(out, l)
 		}
 	}
-	return "", fmt.Errorf("nothing listens on %s port %d in the lab; add it to lab.yaml, such as `listen: [{ tcp: %d }]` under devices.%s", device, t.Port, t.Port, device)
+	return out
+}
+
+// settle works out which protocol a test without a probe: is about, from
+// what listens on its port. It never picks between two: a deny proven for
+// one protocol would seem to say something about the other.
+func settle(lab project.Lab, port int, pairs []Pair) (string, error) {
+	proto, on := "", ""
+	for _, p := range pairs {
+		found := listenersOn(lab, p.To, port)
+		if len(found) > 1 {
+			return "", fmt.Errorf("%s listens on port %d over both TCP and UDP; say which the test is about, with `probe: %s` or `probe: %s`", p.To, port, found[0].Proto, found[1].Proto)
+		}
+		if len(found) == 0 {
+			continue // probeFor says so
+		}
+		switch got := found[0].Transport(); {
+		case proto == "":
+			proto, on = got, p.To
+		case got != proto:
+			return "", fmt.Errorf("port %d is %s on %s and %s on %s; say which the test is about, with a `probe:`", port, strings.ToUpper(proto), on, strings.ToUpper(got), p.To)
+		}
+	}
+	if proto == "" {
+		return "tcp", nil
+	}
+	return proto, nil
+}
+
+// probeFor picks a pair's probe: the test's own, or the protocol of what
+// lab.yaml says listens on the port, for the first of the test's protocols
+// that something listens for. A port where nothing listens can't tell a
+// deny from a dead service, and a TCP listener says nothing about UDP, nor
+// a UDP one about TCP. So the protocols nothing listens for are returned
+// too, and it's an error if that's all of them. Pings need no listener:
+// every device's own kernel answers them.
+func probeFor(lab project.Lab, t Test, device string) (probe string, noListener []string, err error) {
+	if t.SSH != "" {
+		return "ssh", nil, nil
+	}
+	found := listenersOn(lab, device, t.Port)
+	for _, proto := range t.Protocols {
+		use := ""
+		switch proto {
+		case "icmp":
+			use = "icmp"
+		case "tcp", "udp":
+			i := slices.IndexFunc(found, func(l project.Listen) bool { return l.Transport() == proto })
+			if i < 0 {
+				noListener = append(noListener, proto)
+				continue
+			}
+			if use = found[i].Proto; t.Probe != "" {
+				use = t.Probe
+			}
+		default:
+			continue // no probe for it, as the run says
+		}
+		if probe == "" {
+			probe = use
+		}
+	}
+	if len(noListener) < len(t.Protocols) {
+		return probe, noListener, nil
+	}
+	var names, entries []string
+	for _, proto := range noListener {
+		names = append(names, strings.ToUpper(proto))
+		entries = append(entries, fmt.Sprintf("{ %s: %d }", proto, t.Port))
+	}
+	return "", nil, fmt.Errorf("nothing listens on %s port %d over %s in the lab; add it to lab.yaml, such as `listen: [%s]` under devices.%s", device, t.Port, strings.Join(names, " or "), strings.Join(entries, ", "), device)
 }
 
 func labels(pt Planned) []string {
@@ -159,7 +262,9 @@ func labels(pt Planned) []string {
 		set[l] = true
 	}
 	for _, p := range pt.Pairs {
-		set["probe:"+p.Probe] = true
+		for _, probe := range p.probes(pt.Protocols) {
+			set["probe:"+probe] = true
+		}
 		for _, c := range p.Needs.All {
 			set["needs:"+string(c)] = true
 		}

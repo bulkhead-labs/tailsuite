@@ -158,7 +158,7 @@ func (lab Lab) check() error {
 			switch {
 			case slices.Contains(listenProtos, l.Proto):
 			case l.Proto == "icmp":
-				bad("device %s: listen icmp: every device answers pings, so there's nothing to declare", name)
+				bad("device %s: listen icmp: every device answers pings, so there's nothing to declare; a test pings with probe: icmp", name)
 				continue // it has no port to check
 			case slices.Contains(laterProtos, l.Proto):
 				bad("device %s: listen %s isn't supported yet (#145); want one of %s", name, l.Proto, strings.Join(listenProtos, ", "))

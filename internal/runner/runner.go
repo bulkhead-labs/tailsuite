@@ -155,8 +155,8 @@ type HalfResult struct {
 	Saw    string `json:"saw"`
 	Reason string `json:"reason,omitempty"`
 	// Cause is why an unknown half is unknown: no-probe (with Issue),
-	// probe-error, other-peer, silent, target-refused, filter-may-admit,
-	// filter-unreadable or control-dead.
+	// no-listener, probe-error, other-peer, silent, target-refused,
+	// filter-may-admit, filter-unreadable or control-dead.
 	Cause   string             `json:"cause,omitempty"`
 	Issue   int                `json:"issue,omitempty"`
 	Outcome *agent.ProbeResult `json:"outcome,omitempty"`
@@ -494,6 +494,10 @@ func (r *runner) half(ctx context.Context, pp suite.PlannedPair, port int, proto
 	h := HalfResult{Protocol: proto}
 	if pp.Probe == "ssh" {
 		h.Saw, h.Reason, h.Cause, h.Issue = sawUnknown, "there's no SSH probe yet (#59)", "no-probe", 59
+		return h
+	}
+	if proto == "tcp" && slices.Contains(pp.NoListener, proto) {
+		h.Saw, h.Reason, h.Cause = sawUnknown, fmt.Sprintf("nothing listens on %s over TCP on that port in the lab; add a tcp entry to devices.%s.listen", pp.To, pp.To), "no-listener"
 		return h
 	}
 	if proto != "tcp" {

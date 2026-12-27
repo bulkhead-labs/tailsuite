@@ -128,11 +128,15 @@ filter runs, and the user's files, index and `.git` don't change.
 - **Exit 0 whatever changed**, even when nothing could be compared, and 3 when
   it couldn't run. Only a failed test fails a pull request (0015).
 - **stdout is the answer alone**, as text or with `--json`. Progress and
-  warnings go to stderr, and the warnings are in the JSON too.
+  warnings go to stderr. The JSON carries the warnings about the comparison;
+  those about the machine (Docker's host gateway, a temporary folder left
+  behind) are on stderr only.
 - **When nothing opens, the first line counts what was checked**: "None of
   the 9 paths checked opens, 0 close, 9 unchanged". "No path opens" would
   cover the ports nobody checked, and "0 paths open" would read as nothing
-  being open. When some paths weren't compared, it starts with those.
+  being open. When some paths weren't compared, it starts with those. When
+  something opens, the line is the issue's own ("1 path opens, …") and leaves
+  the word out: only ports declared under `listen:` are checked there too.
 - **Every checked path that opens or closes is printed**, however many there are. The
   other sections group paths by reason and name up to eight. The JSON has them
   all: its shape is in [architecture](../architecture.md#the-diff).

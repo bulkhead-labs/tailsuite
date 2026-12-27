@@ -35,6 +35,8 @@ import (
 var (
 	uiLinkRE = regexp.MustCompile(`http://127\.0\.0\.1:[0-9]+/#[A-Za-z0-9_-]+`)
 	runIDRE  = regexp.MustCompile(`^[0-9a-f]{8}$`)
+	// saidRunRE is the run ID in what a command says when it starts a lab.
+	saidRunRE = regexp.MustCompile(`\(run ([0-9a-f]{8})\)`)
 )
 
 // templatePaths are the startup template's open paths, of nine: engineers
@@ -512,6 +514,66 @@ func TestUserJourney(t *testing.T) {
 			},
 		},
 		{
+			Name: "blast_radius_diff",
+			Run: func(ctx context.Context) (string, json.RawMessage, error) {
+				// The exported project in a folder of a repository, committed,
+				// and then the scripted change, not committed.
+				repo := filepath.Join(work, "repo")
+				net := filepath.Join(repo, "net")
+				if err := copyTreeExcept(filepath.Join(work, "fresh"), net, ".tailsuite"); err != nil {
+					return "", nil, err
+				}
+				for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-q", "-m", "synthetic"}} {
+					if _, err := journeyGit(ctx, repo, args...); err != nil {
+						return "", nil, err
+					}
+				}
+				if err := applyScriptedChange(filepath.Join(root, "tests", "journey", "scripted-change.json"), net); err != nil {
+					return "", nil, err
+				}
+				before, err := journeyGit(ctx, repo, "status", "--porcelain", "--ignored")
+				if err != nil {
+					return "", nil, err
+				}
+				res, err := runBin(ctx, bin, net, 12*time.Minute, "diff", "--dir", net, "--base", "HEAD", "--engine", engineName, "--json")
+				if err != nil {
+					return "", nil, err
+				}
+				if err := requireOK(res, "diff --base HEAD --json"); err != nil {
+					return "", nil, err
+				}
+				var d runner.Diff
+				if err := json.Unmarshal([]byte(res.stdout), &d); err != nil {
+					return "", nil, fmt.Errorf("parsed diff --json: %v\nstdout:\n%s", err, res.stdout)
+				}
+				if err := checkDiff(d); err != nil {
+					return "", nil, fmt.Errorf("diff --json: %w\nstdout:\n%s", err, res.stdout)
+				}
+				after, err := journeyGit(ctx, repo, "status", "--porcelain", "--ignored")
+				if err != nil {
+					return "", nil, err
+				}
+				if after != before {
+					return "", nil, fmt.Errorf("diff changed git status from\n%s\nto\n%s", before, after)
+				}
+				runs := saidRunRE.FindAllStringSubmatch(res.stderr, -1)
+				if len(runs) != 2 {
+					return "", nil, fmt.Errorf("diff started %d labs, want 2\nstderr:\n%s", len(runs), res.stderr)
+				}
+				for _, r := range runs {
+					c, n, err := dockerResources(ctx, r[1])
+					if err != nil {
+						return "", nil, fmt.Errorf("checking Docker leftovers for run %s: %w", r[1], err)
+					}
+					if c != 0 || n != 0 {
+						return "", nil, fmt.Errorf("diff's run %s left %d container(s) and %d network(s) on Docker", r[1], c, n)
+					}
+				}
+				ev, _ := json.Marshal(map[string]any{"title": d.Title, "summary": d.Summary})
+				return "exit 0; " + d.Title, ev, nil
+			},
+		},
+		{
 			Name: "wide_open_template",
 			Run: func(ctx context.Context) (string, json.RawMessage, error) {
 				const what = "test --json --strict on the wide-open template"
@@ -679,6 +741,52 @@ func readJourneyState(dir string) (journeyLabState, error) {
 func linkBase(link string) string {
 	base, _, _ := strings.Cut(link, "/#")
 	return base
+}
+
+// checkDiff checks what diff says of the scripted change to the startup
+// template: Alice's laptop now reaches the database. The two paths the IP
+// set's rule may touch are never proven closed (#144), so they're listed
+// apart, on either engine.
+func checkDiff(d runner.Diff) error {
+	const title = "1 path opens, 0 close, 6 unchanged, 2 couldn't be compared"
+	if want := (runner.DiffSummary{Opens: 1, Unchanged: 6, NotCompared: 2}); d.Title != title || d.Summary != want {
+		return fmt.Errorf("the title is %q with %+v, want %q with %+v", d.Title, d.Summary, title, want)
+	}
+	want := map[string]runner.Change{
+		"laptop > db:5432":          runner.ChangeOpens,
+		"bobs-laptop > db:5432":     runner.ChangeNotCompared,
+		"bobs-laptop > server:9000": runner.ChangeNotCompared,
+	}
+	for _, p := range d.Paths {
+		name := fmt.Sprintf("%s > %s:%d", p.From, p.To, p.Port)
+		w, listed := want[name]
+		if !listed {
+			w = runner.ChangeNone
+		}
+		if p.Change != w || p.Base == nil || p.Now == nil {
+			return fmt.Errorf("%s is %s, want %s", name, p.Change, w)
+		}
+		if w == runner.ChangeNotCompared && (p.Base.State != runner.CellRefused || p.Now.State != runner.CellRefused) {
+			return fmt.Errorf("%s is %s in the base and %s now, want REFUSED in both", name, p.Base.State, p.Now.State)
+		}
+		delete(want, name)
+	}
+	if len(want) != 0 || len(d.Paths) != 9 {
+		return fmt.Errorf("%d paths, want 9, and these are missing: %v", len(d.Paths), want)
+	}
+	return nil
+}
+
+// journeyGit runs git with a synthetic identity, and none of the user's own
+// config.
+func journeyGit(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.com"}, args...)...) //nolint:gosec // G204: fixed journey arguments
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %q: %w\n%s", args, err, out)
+	}
+	return string(out), nil
 }
 
 func copyProjectInputs(src, dst string) error {

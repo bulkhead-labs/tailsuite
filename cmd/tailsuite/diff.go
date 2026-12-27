@@ -1,0 +1,228 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	tsengine "github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
+	"github.com/bulkhead-labs/tailsuite/internal/gitbase"
+	"github.com/bulkhead-labs/tailsuite/internal/project"
+	"github.com/bulkhead-labs/tailsuite/internal/runner"
+	"github.com/bulkhead-labs/tailsuite/internal/suite"
+	"github.com/bulkhead-labs/tailsuite/internal/tofu"
+)
+
+func cmdDiff(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return diffWith(ctx, args, stdout, stderr, onDiffsLab)
+}
+
+// diffWith is the command, with the step that needs a lab passed in.
+func diffWith(ctx context.Context, args []string, stdout, stderr io.Writer, on diffLab) int {
+	fs := flags("diff", stderr)
+	dir := fs.String("dir", ".", "the project")
+	base := fs.String("base", "", "the git commit to compare with, such as origin/main (required)")
+	var f suite.Options
+	fs.StringVar(&f.Profile, "profile", "", "the profile in lab.yaml that names the engine (default: default)")
+	fs.StringVar(&f.Engine, "engine", "", "the engine, over the profile's")
+	asJSON := fs.Bool("json", false, "print the comparison as JSON")
+	if ok, code := parse(fs, args, 0); !ok {
+		return code
+	}
+	if *base == "" {
+		return fail(stderr, errors.New("diff needs --base, the git commit to compare with, such as --base origin/main"))
+	}
+	d, err := runDiff(ctx, *dir, *base, f, stderr, on)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	for _, w := range d.Warnings {
+		_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", w)
+	}
+	write := runner.WriteDiffText
+	if *asJSON {
+		write = runner.WriteDiffJSON
+	}
+	// What changed never fails the run: only a test does that (0051).
+	if err := write(stdout, d); err != nil {
+		return fail(stderr, err)
+	}
+	return exitOK
+}
+
+// diffVersion is one of the two versions of the project that a diff runs.
+type diffVersion struct {
+	// name is for a person: the base, origin/main (abc1234), or this version.
+	name string
+	// dir is where its files are, and owner the user's own project, which
+	// both labs belong to, so that up --clean finds what a killed run leaves.
+	dir     string
+	owner   string
+	loaded  *project.Project
+	engine  engine.Engine
+	options suite.Options
+	low     engine.Lowering
+	matrix  *suite.Matrix
+	// refused is why no lab can stand in for this version (0014).
+	refused []string
+}
+
+// diffLab checks every path of one version on a lab of its own.
+type diffLab func(ctx context.Context, v diffVersion, stderr io.Writer) (*runner.Run, error)
+
+// runDiff compares the project in dir, as it is now, with itself at a commit.
+// Both versions are checked before the first lab starts, and the base's lab is
+// gone before the second starts. Any error is exit 3.
+func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr io.Writer, on diffLab) (_ *runner.Diff, err error) {
+	const current = "this version"
+	p, o, err := load(dir, flags)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", current, err)
+	}
+	e, err := engineFor(o.Engine)
+	if err != nil {
+		return nil, err
+	}
+	abs, err := projectDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	now, err := versionOf(current, abs, abs, p, e, o)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", current, err)
+	}
+
+	b, err := gitbase.Read(ctx, dir, ref)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if cerr := b.Close(); cerr != nil {
+			_, _ = fmt.Fprintf(stderr, "tailsuite: warning: couldn't remove the copy of the base: %v\n", cerr)
+		}
+	}()
+	base, err := baseVersion(b, abs, e, o)
+	if err != nil {
+		for _, w := range b.Warnings {
+			_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", w)
+		}
+		return nil, err
+	}
+	if e.Name() == tsengine.Name && (len(base.refused) == 0 || len(now.refused) == 0) {
+		if _, err := tailscaleCredentials(); err != nil {
+			return nil, err
+		}
+	}
+
+	_, _ = fmt.Fprintf(stderr, "Comparing this version with %s, each on a lab of its own.\n", b)
+	warnings := b.Warnings
+	run := func(v diffVersion) (runner.DiffSide, error) {
+		r, err := onVersion(ctx, v, stderr, on)
+		if err != nil {
+			return runner.DiffSide{}, fmt.Errorf("%s: %w", v.name, asGitNames(b, err))
+		}
+		for _, w := range r.Warnings {
+			warnings = append(warnings, v.name+": "+gitNames(b, w))
+		}
+		return runner.DiffSide{Lab: v.loaded.Lab, Run: r}, nil
+	}
+	before, err := run(base)
+	if err != nil {
+		return nil, err
+	}
+	after, err := run(now)
+	if err != nil {
+		return nil, err
+	}
+	d, err := runner.NewDiff(before, after)
+	if err != nil {
+		return nil, err
+	}
+	d.Base = runner.DiffBase{Ref: b.Ref, Commit: b.Commit}
+	d.Warnings = append(d.Warnings, warnings...)
+	return d, nil
+}
+
+// versionOf lowers and plans a loaded version. Of the options only the
+// engine and the profile's name count: only, skip and unproven are about
+// tests, and none runs here.
+func versionOf(name, dir, owner string, p *project.Project, e engine.Engine, o suite.Options) (diffVersion, error) {
+	v := diffVersion{name: name, dir: dir, owner: owner, loaded: p, engine: e, options: suite.Options{Profile: o.Profile, Engine: o.Engine}}
+	var err error
+	if v.low, err = e.Lower(p.Tailnet); err == nil {
+		err = v.low.Err()
+	}
+	if err != nil {
+		return diffVersion{}, err
+	}
+	v.matrix = suite.BuildMatrix(p, e.Capabilities(), v.low, v.options)
+	v.refused = tofu.CheckProject(filepath.Join(dir, "tofu"))
+	return v, nil
+}
+
+// baseVersion loads the base's copy, for the engine the project asks for now:
+// on another one, what differs could be the engine's doing. Its errors name
+// the files as git does.
+func baseVersion(b *gitbase.Base, dir string, e engine.Engine, o suite.Options) (diffVersion, error) {
+	p, err := project.Load(b.Dir)
+	var v diffVersion
+	if err == nil {
+		v, err = versionOf("the base, "+b.String(), b.Dir, dir, p, e, o)
+	}
+	if err != nil {
+		return diffVersion{}, fmt.Errorf("the base, %s: %w", b, asGitNames(b, err))
+	}
+	for i := range v.refused {
+		v.refused[i] = gitNames(b, v.refused[i])
+	}
+	return v, nil
+}
+
+// gitNames puts git's name for the base's folder, origin/main:net, where a
+// message has the copy's, which is gone by the time anyone reads it.
+func gitNames(b *gitbase.Base, message string) string {
+	return strings.ReplaceAll(message, b.Dir, b.Path())
+}
+
+// asGitNames is gitNames for an error, which stays the one it was.
+func asGitNames(b *gitbase.Base, err error) error {
+	return &renamed{err: err, text: gitNames(b, err.Error())}
+}
+
+type renamed struct {
+	err  error
+	text string
+}
+
+func (r *renamed) Error() string { return r.text }
+func (r *renamed) Unwrap() error { return r.err }
+
+// onVersion checks one version's paths. When its tofu/ applies more than
+// tailsuite's module, no lab can stand in for it, and every path is REFUSED.
+func onVersion(ctx context.Context, v diffVersion, stderr io.Writer, on diffLab) (*runner.Run, error) {
+	if len(v.refused) > 0 {
+		return runner.RefuseAll(v.engine.Name(), v.engine.Version(), v.options, nil, v.matrix, refusedTofu(v.refused)), nil
+	}
+	r, err := on(ctx, v, stderr)
+	if ctx.Err() != nil {
+		// Interrupted: probes cut short read as failures to connect.
+		return nil, fmt.Errorf("interrupted: %w", ctx.Err())
+	}
+	return r, err
+}
+
+// onDiffsLab runs one version's matrix, and no test, on a lab of its own. The
+// lab up holds is never used: it would need its policy replaced, and it can't
+// change a device.
+func onDiffsLab(ctx context.Context, v diffVersion, stderr io.Writer) (*runner.Run, error) {
+	cfg := runner.Config{Engine: v.engine.Name(), Version: v.engine.Version(), Project: v.loaded, Options: v.options, Matrix: v.matrix,
+		MatrixStarts: sayMatrixStarts(stderr, "Checking every device against every declared port")}
+	starting := func(run string) string {
+		return fmt.Sprintf("Starting a lab for %s (run %s).", v.name, run)
+	}
+	return onOwnLab(ctx, v.dir, projectID(v.owner), engine.PlanEveryDevice(v.loaded.Tailnet), v.low, nil, cfg, starting, stderr)
+}

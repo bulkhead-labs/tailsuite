@@ -148,7 +148,7 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 		return nil, err
 	}
 	cfg := runner.Config{Engine: e.Name(), Version: e.Version(), Project: p, Options: o,
-		Matrix: suite.BuildMatrix(p, e.Capabilities(), low, o), MatrixStarts: sayMatrixStarts(stderr)}
+		Matrix: suite.BuildMatrix(p, e.Capabilities(), low, o), MatrixStarts: sayMatrixStarts(stderr, "The tests are done. Checking every device against every declared port before the results")}
 	plan := engine.PlanEveryDevice(p.Tailnet)
 
 	st, up, err := readState(dir)
@@ -174,7 +174,10 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 		if aerr != nil {
 			return nil, aerr
 		}
-		r, err = onOwnLab(ctx, dir, abs, projectID(abs), plan, low, planned, cfg, stderr)
+		starting := func(run string) string {
+			return fmt.Sprintf("No lab is up; starting one for this run (run %s). tailsuite up keeps one running.", run)
+		}
+		r, err = onOwnLab(ctx, abs, projectID(abs), plan, low, planned, cfg, starting, stderr)
 	}
 	if err == nil && ctx.Err() != nil {
 		// Interrupted: probes cut short read as failures to connect.
@@ -184,10 +187,11 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 }
 
 // sayMatrixStarts tells whoever waits at a terminal why the results aren't
-// out yet. It goes to stderr: stdout is the results, often JSON.
-func sayMatrixStarts(stderr io.Writer) func(cells int, limit time.Duration) {
+// out yet, after what the caller says is going on. It goes to stderr: stdout
+// is the results, often JSON.
+func sayMatrixStarts(stderr io.Writer, doing string) func(cells int, limit time.Duration) {
 	return func(cells int, limit time.Duration) {
-		_, _ = fmt.Fprintf(stderr, "The tests are done. Checking every device against every declared port before the results: %d paths, %s at most.\n", cells, limit)
+		_, _ = fmt.Fprintf(stderr, "%s: %d paths, %s at most.\n", doing, cells, limit)
 	}
 }
 
@@ -267,8 +271,10 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 
 // onOwnLab starts a lab for this run alone, and always tears it down. A
 // teardown that fails after the run doesn't change what was proven; it's
-// reported, with what removes the rest.
-func onOwnLab(ctx context.Context, dir, abs, project string, plan engine.LabPlan, low engine.Lowering, planned []suite.Planned, cfg runner.Config, stderr io.Writer) (*runner.Run, error) {
+// reported, with what removes the rest. abs is the folder with the project's
+// files, project the ID its lab is labelled with, and starting what to say
+// once the run has an ID.
+func onOwnLab(ctx context.Context, abs, project string, plan engine.LabPlan, low engine.Lowering, planned []suite.Planned, cfg runner.Config, starting func(run string) string, stderr io.Writer) (*runner.Run, error) {
 	e, err := engineFor(cfg.Engine)
 	if err != nil {
 		return nil, err
@@ -285,7 +291,7 @@ func onOwnLab(ctx context.Context, dir, abs, project string, plan engine.LabPlan
 	}
 	defer func() { _ = sb.Close() }()
 	warnHostGateway(sb.HostGatewayWarning(), stderr)
-	_, _ = fmt.Fprintf(stderr, "No lab is up; starting one for this run (run %s). tailsuite up keeps one running.\n", sb.RunID())
+	_, _ = fmt.Fprintln(stderr, starting(sb.RunID()))
 	var r *runner.Run
 	err = sandbox.Run(ctx, sb, func(ctx context.Context) error {
 		lab, err := startLab(ctx, e, startConfig{sandbox: sb, agent: agent, projectDir: abs, tofu: "tofu", org: org}, plan, low)

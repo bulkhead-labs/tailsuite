@@ -1,0 +1,209 @@
+//go:build integration && unix
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bulkhead-labs/tailsuite/internal/agentbin"
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/project"
+	"github.com/bulkhead-labs/tailsuite/internal/runner"
+)
+
+var labRun = regexp.MustCompile(`Starting a lab for (the base|this version)[^\n]* \(run ([0-9a-f]{8})\)`)
+
+// realDiff runs the command on real labs, and checks what must hold however
+// it ends: both labs are gone, the copy of the base is gone, and the user's
+// repository is as it was. sides are the labs it should have started.
+func realDiff(ctx context.Context, t *testing.T, dir string, errOut *syncBuf, sides int, args ...string) (int, string) {
+	t.Helper()
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	repo := filepath.Dir(dir)
+	before, status := files(t, repo), gitIn(t, repo, "status", "--porcelain", "--ignored")
+	out := &syncBuf{}
+	code := run(ctx, append([]string{"diff", "--dir", dir}, args...), out, errOut)
+	if after := files(t, repo); !maps.Equal(before, after) {
+		t.Errorf("diff changed the repository's files")
+	}
+	if now := gitIn(t, repo, "status", "--porcelain", "--ignored"); now != status {
+		t.Errorf("git status was\n%s\nand is\n%s", status, now)
+	}
+	if left, err := filepath.Glob(filepath.Join(tmp, "tailsuite-base-*")); err != nil || len(left) != 0 {
+		t.Errorf("diff left %q (%v)", left, err)
+	}
+	runs := labRun.FindAllStringSubmatch(errOut.String(), -1)
+	if len(runs) != sides || sides == 2 && (runs[0][1] != "the base" || runs[1][1] != "this version") {
+		t.Errorf("diff started the labs %q, want %d, the base's first:\n%s", runs, sides, errOut.String())
+	}
+	for _, r := range runs {
+		if alive, err := runAlive(context.Background(), r[2]); alive || err != nil {
+			t.Errorf("%s's lab, run %s, is still there: %v, %v", r[1], r[2], alive, err)
+		}
+	}
+	return code, out.String()
+}
+
+// files is every file of a folder, .git included.
+func files(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	root := os.DirFS(dir)
+	err := fs.WalkDir(root, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		b, err := fs.ReadFile(root, p)
+		out[p] = string(b)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func diffJSON(t *testing.T, out string) runner.Diff {
+	t.Helper()
+	var d runner.Diff
+	if err := json.Unmarshal([]byte(out), &d); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// What's called open or closed has its evidence.
+	for _, p := range d.Paths {
+		for _, c := range []*runner.CellResult{p.Base, p.Now} {
+			if c == nil {
+				continue
+			}
+			if c.State == runner.CellOpen && (c.Outcome == nil || c.Outcome.Peer != c.To) || c.State == runner.CellClosed && (c.Control == nil || !c.Control.Alive) {
+				t.Errorf("%s to %s:%d is %s without its evidence: %+v", c.From, c.To, c.Port, c.State, c)
+			}
+		}
+	}
+	return d
+}
+
+func TestDiff(t *testing.T) {
+	if len(agentbin.Embedded()) == 0 {
+		t.Fatal(agentbin.ErrNotEmbedded)
+	}
+
+	// The issue's example, to the byte, with the project's own lab up.
+	t.Run("opens", func(t *testing.T) {
+		dir := committed(t, "wide-open", func(dir string) { narrowed(t, dir) })
+		stop, _, _ := startUp(t, dir)
+		st, ok, err := readState(dir)
+		if !ok || err != nil {
+			t.Fatalf("up left no lab state: %v", err)
+		}
+		_, lab := attach(t, st)
+		filters := func() map[string]engine.Filter {
+			out := map[string]engine.Filter{}
+			for _, n := range lab.Nodes() {
+				f, err := lab.CompiledFilter(t.Context(), n)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out[n.Name] = f
+			}
+			return out
+		}
+		before := filters()
+
+		laptopToDB(t, dir)
+		errOut := &syncBuf{}
+		code, out := realDiff(t.Context(), t, dir, errOut, 2, "--base", "HEAD")
+		const want = `1 path opens, 0 close, 8 unchanged
+  OPENS   laptop -> db on TCP 5432 (admin port: Postgres)
+`
+		if code != 0 || out != want {
+			t.Errorf("exit %d\n%s\nwant\n%s\n%s", code, out, want, errOut.String())
+		}
+		if strings.Contains(errOut.String(), "The tests are done") {
+			t.Errorf("diff runs no test:\n%s", errOut.String())
+		}
+
+		// up's lab still has the policy it started with, and its state.
+		if after := filters(); !reflect.DeepEqual(before, after) {
+			t.Errorf("up's lab had the filters %+v, and has %+v", before, after)
+		}
+		if now, ok, err := readState(dir); !ok || err != nil || !reflect.DeepEqual(now, st) {
+			t.Errorf("up's state was %+v, and is %+v (%v)", st, now, err)
+		}
+		if alive, err := runAlive(t.Context(), st.Run); !alive || err != nil {
+			t.Errorf("up's lab is gone: %v", err)
+		}
+		if code := stop(); code != 0 {
+			t.Errorf("up: exit %d", code)
+		}
+	})
+
+	t.Run("closes", func(t *testing.T) {
+		dir := committed(t, "wide-open", nil)
+		narrowed(t, dir)
+		errOut := &syncBuf{}
+		code, out := realDiff(t.Context(), t, dir, errOut, 2, "--base", "main", "--json")
+		if code != 0 {
+			t.Fatalf("exit %d\n%s", code, errOut.String())
+		}
+		d := diffJSON(t, out)
+		if want := (runner.DiffSummary{Closes: 6, Unchanged: 3}); d.Summary != want || d.Title != "No path opens, 6 close, 3 unchanged" {
+			t.Errorf("%q %+v, want %+v\n%s", d.Title, d.Summary, want, out)
+		}
+	})
+
+	// One device goes, one comes, and a port is newly declared.
+	t.Run("one-sided", func(t *testing.T) {
+		dir := committed(t, "wide-open", func(dir string) { narrowed(t, dir) })
+		lab := filepath.Join(dir, project.LabFile)
+		rewrite(t, lab, "  bobs-laptop: { user: bob@example.com, os: linux }\n", "  ci: { user: alice@example.com, os: linux }\n")
+		rewrite(t, lab, "listen: [{ http: 80 }, { tcp: 9000 }]", "listen: [{ http: 80 }, { tcp: 9000 }, { http: 8080 }]")
+		errOut := &syncBuf{}
+		code, out := realDiff(t.Context(), t, dir, errOut, 2, "--base", "HEAD", "--json")
+		if code != 0 {
+			t.Fatalf("exit %d\n%s", code, errOut.String())
+		}
+		d := diffJSON(t, out)
+		const title = "No path opens, 0 close, 6 unchanged. 6 more are only in this version (1 open), and 3 more were only in the base (1 open)"
+		if want := (runner.DiffSummary{Unchanged: 6, OnlyNow: 6, OnlyBase: 3}); d.Summary != want || d.Title != title {
+			t.Errorf("%q %+v, want %+v\n%s", d.Title, d.Summary, want, out)
+		}
+		if want := (runner.DiffDevices{OnlyBase: []string{"bobs-laptop"}, OnlyNow: []string{"ci"}}); !reflect.DeepEqual(d.Devices, want) {
+			t.Errorf("devices %+v, want %+v", d.Devices, want)
+		}
+		if want := (runner.DiffPorts{OnlyBase: []runner.DiffPort{}, OnlyNow: []runner.DiffPort{{Device: "server", Protocol: "tcp", Port: 8080}}}); !reflect.DeepEqual(d.Ports, want) {
+			t.Errorf("ports %+v, want %+v", d.Ports, want)
+		}
+	})
+
+	// Ctrl-C while the second lab is up: nothing is left, and nothing is said.
+	t.Run("interrupted", func(t *testing.T) {
+		dir := committed(t, "wide-open", nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		errOut := &syncBuf{}
+		go func() {
+			for ctx.Err() == nil {
+				if strings.Count(errOut.String(), "Checking every device against every declared port: 9 paths") == 2 {
+					cancel()
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}()
+		code, out := realDiff(ctx, t, dir, errOut, 2, "--base", "HEAD")
+		if code != exitCouldNotRun || out != "" || !strings.Contains(errOut.String(), "interrupted") {
+			t.Errorf("exit %d\n%s\n%s", code, out, errOut.String())
+		}
+	})
+}

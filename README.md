@@ -15,7 +15,9 @@ the lockdown works on every pull request, and deploys it through OpenTofu.
 > Built from source, `init`, `up` (with its local UI), `test`, `down` and
 > `export tofu` work on headscale and, with the test organization's OAuth
 > client in `TAILSCALE_OAUTH_CLIENT_ID/SECRET`, on Tailscale throwaway
-> tailnets (`--engine tailscale` or a profile that names it). The
+> tailnets (`--engine tailscale` or a profile that names it). On `main`,
+> not yet in a release, `test` also checks every device pair on every
+> declared port ([0048](docs/decisions/0048-matrix-run.md)). The
 > user-journey suite and its CI tiers are built
 > ([0046](docs/decisions/0046-journey-suite-and-ci-triggers.md)); its
 > import and deploy steps remain explicitly unproven stubs until those
@@ -50,6 +52,10 @@ tailsuite deploy                    # lab tests → tofu plan → blast-radius d
   never as a pass.
 - **Every deny has a positive control.** A dead service looks exactly like
   a blocked one, so each deny is paired with proof that the target is alive.
+- **Every path, not only the ones you thought to test.** After your tests,
+  `tailsuite test` tries every pair of devices on every port `lab.yaml`
+  declares, and says which are open, which are closed, and which this lab
+  can't prove.
 - **OpenTofu owns the config; tailsuite owns the machines.** The module that
   configures the lab is the one that configures production. On headscale,
   for now, tailsuite applies the module's values itself.

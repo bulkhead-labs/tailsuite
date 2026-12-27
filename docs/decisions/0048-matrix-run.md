@@ -1,0 +1,186 @@
+# 0048: The matrix run: every device pair on every declared port
+
+Status: **accepted** (2026-12-27). Built in #138. Amends:
+
+- [0026](0026-test-runner.md): a run also checks every pair on every
+  declared port, and there a path can be proven open past a rule the
+  engine's copy of the policy leaves out;
+- [0030](0030-the-cli.md): whether `up`'s lab still holds this run's
+  policy is asked after the tests, and again after the matrix;
+- [0016](0016-engine-interface-capabilities.md),
+  [0025](0025-headscale-engine.md) and
+  [0043](0043-tailscale-engine-and-cleanup.md), only in when things come:
+  IP sets and app grants (#144), and pinned addresses on headscale (#67),
+  are M4, not M2.
+
+Adds to [0015](0015-test-file-labels-profiles.md) (what a narrowed run
+leaves out, and that a cell never changes the exit code),
+[0038](0038-page-runs.md) (the page's count includes the cells) and
+[0044](0044-tofu-export-and-roundtrip.md) (`Compare` covers the matrix).
+
+"The matrix" here is the **reachability matrix**: what reaches what. The
+one in 0016 is the capability matrix: what each engine can do.
+
+## Context
+
+- **A test checks the path its author thought of.** M2 asks the question
+  behind it: what can reach what? The headline (#33), the diff between two
+  policies (#140), the baseline pack (#32) and the page's table (#142) all
+  read the answer.
+- **"Closed" is the dangerous word.** Nothing gets through to a service
+  that's down, a node that's offline or a lab that lost a rule. Each looks
+  like a policy that blocks. [0001](0001-truth-over-mocks.md) allows
+  "closed" only where the lab proved it.
+- **The runner already knows how to prove one path**: its probes, how it
+  reads an outcome, the filter check and the positive control (0026).
+
+## Decision
+
+### Cells
+
+After the user's tests, `tailsuite test` probes one **cell** for each
+ordered pair of different devices and each `listen:` entry of the
+destination. Cells come from `lab.yaml` alone, never from what happens to
+listen in the lab. Each goes through the same code as a test's pair, with
+the listener's own protocol.
+
+| State | When |
+|---|---|
+| `open` | The destination answered, by its own name |
+| `closed` | All four hold: the probe was dropped or had no route; the destination's compiled filter was read, and nothing in it might admit the source on that port; the positive control answered in this run; the engine's copy of the policy is exact for the pair |
+| `REFUSED` | The copy isn't exact for the pair, and no traffic got through |
+| `UNKNOWN` | Everything else, with its cause |
+
+**The control when the policy lets nobody in** is a deny test's (0026):
+the destination probes its own tailnet address. That shows the service is
+up, not that a path to it works.
+
+### A rule the engine's copy leaves out
+
+A test whose pair such a rule could touch is REFUSED before any probe.
+On `startup` that's every pair from `bobs-laptop`, because one grant names
+an IP set. For a cell it matters what kind of gap the copy has:
+
+- **Only whole rules are missing.** A rule only ever allows, so the copy
+  allows no more than the policy does. The cell is probed. Traffic that
+  gets through proves the path `open`; a block proves nothing, so
+  anything else is REFUSED. (A copy with no rule left is refused as a
+  whole, as before.)
+- **Anything else**, such as a posture condition taken off a rule that
+  stays, an address the lab can't reproduce, an app grant or a node
+  attribute. The copy might allow more than the policy, so even an answer
+  would prove nothing. The cell is REFUSED with no probe.
+
+The planner works this out rule by rule (`Needs.OpenProvable`). A rule is
+left out when the lowering records a removal that points at the rule
+itself, not at something inside it.
+
+### A run
+
+1. The tests run, and their results, the summary and the exit code are
+   settled, as before.
+2. On `up`'s lab, `StillHolds` is asked. If another process replaced the
+   policy, the tests' results are taken back as before, and no cell is
+   probed.
+3. The cells are probed. Then the listeners' generations and `StillHolds`
+   are checked again, and a failure there takes back only cells.
+
+- **A cell can't change a test's result, the summary or the exit code**,
+  not even under `--strict`. The matrix has no error of its own: a lost
+  session or an unreadable filter makes that cell UNKNOWN. A `tofu/` that
+  applies more than tailsuite's module makes every cell REFUSED.
+- **64 cells at a time, five minutes in all.** What isn't settled by then
+  is UNKNOWN (`out-of-time`). That keeps a page run inside its 15 minutes
+  (0038), past which the tests' results would be lost too. The tests keep
+  their 8 at a time.
+- **A node's filter is read, and a control probed, by one caller at a
+  time**, so 64 cells don't all do the same work.
+- **`--run`, `--only`, a profile's `only:` and the page's one-test run
+  leave the matrix out**, and the output says so. `--skip` doesn't: it
+  names tests, not paths.
+
+### Output
+
+- **JSON:** one new key on the run, `matrix`. Its shape, and what a reader
+  can rely on, is in
+  [architecture](../architecture.md#the-reachability-matrix). `state` is
+  the only verdict, and a skipped matrix has no `summary`, so it can't
+  read as "0 open".
+- **Text:** a line per declared port with who reaches it, then the paths
+  that weren't proven, with why.
+- **JUnit** has no cells: they have no expectation to pass or fail.
+- **Exit code 2 now says "no test was proven"**, not "nothing": the
+  matrix may have proven paths.
+- **`Compare`** checks each cell's state, cause and refusals, so the
+  `tofu/` round trip (0044) covers them.
+
+## Evidence
+
+All on a real headscale 0.29.6 lab with the `startup` template, on
+2026-12-27, unless it says otherwise.
+
+- **`TestTheStartupMatrix`** names all nine cells: three open, four
+  closed, two REFUSED.
+
+  | from \ to | server:80 | server:9000 | db:5432 |
+  |---|---|---|---|
+  | laptop | open | closed | closed |
+  | bobs-laptop | open | REFUSED | REFUSED |
+  | server | – | – | open |
+  | db | closed | closed | – |
+
+  Each closed cell has a control that answered in that run: for
+  `server:9000`, which the policy lets nobody reach, it's the server
+  itself. The same tests run without a matrix gave the same results.
+- **What can't be proven isn't called closed**, with real traffic:
+  - `TestMatrixDeadServiceIsNeverClosed`: `db` resets every connection to
+    its port while the listener stays declared. The blocked path is
+    UNKNOWN (`control-dead`), and so is the allowed one
+    (`target-refused`).
+  - `TestMatrixChangedListenersAreUnknown`: `db`'s listeners are closed
+    after the tests and before the cells. The tests keep their results,
+    and `db`'s cells are UNKNOWN (`moved`).
+  - `TestMatrixReplacedPolicyProvesNothing`: another policy is applied
+    during the run. No cell is open or closed.
+- **How many at once.** In a trial while this was planned, 384 probes (256
+  of them dropped) on one four-device lab were all read correctly at 8,
+  32, 64 and 128 at a time, in 96, 24, 12 and 6 seconds. An overloaded
+  machine can't fake a closed cell: a timeout from a source the filter
+  admits is UNKNOWN (`filter-may-admit`).
+- **Not run: the Tailscale engine.** The code and the states are the same
+  on both, and the nightly journey checks the three open paths there.
+
+## Alternatives
+
+- **Read what an IP set holds, instead of probing past the rule.** The one
+  in `startup` holds a range no lab device can be in, so all nine cells
+  could be proven. But it changes the results of users' own tests, undoes
+  a trade-off 0026 accepted, and is M4's work (#144).
+- **Mix the cells in with the tests.** Paths a test covers would be probed
+  once, not twice. But trouble in the matrix could then touch a test.
+- **PASS and FAIL for cells.** Nobody said what a cell should do.
+- **A flag to turn the matrix on or off.** Asking for some tests already
+  says it: whoever wants one test shouldn't wait for every pair.
+- **A sample when there are too many cells.** It would hide paths. A time
+  limit that gives UNKNOWN hides none.
+
+## Given up
+
+- **Two of `startup`'s nine cells stay REFUSED** until #144:
+  `bobs-laptop` to `db:5432` and to `server:9000`.
+- **A closed cell whose control is the destination itself** shows that the
+  service is up, not that any path to it works.
+- **A test and a cell can say different things about one path.** On
+  `startup`, `bobs-laptop` to `server:80` is an open cell, while the test
+  that names it stays REFUSED. Both are true. Reading a test's traffic the
+  same way would change users' results and exit codes, so it isn't done
+  here.
+- **A left-out SSH rule makes blocked TCP cells between its devices
+  REFUSED**, though it could never allow TCP on that port. Tests have the
+  same over-approximation (0026).
+- **Runs take longer**: three seconds for each round of 64 dropped probes.
+- **Undeclared ports and ICMP have no cell**, and nor does UDP until #56
+  adds listeners and probes for it.
+- **Every pair is probed.** Grouping like devices is #22.
+- **A narrowed run has no matrix**, so a diff (#140) must say "not
+  checked" there, never show an empty one.

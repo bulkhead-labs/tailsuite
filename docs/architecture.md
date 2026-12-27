@@ -496,7 +496,7 @@ One signed Go binary, built by GoReleaser ([0005](decisions/0005-go-single-binar
   install github.com/bulkhead-labs/tailsuite/cmd/tailsuite@vX.Y.Z` works
   from the tag as a source build without the embedded node agents, so it
   cannot run `up`; the release archives embed them. A GitHub Action is
-  still to come (#30).
+  still to come (#143).
 - **Release assets** for tag `vX.Y.Z` (37 files): the four
   `tailsuite_<version>_<os>_<arch>.tar.gz` archives, each containing
   `tailsuite`, `LICENSE` and `README.md`; `checksums.txt`; a CycloneDX

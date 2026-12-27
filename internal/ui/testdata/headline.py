@@ -45,7 +45,7 @@ SAYS = {
 }
 REFUSED = ["None of the 9 paths could be proven open or closed.",
            "4 devices. None of the 3 paths to an admin port (Postgres, 5432) could be proven open or closed.",
-           "Can't tell whether this policy is allow-all: tofu/ applies more than this policy."]
+           "Can't tell whether this policy is allow-all: tofu/ isn't tailsuite's module alone, so this policy may not be what it applies."]
 UNIT = "A path is one device reaching one other on one port and protocol that lab.yaml declares."
 
 

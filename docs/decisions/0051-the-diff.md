@@ -31,7 +31,11 @@ and untracked files included, as for `test`.
 
 ### What a path did
 
-A path is a source, a destination, a protocol and a port.
+A path is a source, a destination, a protocol and a port, and only one that
+`lab.yaml` declares is checked: between its devices, on the ports under
+`listen:` (0048). **A change that opens or closes any other port isn't seen.**
+A new grant for SSH to a database whose `lab.yaml` entry declares only 5432
+changes nothing in the answer, and gives no warning.
 
 | Base | Now | Result |
 |---|---|---|
@@ -63,10 +67,12 @@ A path is a source, a destination, a protocol and a port.
 
 - **Everything is checked on both versions before a lab starts**: the files,
   the engine, its copy of the policy, `tofu/`, the credentials and git.
-- **The base's lab is gone before the second starts.** If it fails, or the
-  run is interrupted, the second never does. Both go through the code that
-  `test` uses for a lab of its own, so they're torn down however they end, and
-  `up --clean` finds what a killed run left.
+- **The base's lab is torn down before the second starts.** If it fails, or
+  the run is interrupted, the second never does. If only its teardown fails,
+  its paths are proven all the same, so the second starts, and a warning names
+  what's left. Both go through the code that `test` uses for a lab of its own,
+  so they're torn down however they end, and `up --clean` finds a lab that a
+  killed run left.
 - **The lab `up` holds is left alone.** Using it would replace its policy,
   and a changed device or tag needs a new lab anyway (0030). It costs one more
   lab start.
@@ -103,8 +109,10 @@ filter runs, and the user's files, index and `.git` don't change.
   commits, so it's refused.
 - **Only what a lab needs is copied**: the policy, `lab.yaml`, and the files
   directly in `tofu/`. They go to a new temporary folder that only the user
-  can read, and it's removed however the run ends. A name that isn't one plain
-  file name is refused.
+  can read, and it's removed when the run ends, fails or is interrupted. A
+  killed run (SIGKILL) leaves it there, and `up --clean` doesn't look for it.
+  A name that isn't one plain file name, or has a character that can't be
+  printed, is refused.
 - **A symlink is followed inside the commit**, never on the disk. One that
   leaves the repository, or leads nowhere, is an error. So is a submodule.
 - **It never fetches**, not even in a partial clone, and never asks for a
@@ -121,10 +129,11 @@ filter runs, and the user's files, index and `.git` don't change.
   it couldn't run. Only a failed test fails a pull request (0015).
 - **stdout is the answer alone**, as text or with `--json`. Progress and
   warnings go to stderr, and the warnings are in the JSON too.
-- **The first line can't be read as more than it is.** It says "No path
-  opens", because "0 paths open" would read as nothing being open. When no
-  path opens and some weren't compared, it starts with those.
-- **Every path that opens or closes is printed**, however many there are. The
+- **When nothing opens, the first line counts what was checked**: "None of
+  the 9 paths checked opens, 0 close, 9 unchanged". "No path opens" would
+  cover the ports nobody checked, and "0 paths open" would read as nothing
+  being open. When some paths weren't compared, it starts with those.
+- **Every checked path that opens or closes is printed**, however many there are. The
   other sections group paths by reason and name up to eight. The JSON has them
   all: its shape is in [architecture](../architecture.md#the-diff).
 
@@ -190,6 +199,9 @@ unless it says otherwise.
 
 ## Given up
 
+- **Ports and devices that `lab.yaml` doesn't declare aren't compared**, and
+  nothing says that a changed rule names one. That would take reading the
+  policy, which the diff never does.
 - **`diff` needs `git` installed.** The container image has none, so `diff`
   exits 3 there and says why.
 - **Two of `startup`'s nine paths can't be compared** until #144, on either

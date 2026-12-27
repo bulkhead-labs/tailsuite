@@ -178,22 +178,25 @@ func TestDiffTitle(t *testing.T) {
 		{opens: 1, same: 8, want: "1 path opens, 0 close, 8 unchanged"},
 		{opens: 1, same: 6, not: 2, want: "1 path opens, 0 close, 6 unchanged, 2 couldn't be compared"},
 		{opens: 2, closes: 1, want: "2 paths newly open, 1 closes, 0 unchanged"},
-		{closes: 6, same: 3, want: "No path opens, 6 close, 3 unchanged"},
-		{same: 9, want: "No path opens, 0 close, 9 unchanged"},
-		{closes: 1, same: 6, not: 2, want: "2 paths couldn't be compared. Of the other 7, none opens, 1 closes, 6 unchanged"},
-		{same: 8, not: 1, want: "1 path couldn't be compared. Of the other 8, none opens, 0 close, 8 unchanged"},
-		{same: 1, not: 1, want: "1 path couldn't be compared. The other one is unchanged"},
-		{closes: 1, not: 3, want: "3 paths couldn't be compared. The other one closes"},
-		{not: 9, want: "None of the 9 paths could be compared"},
-		{not: 2, want: "Neither of the 2 paths could be compared"},
-		{not: 1, want: "The only path couldn't be compared"},
-		{same: 9, now: []string{"open", "closed", "closed"}, want: "No path opens, 0 close, 9 unchanged. 3 more are only in this version (1 open)"},
-		{opens: 1, now: []string{"closed"}, want: "1 path opens, 0 close, 0 unchanged. 1 more is only in this version (0 open)"},
-		{same: 1, base: []string{"open"}, want: "No path opens, 0 close, 1 unchanged. 1 more was only in the base (1 open)"},
-		{same: 1, now: []string{"open", "UNKNOWN"}, base: []string{"REFUSED", "closed"}, want: "No path opens, 0 close, 1 unchanged. 2 more are only in this version (1 open, 1 not proven), and 2 more were only in the base (0 open, 1 not proven)"},
-		{now: []string{"open"}, base: []string{"open"}, want: "No path is in both versions. 1 is only in this version (1 open), and 1 was only in the base (1 open)"},
-		{not: 2, now: []string{"open"}, want: "Neither of the 2 paths in both versions could be compared. 1 more is only in this version (1 open)"},
-		{not: 1, base: []string{"open"}, want: "The only path in both versions couldn't be compared. 1 more was only in the base (1 open)"},
+		{closes: 6, same: 3, want: "None of the 9 paths checked opens, 6 close, 3 unchanged"},
+		{same: 9, want: "None of the 9 paths checked opens, 0 close, 9 unchanged"},
+		{closes: 1, same: 6, not: 2, want: "2 paths couldn't be compared. Of the other 7 checked, none opens, 1 closes, 6 unchanged"},
+		{same: 8, not: 1, want: "1 path couldn't be compared. Of the other 8 checked, none opens, 0 close, 8 unchanged"},
+		{same: 1, not: 1, want: "1 path couldn't be compared. The other one checked is unchanged"},
+		{closes: 1, not: 3, want: "3 paths couldn't be compared. The other one checked closes"},
+		{closes: 1, want: "The only path checked closes"},
+		{same: 1, want: "The only path checked is unchanged"},
+		{closes: 1, same: 1, want: "Neither of the 2 paths checked opens, 1 closes, 1 unchanged"},
+		{not: 9, want: "None of the 9 declared paths could be compared"},
+		{not: 2, want: "Neither of the 2 declared paths could be compared"},
+		{not: 1, want: "The only declared path couldn't be compared"},
+		{same: 9, now: []string{"open", "closed", "closed"}, want: "None of the 9 paths checked in both versions opens, 0 close, 9 unchanged. 3 more are declared only in this version (1 open)"},
+		{opens: 1, now: []string{"closed"}, want: "1 path opens, 0 close, 0 unchanged. 1 more is declared only in this version (0 open)"},
+		{same: 1, base: []string{"open"}, want: "The only path checked in both versions is unchanged. 1 more was declared only in the base (1 open)"},
+		{same: 1, now: []string{"open", "UNKNOWN"}, base: []string{"REFUSED", "closed"}, want: "The only path checked in both versions is unchanged. 2 more are declared only in this version (1 open, 1 not proven), and 2 more were declared only in the base (0 open, 1 not proven)"},
+		{now: []string{"open"}, base: []string{"open"}, want: "No declared path is in both versions. 1 is declared only in this version (1 open), and 1 was declared only in the base (1 open)"},
+		{not: 2, now: []string{"open"}, want: "Neither of the 2 declared paths in both versions could be compared. 1 more is declared only in this version (1 open)"},
+		{not: 1, base: []string{"open"}, want: "The only declared path in both versions couldn't be compared. 1 more was declared only in the base (1 open)"},
 	} {
 		port := 0
 		var base, now []string
@@ -316,7 +319,7 @@ func TestWriteDiffText(t *testing.T) {
   CLOSES  bobs-laptop -> server on TCP 80
   CLOSES  laptop -> server on TCP 80
 `},
-		"nothing changes": {base, base, "No path opens, 0 close, 9 unchanged\n"},
+		"nothing changes": {base, base, "None of the 9 paths checked opens, 0 close, 9 unchanged\n"},
 		"not compared": {side(startup, cells("bobs-laptop>db:5432 REFUSED", "bobs-laptop>server:9000 REFUSED", "db>server:80 UNKNOWN")...),
 			side(startup, cells("laptop>db:5432 open", "bobs-laptop>db:5432 REFUSED", "bobs-laptop>server:9000 REFUSED")...), `1 path opens, 0 close, 5 unchanged, 3 couldn't be compared
   OPENS   laptop -> db on TCP 5432 (admin port: Postgres)
@@ -330,21 +333,21 @@ Couldn't be compared (never counted as unchanged):
           base: UNKNOWN: because UNKNOWN
           now:  closed
 `},
-		"a new device": {base, side(append(startup, "ci"), cells("ci>server:80 open", "ci>db:5432 closed", "ci>server:9000 closed")...), `No path opens, 0 close, 9 unchanged. 3 more are only in this version (1 open)
+		"a new device": {base, side(append(startup, "ci"), cells("ci>server:80 open", "ci>db:5432 closed", "ci>server:9000 closed")...), `None of the 9 paths checked in both versions opens, 0 close, 9 unchanged. 3 more are declared only in this version (1 open)
 
-Only in this version, so there's nothing to compare with (new device: ci):
+Declared only in this version, so there's nothing to compare with (new device: ci):
   open    ci -> server on TCP 80
   closed  ci -> db on TCP 5432 (admin port: Postgres)
   closed  ci -> server on TCP 9000
 `},
 		"both ways, one not proven": {side([]string{"a", "b tcp:1 tcp:2", "old"}, "a>b:1 open", "a>b:2 closed", "old>b:1 UNKNOWN", "old>b:2 open"),
-			side([]string{"a", "b tcp:1 tcp:3"}, "a>b:1 open", "a>b:3 REFUSED"), `No path opens, 0 close, 1 unchanged. 1 more is only in this version (0 open, 1 not proven), and 3 more were only in the base (1 open, 1 not proven)
+			side([]string{"a", "b tcp:1 tcp:3"}, "a>b:1 open", "a>b:3 REFUSED"), `The only path checked in both versions is unchanged. 1 more is declared only in this version (0 open, 1 not proven), and 3 more were declared only in the base (1 open, 1 not proven)
 
-Only in this version, so there's nothing to compare with (new port: b TCP 3):
+Declared only in this version, so there's nothing to compare with (new port: b TCP 3):
   REFUSED a -> b on TCP 3
           because REFUSED
 
-Only in the base, so there's nothing to compare with (removed device: old; removed port: b TCP 2):
+Declared only in the base, so there's nothing to compare with (removed device: old; removed port: b TCP 2):
   open    old -> b on TCP 2
   closed  a -> b on TCP 2
   UNKNOWN old -> b on TCP 1
@@ -352,9 +355,9 @@ Only in the base, so there's nothing to compare with (removed device: old; remov
 `},
 		"no path at all": {side([]string{"a"}), side([]string{"a", "ci"}), `No path to compare: that takes two devices, and a listen: entry in lab.yaml
 
-Only in this version, with no path to check (new device: ci)
+Declared only in this version, with no path to check (new device: ci)
 `},
-		"many for one reason": {side(many, manyNow...), side(many, manyNow...), `None of the 10 paths could be compared
+		"many for one reason": {side(many, manyNow...), side(many, manyNow...), `None of the 10 declared paths could be compared
 
 Couldn't be compared (never counted as unchanged):
   n0 -> b on TCP 1
@@ -398,7 +401,7 @@ func TestDiffJSON(t *testing.T) {
   "version": "headscale 0",
   "profile": "default",
   "base": {"ref": "origin/main", "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"},
-  "title": "1 path opens, 0 close, 0 unchanged. 1 more is only in this version (0 open, 1 not proven)",
+  "title": "1 path opens, 0 close, 0 unchanged. 1 more is declared only in this version (0 open, 1 not proven)",
   "summary": {"opens": 1, "closes": 0, "unchanged": 0, "notCompared": 0, "onlyBase": 0, "onlyNow": 1},
   "devices": {"onlyBase": [], "onlyNow": []},
   "ports": {"onlyBase": [], "onlyNow": [{"device": "db", "protocol": "udp", "port": 53}]},

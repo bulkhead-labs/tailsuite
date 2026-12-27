@@ -47,9 +47,10 @@ Usage:
                                                     run the suite, then every device
                                                     against every declared port
   tailsuite diff --base <git ref> [--profile <name>] [--engine <name>] [--json]
-                                                    which paths this version opens or
-                                                    closes, compared with a commit: each
-                                                    is checked on a lab of its own
+                                                    which paths to declared ports this
+                                                    version opens or closes, compared
+                                                    with a commit: each is checked on a
+                                                    lab of its own
   tailsuite down [--run <id> | --all]                tear down the lab, a run, or every run
   tailsuite upgrade tofu [--force]                   put this release's tofu/tailsuite.tf in
                                                     place, keeping tailnet.auto.tfvars

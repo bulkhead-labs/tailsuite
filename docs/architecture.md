@@ -350,7 +350,10 @@ In the JSON it's the run's `headline`:
 ([0051](decisions/0051-the-diff.md)). It checks the matrix on the project as
 that commit has it, then on the project as it is now, uncommitted changes
 included, and compares the two results path by path. It never compares rules
-on paper. For Alice's laptop newly allowed to the database, on `startup`:
+on paper. **Only the devices and `listen:` ports in `lab.yaml` are checked**, so
+a change that opens any other port isn't seen, and when nothing opens the
+first line says "None of the 9 paths checked opens". For Alice's laptop newly
+allowed to the database, on `startup`:
 
 ```
 1 path opens, 0 close, 6 unchanged, 2 couldn't be compared
@@ -402,15 +405,15 @@ Couldn't be compared (never counted as unchanged):
 }
 ```
 
-- **`paths` has every path**, unchanged ones too, in the matrix's order.
-  `change` is the only verdict. `base` and `now` are the matrix's own cells,
-  evidence included; a version without the path has no key.
+- **`paths` has every path that either `lab.yaml` declares**, unchanged ones too,
+  in the matrix's order. `change` is the only verdict. `base` and `now` are the
+  matrix's own cells, evidence included; a version without the path has no key.
 - **`devices` and `ports`** are what one version's `lab.yaml` alone declares,
   even when no path comes of it. A port is
   `{"device": "db", "protocol": "tcp", "port": 22}`.
 - **`title` is for people, and its wording can change.** A script reads
   `summary`.
-- **`warnings`** also go to stderr: the base has commits this branch lacks,
+- **`warnings`** also go to stderr, once each: the base has commits this branch lacks,
   its `tailnet.auto.tfvars` isn't committed, or a lab wasn't fully removed.
 
 ## A user's project

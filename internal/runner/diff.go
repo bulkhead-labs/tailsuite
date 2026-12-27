@@ -43,7 +43,8 @@ type DiffSide struct {
 }
 
 // Diff is what a change to a project opens and closes: the proven matrices
-// (0048) of two versions of it, compared path by path.
+// (0048) of two versions of it, compared path by path. Only a path that
+// lab.yaml declares is in it: nobody checked any other.
 type Diff struct {
 	Engine  string   `json:"engine"`
 	Version string   `json:"version"`
@@ -56,7 +57,7 @@ type Diff struct {
 	// without a path to compare.
 	Devices DiffDevices `json:"devices"`
 	Ports   DiffPorts   `json:"ports"`
-	// Paths is every path of either version, sorted as the matrix is.
+	// Paths is every path either version declares, sorted as the matrix is.
 	Paths    []DiffPath `json:"paths"`
 	Warnings []string   `json:"warnings"`
 }
@@ -253,7 +254,9 @@ func WriteDiffJSON(w io.Writer, d *Diff) error {
 
 // title is the first line. It leads with what isn't known when no path
 // opens, so it can't be read as nothing having opened, and it never says "0
-// paths open", which would read as nothing being open.
+// paths open", which would read as nothing being open. Nor does it say "no
+// path opens": a change can open a port that lab.yaml doesn't declare, and
+// nobody checked that one. So those forms count the paths checked.
 func (d *Diff) title() string {
 	s := d.Summary
 	compared := s.Opens + s.Closes + s.Unchanged
@@ -265,23 +268,27 @@ func (d *Diff) title() string {
 	t := ""
 	switch {
 	case both == 0:
-		t = "No path is in both versions"
+		t = "No declared path is in both versions"
 	case compared == 0 && both == 1:
-		t = "The only path" + inBoth(one) + " couldn't be compared"
+		t = "The only declared path" + inBoth(one) + " couldn't be compared"
 	case compared == 0:
-		t = noneOf(both) + " paths" + inBoth(one) + " could be compared"
+		t = noneOf(both) + " declared paths" + inBoth(one) + " could be compared"
 	case s.Opens == 0 && s.NotCompared > 0:
 		t = fmt.Sprintf("%d %s couldn't be compared. ", s.NotCompared, plural(s.NotCompared, "path", "paths"))
 		switch {
 		case compared == 1 && s.Closes == 1:
-			t += "The other one closes"
+			t += "The other one checked closes"
 		case compared == 1:
-			t += "The other one is unchanged"
+			t += "The other one checked is unchanged"
 		default:
-			t += fmt.Sprintf("Of the other %d, none opens, %s", compared, rest)
+			t += fmt.Sprintf("Of the other %d checked, none opens, %s", compared, rest)
 		}
+	case s.Closes == 1 && compared == 1:
+		t = "The only path checked" + inBoth(one) + " closes"
+	case s.Unchanged == 1 && compared == 1:
+		t = "The only path checked" + inBoth(one) + " is unchanged"
 	case s.Opens == 0:
-		t = "No path opens, " + rest
+		t = noneOf(compared) + " paths checked" + inBoth(one) + " opens, " + rest
 	default:
 		t = fmt.Sprintf("%d %s, %s", s.Opens, plural(s.Opens, "path opens", "paths newly open"), rest)
 		if s.NotCompared > 0 {
@@ -290,10 +297,10 @@ func (d *Diff) title() string {
 	}
 	var only []string
 	if s.OnlyNow > 0 {
-		only = append(only, fmt.Sprintf("%d%s %s only in this version (%s)", s.OnlyNow, more(both), are(s.OnlyNow), d.oneSided(ChangeOnlyNow)))
+		only = append(only, fmt.Sprintf("%d%s %s declared only in this version (%s)", s.OnlyNow, more(both), are(s.OnlyNow), d.oneSided(ChangeOnlyNow)))
 	}
 	if s.OnlyBase > 0 {
-		only = append(only, fmt.Sprintf("%d%s %s only in the base (%s)", s.OnlyBase, more(both), plural(s.OnlyBase, "was", "were"), d.oneSided(ChangeOnlyBase)))
+		only = append(only, fmt.Sprintf("%d%s %s declared only in the base (%s)", s.OnlyBase, more(both), plural(s.OnlyBase, "was", "were"), d.oneSided(ChangeOnlyBase)))
 	}
 	if len(only) > 0 {
 		t += ". " + strings.Join(only, ", and ")
@@ -395,8 +402,8 @@ func WriteDiffText(w io.Writer, d *Diff) error {
 			b.WriteString(g.why)
 		}
 	}
-	d.writeOnly(&b, of(ChangeOnlyNow), "Only in this version", "new", d.Devices.OnlyNow, d.Ports.OnlyNow)
-	d.writeOnly(&b, of(ChangeOnlyBase), "Only in the base", "removed", d.Devices.OnlyBase, d.Ports.OnlyBase)
+	d.writeOnly(&b, of(ChangeOnlyNow), "Declared only in this version", "new", d.Devices.OnlyNow, d.Ports.OnlyNow)
+	d.writeOnly(&b, of(ChangeOnlyBase), "Declared only in the base", "removed", d.Devices.OnlyBase, d.Ports.OnlyBase)
 	_, err := io.WriteString(w, b.String())
 	return err
 }

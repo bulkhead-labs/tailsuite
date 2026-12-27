@@ -159,7 +159,7 @@ func TestDiffFollowsTheLabs(t *testing.T) {
 
 	laptopToDB(t, dir) // the file opens it, and the labs say it closed
 	f.open["base"], f.open["now"] = f.open["now"], f.open["base"]
-	if code, out, _ := f.diff(t.Context(), dir, "--base", "HEAD"); code != 0 || !strings.HasPrefix(out, "No path opens, 1 closes, 8 unchanged\n  CLOSES  laptop -> db") {
+	if code, out, _ := f.diff(t.Context(), dir, "--base", "HEAD"); code != 0 || !strings.HasPrefix(out, "None of the 9 paths checked opens, 1 closes, 8 unchanged\n  CLOSES  laptop -> db") {
 		t.Errorf("against the files: exit %d\n%s", code, out)
 	}
 
@@ -173,6 +173,39 @@ func TestDiffFollowsTheLabs(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, stateDir)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("diff wrote in the project's %s: %v", stateDir, err)
+	}
+}
+
+// A grant on a port that lab.yaml doesn't declare opens a path nobody checks.
+// The answer must not say that no path opens.
+func TestDiffClaimsOnlyWhatWasChecked(t *testing.T) {
+	dir := committed(t, "wide-open", func(dir string) { narrowed(t, dir) })
+	rewrite(t, filepath.Join(dir, project.PolicyFile), "\t\"grants\": [\n",
+		"\t\"grants\": [\n\t\t{\"src\": [\"alice@example.com\"], \"dst\": [\"tag:db\"], \"ip\": [\"tcp:22\"]},\n")
+	f := &fakeLabs{t: t, open: map[string][]string{"base": threeOpen, "now": threeOpen}}
+	const want = "None of the 9 paths checked opens, 0 close, 9 unchanged"
+	if code, out, errOut := f.diff(t.Context(), dir, "--base", "HEAD"); code != 0 || out != want+"\n" {
+		t.Errorf("exit %d\n%s\n%s", code, out, errOut)
+	}
+	code, out, errOut := f.diff(t.Context(), dir, "--base", "HEAD", "--json")
+	var d runner.Diff
+	if err := json.Unmarshal([]byte(out), &d); err != nil || code != 0 || d.Title != want || len(d.Paths) != 9 {
+		t.Errorf("exit %d, %v, %q\n%s", code, err, d.Title, errOut)
+	}
+	for _, v := range f.ran {
+		for _, c := range v.matrix.Cells {
+			if c.Port == 22 {
+				t.Errorf("%s checks port 22, which lab.yaml doesn't declare", v.name)
+			}
+		}
+	}
+
+	// Declared in this version alone, it's apart, and doesn't open either.
+	rewrite(t, filepath.Join(dir, project.LabFile), "listen: [{ tcp: 5432 }]", "listen: [{ tcp: 5432 }, { tcp: 22 }]")
+	f.open["now"] = append([]string{"laptop>db:22"}, threeOpen...)
+	const apart = "None of the 9 paths checked in both versions opens, 0 close, 9 unchanged. 3 more are declared only in this version (1 open)\n"
+	if code, out, errOut := f.diff(t.Context(), dir, "--base", "HEAD"); code != 0 || !strings.HasPrefix(out, apart) || !strings.Contains(out, "  open    laptop -> db on TCP 22 (admin port: SSH)\n") {
+		t.Errorf("declared: exit %d\n%s\n%s", code, out, errOut)
 	}
 }
 
@@ -205,8 +238,8 @@ func TestDiffExitsZero(t *testing.T) {
 		want      string
 	}{
 		"opens":   {nil, all, "9 paths newly open, 0 close, 0 unchanged\n"},
-		"closes":  {all, nil, "No path opens, 9 close, 0 unchanged\n"},
-		"nothing": {all, all, "No path opens, 0 close, 9 unchanged\n"},
+		"closes":  {all, nil, "None of the 9 paths checked opens, 9 close, 0 unchanged\n"},
+		"nothing": {all, all, "None of the 9 paths checked opens, 0 close, 9 unchanged\n"},
 	} {
 		for _, args := range [][]string{nil, {"--profile", "pr"}} {
 			f := &fakeLabs{t: t, open: map[string][]string{"base": c.base, "now": c.now}}
@@ -229,7 +262,7 @@ func TestDiffExitsZero(t *testing.T) {
 	}
 	f := &fakeLabs{t: t, open: map[string][]string{"now": all}}
 	code, out, errOut := f.diff(t.Context(), dir, "--base", "HEAD")
-	if code != 0 || !strings.HasPrefix(out, "None of the 9 paths could be compared\n") || !strings.Contains(out, "base: REFUSED: ") || !strings.Contains(out, "resource block") || strings.Contains(out, "OPENS") {
+	if code != 0 || !strings.HasPrefix(out, "None of the 9 declared paths could be compared\n") || !strings.Contains(out, "base: REFUSED: ") || !strings.Contains(out, "resource block") || strings.Contains(out, "OPENS") {
 		t.Errorf("a refused base: exit %d\n%s\n%s", code, out, errOut)
 	}
 	if !slices.Equal(f.sides, []string{"now"}) {
@@ -398,8 +431,8 @@ func TestDiffPassesOnWhatALabSays(t *testing.T) {
 	}
 	out.Reset()
 	errOut.Reset()
-	if code := diffWith(t.Context(), []string{"--dir", dir, "--base", "HEAD"}, &out, &errOut, warning); code != 0 || out.String() != "No path opens, 0 close, 9 unchanged\n" ||
-		!strings.Contains(errOut.String(), "warning: the base, HEAD (") || !strings.Contains(errOut.String(), "warning: this version: synthetic\n") {
+	if code := diffWith(t.Context(), []string{"--dir", dir, "--base", "HEAD"}, &out, &errOut, warning); code != 0 || out.String() != "None of the 9 paths checked opens, 0 close, 9 unchanged\n" ||
+		strings.Count(errOut.String(), "warning: the base, HEAD (") != 1 || strings.Count(errOut.String(), "warning: this version: synthetic\n") != 1 {
 		t.Errorf("warnings: exit %d\n%s%s", code, out.String(), errOut.String())
 	}
 }

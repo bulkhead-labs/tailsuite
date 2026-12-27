@@ -158,7 +158,7 @@ func TestDiff(t *testing.T) {
 			t.Fatalf("exit %d\n%s", code, errOut.String())
 		}
 		d := diffJSON(t, out)
-		if want := (runner.DiffSummary{Closes: 6, Unchanged: 3}); d.Summary != want || d.Title != "No path opens, 6 close, 3 unchanged" {
+		if want := (runner.DiffSummary{Closes: 6, Unchanged: 3}); d.Summary != want || d.Title != "None of the 9 paths checked opens, 6 close, 3 unchanged" {
 			t.Errorf("%q %+v, want %+v\n%s", d.Title, d.Summary, want, out)
 		}
 	})
@@ -175,7 +175,7 @@ func TestDiff(t *testing.T) {
 			t.Fatalf("exit %d\n%s", code, errOut.String())
 		}
 		d := diffJSON(t, out)
-		const title = "No path opens, 0 close, 6 unchanged. 6 more are only in this version (1 open), and 3 more were only in the base (1 open)"
+		const title = "None of the 6 paths checked in both versions opens, 0 close, 6 unchanged. 6 more are declared only in this version (1 open), and 3 more were declared only in the base (1 open)"
 		if want := (runner.DiffSummary{Unchanged: 6, OnlyNow: 6, OnlyBase: 3}); d.Summary != want || d.Title != title {
 			t.Errorf("%q %+v, want %+v\n%s", d.Title, d.Summary, want, out)
 		}

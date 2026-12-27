@@ -180,7 +180,9 @@ not that any path to it works.
   the page.
 - **The matrix** has a cell for each declared UDP port, and the headline
   ([0050](0050-the-headline.md)) counts it as a path. A ping isn't a declared
-  port, so it has none.
+  port, so it has none. `tailsuite diff` ([0051](0051-the-diff.md)) compares
+  those cells, so it says which UDP paths a change opens or closes, and
+  nothing about pings.
 - **The agent's `ProtocolVersion` is 2.** `test` already refuses a lab that
   another build started.
 
@@ -229,10 +231,14 @@ On headscale 0.29.6 with Docker 26.1.5, on 2026-12-27:
 - **Both ends of a tunnel starting at once** (see Given up). On a lab that had
   just come up, a TCP probe from server to db was answered in 2 to 3 ms in 12
   of 12 runs. With a probe from db to server at the same moment, it took 5.01
-  to 5.13 s in 12 of 12. Without bringing the tunnels up first,
-  `TestTheProtocolsMatrix` failed in 19 of 20 runs: the allowed paths from the
-  DNS server to the database were UNKNOWN, and none was closed. With them up,
-  it passed 20 of 20, and so did `TestTheProtocolsSuite`.
+  to 5.13 s in 12 of 12. `TestTheProtocolsSuite`, which brings the tunnels up
+  first, passed 20 of 20.
+- **The matrix needs no tunnel brought up first**, since it probes in two
+  waves (0051). `TestTheProtocolsMatrix` and `TestAllowAllOpensUDP` run no
+  test and bring none up. Each passed on 5 of 5 fresh labs. With all the cells
+  probed at once, the first failed on 5 of 6 and the second on 6 of 6: allowed
+  paths between the DNS server and the database were UNKNOWN, over both
+  protocols, and none was closed.
 
 ### On Linux
 
@@ -313,8 +319,10 @@ has run, these results rest on the same client under headscale.
   at once, each starts a WireGuard handshake, neither finishes, and they try
   again 5 s later, after a 3 s probe has given up. It's the same for every
   protocol. It's never read as a deny, because the target's filter admits the
-  source (`filter-may-admit`). The lab tests here bring each tunnel up first,
-  one end at a time; a run doesn't.
+  source (`filter-may-admit`). The matrix avoids it, by probing one path for
+  each two devices first (0051). A test's own probes and the positive controls
+  can still meet it (#155), so the lab tests here that run a suite bring each
+  tunnel up first, one end at a time.
 - **Binding to the interface needs Linux 5.7**, or `NET_RAW` on an older
   kernel. Without either, probes are UNKNOWN.
 - **No IPv6.** The lab probes over IPv4, so there are no ICMPv6 pings.

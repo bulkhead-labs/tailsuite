@@ -32,7 +32,8 @@ const (
 //
 // When both ends of a tunnel that's down send at the same moment, each starts
 // a WireGuard handshake, neither finishes, and they try again 5 s later. A
-// probe gives up after 3 s, so the path it tried is UNKNOWN (0049, Given up).
+// probe gives up after 3 s, so the path it tried is UNKNOWN (#155). The matrix
+// probes in an order that avoids it (0051), and a test's own probes don't.
 // These tests are about what a probe proves, and try both directions at once.
 func startProtocols(t *testing.T, extra ...suite.Test) *fixture {
 	t.Helper()
@@ -307,9 +308,11 @@ func TestAPingNobodyAnswersIsNeverADeny(t *testing.T) {
 	}
 }
 
-// One port can be open over UDP and closed over TCP: they're two cells.
+// One port can be open over UDP and closed over TCP: they're two cells. No
+// test runs, and nothing else brings the tunnels up first, so it also shows
+// that the matrix's two waves (0051) are enough over UDP.
 func TestTheProtocolsMatrix(t *testing.T) {
-	f := startProtocols(t)
+	f := startProject(t, protocolsProject)
 	cfg := f.config()
 	cfg.Matrix = f.matrix()
 	run := f.run(t, cfg, nil)
@@ -346,10 +349,10 @@ func TestTheProtocolsMatrix(t *testing.T) {
 }
 
 // An allow-all rule opens every declared path over UDP too, so the claim and
-// the count agree.
+// the count agree. Every two devices may send to each other here, and nothing
+// but the matrix brings the tunnels up.
 func TestAllowAllOpensUDP(t *testing.T) {
 	f := startProject(t, protocolsUnder(t, `"*"`))
-	f.bringUp(t, [2]string{"laptop", "dns"}, [2]string{"dns", "db"}, [2]string{"laptop", "db"})
 	cfg := f.config()
 	cfg.Matrix = f.matrix()
 	run := f.run(t, cfg, nil)

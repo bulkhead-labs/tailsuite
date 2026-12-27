@@ -142,6 +142,20 @@ All on a real headscale 0.29.6 lab with the `startup` template, on
     and `db`'s cells are UNKNOWN (`moved`).
   - `TestMatrixReplacedPolicyProvesNothing`: another policy is applied
     during the run. No cell is open or closed.
+- **`TestInitUpTestDown`** sees the same nine cells through the CLI: on
+  `test`'s own lab, on `up`'s, and in a run from the page. A one-test run
+  has no matrix, and says so.
+- **Five faults planted**, one at a time in a copy of the code, were each
+  caught:
+
+  | Fault | Caught by |
+  |---|---|
+  | `closed` with no live control | `TestCellState`, `TestClosedNeedsAllFour`, and on a real lab `TestMatrixDeadServiceIsNeverClosed`: the dead service read as closed |
+  | A block past a left-out rule read as `closed` | `TestCellState`, `TestClosedNeedsAllFour`, and on a real lab `TestTheStartupMatrix`: both REFUSED cells read as closed |
+  | A pair with a removed posture condition probed | `TestACopyThatMayAllowMoreIsNotProbed` (the runner), `TestNeedsOpenProvable` (the planner, on both engines' lowerings) |
+  | A matrix failure changing the exit code | `TestMatrixNeverChangesTheExit`, `TestMatrixRunOrder` |
+  | A skipped matrix read as 0 open | `TestMatrixJSON` |
+
 - **How many at once.** In a trial while this was planned, 384 probes (256
   of them dropped) on one four-device lab were all read correctly at 8,
   32, 64 and 128 at a time, in 96, 24, 12 and 6 seconds. An overloaded

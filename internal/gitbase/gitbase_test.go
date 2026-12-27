@@ -326,7 +326,7 @@ func TestCannotRead(t *testing.T) {
 // A commit can hold names that git's own tools don't write. None may put a
 // file anywhere but in the copy.
 func TestHostileNames(t *testing.T) {
-	for _, name := range []string{"..", ".", ".git/x"} {
+	for _, name := range []string{"..", ".", ".git/x", "x\n.tf", "x\x1b[31m.tf", "x\xff.tf"} {
 		r := newRepo(t)
 		r.project("net", "v1")
 		r.commit()
@@ -345,10 +345,12 @@ func TestHostileNames(t *testing.T) {
 		commit := r.git("commit-tree", "-m", "synthetic", root)
 		if b, err := r.read("net", commit); err == nil {
 			t.Errorf("a file named %q was read: %q", name, tree(t, b.Dir))
+		} else if !strings.Contains(err.Error(), "isn't a plain file name") || !printable(err.Error()) {
+			t.Errorf("a file named %q: %q", name, err)
 		}
 		r.noneLeft(name)
 	}
-	for name, want := range map[string]bool{"a.tf": true, ".terraform.lock.hcl": true, "a b": true, "": false, ".": false, "..": false, "a/b": false, "/a": false, `a\b`: false, "a\x00b": false} {
+	for name, want := range map[string]bool{"a.tf": true, ".terraform.lock.hcl": true, "a b": true, "": false, ".": false, "..": false, "a/b": false, "/a": false, `a\b`: false, "a\x00b": false, "a\nb": false, "a\tb": false, "a\x1b[31mb": false, "a\x7fb": false, "a\u202eb": false, "a\xffb": false, "é.tf": true} {
 		if plain(name) != want {
 			t.Errorf("plain(%q) = %v", name, !want)
 		}

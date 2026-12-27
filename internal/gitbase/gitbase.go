@@ -67,10 +67,16 @@ func CheckRef(ref string) error {
 		return errors.New("the base is empty: name a commit, such as origin/main")
 	case strings.HasPrefix(ref, "-"):
 		return fmt.Errorf("the base %q starts with a hyphen, so it can't be a git ref", ref)
-	case !utf8.ValidString(ref) || strings.ContainsFunc(ref, func(r rune) bool { return !unicode.IsPrint(r) }):
+	case !printable(ref):
 		return fmt.Errorf("the base %q has a character that can't be printed, so it isn't a git ref", ref)
 	}
 	return nil
+}
+
+// printable says whether every character of s can be shown as it is: no line
+// break, no escape, no invalid UTF-8.
+func printable(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
 }
 
 // Read copies what a lab needs of the project in dir, as the commit ref
@@ -384,7 +390,7 @@ func (g git) copyOut(ctx context.Context, b *Base) error {
 	}
 	for _, name := range names {
 		if !plain(name) {
-			return fmt.Errorf("%s holds the name %q, which can't be one file's", b.Path(tofuDir), name)
+			return fmt.Errorf("%s holds the name %q, which isn't a plain file name", b.Path(tofuDir), name)
 		}
 		switch modes[name] {
 		case modeTree:
@@ -414,9 +420,12 @@ func folderName(folder string) string {
 }
 
 // plain says whether a name from a commit is one path element here, on any
-// system. git's own tools don't write other names, but a commit can hold them.
+// system. git's own tools don't write most other names, but a commit can hold
+// them. A name that can't be printed is refused too: at asks git for one name
+// a line, so a line break would get another file's contents, and an escape
+// would reach the terminal in a message.
 func plain(name string) bool {
-	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\\x00") && filepath.IsLocal(name) && filepath.Base(name) == name
+	return printable(name) && name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\`) && filepath.IsLocal(name) && filepath.Base(name) == name
 }
 
 // write copies a blob, as it's stored, into a new file with a plain name. A file that's already

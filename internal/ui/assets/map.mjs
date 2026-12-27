@@ -1,12 +1,12 @@
 // The lab's map (#93): one line per direction and intent. Shape is the
-// intent: an arrow where the devices should connect, a wall where they
+// intent: an arrow where one device should reach the other, a wall where it
 // should not. Color and stroke are the verdict: solid green held, solid
 // red failed, dashed amber not tested, dotted grey where only the policy
 // draws it or before a run. It lays itself out, with no drag and no zoom.
 import { h } from "./vendor/preact.mjs";
 import { useEffect, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
-import { chipPort, shortPort, sideSelector } from "./words.mjs";
+import { chipPort, shortPort, sideSelector, verbs } from "./words.mjs";
 
 const html = htm.bind(h);
 
@@ -63,7 +63,7 @@ export function lines(view, rows, policy) {
       tone,
       rules: [...ruleSet],
       ids: l.claims.map((r) => r.testId),
-      says: `${l.from} should ${l.deny ? "not " : ""}connect to ${l.to}`,
+      says: `${l.from} should ${l.deny ? "not " : ""}${verbs(l.claims, l.deny)} ${l.to}`,
     };
   });
   out.sort((a, b) =>
@@ -271,14 +271,15 @@ function Chip({ c }) {
   </g>`;
 }
 
-// picked says what's picked, for the line above the list.
-export function picked(sel) {
+// picked says what's picked, for the line above the list. rows are the ones
+// it matches: a picked line is worded from them, as its label is.
+export function picked(sel, rows) {
   if (!sel) return "";
   if (sel.device) return `everything from or to ${sel.device}`;
   if (sel.intent) return `${sel.who}, which has no device in this lab`;
   if (sel.rule) return sel.label || `the lines drawn by ${sel.rule}`;
   if (sel.policy) return `${sel.from} → ${sel.to}, which a rule allows and no test covers`;
-  return `${sel.from} should ${sel.deny ? "not " : ""}connect to ${sel.to}`;
+  return `${sel.from} should ${sel.deny ? "not " : ""}${verbs(rows, sel.deny)} ${sel.to}`;
 }
 
 // matches says whether a row is part of what's picked.
@@ -391,8 +392,8 @@ export function LabMap({ view, rows, policy, sel, hot, onPick }) {
         ${who}<span class="ghost-m">${g.state === "waiting" ? "·" : g.state === "skipped" ? "–" : "?"}</span></button>`;
     })}</p>`}
     <div class="mapkey">
-      <span><svg viewBox="0 0 34 14" aria-hidden="true"><path class="key-way" d="M1,7H22" /><path class="key-arrow" d="M33,7L22,1.5V12.5z" /></svg>should connect</span>
-      <span><svg viewBox="0 0 34 14" aria-hidden="true"><path class="key-way" d="M1,7H28" /><path class="key-wall" d="M29,0V14" /></svg>should not connect</span>
+      <span><svg viewBox="0 0 34 14" aria-hidden="true"><path class="key-way" d="M1,7H22" /><path class="key-arrow" d="M33,7L22,1.5V12.5z" /></svg>should reach</span>
+      <span><svg viewBox="0 0 34 14" aria-hidden="true"><path class="key-way" d="M1,7H28" /><path class="key-wall" d="M29,0V14" /></svg>should not reach</span>
       <span><i class="key key-held"></i>held</span><span><i class="key key-failed"></i>failed</span>
       <span><i class="key key-untested"></i>not tested</span><span><i class="key key-idle"></i>no test yet</span>
     </div>

@@ -423,7 +423,7 @@ function App() {
         </aside>
         <main>
           ${sel && html`<p class="A-pick" role="status" ref=${bar}>
-            <span>Showing ${n(list.length + bare.length, "intent", "intents")}: <b>${picked(sel)}</b>.
+            <span>Showing ${n(list.length + bare.length, "intent", "intents")}: <b>${picked(sel, list)}</b>.
               ${pickedRules.length > 0 && html`<span class="A-pick-rules">Rules: ${pickedRules.map((r) => ruleRef(r)).join(", ")}</span>`}</span>
             <button type="button" onClick=${() => setSel(null)}>Show all ${all.length}</button></p>`}
           ${failed.length > 0 && html`<${Section} v="failed" title="Failed" count=${failed.length} sub="The traffic did the opposite of what these say.">

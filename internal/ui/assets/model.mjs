@@ -3,7 +3,7 @@
 // the same thing. Verdicts are held, failed or untested (UNKNOWN, REFUSED,
 // skipped, waiting); nothing unproven ever becomes held (0001).
 import {
-  CAUSE, MEANING, PING_RULE, protocols, onWords, isPing, verb, up, unique, andList, stop, capFirst,
+  CAUSE, MEANING, PING_RULE, protocols, onWords, isPing, verb, up, unique, andList, stop, capFirst, lowFirst,
   ruleAt, portLabel, untested, sideSelector,
 } from "./words.mjs";
 
@@ -317,7 +317,28 @@ function causeKey(row, code) {
   return code;
 }
 
+// whyFor is why a row is untested, and what would prove it. When both
+// protocols of a policy's test are unproven, it says why for each, so fixing
+// one doesn't only uncover the other.
 function whyFor(row) {
+  const halves = row.half ? row.pair.halves.filter((h) => h.cause) : [];
+  if (halves.length < 2) return whyOne(row);
+  const whys = halves.map((h) => whyOne({ ...row, half: h, causeCode: h.cause, detail: h.reason || row.detail }));
+  const [first] = whys;
+  const same = (k) => whys.every((w) => w[k] === first[k]);
+  if (same("title") && same("text") && same("prove")) return first;
+  // Said once when it's the same for both, else after its protocol's name.
+  const each = (k) => (same(k) ? first[k] : whys.map((w, i) => w[k] && `${up(halves[i].protocol)}: ${w[k]}`).filter(Boolean).join(" "));
+  return {
+    code: first.code,
+    key: whys.map((w) => w.key).join("+"),
+    title: unique(whys.map((w) => w.title)).map((t, i) => (i === 0 ? t : lowFirst(t))).join(", and "),
+    text: each("text"),
+    prove: each("prove"),
+  };
+}
+
+function whyOne(row) {
   const code = row.causeCode, c = CAUSE[code];
   if (!c) {
     const detail = row.detail || "";

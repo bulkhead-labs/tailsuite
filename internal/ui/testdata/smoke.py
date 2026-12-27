@@ -412,6 +412,16 @@ with sync_playwright() as p:
     page.locator(".A-pick button").click()
     expect(page.locator(".row")).to_have_count(12)
 
+    # A line that holds a ping beside connections says both, in its label
+    # and when it's picked.
+    mixed = page.locator('.line[data-line="laptop>db>not"]')
+    expect(mixed).to_have_attribute("aria-label", "laptop should not connect to or ping db: failed")
+    mixed.focus()
+    page.keyboard.press("Enter")
+    expect(page.locator(".A-pick b")).to_have_text("laptop should not connect to or ping db")
+    page.locator(".A-pick button").click()
+    expect(page.locator(".row")).to_have_count(12)
+
     # Picking a line filters the piles and brings the Showing bar into view;
     # then picking a device filters them again.
     click_line(page, "laptop>server>may")
@@ -679,6 +689,7 @@ with sync_playwright() as p:
     # the same protocol shows a target up.
     protos = page.evaluate("""async () => {
         const { rows, groups, sentence, ruleCoversTest } = await import('/model.mjs');
+        const { lines, matches, picked } = await import('/map.mjs');
         const view = {
             devices: [{name: 'a'}, {name: 'b'}, {name: 'c'}],
             rules: [
@@ -703,6 +714,18 @@ with sync_playwright() as p:
         const sctp = unknown({protocol: 'sctp', saw: 'unknown', cause: 'no-probe', reason: 'r'});
         const why = (r) => [r.why.title, r.why.text, r.why.prove].join(' | ');
         const failedPing = ping('deny', 'FAIL', icmp('reached'));
+        const pinged = ping('allow', 'PASS', icmp('reached'));
+        const connected = row('allow', 'PASS', 80, [tcp('reached')]);
+        const stopped = row('deny', 'PASS', 9, [tcp('blocked', {control: by('c')})]);
+        // What the map says for one line's rows: its label, then what
+        // picking it says.
+        const line = (...rs) => {
+            const [l] = lines(view, rs, []);
+            const sel = {line: l.key, from: l.from, to: l.to, deny: l.deny, policy: false};
+            return [l.says, picked(sel, rs.filter(r => matches(sel, r)))];
+        };
+        const dead = {cause: 'control-dead', control: by('b', false)};
+        const two = (t, u, port = 53) => row('deny', 'UNKNOWN', port, [tcp('unknown', t), udp('unknown', u)]);
         return {
             onlyUDP: row('deny', 'FAIL', 53, [tcp('blocked', {control: by('c')}), udp('reached')]).says,
             onlyTCP: row('deny', 'FAIL', 80, [tcp('reached'), udp('unknown', {cause: 'no-listener'})]).says,
@@ -726,6 +749,20 @@ with sync_playwright() as p:
             noneProven: row('deny', 'UNKNOWN', 9, [
                 tcp('unknown', {cause: 'control-dead', control: by('b', false)}),
                 udp('unknown', {cause: 'no-listener'})]).says,
+            linePing: line(pinged),
+            lineNoPing: line(failedPing),
+            lineConnect: line(connected),
+            lineMixed: line(connected, pinged),
+            lineNoMixed: line(failedPing, stopped),
+            twoCauses: why(two(dead, {cause: 'no-listener'})),
+            twoSwapped: why(two({cause: 'no-listener'}, {cause: 'silent'})),
+            twoPorts: why(two(dead, dead)),
+            twoSame: why(two({cause: 'filter-unreadable'}, {cause: 'filter-unreadable'})),
+            twoNew: why(two(dead, {cause: 'from-the-future', reason: 'a new reason'})),
+            twoGroups: groups([
+                two(dead, {cause: 'no-listener'}), two(dead, {cause: 'no-listener'}),
+                two(dead, {cause: 'silent'}), unknown(tcp('unknown', dead)),
+            ]).map(g => g.rows.length),
             split: groups([
                 unknown(udp('unknown', {cause: 'control-dead'})), unknown(tcp('unknown', {cause: 'control-dead'})),
                 unknown(udp('unknown', {cause: 'no-listener'})), unknown(udp('unknown', {cause: 'no-listener'}), 54),
@@ -754,6 +791,32 @@ with sync_playwright() as p:
         "sctp": "tailsuite has no SCTP probe | The test covers SCTP. tailsuite sends TCP, UDP and pings, "
                 "so SCTP wasn't probed and the test isn't proven. | ",
         "noneProven": "",
+        "linePing": ["a should ping b"] * 2,
+        "lineNoPing": ["a should not ping b"] * 2,
+        "lineConnect": ["a should connect to b"] * 2,
+        "lineMixed": ["a should connect to and ping b"] * 2,
+        "lineNoMixed": ["a should not connect to or ping b"] * 2,
+        # Both protocols unproven: each one's reason and fix, and what's the
+        # same for both said once.
+        "twoCauses": "The target couldn't be shown alive, and nothing listens on b's UDP 53 in the lab | "
+                     "TCP: The probe was blocked, but the positive control didn't show the target up on that port, "
+                     "so a dead service can't be ruled out. "
+                     "UDP: The test covers TCP and UDP. lab.yaml declares no UDP listener on that port, "
+                     "so UDP wasn't probed: silence couldn't tell a deny from a dead service. | "
+                     "TCP: Check the target's listener, then run the tests again. "
+                     "UDP: Add { udp: 53 } to devices.b.listen in lab.yaml, or give the policy's test "
+                     '"proto": "tcp" if only TCP matters.',
+        "twoPorts": "The target couldn't be shown alive | "
+                    "TCP: The probe was blocked, but the positive control didn't show the target up on that port, "
+                    "so a dead service can't be ruled out. "
+                    "UDP: The probe was blocked, but the positive control didn't show the target up on that UDP port, "
+                    "so a dead service can't be ruled out. | "
+                    "Check the target's listener, then run the tests again.",
+        "twoSame": "The target's filter couldn't be read | "
+                   "The probe was blocked, but the target's compiled filter couldn't be read to rule out a lab fault, "
+                   "so the block isn't proven. | "
+                   "Run the tests again; if it keeps failing, check the engine's filter dump.",
+        "twoGroups": [2, 1, 1],
         "split": 4,
     }.items():
         check(protos[key] == want, "%s = %r, want %r" % (key, protos[key], want))
@@ -762,6 +825,9 @@ with sync_playwright() as p:
         "udpDead": ["on that UDP port, so a dead service can't be ruled out"],
         "pingDead": ["didn't answer the positive control's ping", "Check that the target answers pings"],
         "pingFilter": ["The ping was blocked", ping_rule + "the source to the target."],
+        "twoSwapped": ["Nothing listens on b's TCP 53 in the lab, and the connection opened, then went quiet",
+                       "TCP: Add { tcp: 53 }", "UDP: Check the listener the target serves"],
+        "twoNew": ["and the lab couldn't set this up", "UDP: A new reason."],
     }.items():
         for want in wants:
             check(want in protos[key], "%s = %r, lacks %r" % (key, protos[key], want))

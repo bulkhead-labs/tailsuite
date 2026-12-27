@@ -31,6 +31,7 @@ export const unique = (xs) => [...new Set(xs)];
 export const andList = (xs) => (xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]);
 export const stop = (s) => String(s || "").replace(/\.$/, "");
 export const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
+export const lowFirst = (s) => (s ? s[0].toLowerCase() + s.slice(1) : "");
 
 // protocols is what a test asserts: its own list, or TCP.
 export function protocols(t) {
@@ -43,6 +44,13 @@ export const isPing = (t) => protocols(t).includes("icmp");
 
 // verb is what the test's source does to its destination.
 export const verb = (t) => (isPing(t) ? "ping" : "connect to");
+
+// verbs is verb for every row of one map line: a line can hold both pings
+// and connections, and then it says both.
+export function verbs(rows, deny) {
+  const vs = unique((rows || []).map((r) => r.verb)).sort();
+  return vs.length > 0 ? vs.join(deny ? " or " : " and ") : "connect to";
+}
 
 // onWords is the port a test is about: "TCP 5432", or
 // "port 80 (TCP and UDP)", and "" for a ping. A policy test whose selector

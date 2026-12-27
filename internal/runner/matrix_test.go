@@ -703,15 +703,19 @@ FAIL
 		t.Errorf("got:\n%s\nwant it to end:\n%s", out, want)
 	}
 
+	// With no path, the headline says why, in place of an empty matrix.
 	run.Matrix = skippedMatrix()
-	if out := text(run); !strings.Contains(out, "\nWhat reaches what: not checked (--run web)\n") || strings.Contains(out, "0 open") {
+	run.sumUp()
+	if out := text(run); !strings.Contains(out, " skipped\n\nOpen paths weren't checked in this run (--run web).\n") || strings.Contains(out, "What reaches what") || strings.Contains(out, "0 open") {
 		t.Errorf("skipped:\n%s", out)
 	}
 	run.Matrix = &Matrix{Cells: []CellResult{}}
 	run.Matrix.count()
-	if out := text(run); !strings.Contains(out, "What reaches what: no path to check") || strings.Contains(out, "0 open") {
+	run.sumUp()
+	if out := text(run); !strings.Contains(out, " skipped\n\nNo path to check: ") || strings.Contains(out, "What reaches what") || strings.Contains(out, "0 open") {
 		t.Errorf("no cells:\n%s", out)
 	}
+	run.Headline = nil
 	run.Matrix = nil
 	if out := text(run); strings.Contains(out, "What reaches what") {
 		t.Errorf("a run with no matrix:\n%s", out)

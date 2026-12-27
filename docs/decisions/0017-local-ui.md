@@ -35,7 +35,8 @@ runner only.
     expected.
   - The test list sits beside the map, filling in PASS, FAIL, UNKNOWN or
     REFUSED.
-  - M2 adds the headline (#33) and the full map of who can reach what.
+  - M2 adds the headline ([0050](0050-the-headline.md)) and the full map
+    of who can reach what (#142).
 - **`tailsuite up` opens the browser.**
   - It doesn't when the `CI` environment variable is set, or with
     `--no-browser`.

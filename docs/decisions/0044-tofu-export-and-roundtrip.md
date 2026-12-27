@@ -123,7 +123,11 @@ refusals. It compares exactly:
   (`Flag`, `Value`);
 - **each pair keyed by `(From, To, Probe)`:** `Result`, `Cause`, and
   `Refusals` as structured fields (`Engine`, `Capability`, `Rule`,
-  `Change`), order-independent.
+  `Change`), order-independent;
+- **the matrix** ([0048](0048-matrix-run.md)): whether there is one, why it
+  was skipped, and each cell's `State`, `Cause` and `Refusals`;
+- **the headline** ([0050](0050-the-headline.md)): all of it, its sentences
+  included.
 
 It ignores prose `Reason`, probe `Outcome` and `Control`, half-level
 detail (`Saw`, `Cause`, `Protocol`, `Issue`), display fields (source,

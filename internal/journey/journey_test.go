@@ -49,7 +49,7 @@ func TestPendingRegistry(t *testing.T) {
 	}{
 		"import":                  {36, "M5", "import"},
 		"tofu_plan_zero_changes":  {36, "M5", "import"},
-		"blast_radius_diff":       {33, "M2", "diff"},
+		"blast_radius_diff":       {140, "M2", "diff"},
 		"deploy_second_headscale": {34, "M6", "deploy"},
 		"reimport":                {36, "M5", "import"},
 	}

@@ -21,7 +21,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bulkhead-labs/tailsuite/internal/agent"
+	"github.com/bulkhead-labs/tailsuite/internal/agent/control"
 	"github.com/bulkhead-labs/tailsuite/internal/agentbin"
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/runner"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
@@ -58,6 +61,7 @@ func TestInitUpTestDown(t *testing.T) {
 		t.Errorf("the template's suite: %+v", own.Summary)
 	}
 	checkTemplateMatrix(t, "test's own lab", own, startupCells)
+	checkHeadline(t, "test's own lab", own, startupLines, true)
 	if _, ok, _ := readState(dir); ok {
 		t.Error("test's own lab left a lab state")
 	}
@@ -89,9 +93,18 @@ func TestInitUpTestDown(t *testing.T) {
 		t.Errorf("on the lab that's up: %+v; on its own lab: %+v", onUp.Summary, own.Summary)
 	}
 	checkTemplateMatrix(t, "up's lab", onUp, startupCells)
-	if code, _, _ := runCmd(t, "test", "--dir", dir, "--strict"); code != 2 {
+	checkHeadline(t, "up's lab", onUp, startupLines, true)
+
+	// From here db also answers on a port lab.yaml doesn't declare. No run
+	// counts it (0050).
+	if openUndeclared(t, st, "db", 6379, "laptop") {
+		t.Error("startup lets laptop reach db:6379")
+	}
+	code, out, _ = runCmd(t, "test", "--dir", dir, "--strict")
+	if code != 2 {
 		t.Errorf("test --strict with unproven results: exit %d, want 2", code)
 	}
+	checkHeadline(t, "in the terminal", checkText(t, "in the terminal", dir, out), startupLines, true)
 
 	// Page runs (decision 0038): the full suite gives the same summary on
 	// the same lab, never a second lab, and a second POST while busy is a
@@ -125,6 +138,10 @@ func TestInitUpTestDown(t *testing.T) {
 		t.Errorf("page run on up's lab: %+v exit %d; test's own lab: %+v exit %d", page.Summary, page.Exit, own.Summary, own.Exit)
 	}
 	checkTemplateMatrix(t, "the page's run", page, startupCells)
+	checkHeadline(t, "the page's run", page, startupLines, true)
+	if diff := runner.Compare(&onUp, &page); diff != nil {
+		t.Errorf("the page's run and the terminal's differ:\n%s", strings.Join(diff, "\n"))
+	}
 
 	// One test by exact name: only it runs, and the others are skipped by
 	// the test flag.
@@ -140,6 +157,7 @@ func TestInitUpTestDown(t *testing.T) {
 	if m := oneRun.Matrix; m == nil || len(m.Cells) != 0 || m.Summary != nil || m.SkippedBy == nil || m.SkippedBy.Flag != "test" || m.SkippedBy.Value != one {
 		t.Errorf("a one-test run's matrix isn't left out by the test flag: %+v", m)
 	}
+	checkHeadline(t, "a one-test run", oneRun, [3]string{"Open paths weren't checked in this run (test " + one + ").", "", startupLines[2]}, false)
 	for _, tr := range oneRun.Tests {
 		if tr.Name == one {
 			if tr.Skipped != "" || tr.Result != runner.Pass {
@@ -235,6 +253,16 @@ func TestInitUpTestDown(t *testing.T) {
 	if got := results(t, out); got.Summary.Fail == 0 {
 		t.Errorf("no FAIL after the grant was removed: %+v", got.Summary)
 	}
+	// In a full run the FAIL goes first, above what's open now.
+	code, out, _ = runCmd(t, "test", "--dir", dir)
+	if code != 1 {
+		t.Errorf("a full test after the grant was removed: exit %d, want 1\n%s", code, out)
+	}
+	checkHeadline(t, "with the grant removed", checkText(t, "with the grant removed", dir, out), [3]string{
+		"1 of 9 paths is open, 5 are closed, and 3 couldn't be proven.",
+		"4 devices. The one path proven open reaches an admin port (Postgres, 5432). 1 more path to an admin port couldn't be proven.",
+		startupLines[2],
+	}, false)
 	// The terminal test wrote results after the policy edit: the page's
 	// view follows the new project before the next page run (#99).
 	terminalView := uiView(t, base, sess)
@@ -317,6 +345,50 @@ var startupCells = map[string]runner.CellState{
 	"bobs-laptop>db:5432": runner.CellRefused, "bobs-laptop>server:9000": runner.CellRefused,
 }
 
+// What a run says first on each template, on any engine (0050).
+var (
+	startupLines = [3]string{
+		"3 of 9 paths are open, 4 are closed, and 2 couldn't be proven.",
+		"4 devices. 1 of the open paths reaches an admin port (Postgres, 5432). 1 more path to an admin port couldn't be proven.",
+		"This policy has no allow-all rule (* to * on every port).",
+	}
+	wideOpenLines = [3]string{
+		"All 9 paths checked are open.",
+		"4 devices. 3 of the open paths reach an admin port (Postgres, 5432).",
+		"This policy is allow-all: grant 1 lets every device reach every other on every port.",
+	}
+)
+
+// checkHeadline checks a run's three lines, and whether they lead.
+func checkHeadline(t *testing.T, what string, r runner.Run, want [3]string, leads bool) {
+	t.Helper()
+	h := r.Headline
+	if h == nil {
+		t.Errorf("%s: no headline", what)
+		return
+	}
+	if got := [3]string{h.Title, h.Detail, h.Policy}; got != want || h.Leads != leads {
+		t.Errorf("%s: leads %v, want %v:\n%s\nwant:\n%s", what, h.Leads, leads, strings.Join(got[:], "\n"), strings.Join(want[:], "\n"))
+	}
+}
+
+// checkText checks what test printed for a person against the run it saved,
+// which it returns: the same sentences, first of all, or after the FAIL.
+func checkText(t *testing.T, what, dir, out string) runner.Run {
+	t.Helper()
+	r := savedResults(t, dir)
+	if r.Headline == nil {
+		t.Fatalf("%s: no headline saved", what)
+	}
+	_, body, _ := strings.Cut(out, "\n\n") // below the line that names the run
+	at := strings.Index(body, r.Headline.Title+"\n"+r.Headline.Detail+"\n"+r.Headline.Policy+"\n")
+	fail := strings.Index(body, "  FAIL ")
+	if first := fail < 0; at < 0 || first != (at == 0) || !first && fail > at || first != (r.Summary.Fail == 0) {
+		t.Errorf("%s: want the saved run's lines first, or below a FAIL. It saved %+v and printed:\n%s", what, *r.Headline, out)
+	}
+	return r
+}
+
 // checkTemplateMatrix checks a template's paths, and that the lab proved
 // each one: the destination itself answered on an open path, and a live
 // control stands behind a closed one.
@@ -371,7 +443,7 @@ func TestWideOpenTemplate(t *testing.T) {
 			runCmd(t, "down", "--run", st.Run)
 		}
 	})
-	stop, _, _ := startUp(t, dir)
+	stop, upOut, _ := startUp(t, dir)
 	st, ok, err := readState(dir)
 	if !ok || err != nil {
 		t.Fatalf("up left no lab state: %v", err)
@@ -396,7 +468,37 @@ func TestWideOpenTemplate(t *testing.T) {
 	for path := range startupCells { // the same devices and ports
 		open[path] = runner.CellOpen
 	}
-	checkTemplateMatrix(t, "as shipped", test("as shipped", 0, runner.Summary{Pass: 2}), open)
+	shipped := test("as shipped", 0, runner.Summary{Pass: 2})
+	checkTemplateMatrix(t, "as shipped", shipped, open)
+	checkHeadline(t, "as shipped", shipped, wideOpenLines, true)
+
+	// db answers on a port lab.yaml doesn't declare, and laptop reaches it.
+	// It's still nine paths, and the same three lines (0050), in the
+	// terminal and from the page.
+	if !openUndeclared(t, st, "db", 6379, "laptop") {
+		t.Error("allow-all doesn't let laptop reach db:6379, so this shows nothing about counting it")
+	}
+	code, out, errOut := runCmd(t, "test", "--dir", dir, "--strict")
+	if code != 0 {
+		t.Errorf("with an undeclared listener: exit %d\n%s\n%s", code, out, errOut)
+	}
+	inText := checkText(t, "with an undeclared listener", dir, out)
+	checkTemplateMatrix(t, "with an undeclared listener", inText, open)
+	checkHeadline(t, "with an undeclared listener", inText, wideOpenLines, true)
+	base, sess := uiAuth(t, upOut.String())
+	if code, body := uiCall(t, http.MethodPost, base, sess, "/api/run", `{"after":0}`); code != http.StatusAccepted {
+		t.Fatalf("page run: %d %s", code, body)
+	}
+	waitUIRunStatus(t, base, sess, "done")
+	page := savedResults(t, dir)
+	page.Strict = shipped.Strict // the page has no --strict
+	for what, r := range map[string]runner.Run{"text": inText, "the page": page} {
+		if diff := runner.Compare(&shipped, &r); diff != nil {
+			t.Errorf("--json and %s differ:\n%s", what, strings.Join(diff, "\n"))
+		}
+	}
+
+	wideOpenPolicyForms(t, dir, open, test)
 
 	// The deny test the template offers, uncommented as an editor does it:
 	// "# " comes off each line of the file's last paragraph, which must hold
@@ -413,6 +515,13 @@ func TestWideOpenTemplate(t *testing.T) {
 			t.Errorf("with the deny test: %q is %s; want only %q to fail", tr.Name, tr.Result, deny)
 		}
 	}
+	// The same three lines, and now the FAIL goes first.
+	checkHeadline(t, "with the deny test", r, wideOpenLines, false)
+	if code, out, _ := runCmd(t, "test", "--dir", dir); code != 1 {
+		t.Errorf("with the deny test, in the terminal: exit %d, want 1\n%s", code, out)
+	} else {
+		checkHeadline(t, "with the deny test, in the terminal", checkText(t, "with the deny test", dir, out), wideOpenLines, false)
+	}
 
 	// Narrowed to startup's first two grants. Paths that close on this lab
 	// show that open came from the policy, not from a lab that lets
@@ -422,11 +531,17 @@ func TestWideOpenTemplate(t *testing.T) {
 			`{"src": ["group:eng"], "dst": ["tag:prod"], "ip": ["tcp:80"]},
 		{"src": ["tag:prod"], "dst": ["tag:db"], "ip": ["tcp:5432"]},`, 1)
 	})
-	checkTemplateMatrix(t, "narrowed", test("narrowed", 0, runner.Summary{Pass: 3}), map[string]runner.CellState{
+	narrowed := test("narrowed", 0, runner.Summary{Pass: 3})
+	checkTemplateMatrix(t, "narrowed", narrowed, map[string]runner.CellState{
 		"laptop>server:80": runner.CellOpen, "bobs-laptop>server:80": runner.CellOpen, "server>db:5432": runner.CellOpen,
 		"laptop>db:5432": runner.CellClosed, "bobs-laptop>db:5432": runner.CellClosed, "db>server:80": runner.CellClosed,
 		"laptop>server:9000": runner.CellClosed, "bobs-laptop>server:9000": runner.CellClosed, "db>server:9000": runner.CellClosed,
 	})
+	checkHeadline(t, "narrowed", narrowed, [3]string{
+		"3 of the 9 paths checked are open.",
+		"4 devices. 1 of the open paths reaches an admin port (Postgres, 5432).",
+		startupLines[2],
+	}, true)
 
 	if code := stop(); code != 0 {
 		t.Fatalf("up after Ctrl-C: exit %d", code)
@@ -436,6 +551,64 @@ func TestWideOpenTemplate(t *testing.T) {
 	}
 	if alive, err := runAlive(context.Background(), st.Run); alive || err != nil {
 		t.Errorf("run %s after up stopped: alive %v, %v", st.Run, alive, err)
+	}
+}
+
+// wideOpenPolicyForms rewrites the wide-open template's one rule in the forms
+// decision 0050 tells apart, and puts it back. What the file is called has to
+// fit what the lab lets through: nothing called allow-all may close a path.
+func wideOpenPolicyForms(t *testing.T, dir string, open map[string]runner.CellState, test func(string, int, runner.Summary) runner.Run) {
+	t.Helper()
+	every := func(s runner.CellState) map[string]runner.CellState {
+		cells := maps.Clone(open)
+		for path := range cells {
+			cells[path] = s
+		}
+		return cells
+	}
+	pol := filepath.Join(dir, "policy.hujson")
+	shipped, err := os.ReadFile(pol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const grants = `"grants": [
+		// Allow all: every device reaches every other device, on every port.
+		{"src": ["*"], "dst": ["*"], "ip": ["*"]},
+	],`
+	pass := runner.Summary{Pass: 2}
+	for _, c := range []struct {
+		what, policy string
+		exit         int
+		sum          runner.Summary
+		cells        runner.CellState
+		want         [3]string
+	}{
+		{"the rule as an ACL", `"acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}],`, 0, pass, runner.CellOpen, [3]string{
+			wideOpenLines[0], wideOpenLines[1], "This policy is allow-all: acl 1 lets every device reach every other on every port.",
+		}},
+		{"no section", ``, 0, pass, runner.CellOpen, [3]string{
+			wideOpenLines[0], wideOpenLines[1], "This policy is allow-all: with no acls or grants section, Tailscale lets every device reach every other on every port.",
+		}},
+		{"an empty section", `"grants": [],`, 1, runner.Summary{Fail: 2}, runner.CellClosed, [3]string{
+			"None of the 9 paths checked is open.", "4 devices. None of the 3 paths to an admin port (Postgres, 5432) is open.", startupLines[2],
+		}},
+		{"TCP only", `"grants": [{"src": ["*"], "dst": ["*"], "ip": ["tcp:*"]}],`, 0, pass, runner.CellOpen, [3]string{
+			wideOpenLines[0], wideOpenLines[1], startupLines[2],
+		}},
+		{"a posture", `"postures": {"posture:mac": ["node:os == 'macos'"]},
+	"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": ["posture:mac"]}],`, 2, runner.Summary{Refused: 2}, runner.CellRefused, [3]string{
+			"None of the 9 paths could be proven open or closed.",
+			"4 devices. None of the 3 paths to an admin port (Postgres, 5432) could be proven open or closed.",
+			"Can't tell whether this policy is allow-all: grant 1 covers every device and port, but only for devices that meet its srcPosture.",
+		}},
+	} {
+		edit(t, pol, func(string) string { return strings.Replace(string(shipped), grants, c.policy, 1) })
+		r := test(c.what, c.exit, c.sum)
+		checkTemplateMatrix(t, c.what, r, every(c.cells))
+		checkHeadline(t, c.what, r, c.want, c.exit != 1)
+	}
+	if err := os.WriteFile(pol, shipped, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -460,19 +633,8 @@ func edit(t *testing.T, path string, change func(string) string) {
 func stillHolds(t *testing.T, st labState) {
 	t.Helper()
 	ctx := context.Background()
-	open := func() *headscale.Lab {
-		sb, err := docker.Attach(ctx, st.Run)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = sb.Close() })
-		lab, err := headscale.New(headscale.Config{Sandbox: sb}).Attach(ctx, sb.Nodes(), planNames(st.Devices))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return lab
-	}
-	first, second := open(), open()
+	_, first := attach(t, st)
+	_, second := attach(t, st)
 	pol := []byte(`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`)
 	if _, err := first.Apply(ctx, pol); err != nil {
 		t.Fatal(err)
@@ -486,6 +648,54 @@ func stillHolds(t *testing.T, st labState) {
 	if err := first.StillHolds(ctx); err == nil {
 		t.Error("StillHolds didn't see another process's apply")
 	}
+}
+
+// attach joins the lab that's up, as another process would.
+func attach(t *testing.T, st labState) (*docker.Sandbox, *headscale.Lab) {
+	t.Helper()
+	sb, err := docker.Attach(t.Context(), st.Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sb.Close() })
+	lab, err := headscale.New(headscale.Config{Sandbox: sb}).Attach(t.Context(), sb.Nodes(), planNames(st.Devices))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sb, lab
+}
+
+// openUndeclared has a device answer on a TCP port that lab.yaml doesn't
+// declare, until the lab goes, and says whether another device can connect
+// to it. The node agent isn't the one listening, so nothing it vouches for
+// changes: this is how a listener nobody declared looks to a run.
+func openUndeclared(t *testing.T, st labState, on string, port int, from string) bool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	sb, lab := attach(t, st)
+	nodes := map[string]engine.Node{}
+	for _, n := range lab.Nodes() {
+		nodes[n.Name] = n
+	}
+	// It has to answer on the device itself, or not reaching it from
+	// another would mean nothing.
+	script := fmt.Sprintf(`nc -lk -p %[1]d -e cat >/dev/null 2>&1 &
+for i in 1 2 3 4 5 6 7 8 9 10; do nc -z -w 1 127.0.0.1 %[1]d && exit 0; sleep 0.2; done
+exit 1`, port)
+	if code, err := sb.Exec(ctx, nodes[on].Sandbox, sandbox.ExecSpec{Cmd: []string{"sh", "-c", script}}); code != 0 || err != nil {
+		t.Fatalf("nothing answers on %s:%d: exit %d, %v", on, port, code, err)
+	}
+	s, err := control.Start(ctx, sb, nodes[from].Sandbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	r, err := s.Probe(ctx, agent.ProbeSpec{Proto: "tcp", Host: nodes[on].IPv4.String(), Port: port, Timeout: agent.Duration(3 * time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.Connected
 }
 
 // checkMatrixStarts checks that a run in a terminal says on stderr that its

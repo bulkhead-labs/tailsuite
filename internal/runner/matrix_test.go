@@ -791,6 +791,8 @@ func TestMatrixProbesOnePathPerPairFirst(t *testing.T) {
 		"both ways are one pair":          {[]suite.Cell{path("a>b:1"), path("b>a:1"), path("b>a:2")}, [2][]int{{0}, {1, 2}}},
 		"each pair has its own":           {[]suite.Cell{path("a>b:1"), path("a>c:1"), path("c>b:1"), path("c>a:1")}, [2][]int{{0, 1, 2}, {3}}},
 		"one that isn't probed waits":     {[]suite.Cell{path("a>b:1", conditionRemoved), path("b>a:1"), path("a>b:2")}, [2][]int{{1}, {0, 2}}},
+		"TCP and UDP are one pair":        {[]suite.Cell{path("a>b:1"), path("a>b:1/udp"), path("b>a:1/udp")}, [2][]int{{0}, {1, 2}}},
+		"UDP can go first":                {[]suite.Cell{path("a>b:1/udp"), path("a>b:2"), path("b>a:1")}, [2][]int{{0}, {1, 2}}},
 		"past a rule left out, it can go": {[]suite.Cell{path("a>b:1", ruleLeftOut), path("b>a:1")}, [2][]int{{0}, {1}}},
 	} {
 		if got := waves(newMatrix(&suite.Matrix{Cells: c.cells}).Cells); !reflect.DeepEqual(got, c.want) {

@@ -260,6 +260,10 @@ func TestDiffOneSided(t *testing.T) {
 		"tcp to udp is two": {base, side([]string{"laptop", "db udp:5432"}, "laptop>db:5432/udp open"),
 			map[string]Change{"laptop>db:5432/tcp": ChangeOnlyBase, "laptop>db:5432/udp": ChangeOnlyNow},
 			DiffDevices{[]string{}, []string{}}, DiffPorts{[]DiffPort{{"db", "tcp", 5432}}, []DiffPort{{"db", "udp", 5432}}}},
+		// Two paths beside each other, so each has its own change.
+		"a UDP listener beside a TCP one": {base, side([]string{"laptop", "db tcp:5432 udp:5432"}, "laptop>db:5432 closed", "laptop>db:5432/udp open"),
+			map[string]Change{"laptop>db:5432/tcp": ChangeNone, "laptop>db:5432/udp": ChangeOnlyNow},
+			DiffDevices{[]string{}, []string{}}, DiffPorts{[]DiffPort{}, []DiffPort{{"db", "udp", 5432}}}},
 		"a device with no path": {side([]string{"laptop"}), side([]string{"laptop", "ci"}),
 			map[string]Change{}, DiffDevices{[]string{}, []string{"ci"}}, DiffPorts{[]DiffPort{}, []DiffPort{}}},
 	} {
@@ -347,6 +351,30 @@ Declared only in the base, so there's nothing to compare with (removed device: o
   open    old -> b on TCP 2
   closed  a -> b on TCP 2
   UNKNOWN old -> b on TCP 1
+          because UNKNOWN
+`},
+		// A rule went from tcp:53 to udp:53. UDP 5432 isn't Postgres, and what
+		// couldn't be proven over UDP says nothing about TCP on that port.
+		"TCP and UDP on one port": {
+			side([]string{"laptop", "dns tcp:53 udp:53", "db tcp:5432 udp:5432"}, "laptop>dns:53 open", "laptop>dns:53/udp closed",
+				"laptop>db:5432 closed", "laptop>db:5432/udp closed", "dns>db:5432 closed", "dns>db:5432/udp UNKNOWN"),
+			side([]string{"laptop", "dns tcp:53 udp:53", "db tcp:5432 udp:5432 udp:9000"}, "laptop>dns:53 closed", "laptop>dns:53/udp open",
+				"laptop>db:5432 closed", "laptop>db:5432/udp UNKNOWN", "dns>db:5432 closed", "dns>db:5432/udp UNKNOWN", "laptop>db:9000/udp open", "dns>db:9000/udp UNKNOWN"),
+			`1 path opens, 1 closes, 2 unchanged, 2 couldn't be compared. 2 more are declared only in this version (1 open, 1 not proven)
+  OPENS   laptop -> dns on UDP 53
+  CLOSES  laptop -> dns on TCP 53
+
+Couldn't be compared (never counted as unchanged):
+  dns -> db on UDP 5432
+          base: UNKNOWN: because UNKNOWN
+          now:  UNKNOWN: because UNKNOWN
+  laptop -> db on UDP 5432
+          base: closed
+          now:  UNKNOWN: because UNKNOWN
+
+Declared only in this version, so there's nothing to compare with (new port: db UDP 9000):
+  open    laptop -> db on UDP 9000
+  UNKNOWN dns -> db on UDP 9000
           because UNKNOWN
 `},
 		"no path at all": {side([]string{"a"}), side([]string{"a", "ci"}), `No path to compare: that takes two devices, and a listen: entry in lab.yaml

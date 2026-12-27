@@ -412,8 +412,9 @@ In the JSON it's the run's `headline`:
 that commit has it, then on the project as it is now, uncommitted changes
 included, and compares the two results path by path. It never compares rules
 on paper. **Only the devices and `listen:` ports in `lab.yaml` are checked**, so
-a change that opens any other port isn't seen, and when nothing opens the
-first line says "None of the 9 paths checked opens". For Alice's laptop newly
+a change that opens any other port isn't seen, nor is a ping, and when nothing
+opens the first line says "None of the 9 paths checked opens". One port over
+TCP and UDP is two paths, each with its own change. For Alice's laptop newly
 allowed to the database, on `startup`:
 
 ```

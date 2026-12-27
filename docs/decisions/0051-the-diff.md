@@ -35,7 +35,10 @@ A path is a source, a destination, a protocol and a port, and only one that
 `lab.yaml` declares is checked: between its devices, on the ports under
 `listen:` (0048). **A change that opens or closes any other port isn't seen.**
 A new grant for SSH to a database whose `lab.yaml` entry declares only 5432
-changes nothing in the answer, and gives no warning.
+changes nothing in the answer, and gives no warning. The same goes for a grant
+for UDP 5432, unless `lab.yaml` declares `{ udp: 5432 }` too. **Nor does the
+diff say who can ping what.** A ping isn't a declared port, but any rule that
+opens anything from one device to another lets its pings through (0049).
 
 | Base | Now | Result |
 |---|---|---|
@@ -57,7 +60,9 @@ changes nothing in the answer, and gives no warning.
   the same. One with other tags or another user keeps its name, so its paths
   compare: that's a change people want to see.
 - **`http` to `tcp` on one port is one path**, because a rule allows both or
-  neither. TCP and UDP are two.
+  neither. **TCP and UDP are two**, on one port too: a rule that goes from
+  `tcp:53` to `udp:53` closes one path and opens another, if `lab.yaml`
+  declares both. UDP 5432 is never called Postgres, or an admin port (0050).
 - **A run whose matrix is missing or was left out is an error**, exit 3. It
   never reads as an empty diff. `diff` has no `--run`, `--only` or `--skip`,
   and ignores a profile's `only:`, `skip:` and `unproven:`, which are about
@@ -158,6 +163,8 @@ unless it says otherwise.
 
   `TestMatrixAloneProvesBothDirections` keeps a lab test of it, and
   `TestMatrixProbesOnePathPerPairFirst` checks the order on a scripted lab.
+  Over UDP, `TestTheProtocolsMatrix` and `TestAllowAllOpensUDP` do the same on
+  real labs (0049).
 - **`TestDiff`** runs the command on real labs. After each run, both labs and
   the base's copy are gone, and every file of the repository, `.git` included,
   is as it was.
@@ -167,13 +174,18 @@ unless it says otherwise.
   - `closes`: `wide-open` narrowed to `startup`'s first two grants gives 0, 6
     and 3, with nothing uncompared, and a live control behind each closed path.
   - `one-sided`: one device goes, one comes, and a port is newly declared.
+  - `protocols`, on 0049's synthetic project: a rule goes from `tcp:53` to
+    `udp:53`, and a UDP listener is newly declared on a port that had only a
+    TCP one. One path closes, one opens and 8 are unchanged. The new
+    listener's two are apart, and closed. Every cell was probed over its own
+    protocol, and so was the control behind each closed one.
   - `interrupted`: cancelled while the second lab's paths are being probed. It
     exits 3 and prints no result.
 - **`internal/gitbase`'s tests** use real repositories: hooks and filters that
   would leave a file if they ran, staged, unstaged, untracked and ignored
   changes, hostile refs and file names, symlinks, submodules, a shallow clone
   and another repository's hook environment.
-- **Seven faults planted**, one at a time in a copy of the code, were each
+- **Eleven faults planted**, one at a time in a copy of the code, were each
   caught:
 
   | Fault | Caught by |
@@ -184,7 +196,11 @@ unless it says otherwise.
   | The two sides swapped | `TestDiffFollowsTheLabs`, `TestDiffExitsZero` |
   | The base run on its own profile's engine | `TestDiffUsesOneEngine` |
   | A missing or skipped matrix read as an empty one | `TestDiffNeedsBothMatrices`, `TestDiffPassesOnWhatALabSays` |
-  | No waves | `TestMatrixProbesOnePathPerPairFirst`, and the measurement above |
+  | No waves | `TestMatrixProbesOnePathPerPairFirst`, `TestTheProtocolsMatrix`, `TestAllowAllOpensUDP`, and the measurement above |
+  | TCP and UDP between two devices sent at once, as if they were two pairs | `TestMatrixProbesOnePathPerPairFirst` |
+  | TCP and UDP on one port taken for one path | `TestDiffOneSided`, `TestWriteDiffText`, `TestDiffJSON`, `TestDiffTellsUDPFromTCP` |
+  | UDP 5432 called Postgres | `TestWriteDiffText`, `TestDiffTellsUDPFromTCP` |
+  | A new UDP listener listed as a TCP one | `TestDiffOneSided`, `TestWriteDiffText`, `TestDiffJSON`, `TestDiffTellsUDPFromTCP` |
 
 ## Alternatives
 

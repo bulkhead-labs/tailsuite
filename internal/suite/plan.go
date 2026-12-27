@@ -135,14 +135,15 @@ func resolveKind(err error) string {
 }
 
 // probeFor picks a pair's probe: the test's own, or the protocol of what
-// lab.yaml says listens on the port. A port where nothing listens can't
-// tell a deny from a dead service.
+// lab.yaml says listens on the port over TCP. A port where nothing listens
+// can't tell a deny from a dead service, and a UDP listener says nothing
+// about TCP.
 func probeFor(lab project.Lab, t Test, device string) (string, error) {
 	if t.SSH != "" {
 		return "ssh", nil
 	}
 	for _, l := range lab.Devices[device].Listen {
-		if l.Port == t.Port {
+		if l.Port == t.Port && l.Transport() == "tcp" {
 			if t.Probe != "" {
 				return t.Probe, nil
 			}

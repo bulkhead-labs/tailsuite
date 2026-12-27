@@ -132,9 +132,19 @@ func TestLoadChecks(t *testing.T) {
 		"another lab.yaml version": {
 			map[string]string{LabFile: "version: 2\n"}, "version 2"},
 		"a listener the agent can't serve yet": {
-			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, listen: [{ postgres: 5432 }] }\n", TFVarsFile: ""}, "listen postgres isn't supported yet"},
-		"two listeners on one port": {
-			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, listen: [{ tcp: 80 }, { http: 80 }] }\n", TFVarsFile: ""}, "two listeners on port 80"},
+			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, listen: [{ postgres: 5432 }] }\n", TFVarsFile: ""}, "listen postgres isn't supported yet (#145); want one of tcp, http, udp"},
+		"an https listener": {
+			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, listen: [{ https: 443 }] }\n", TFVarsFile: ""}, "listen https isn't supported yet (#145)"},
+		"a listener on a protocol no one brings": {
+			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, listen: [{ sctp: 80 }] }\n", TFVarsFile: ""}, "listen sctp; want one of tcp, http, udp"},
+		"a listener for pings": {
+			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, listen: [{ icmp: 0 }] }\n", TFVarsFile: ""}, "every device answers pings"},
+		"two TCP listeners on one port": {
+			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, listen: [{ tcp: 80 }, { udp: 80 }, { http: 80 }] }\n", TFVarsFile: ""}, "two listeners on port 80, both over TCP"},
+		"two UDP listeners on one port": {
+			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, listen: [{ udp: 53 }, { udp: 53 }] }\n", TFVarsFile: ""}, "two listeners on port 53, both over UDP"},
+		"a UDP port out of range": {
+			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, listen: [{ udp: 65536 }] }\n", TFVarsFile: ""}, "listen udp port 65536 out of range"},
 		"an address outside Tailscale's range": {
 			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, ip: 192.0.2.1 }\n", TFVarsFile: ""}, "100.64.0.0/10"},
 		"an unknown engine": {
@@ -253,5 +263,20 @@ func TestLabUpDefaults(t *testing.T) {
 	}
 	if !lab.Up.Detach || !lab.Up.Clean {
 		t.Errorf("up = %+v", lab.Up)
+	}
+}
+
+// One port can have a listener on each transport, as a DNS server does.
+func TestListenersByTransport(t *testing.T) {
+	lab, err := readLabBytes([]byte("version: 1\ndevices:\n  dns:\n    listen: [{ udp: 53 }, { tcp: 53 }, { http: 80 }, { udp: 80 }]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, l := range lab.Devices["dns"].Listen {
+		got = append(got, l.Proto+" over "+l.Transport())
+	}
+	if want := []string{"udp over udp", "tcp over tcp", "http over tcp", "udp over udp"}; !slices.Equal(got, want) {
+		t.Errorf("listeners %v, want %v", got, want)
 	}
 }

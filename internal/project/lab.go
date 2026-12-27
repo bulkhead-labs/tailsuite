@@ -62,6 +62,15 @@ type Listen struct {
 	Port  int
 }
 
+// Transport is what carries the listener's traffic, tcp or udp. One port
+// can have a listener on each.
+func (l Listen) Transport() string {
+	if l.Proto == "http" {
+		return "tcp"
+	}
+	return l.Proto
+}
+
 // UnmarshalYAML reads a one-key mapping, protocol to port.
 func (l *Listen) UnmarshalYAML(n *yaml.Node) error {
 	var m map[string]int
@@ -83,10 +92,11 @@ type Profile struct {
 }
 
 // Values the lab accepts. Listeners are what the node agent serves (decision
-// 0020, in #53); more come with #56.
+// 0020); laterProtos come with #145.
 var (
 	osNames      = []string{"linux", "macos", "windows", "ios", "android"}
-	listenProtos = []string{"tcp", "http"}
+	listenProtos = []string{"tcp", "http", "udp"}
+	laterProtos  = []string{"https", "postgres"}
 	engines      = []string{"headscale", "tailscale"}
 	roles        = []string{"owner", "admin", "it-admin", "network-admin", "billing-admin", "auditor", "member"}
 	unproven     = []string{"report", "fail"}
@@ -145,16 +155,24 @@ func (lab Lab) check() error {
 		}
 		seen := map[Listen]bool{}
 		for _, l := range d.Listen {
-			if !slices.Contains(listenProtos, l.Proto) {
-				bad("device %s: listen %s isn't supported yet; want %s (#56 brings more)", name, l.Proto, strings.Join(listenProtos, ", "))
+			switch {
+			case slices.Contains(listenProtos, l.Proto):
+			case l.Proto == "icmp":
+				bad("device %s: listen icmp: every device answers pings, so there's nothing to declare", name)
+				continue // it has no port to check
+			case slices.Contains(laterProtos, l.Proto):
+				bad("device %s: listen %s isn't supported yet (#145); want one of %s", name, l.Proto, strings.Join(listenProtos, ", "))
+			default:
+				bad("device %s: listen %s; want one of %s", name, l.Proto, strings.Join(listenProtos, ", "))
 			}
 			if l.Port < 1 || l.Port > 65535 {
 				bad("device %s: listen %s port %d out of range", name, l.Proto, l.Port)
 			}
-			if seen[Listen{Port: l.Port}] {
-				bad("device %s: two listeners on port %d", name, l.Port)
+			at := Listen{Proto: l.Transport(), Port: l.Port}
+			if seen[at] {
+				bad("device %s: two listeners on port %d, both over %s", name, l.Port, strings.ToUpper(at.Proto))
 			}
-			seen[Listen{Port: l.Port}] = true
+			seen[at] = true
 		}
 	}
 	for _, name := range sortedKeys(lab.Users) {

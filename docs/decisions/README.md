@@ -42,7 +42,7 @@ table in the same PR.
 | [0033](0033-up-start-and-stop-options.md) | How `up` starts and stops: detach, clean, and lab.yaml's defaults | Accepted 2026-10-26 |
 | [0034](0034-token-economy.md) | Lean agent sessions: one per issue, short prompts and replies | Accepted 2026-10-26 |
 | [0035](0035-map-lines-rules-and-lock.md) | The map: one line per direction, rules in words, locked by default | Accepted 2026-11-08; amended in part by 0036 |
-| [0036](0036-intents-first-verdict-and-map.md) | The first screen is intents, not a map: verdict first, rows match chips, no Cytoscape | Accepted 2026-12-20; amended by 0038 |
+| [0036](0036-intents-first-verdict-and-map.md) | The first screen is intents, not a map: verdict first, rows match chips, no Cytoscape | Accepted 2026-12-20; amended by 0038 and 0050 |
 | [0037](0037-standing-merge-approval.md) | Standing merge approval: the agent merges reviewed PRs through a ruleset bypass | Accepted 2026-12-21 |
 | [0038](0038-page-runs.md) | The page runs the tests on the lab that's up: one at a time, through the CLI's own path | Accepted 2026-12-21; amends 0017, 0030, 0031 and 0036; amended by 0039 and 0043 |
 | [0039](0039-view-refresh-on-results.md) | The page's view follows the project after a terminal test | Accepted 2026-12-21; amends 0038 |
@@ -55,3 +55,4 @@ table in the same PR.
 | [0046](0046-journey-suite-and-ci-triggers.md) | The user-journey suite, its CI triggers, sanitized fixtures, quarantine and the bare-grants compiled-filter check | Accepted 2026-12-22; amends 0043 and 0044; builds on 0001, 0008, 0013, 0018, 0021, 0045; updated 2026-12-27 (the `wide-open` step) |
 | [0047](0047-github-app-tap-token.md) | The tap token from a GitHub App, its private key in `release`; GHCR stays a classic PAT | Accepted 2026-12-23; revised 2026-12-25; amends 0013 and 0045 |
 | [0048](0048-matrix-run.md) | The matrix run: every device pair on every declared port, and what open and closed mean | Accepted 2026-12-27; amends 0016, 0025, 0026, 0030 and 0043 |
+| [0050](0050-the-headline.md) | The headline: open paths counted from the matrix, admin ports, and whether the policy is allow-all | Accepted 2026-12-27; amends 0036 |

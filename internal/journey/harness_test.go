@@ -37,6 +37,29 @@ var (
 	runIDRE  = regexp.MustCompile(`^[0-9a-f]{8}$`)
 )
 
+// templatePaths are the startup template's open paths, of nine: engineers
+// to the web tier, and the web tier to the database.
+var templatePaths = []string{"bobs-laptop > server:80", "laptop > server:80", "server > db:5432"}
+
+// openPaths lists a full run's open paths, sorted. A cell for each declared
+// path must be there, and settled one way or the other.
+func openPaths(r runner.Run) ([]string, error) {
+	if r.Matrix == nil || r.Matrix.Summary == nil {
+		return nil, fmt.Errorf("the run has no matrix: %+v", r.Matrix)
+	}
+	if len(r.Matrix.Cells) != 9 || r.Matrix.Summary.Unknown != 0 {
+		return nil, fmt.Errorf("the matrix has %d cells, want 9 with none unknown: %+v", len(r.Matrix.Cells), r.Matrix.Cells)
+	}
+	var open []string
+	for _, c := range r.Matrix.Cells {
+		if c.State == runner.CellOpen {
+			open = append(open, fmt.Sprintf("%s > %s:%d", c.From, c.To, c.Port))
+		}
+	}
+	slices.Sort(open)
+	return open, nil
+}
+
 // TestUserJourney is the built-artifact user journey (issue #13, decision
 // 0046). It runs only with `-tags journey` and TAILSUITE_BIN set by
 // scripts/journey.sh to the checksum-verified GoReleaser snapshot binary.
@@ -270,13 +293,21 @@ func TestUserJourney(t *testing.T) {
 						un = append(un, unproven{Name: tr.Name, Result: tr.Result, Cause: tr.Cause, Reason: tr.Reason})
 					}
 				}
+				paths, err := openPaths(baseline)
+				if err != nil {
+					return "", nil, err
+				}
+				if !slices.Equal(paths, templatePaths) {
+					return "", nil, fmt.Errorf("the template's open paths are %q, want %q (matrix %+v)", paths, templatePaths, *baseline.Matrix.Summary)
+				}
 				ev, _ := json.Marshal(map[string]any{
 					"summary":  baseline.Summary,
 					"exit":     baseline.Exit,
 					"unproven": un,
+					"matrix":   baseline.Matrix.Summary,
 				})
-				return fmt.Sprintf("exit 0, %d passed, %d failed, %d unknown, %d refused recorded",
-					baseline.Summary.Pass, baseline.Summary.Fail, baseline.Summary.Unknown, baseline.Summary.Refused), ev, nil
+				return fmt.Sprintf("exit 0, %d passed, %d failed, %d unknown, %d refused recorded; %d of %d paths open",
+					baseline.Summary.Pass, baseline.Summary.Fail, baseline.Summary.Unknown, baseline.Summary.Refused, len(paths), len(baseline.Matrix.Cells)), ev, nil
 			},
 		},
 		{
@@ -426,8 +457,17 @@ func TestUserJourney(t *testing.T) {
 				if _, err := os.Stat(filepath.Join(changed, ".tailsuite", "lab.json")); !errors.Is(err, fs.ErrNotExist) {
 					return "", nil, fmt.Errorf("scripted change's own lab left lab.json: %v", err)
 				}
-				ev, _ := json.Marshal(map[string]any{"exit": r.Exit, "summary": r.Summary, "failedTests": fails})
-				return fmt.Sprintf("exit 1; deny test %q FAIL; failed tests: %s", denyTest, strings.Join(fails, ", ")), ev, nil
+				// The change opens one path, and the matrix shows it.
+				paths, err := openPaths(r)
+				if err != nil {
+					return "", nil, err
+				}
+				const opened = "laptop > db:5432"
+				if want := slices.Sorted(slices.Values(append([]string{opened}, templatePaths...))); !slices.Equal(paths, want) {
+					return "", nil, fmt.Errorf("scripted change: open paths are %q, want %q", paths, want)
+				}
+				ev, _ := json.Marshal(map[string]any{"exit": r.Exit, "summary": r.Summary, "failedTests": fails, "matrix": r.Matrix.Summary, "opened": opened})
+				return fmt.Sprintf("exit 1; deny test %q FAIL; failed tests: %s; %s is now open", denyTest, strings.Join(fails, ", "), opened), ev, nil
 			},
 		},
 		{

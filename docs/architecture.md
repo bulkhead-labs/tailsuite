@@ -359,10 +359,10 @@ What a run says first, on `startup`
 > 4 devices. 1 of the open paths reaches an admin port (Postgres, 5432). 1 more path to an admin port couldn't be proven.
 > This policy has no allow-all rule (\* to \* on every port).
 
-- **The first two lines count the matrix's cells**, and nothing else. A cell
-  that's neither open nor closed has its own number. It's never counted as
-  closed, and with even one of them no sentence says "all", or "the only open
-  path".
+- **The first two lines count the matrix's cells**, and nothing else. One
+  port over TCP and UDP is two paths, and a ping isn't one. A cell that's
+  neither open nor closed has its own number. It's never counted as closed,
+  and with even one of them no sentence says "all", or "the only open path".
 - **The third reads the policy file** (`policy.File.AllowAll`): `found`, with
   the rule or the lack of any that makes it allow-all; `unclear`, with why;
   or `not-found`, which means only that no one rule does it. A path proven
@@ -395,8 +395,9 @@ In the JSON it's the run's `headline`:
   **`allowAll.cause`** says why it's `unclear`: `posture`, `default-posture`,
   `via`, `ports`, `unknown-key`, `duplicate-key`, `null`, `no-policy`, `tofu`
   or `closed-path`. With `found` it's `no-section`, or there's none.
-- **`adminPorts`** lists only the declared ones. **`detail`** isn't there when
-  no path was counted.
+- **`adminPorts`** lists only the declared ones, and counts only their TCP
+  paths: a UDP cell on 5432 is in `matrix`, and not here. **`detail`** isn't
+  there when no path was counted.
 - **A results file from before 0050 has no `headline`**, and nothing works one
   out from its cells.
 

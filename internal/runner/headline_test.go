@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
@@ -399,6 +400,111 @@ func TestHeadlineOnTheTemplates(t *testing.T) {
 		for engine, run := range scriptedRun(t, p, extra, suite.Options{}) {
 			if got := []string{run.Headline.Title, run.Headline.Detail, run.Headline.Policy}; !slices.Equal(got, c.want) || len(run.Matrix.Cells) != 9 {
 				t.Errorf("%s on %s, with an undeclared listener: %d cells\n%s", c.template, engine, len(run.Matrix.Cells), strings.Join(got, "\n"))
+			}
+		}
+	}
+}
+
+// protocolsProject is synthetic: laptop reaches dns on UDP 53 only, dns
+// reaches db on 5432 over TCP and UDP, and db also listens on TCP 9000. That
+// makes ten paths, four of them over UDP.
+const protocolsProject = "../suite/testdata/protocols"
+
+// protocolsUnder writes that project with one grant for its policy, open to
+// every device on ip, and gives its folder.
+func protocolsUnder(t *testing.T, ip string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(protocolsProject)); err != nil {
+		t.Fatal(err)
+	}
+	policy := `{"tagOwners": {"tag:dns": ["autogroup:admin"], "tag:db": ["autogroup:admin"]}, "grants": [{"src": ["*"], "dst": ["*"], "ip": [` + ip + `]}]}`
+	if err := os.WriteFile(filepath.Join(dir, project.PolicyFile), []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// UDP paths count as paths, one apart from TCP's on the same port. None is
+// ever a path to an admin port, whatever its number. One that wasn't proven
+// is neither open nor closed, and one proven closed withholds allow-all.
+func TestHeadlineOverUDP(t *testing.T) {
+	const allowAll = "This policy is allow-all: grant 1 lets every device reach every other on every port."
+	tcp := []string{"laptop>dns:53", "db>dns:53", "laptop>db:5432", "dns>db:5432", "laptop>db:9000", "dns>db:9000"}
+	udp := []string{"laptop>dns:53/udp", "db>dns:53/udp", "laptop>db:5432/udp", "dns>db:5432/udp"}
+	for name, c := range map[string]struct {
+		dir   string
+		open  []string
+		lost  bool // nothing listens on UDP, though lab.yaml says so
+		want  [3]string
+		admin AdminPortPaths
+	}{
+		"as the project is": {
+			protocolsProject, []string{"laptop>dns:53/udp", "dns>db:5432", "dns>db:5432/udp"}, false,
+			[3]string{"3 of the 10 paths checked are open.", "3 devices. 1 of the open paths reaches an admin port (Postgres, 5432).", noAllowAll},
+			AdminPortPaths{Open: 1, Closed: 1},
+		},
+		"5432 open over UDP alone": {
+			protocolsProject, []string{"laptop>db:5432/udp", "dns>db:5432/udp"}, false,
+			[3]string{"2 of the 10 paths checked are open.", "3 devices. Neither of the 2 paths to an admin port (Postgres, 5432) is open.", noAllowAll},
+			AdminPortPaths{Closed: 2},
+		},
+		"UDP not proven": {
+			protocolsProject, []string{"dns>db:5432"}, true,
+			[3]string{"1 of 10 paths is open, 5 are closed, and 4 couldn't be proven.", "3 devices. The one path proven open reaches an admin port (Postgres, 5432).", noAllowAll},
+			AdminPortPaths{Open: 1, Closed: 1},
+		},
+		"allow-all": {
+			protocolsUnder(t, `"*"`), slices.Concat(tcp, udp), false,
+			[3]string{"All 10 paths checked are open.", "3 devices. 2 of the open paths reach an admin port (Postgres, 5432).", allowAll},
+			AdminPortPaths{Open: 2},
+		},
+		"allow-all, UDP not proven": {
+			protocolsUnder(t, `"*"`), tcp, true,
+			[3]string{"6 of 10 paths are open, and 4 couldn't be proven.", "3 devices. 2 of the open paths reach an admin port (Postgres, 5432).", allowAll},
+			AdminPortPaths{Open: 2},
+		},
+		"allow-all, UDP closed": {
+			protocolsUnder(t, `"*"`), tcp, false,
+			[3]string{
+				"6 of the 10 paths checked are open.", "3 devices. 2 of the open paths reach an admin port (Postgres, 5432).",
+				"Can't tell whether this policy is allow-all: grant 1 covers every device and port, but 4 paths were proven closed.",
+			},
+			AdminPortPaths{Open: 2},
+		},
+		"every TCP port": {
+			protocolsUnder(t, `"tcp:*"`), tcp, false,
+			[3]string{"6 of the 10 paths checked are open.", "3 devices. 2 of the open paths reach an admin port (Postgres, 5432).", noAllowAll},
+			AdminPortPaths{Open: 2},
+		},
+		"every TCP port, and every UDP port": {
+			protocolsUnder(t, `"tcp:*", "udp:*"`), slices.Concat(tcp, udp), false,
+			[3]string{"All 10 paths checked are open.", "3 devices. 2 of the open paths reach an admin port (Postgres, 5432).", allowAll},
+			AdminPortPaths{Open: 2},
+		},
+	} {
+		p, err := project.Load(c.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for engine, on := range lowered(t, p) {
+			caps, low := on()
+			s := &scripted{nodes: []string{"db", "dns", "laptop"}, open: c.open}
+			if c.lost {
+				s.reply = func(_, _ string, spec agent.ProbeSpec) *agent.ProbeResult {
+					if spec.Proto != "udp" {
+						return nil
+					}
+					return &agent.ProbeResult{Outcome: agent.Refused, Detail: "port unreachable"}
+				}
+			}
+			h := execute(t, Config{Sandbox: s, Lab: s, Project: p, Matrix: suite.BuildMatrix(p, caps, low, suite.Options{})}).Headline
+			if got := [3]string{h.Title, h.Detail, h.Policy}; got != c.want {
+				t.Errorf("%s, on %s:\n%s\nwant:\n%s", name, engine, strings.Join(got[:], "\n"), strings.Join(c.want[:], "\n"))
+			}
+			c.admin.Port, c.admin.Name = 5432, "Postgres"
+			if !slices.Equal(h.AdminPorts, []AdminPortPaths{c.admin}) {
+				t.Errorf("%s, on %s: admin ports %+v, want %+v", name, engine, h.AdminPorts, c.admin)
 			}
 		}
 	}

@@ -16,13 +16,8 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
-// UDP and pings on a real headscale lab (0049). The project is synthetic:
-// laptop reaches dns on UDP 53 only, dns reaches db on 5432 over both, and
-// nothing listens on db's UDP 9000.
-
-const protocolsProject = "../suite/testdata/protocols"
-
-// The policy's own tests in that project.
+// UDP and pings on a real headscale lab (0049), with protocolsProject. The
+// policy's own tests in it:
 const (
 	policyDNS     = "policy tests[0]: alice@example.com → tag:dns:53"
 	policyDB      = "policy tests[0]: alice@example.com → tag:db:5432"
@@ -42,7 +37,15 @@ const (
 func startProtocols(t *testing.T, extra ...suite.Test) *fixture {
 	t.Helper()
 	f := startProject(t, protocolsProject, extra...)
-	for from, to := range map[string]string{"laptop": "dns", "dns": "db"} {
+	f.bringUp(t, [2]string{"laptop", "dns"}, [2]string{"dns", "db"})
+	return f
+}
+
+// bringUp pings from the first of each two peers to the second, in turn.
+func (f *fixture) bringUp(t *testing.T, peers ...[2]string) {
+	t.Helper()
+	for _, p := range peers {
+		from, to := p[0], p[1]
 		s, err := control.Start(context.Background(), f.sb, node(t, f, from).Sandbox)
 		if err != nil {
 			t.Fatal(err)
@@ -55,7 +58,14 @@ func startProtocols(t *testing.T, extra ...suite.Test) *fixture {
 			t.Fatalf("%s pings %s, before the run: %+v %v", from, to, res, err)
 		}
 	}
-	return f
+}
+
+// says checks a run's headline (0050).
+func says(t *testing.T, run *Run, title, detail, policy string) {
+	t.Helper()
+	if h := run.Headline; h.Title != title || h.Detail != detail || h.Policy != policy {
+		t.Errorf("the headline is\n%swant\n%s\n%s\n%s", h.lines(), title, detail, policy)
+	}
 }
 
 // sh runs a script in a lab node.
@@ -237,6 +247,9 @@ func TestAClosedUDPPortIsNeverADeny(t *testing.T) {
 			t.Errorf("%s to %s:%d over UDP is %s", c.From, c.To, c.Port, c.State)
 		}
 	}
+	// So they're counted as neither, and TCP 5432 has all its paths proven.
+	says(t, run, "1 of 10 paths is open, 5 are closed, and 4 couldn't be proven.",
+		"3 devices. The one path proven open reaches an admin port (Postgres, 5432).", noAllowAll)
 }
 
 // db's TCP service is alive, and its UDP one answers nobody. The TCP half of
@@ -328,4 +341,23 @@ func TestTheProtocolsMatrix(t *testing.T) {
 			t.Errorf("%s is %s, %s, control %q (%s %s), want %s, %s, control %q", p, c.State, ended(c.Outcome), control, c.Cause, c.Reason, w.state, w.ended, w.control)
 		}
 	}
+	// UDP 5432 is one of the three, and Postgres is TCP's alone.
+	says(t, run, "3 of the 10 paths checked are open.", "3 devices. 1 of the open paths reaches an admin port (Postgres, 5432).", noAllowAll)
+}
+
+// An allow-all rule opens every declared path over UDP too, so the claim and
+// the count agree.
+func TestAllowAllOpensUDP(t *testing.T) {
+	f := startProject(t, protocolsUnder(t, `"*"`))
+	f.bringUp(t, [2]string{"laptop", "dns"}, [2]string{"dns", "db"}, [2]string{"laptop", "db"})
+	cfg := f.config()
+	cfg.Matrix = f.matrix()
+	run := f.run(t, cfg, nil)
+	for _, c := range run.Matrix.Cells {
+		if c.State != CellOpen || c.Outcome.Peer != c.To {
+			t.Errorf("%s to %s:%d over %s is %s (%s)", c.From, c.To, c.Port, c.Protocol, c.State, c.Reason)
+		}
+	}
+	says(t, run, "All 10 paths checked are open.", "3 devices. 2 of the open paths reach an admin port (Postgres, 5432).",
+		"This policy is allow-all: grant 1 lets every device reach every other on every port.")
 }

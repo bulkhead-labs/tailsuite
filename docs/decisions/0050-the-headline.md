@@ -38,7 +38,8 @@ On `startup`:
 - **One path is one cell of the matrix** (0048): one device reaching another
   on one port and protocol that `lab.yaml` declares. The lines read nothing
   else. TCP and UDP on one port are two paths, because a rule can open one
-  without the other.
+  without the other. A ping has no cell ([0049](0049-udp-and-icmp-probes.md)),
+  so it's never one of them.
 - **A cell that's neither `open` nor `closed` couldn't be proven.** It has
   its own number. It's never counted as closed, and with even one of them no
   sentence says "all" (0001). Nor does one say "the only open path": it's
@@ -178,6 +179,14 @@ headscale 0.29.6, through the CLI:
 - **A listener nobody declared changes nothing.** Both tests open db:6379.
   On `wide-open`, laptop is first shown to reach it. It's the same nine cells
   and the same three lines.
+- **With UDP**, in the runner's own lab tests, on 0049's synthetic project (ten
+  paths, four of them over UDP):
+  - `TestTheProtocolsMatrix`: 3 of the 10 are open, two of those over UDP.
+    One is UDP 5432, and only TCP's 5432 is said to reach an admin port;
+  - `TestAClosedUDPPortIsNeverADeny`: with nothing listening on UDP, those
+    four are the ones that "couldn't be proven";
+  - `TestAllowAllOpensUDP`: under an allow-all grant all ten are open, so the
+    traffic agrees with the claim over UDP too.
 
 `TestHeadlineOnThePage` reads the page in a browser, on both templates, in
 light and dark, at 1280 and 390 px. The user journey checks both templates'
@@ -195,7 +204,10 @@ One at a time, in a copy of the code. Each was caught:
 | REFUSED left out of the total | `TestHeadlineTitle`, `TestHeadlineDetail`, `TestHeadlineOnTheTemplates`, `TestHeadlineWhenAllIsRefused`, `TestHeadlineJSON` |
 | `[]` read as a missing section | `TestAllowAll` |
 | `srcPosture` ignored | `TestAllowAll` |
-| UDP 5432 counted as an admin path | `TestAdminPort`, `TestHeadlineCountsByProtocol` |
+| UDP 5432 counted as an admin path | `TestAdminPort`, `TestHeadlineCountsByProtocol`, `TestHeadlineOverUDP` |
+| TCP and UDP on one port counted as one path | `TestHeadlineOverUDP` |
+| A UDP path that wasn't proven counted as closed | `TestHeadlineOverUDP` |
+| A rule for every TCP port read as allow-all | `TestAllowAll`, `TestHeadlineOverUDP` |
 | These lines first after a failed test | `TestHeadlineOrder` |
 | One word changed on the page only | `TestHeadlineOnThePage` |
 

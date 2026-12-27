@@ -178,8 +178,9 @@ not that any path to it works.
   that has a listener. JUnit and the exit codes don't change.
 - **A failed deny names the protocol that got through**, in the text and on
   the page.
-- **The matrix** has a cell for each declared UDP port. A ping isn't a
-  declared port, so it has none.
+- **The matrix** has a cell for each declared UDP port, and the headline
+  ([0050](0050-the-headline.md)) counts it as a path. A ping isn't a declared
+  port, so it has none.
 - **The agent's `ProtocolVersion` is 2.** `test` already refuses a lab that
   another build started.
 

@@ -178,6 +178,11 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 			return fmt.Sprintf("No lab is up; starting one for this run (run %s). tailsuite up keeps one running.", run)
 		}
 		r, err = onOwnLab(ctx, abs, projectID(abs), plan, low, planned, cfg, starting, stderr)
+		if err == nil {
+			for _, w := range r.Warnings {
+				_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", w)
+			}
+		}
 	}
 	if err == nil && ctx.Err() != nil {
 		// Interrupted: probes cut short read as failures to connect.
@@ -271,9 +276,9 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 
 // onOwnLab starts a lab for this run alone, and always tears it down. A
 // teardown that fails after the run doesn't change what was proven; it's
-// reported, with what removes the rest. abs is the folder with the project's
-// files, project the ID its lab is labelled with, and starting what to say
-// once the run has an ID.
+// in the run's warnings, with what removes the rest, for the caller to say.
+// abs is the folder with the project's files, project the ID its lab is
+// labelled with, and starting what to say once the run has an ID.
 func onOwnLab(ctx context.Context, abs, project string, plan engine.LabPlan, low engine.Lowering, planned []suite.Planned, cfg runner.Config, starting func(run string) string, stderr io.Writer) (*runner.Run, error) {
 	e, err := engineFor(cfg.Engine)
 	if err != nil {
@@ -313,9 +318,7 @@ func onOwnLab(ctx context.Context, abs, project string, plan engine.LabPlan, low
 		return err
 	})
 	if err != nil && r != nil && ctx.Err() == nil {
-		warn := fmt.Sprintf("tearing down run %s: %v; %s", sb.RunID(), err, leftoverHint(cfg.Engine, sb.RunID(), true))
-		_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", warn)
-		r.Warnings = append(r.Warnings, warn)
+		r.Warnings = append(r.Warnings, fmt.Sprintf("tearing down run %s: %v; %s", sb.RunID(), err, leftoverHint(cfg.Engine, sb.RunID(), true)))
 		return r, nil
 	}
 	if err != nil {

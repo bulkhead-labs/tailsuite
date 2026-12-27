@@ -435,4 +435,17 @@ func TestDiffPassesOnWhatALabSays(t *testing.T) {
 		strings.Count(errOut.String(), "warning: the base, HEAD (") != 1 || strings.Count(errOut.String(), "warning: this version: synthetic\n") != 1 {
 		t.Errorf("warnings: exit %d\n%s%s", code, out.String(), errOut.String())
 	}
+
+	// What the base's lab warned of is said even if the second lab fails.
+	failing := func(ctx context.Context, v diffVersion, stderr io.Writer) (*runner.Run, error) {
+		if v.name == "this version" {
+			return nil, errors.New("the lab didn't start")
+		}
+		return warning(ctx, v, stderr)
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := diffWith(t.Context(), []string{"--dir", dir, "--base", "HEAD"}, &out, &errOut, failing); code != exitCouldNotRun || out.Len() != 0 || strings.Count(errOut.String(), "warning: the base, HEAD (") != 1 {
+		t.Errorf("a warning, then a failure: exit %d\n%s%s", code, out.String(), errOut.String())
+	}
 }

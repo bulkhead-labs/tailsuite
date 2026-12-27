@@ -40,9 +40,6 @@ func diffWith(ctx context.Context, args []string, stdout, stderr io.Writer, on d
 	if err != nil {
 		return fail(stderr, err)
 	}
-	for _, w := range d.Warnings {
-		_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", w)
-	}
 	write := runner.WriteDiffText
 	if *asJSON {
 		write = runner.WriteDiffJSON
@@ -59,7 +56,7 @@ type diffVersion struct {
 	// name is for a person: the base, origin/main (abc1234), or this version.
 	name string
 	// dir is where its files are, and owner the user's own project, which
-	// both labs belong to, so that up --clean finds what a killed run leaves.
+	// both labs belong to, so that up --clean finds the lab a killed run leaves.
 	dir     string
 	owner   string
 	loaded  *project.Project
@@ -76,7 +73,9 @@ type diffLab func(ctx context.Context, v diffVersion, stderr io.Writer) (*runner
 
 // runDiff compares the project in dir, as it is now, with itself at a commit.
 // Both versions are checked before the first lab starts, and the base's lab is
-// gone before the second starts. Any error is exit 3.
+// torn down before the second starts. Each warning goes to stderr as soon as
+// it's known, so a run that fails later has still given it. Any error is exit
+// 3.
 func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr io.Writer, on diffLab) (_ *runner.Diff, err error) {
 	const current = "this version"
 	p, o, err := load(dir, flags)
@@ -105,11 +104,16 @@ func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr i
 			_, _ = fmt.Fprintf(stderr, "tailsuite: warning: couldn't remove the copy of the base: %v\n", cerr)
 		}
 	}()
+	var warnings []string
+	warn := func(w string) {
+		_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", w)
+		warnings = append(warnings, w)
+	}
+	for _, w := range b.Warnings {
+		warn(w)
+	}
 	base, err := baseVersion(b, abs, e, o)
 	if err != nil {
-		for _, w := range b.Warnings {
-			_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", w)
-		}
 		return nil, err
 	}
 	if e.Name() == tsengine.Name && (len(base.refused) == 0 || len(now.refused) == 0) {
@@ -119,14 +123,13 @@ func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr i
 	}
 
 	_, _ = fmt.Fprintf(stderr, "Comparing this version with %s, each on a lab of its own.\n", b)
-	warnings := b.Warnings
 	run := func(v diffVersion) (runner.DiffSide, error) {
 		r, err := onVersion(ctx, v, stderr, on)
 		if err != nil {
 			return runner.DiffSide{}, fmt.Errorf("%s: %w", v.name, asGitNames(b, err))
 		}
 		for _, w := range r.Warnings {
-			warnings = append(warnings, v.name+": "+gitNames(b, w))
+			warn(v.name + ": " + gitNames(b, w))
 		}
 		return runner.DiffSide{Lab: v.loaded.Lab, Run: r}, nil
 	}

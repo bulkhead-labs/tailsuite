@@ -113,8 +113,8 @@ var PendingSteps = []PendingStep{
 	{
 		Name:        "blast_radius_diff",
 		Description: "show the blast-radius diff for the scripted change",
-		IssueNumber: 33,
-		Issue:       issueURL(33),
+		IssueNumber: 140,
+		Issue:       issueURL(140),
 		Milestone:   "M2",
 		Command:     "diff",
 	},

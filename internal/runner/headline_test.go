@@ -286,7 +286,7 @@ func TestHeadlinePolicy(t *testing.T) {
 		{unclear("", policy.CauseUnknownKey), "rrr", cant + "it has a key tailsuite doesn't know.", policy.AllowAllUnclear, policy.CauseUnknownKey},
 		{unclear("", policy.CauseDuplicateKey), "rrr", cant + "it has a key written twice.", policy.AllowAllUnclear, policy.CauseDuplicateKey},
 		{unclear("/grants/0", policy.CauseNull), "rrr", cant + "it has a null where a list belongs.", policy.AllowAllUnclear, policy.CauseNull},
-		{unclear("", causeTofu), "rrr", cant + "tofu/ applies more than this policy.", policy.AllowAllUnclear, "tofu"},
+		{unclear("", causeTofu), "rrr", cant + "tofu/ isn't tailsuite's module alone, so this policy may not be what it applies.", policy.AllowAllUnclear, "tofu"},
 		{policy.AllowAll{}, "ooo", cant + "tailsuite couldn't read it.", policy.AllowAllUnclear, policy.CauseNoPolicy},
 	} {
 		h := NewHeadline(&Matrix{Cells: to(80, c.states)}, c.reading, false)
@@ -495,7 +495,7 @@ func TestHeadlineWhenAllIsRefused(t *testing.T) {
 			h := run.Headline
 			if h.Title != "None of the 9 paths could be proven open or closed." ||
 				h.Detail != "4 devices. None of the 3 paths to an admin port (Postgres, 5432) could be proven open or closed." ||
-				h.Policy != "Can't tell whether this policy is allow-all: tofu/ applies more than this policy." || !h.Leads {
+				h.Policy != "Can't tell whether this policy is allow-all: tofu/ isn't tailsuite's module alone, so this policy may not be what it applies." || !h.Leads {
 				t.Errorf("%s on %s: %+v", name, engine, h)
 			}
 		}

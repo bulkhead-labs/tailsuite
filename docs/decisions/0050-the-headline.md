@@ -62,7 +62,7 @@ and adds tailsuite's marker.
 | Answer | When |
 |---|---|
 | `found` | One rule goes from every device to every device on every TCP and UDP port, with no condition on it. Or the file has neither an `acls` nor a `grants` section |
-| `unclear` | That rule has a `srcPosture`, a `defaultSrcPosture` it falls back to, or a `via`. Or tailsuite can't read one of its ports, or something in the file. Or `tofu/` applies more than this file. Or the lab proved a path closed |
+| `unclear` | That rule has a `srcPosture`, a `defaultSrcPosture` it falls back to, or a `via`. Or tailsuite can't read one of its ports, or something in the file. Or `tofu/` isn't tailsuite's module alone: it has more in it, or `tailsuite.tf` is missing or edited. Or the lab proved a path closed |
 | `not-found` | Anything else |
 
 - **`not-found` is worded literally**: "This policy has no allow-all rule".

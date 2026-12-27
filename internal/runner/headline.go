@@ -41,7 +41,8 @@ type AdminPortPaths struct {
 
 // Causes the runner adds to policy.AllowAll's.
 const (
-	// causeTofu: tofu/ applies more than the policy file.
+	// causeTofu: tofu/ isn't tailsuite's module alone. It has more in it, or
+	// tailsuite.tf is missing or edited; the run's own reasons say which.
 	causeTofu = "tofu"
 	// causeClosedPath: the file reads as allow-all, and yet the lab proved a
 	// path closed.
@@ -287,7 +288,7 @@ func policySentence(a policy.AllowAll, closed int) string {
 	case policy.CauseNull:
 		why = "it has a null where a list belongs."
 	case causeTofu:
-		why = "tofu/ applies more than this policy."
+		why = "tofu/ isn't tailsuite's module alone, so this policy may not be what it applies."
 	case causeClosedPath:
 		if closed == 1 {
 			why = covers + "1 path was proven closed."

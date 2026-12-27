@@ -397,7 +397,8 @@ func TestNoSuchBase(t *testing.T) {
 	if _, err := Read(t.Context(), t.TempDir(), "HEAD"); err == nil || !strings.Contains(err.Error(), "not a git repository") {
 		t.Errorf("outside a repository: %v", err)
 	}
-	if _, err := r.read(".git", "HEAD"); err == nil || !strings.Contains(err.Error(), "working tree") {
+	// Older gits read there, and find no working tree. Newer ones refuse to.
+	if _, err := r.read(".git", "HEAD"); err == nil || !strings.Contains(err.Error(), "working tree") && !strings.Contains(err.Error(), "bare repository") {
 		t.Errorf("in .git: %v", err)
 	}
 
@@ -561,5 +562,21 @@ func TestEnvironment(t *testing.T) {
 		if strings.HasPrefix(e, "GIT_DIR=") || strings.HasPrefix(e, "GIT_INDEX_FILE=") || e == "GIT_NO_LAZY_FETCH=0" {
 			t.Errorf("git still gets %s", e)
 		}
+	}
+}
+
+// A commit can hold a folder that git takes for a repository of its own, with
+// a config and objects that whoever wrote it chose. It's never read as one.
+func TestAFolderThatLooksLikeARepository(t *testing.T) {
+	r := newRepo(t)
+	r.write("net/policy.hujson", "{}")
+	r.write("net/lab.yaml", "version: 1\n")
+	r.commit()
+	net := filepath.Join(r.dir, "net")
+	r.git("init", "-q", "--bare", net)
+	r.git("--git-dir="+net, "config", "core.bare", "false")
+	r.git("--git-dir="+net, "config", "core.worktree", ".")
+	if b, err := r.read("net", "HEAD"); err == nil || !strings.Contains(err.Error(), "bare repository") {
+		t.Errorf("read %+v, %v; want git to refuse the folder", b, err)
 	}
 }

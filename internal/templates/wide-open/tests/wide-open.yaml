@@ -16,11 +16,12 @@ tests:
     port: 5432
     expect: allow
 
-# Then test what should be closed. This one fails until the policy stops
-# laptops reaching the database, so add it when you narrow the policy:
-#
-#  - name: laptops can't reach the database
-#    from: laptop
-#    to: db
-#    port: 5432
-#    expect: deny
+# Then test what should be closed. The test below fails until the policy
+# stops laptops reaching the database, so add it when you narrow the policy:
+# delete the "# " (the hash and one space) from each of its lines.
+
+#   - name: laptops can't reach the database
+#     from: laptop
+#     to: db
+#     port: 5432
+#     expect: deny

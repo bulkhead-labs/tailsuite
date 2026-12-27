@@ -206,9 +206,9 @@ A test checks one path the user named. The matrix checks them all: after
 the tests, `tailsuite test` probes one **cell** for each ordered pair of
 different devices and each `listen:` entry of the destination
 ([0048](decisions/0048-matrix-run.md)). Both templates have the same
-nine; in `wide-open`, all nine are open. Cells come from `lab.yaml` alone, so a port nobody declared has none. A
-cell is probed exactly as a test's pair is, with the listener's own
-protocol, and ends in one of four states:
+nine; in `wide-open`, all nine are open. Cells come from `lab.yaml` alone,
+so a port nobody declared has none. A cell is probed exactly as a test's
+pair is, with the listener's own protocol, and ends in one of four states:
 
 | State | Means |
 |---|---|

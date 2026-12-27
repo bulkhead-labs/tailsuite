@@ -398,10 +398,13 @@ func TestWideOpenTemplate(t *testing.T) {
 	}
 	checkTemplateMatrix(t, "as shipped", test("as shipped", 0, runner.Summary{Pass: 2}), open)
 
-	// The deny test the template offers, uncommented as a user would.
+	// The deny test the template offers, uncommented as an editor does it:
+	// "# " comes off each line of the file's last paragraph, which must hold
+	// the test and none of the prose above it.
 	const deny = "laptops can't reach the database"
 	edit(t, filepath.Join(dir, "tests", "wide-open.yaml"), func(s string) string {
-		return strings.ReplaceAll(s, "\n#  ", "\n  ")
+		i := strings.LastIndex(s, "\n\n")
+		return s[:i+1] + strings.ReplaceAll(s[i+1:], "\n# ", "\n")
 	})
 	r := test("with the deny test", 1, runner.Summary{Pass: 2, Fail: 1})
 	checkTemplateMatrix(t, "with the deny test", r, open)

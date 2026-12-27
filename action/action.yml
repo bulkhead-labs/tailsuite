@@ -1,0 +1,36 @@
+# The tailsuite Action (decision 0052): on a pull request, run the project's
+# tests, then say which paths the change opens or closes. It needs
+# contents: read and no secrets, and the lab always runs on headscale.
+#
+# Don't point `uses:` here yourself: each release from v0.2.0 on comes with
+# tailsuite-pr.yml, a workflow that names that release's own commit.
+name: tailsuite
+description: Prove what a pull request changes on your tailnet, with real traffic in a local lab
+inputs:
+  project:
+    description: The folder with policy.hujson and lab.yaml, from the top of the repository
+    default: .
+runs:
+  using: composite
+  steps:
+    - name: Install tailsuite
+      id: install
+      shell: bash
+      env:
+        TAILSUITE_PROJECT: ${{ inputs.project }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh"
+    - name: Run the tests
+      id: test
+      shell: bash
+      env:
+        TAILSUITE_PROJECT: ${{ inputs.project }}
+      run: bash "$GITHUB_ACTION_PATH/run.sh" test
+    # A change that opens a path often fails a deny test, and that's when the
+    # diff matters most: so it runs after a failed test too.
+    - name: Compare with the base
+      id: diff
+      if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+      shell: bash
+      env:
+        TAILSUITE_PROJECT: ${{ inputs.project }}
+      run: bash "$GITHUB_ACTION_PATH/run.sh" diff

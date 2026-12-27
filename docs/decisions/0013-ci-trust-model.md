@@ -97,8 +97,8 @@ reaches `main`, the secrets or users without the maintainer.**
        write to it by default.
      - The agent account has no write on the tap (its temporary write
        during #2/#119 setup was revoked before v0.1.0, `push: false`
-       confirmed); confirming no agent write on the GHCR package remains
-       to be recorded.
+       confirmed) and no write on the GHCR package (maintainer confirmed
+       2026-12-27).
      - **The agent account's role on each repo that ships is the real
        boundary**, because it also holds a classic `repo` token.
    - **Actions may not create or approve pull requests.**
@@ -215,8 +215,8 @@ and branch workflows need explicit permission.
   it; the maintainer approves the `release` environment each tag, which is
   the gate. The agent's temporary write on the tap during #2/#119 setup
   was revoked before the first tag (v0.1.0; `push: false` confirmed) —
-  the App is what makes that unnecessary; confirming no agent write on
-  the GHCR package remains to be recorded.
+  the App is what makes that unnecessary; the agent also has no write on
+  the GHCR package (maintainer confirmed 2026-12-27).
 - **The agent can point Pages at any branch** (Maintain plus Pages: write).
   The status page is informational, and nothing that verifies tailsuite is
   served there (item 9).

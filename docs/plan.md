@@ -1,6 +1,6 @@
 # Plan
 
-**Last checked against the repo: 2026-12-26.** Current milestone: **M1, in
+**Last checked against the repo: 2026-12-27.** Current milestone: **M1, in
 progress.**
 
 This file is the plan of record. It changes in the same pull request as the
@@ -132,8 +132,9 @@ binary, `install.sh`, formula) and the secret-free `published` matrix
 Homebrew install) passed too. The next `v*` tag uses the same workflow. The real Tailscale
 workflow (`.github/workflows/tailscale.yml`, 0046) has the test
 organization's `TAILSCALE_OAUTH_CLIENT_ID/SECRET` in `branch-run` and
-`nightly` (the `nightly` copy was set by the maintainer 2026-12-25 and is
-unproven until the next scheduled run; each job now fails before running
+`nightly` (the `nightly` copy was set by the maintainer 2026-12-25; the
+nightly Tailscale workflows passed on 2026-12-26 and 2026-12-27, runs
+51939874627 and 52101504914; each job now fails before running
 if either credential is missing, #126); it needs a maintainer's
 `branch-run` approval for a recording diff (a nightly journey fails and
 uploads a sanitized candidate for a PR) and for the
@@ -183,9 +184,9 @@ run by the maintainer.
 | Prerequisite | Blocks |
 |---|---|
 | **Done (2026-10-24):** the CI trust model's settings (#39, [0013](decisions/0013-ci-trust-model.md)) | CI in #1; #2, #13, #14; #30's CI step |
-| **Done (2026-10-25; reshaped 2026-12-25):** a dedicated Tailscale test organization, and an OAuth client with only the `tailnets` scope, stored in the `branch-run` environment (used by run 51804915565) and in `nightly` (set by the maintainer 2026-12-25; unproven until the next scheduled run) | #3, #6, #13's nightly tier |
+| **Done (2026-12-27):** a dedicated Tailscale test organization, and an OAuth client with only the `tailnets` scope, stored in the `branch-run` environment (used by run 51804915565) and in `nightly`; the scheduled nightly Tailscale workflow passed on 2026-12-26 and 2026-12-27 | #3, #6, #13's nightly tier |
 | **Done (2026-12-25):** the cleanup OAuth client (`all` and `tailnets:read`) and original-tailnet protection values are in `nightly`, and the `tailnets`-scope client is in `branch-run` and `nightly`; the full Tailscale engine integration suite passed in branch-run 51834494559 and real cleanup deletion passed in cleanup run 51834479298 (#110 closed). A `branch-run` approval is still needed for each manual run | #6's real-API proof, #10's real Tailscale round-trip proof, #13's nightly tier |
-| **Done except confirming no agent write on the GHCR package (2026-12-26):** `bulkhead-labs/homebrew-tap-tailsuite` with ruleset; public `ghcr.io/bulkhead-labs/tailsuite` package; private org-owned GitHub App `tailsuite-release` installed only on the tap (Contents write; App ID in `release.yml`; private key as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in `release`; rotate at least every 90 days and immediately if exposed — keys do not expire; [0047](decisions/0047-github-app-tap-token.md)); `GHCR_TOKEN` (classic PAT `write:packages` owned by the tag pusher) in `release`; the branch `packages: write` refusal test passed; the agent's temporary tap write revoked; and the first tag `v0.1.0` released (release, verify and published jobs passed). Confirming no agent write on the package remains to be recorded | #2 (release) |
+| **Done (2026-12-27):** `bulkhead-labs/homebrew-tap-tailsuite` with ruleset; public `ghcr.io/bulkhead-labs/tailsuite` package; private org-owned GitHub App `tailsuite-release` installed only on the tap (Contents write; App ID in `release.yml`; private key as `TAILSUITE_RELEASE_APP_PRIVATE_KEY` in `release`; rotate at least every 90 days and immediately if exposed — keys do not expire; [0047](decisions/0047-github-app-tap-token.md)); `GHCR_TOKEN` (classic PAT `write:packages` owned by the tag pusher) in `release`; the branch `packages: write` refusal test passed; the agent's temporary tap write revoked; and the first tag `v0.1.0` released (release, verify and published jobs passed). The agent has no write on the GHCR package (maintainer confirmed 2026-12-27) | #2 (release) |
 
 **Order:**
 
@@ -271,8 +272,8 @@ run by the maintainer.
      `tailscale`-tagged round trip skips without credentials. The
      user-journey step is defined in 0044 and wired in #117
      ([0046](decisions/0046-journey-suite-and-ci-triggers.md)); the real
-     Tailscale credential proof passed in #110; the nightly schedule with
-     credentials is unproven until its next run.
+     Tailscale credential proof passed in #110; the scheduled nightly
+     Tailscale workflow passed on 2026-12-26 and 2026-12-27.
 4. **#6**, the Tailscale engine: done (2026-12-21,
    [0043](decisions/0043-tailscale-engine-and-cleanup.md)). One
    API-only tailnet per run named `tailsuite-<runID>`, users lowered to
@@ -301,8 +302,8 @@ run by the maintainer.
    `GHCR_TOKEN` (confirmed by the maintainer 2026-12-25), the branch
    `packages: write` refusal test and the agent's temporary tap write
    revocation (`push: false` confirmed) are in place; **v0.1.0** was released
-   on 2026-12-26 and its release, verify and published jobs passed;
-   confirming the agent has no write on the package remains to be recorded.
+   on 2026-12-26 and its release, verify and published jobs passed; the
+   agent has no write on the GHCR package (maintainer confirmed 2026-12-27).
 6. **#13**, the user-journey suite and CI triggers: merged in #117
    (2026-12-22, [0046](decisions/0046-journey-suite-and-ci-triggers.md)).
    The GoReleaser snapshot archive is verified (checksums, snapshot
@@ -315,8 +316,8 @@ run by the maintainer.
    PASS; 5 pending SKIPPED), matched the committed sanitized fixture and
    passed `TestBareGrantsCompiledFilter` (#121, #122, #124 and #126
    closed). The full engine integration suite and real cleanup deletion
-   passed on 2026-12-25 (#110 closed); the nightly schedule with
-   credentials is still unproven until its next run; the release
+   passed on 2026-12-25 (#110 closed); the scheduled nightly runs on
+   2026-12-26 and 2026-12-27 passed; the release
    `published` matrix passed on v0.1.0 (2026-12-26);
    import/deploy steps stay explicit unproven SKIPPED stubs tied to
    #36/#33/#34.

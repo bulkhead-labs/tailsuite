@@ -16,9 +16,11 @@ the lockdown works on every pull request, and deploys it through OpenTofu.
 > `export tofu` work on headscale and, with the test organization's OAuth
 > client in `TAILSCALE_OAUTH_CLIENT_ID/SECRET`, on Tailscale throwaway
 > tailnets (`--engine tailscale` or a profile that names it). On `main`,
-> not yet in a release, `test` also checks every device pair on every
-> declared port ([0048](docs/decisions/0048-matrix-run.md)), and `init` has
-> the `wide-open` template. The user-journey suite and its CI tiers are built
+> not yet in a release, `test` also sends UDP and pings
+> ([0049](docs/decisions/0049-udp-and-icmp-probes.md)) and checks every
+> device pair on every declared port
+> ([0048](docs/decisions/0048-matrix-run.md)), and `init` has the
+> `wide-open` template. The user-journey suite and its CI tiers are built
 > ([0046](docs/decisions/0046-journey-suite-and-ci-triggers.md)); its
 > import and deploy steps remain explicitly unproven stubs until those
 > milestones land. Follow along on the
@@ -41,7 +43,7 @@ tailsuite init --template startup   # a project folder you own; --nix for a pinn
                                     # or --template wide-open: the same devices, with everything allowed
 tailsuite up                        # the lab plus a local UI in your browser, until Ctrl-C
                                     # press Run the tests on the page, or in another terminal:
-tailsuite test --profile pr         # (in another terminal) real SSH, HTTP(S), TCP and more; allow and deny, both proven
+tailsuite test --profile pr         # (in another terminal) real HTTP, TCP, UDP and pings today; allow and deny, both proven
 tailsuite export tofu [dest]        # write tofu/ from the declared model (the shipped module and tagged devices)
 tailsuite import tailscale          # read-only: your tailnet as a project, with OpenTofu
 tailsuite deploy                    # lab tests → tofu plan → blast-radius diff → apply
@@ -58,6 +60,10 @@ see every declared path open, then narrow the policy and watch paths close.
   never as a pass.
 - **Every deny has a positive control.** A dead service looks exactly like
   a blocked one, so each deny is paired with proof that the target is alive.
+- **Silence alone never proves a deny.** A dropped UDP packet looks like a
+  lost one. A deny also needs the target's own packet filter to hold nothing
+  that would let the traffic in, and proof over the same protocol that the
+  target is alive.
 - **Every path, not only the ones you thought to test.** After your tests,
   `tailsuite test` tries every pair of devices on every port `lab.yaml`
   declares, and says which are open, which are closed, and which this lab

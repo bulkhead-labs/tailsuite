@@ -4,7 +4,9 @@ Status: **accepted** (2026-10-25). Settles #16, and how results that
 couldn't be proven affect CI (asked under #17). The maintainer settled the
 product questions on 2026-10-25. The implementation details are this
 record's. Refines the `profiles` sketch in
-[0014](0014-tailnet-model-and-project-layout.md)'s `lab.yaml`.
+[0014](0014-tailnet-model-and-project-layout.md)'s `lab.yaml`. Amended by
+[0049](0049-udp-and-icmp-probes.md): `probe: udp` and `probe: icmp`, and how
+the two halves of a policy test are proven.
 
 ## Context
 
@@ -78,6 +80,8 @@ tests:
 - **The probe:** the real protocol of whatever listens on that port,
   taken from `lab.yaml`'s `listen:` entries (HTTP, SSH, Postgres…).
   - `probe: tcp` forces a bare connection, and later `udp` and `icmp`.
+    **Built in 0049:** a port with a TCP and a UDP listener needs a
+    `probe:`, and `probe: icmp` takes no port.
   - A test aimed at a port where nothing listens in the lab fails to load,
     and says which `listen:` entry to add.
   - **A test without `ssh:` asserts network access**, even on an SSH
@@ -135,13 +139,15 @@ tests:
   - Anything in between is UNKNOWN.
   - Until a protocol's probe exists (UDP and ICMP come after M1), that
     half is UNKNOWN. A `deny` with an omitted `proto` is therefore UNKNOWN
-    in M1, never a PASS on TCP alone.
+    in M1, never a PASS on TCP alone. **Built in 0049:** both halves are
+    probed, each with its own control.
 - **A policy test whose identity matches no lab device is UNKNOWN**,
   naming the identity. The user didn't write it for the lab, so it
   doesn't stop the suite from loading.
 - **A policy test aimed at a port where nothing listens is UNKNOWN**, for
   the same reason, and says which `listen:` entry to add. Once UDP probes
-  exist, that also applies to each protocol half.
+  exist, that also applies to each protocol half. **It does since 0049**
+  (`no-listener`).
 - **Engines never run the policy's tests.** The engines' copies of the
   policy leave them out, because tailsuite runs them itself (0016).
 - **Copying tests into the policy happens only when the user asks.**
@@ -324,7 +330,8 @@ That moves to #32 (M2), where the pack is built. It will probably need:
 - **`expect: check` is provable only on headscale** until Tailscale's
   throwaway tailnets hold human users (#21).
 - **In M1, a policy `deny` with an omitted `proto` is UNKNOWN**, until UDP
-  probes exist.
+  probes exist. **Since 0049** it can pass, when `lab.yaml` declares the
+  port over both.
 - **A green run can still carry unproven tests** under the default. The
   separate list, the never-proven warning, and failing a run that proved
   nothing keep that visible.

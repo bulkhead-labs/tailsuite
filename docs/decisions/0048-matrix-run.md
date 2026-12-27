@@ -13,6 +13,8 @@ Status: **accepted** (2026-12-27). Built in #138. Amends:
   IP sets and app grants (#144), and pinned addresses on headscale (#67),
   are M4, not M2.
 
+Amended by [0049](0049-udp-and-icmp-probes.md): a declared UDP port has cells too.
+
 Adds to [0015](0015-test-file-labels-profiles.md) (what a narrowed run
 leaves out, and that a cell never changes the exit code),
 [0038](0038-page-runs.md) (the page's count includes the cells) and
@@ -230,7 +232,7 @@ All on a real headscale 0.29.6 lab with the `startup` template, on
 - **A page run whose tests end after 8½ minutes gets a shorter matrix.**
   After 13½ minutes it gets none: no cell is proven.
 - **Undeclared ports and ICMP have no cell**, and nor does UDP until #56
-  adds listeners and probes for it.
+  adds listeners and probes for it. **It does since 0049.**
 - **Every pair is probed.** Grouping like devices is #22.
 - **A narrowed run has no matrix**, so a diff (#140) must say "not
   checked" there, never show an empty one.

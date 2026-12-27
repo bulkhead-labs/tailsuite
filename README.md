@@ -17,8 +17,8 @@ the lockdown works on every pull request, and deploys it through OpenTofu.
 > client in `TAILSCALE_OAUTH_CLIENT_ID/SECRET`, on Tailscale throwaway
 > tailnets (`--engine tailscale` or a profile that names it). On `main`,
 > not yet in a release, `test` also checks every device pair on every
-> declared port ([0048](docs/decisions/0048-matrix-run.md)). The
-> user-journey suite and its CI tiers are built
+> declared port ([0048](docs/decisions/0048-matrix-run.md)), and `init` has
+> the `wide-open` template. The user-journey suite and its CI tiers are built
 > ([0046](docs/decisions/0046-journey-suite-and-ci-triggers.md)); its
 > import and deploy steps remain explicitly unproven stubs until those
 > milestones land. Follow along on the
@@ -38,6 +38,7 @@ between what a policy says and what a network does.
 
 ```
 tailsuite init --template startup   # a project folder you own; --nix for a pinned dev shell
+                                    # or --template wide-open: the same devices, with everything allowed
 tailsuite up                        # the lab plus a local UI in your browser, until Ctrl-C
                                     # press Run the tests on the page, or in another terminal:
 tailsuite test --profile pr         # (in another terminal) real SSH, HTTP(S), TCP and more; allow and deny, both proven
@@ -45,6 +46,11 @@ tailsuite export tofu [dest]        # write tofu/ from the declared model (the s
 tailsuite import tailscale          # read-only: your tailnet as a project, with OpenTofu
 tailsuite deploy                    # lab tests → tofu plan → blast-radius diff → apply
 ```
+
+There are two templates, both synthetic. `startup` is a small team's
+policy, with tests for what it allows and blocks. `wide-open` has the same
+devices under the allow-all rule a new tailnet starts with: run its tests,
+see every declared path open, then narrow the policy and watch paths close.
 
 - **Real, not mocked.** Real `tailscaled` in containers, on a real control
   plane: [headscale](https://github.com/juanfont/headscale), or a throwaway

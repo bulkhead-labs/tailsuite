@@ -1,6 +1,6 @@
 # 0030: The CLI, and how its commands share a lab
 
-Status: **accepted** (2026-10-26); amended by [0033](0033-up-start-and-stop-options.md) and [0032](0032-the-opentofu-module.md) (`init` writes `tofu/tailsuite.tf`; `upgrade tofu` is built), and by [0038](0038-page-runs.md) (`up` can also run the suite, in its own process). Amended by [0043](0043-tailscale-engine-and-cleanup.md): both engines are built, a `test` attaching to a Tailscale lab is read-only and refuses a changed policy by its recorded hash and marker, and `down --run` cannot delete a leaked Tailscale tailnet (the nightly cleanup job does). Amended by [0044](0044-tofu-export-and-roundtrip.md): `export tofu` is built, with its source/destination flags, overwrite rules and output. Amended by [0048](0048-matrix-run.md): `test` also runs the matrix, and `StillHolds` is asked twice. Settles #12. Amends
+Status: **accepted** (2026-10-26); amended by [0033](0033-up-start-and-stop-options.md) and [0032](0032-the-opentofu-module.md) (`init` writes `tofu/tailsuite.tf`; `upgrade tofu` is built), and by [0038](0038-page-runs.md) (`up` can also run the suite, in its own process). Amended by [0043](0043-tailscale-engine-and-cleanup.md): both engines are built, a `test` attaching to a Tailscale lab is read-only and refuses a changed policy by its recorded hash and marker, and `down --run` cannot delete a leaked Tailscale tailnet (the nightly cleanup job does). Amended by [0044](0044-tofu-export-and-roundtrip.md): `export tofu` is built, with its source/destination flags, overwrite rules and output. Amended by [0048](0048-matrix-run.md): `test` also runs the matrix, and `StillHolds` is asked twice. Updated 2026-12-27 (#139): `init` has a second template, `wide-open`. Settles #12. Amends
 [0019](0019-docker-sandbox.md) and [0020](0020-node-agent.md): the lab
 outlives `test`, not `up`, which holds it until Ctrl-C. Names the commands
 [0014](0014-tailnet-model-and-project-layout.md) and
@@ -27,10 +27,24 @@ outlives `test`, not `up`, which holds it until Ctrl-C. Names the commands
 
 ### The commands
 
-- **`tailsuite init --template startup [--nix] [dir]`** writes the
+- **`tailsuite init [--template <name>] [--nix] [dir]`** writes a
   template embedded in the binary (`internal/templates`): `policy.hujson`,
   `lab.yaml` with its profiles, `tests/`, `tofu/tailnet.auto.tfvars` and a
   `.gitignore` for `.tailsuite/`. `tofu/tailsuite.tf` arrives with #9.
+  - There are two (2026-12-27, #139): **`startup`**, the default, and
+    **`wide-open`**, a team that never changed the policy a new tailnet
+    starts with. They have the same devices, tags, users and ports, so
+    their results compare path by path.
+  - `wide-open` writes allow-all as one grant, `*` to `*` on `*`.
+    Tailscale's [grant examples](https://tailscale.com/docs/reference/examples/grants)
+    give that as the default policy (read 2026-12-27). A policy with no
+    rules section also allows everything, but a reader wouldn't see it.
+  - It has no `ssh` section, though the documented default ACL policy has
+    one: the lab can't prove SSH until M3
+    ([#59](https://github.com/bulkhead-labs/tailsuite/issues/59)).
+  - Both its tests pass, so a failed test isn't the first thing a user
+    sees. A deny test can only fail there, so one ships commented out, as
+    the user's next step.
   - It writes nothing if any of its files is already there, except
     `.gitignore`: an existing one, as in a new repository, gets the lines
     it lacks.

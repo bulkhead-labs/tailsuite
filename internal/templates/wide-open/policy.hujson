@@ -1,0 +1,10 @@
+// Synthetic: the wide-open template. A small startup that tagged its
+// servers and never changed the rule a new tailnet starts with.
+{
+	"groups": {"group:eng": ["alice@example.com", "bob@example.com"]},
+	"tagOwners": {"tag:prod": ["autogroup:admin"], "tag:db": ["autogroup:admin"]},
+	"grants": [
+		// Allow all: every device reaches every other device, on every port.
+		{"src": ["*"], "dst": ["*"], "ip": ["*"]},
+	],
+}

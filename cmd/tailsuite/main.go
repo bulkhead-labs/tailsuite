@@ -32,7 +32,11 @@ const usage = `tailsuite proves what your tailnet allows, with real traffic.
 
 Usage:
 
-  tailsuite init --template startup [--nix] [dir]   write a project folder
+  tailsuite init [--template <name>] [--nix] [dir]
+                                                    write a project folder from a
+                                                    template: startup (the default),
+                                                    or wide-open, which allows
+                                                    everything
   tailsuite up [--profile <name>] [--engine <name>] [--detach] [--clean]
                [--no-browser] [--no-redirect-file]
                                                     start the lab and the local UI;

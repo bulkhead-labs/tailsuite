@@ -57,7 +57,7 @@ func TestInitUpTestDown(t *testing.T) {
 	if own.Summary.Pass == 0 || own.Summary.Fail != 0 {
 		t.Errorf("the template's suite: %+v", own.Summary)
 	}
-	checkTemplateMatrix(t, "test's own lab", own)
+	checkTemplateMatrix(t, "test's own lab", own, startupCells)
 	if _, ok, _ := readState(dir); ok {
 		t.Error("test's own lab left a lab state")
 	}
@@ -88,7 +88,7 @@ func TestInitUpTestDown(t *testing.T) {
 	if onUp.Summary != own.Summary {
 		t.Errorf("on the lab that's up: %+v; on its own lab: %+v", onUp.Summary, own.Summary)
 	}
-	checkTemplateMatrix(t, "up's lab", onUp)
+	checkTemplateMatrix(t, "up's lab", onUp, startupCells)
 	if code, _, _ := runCmd(t, "test", "--dir", dir, "--strict"); code != 2 {
 		t.Errorf("test --strict with unproven results: exit %d, want 2", code)
 	}
@@ -124,7 +124,7 @@ func TestInitUpTestDown(t *testing.T) {
 	if page.Summary != own.Summary || page.Exit != own.Exit {
 		t.Errorf("page run on up's lab: %+v exit %d; test's own lab: %+v exit %d", page.Summary, page.Exit, own.Summary, own.Exit)
 	}
-	checkTemplateMatrix(t, "the page's run", page)
+	checkTemplateMatrix(t, "the page's run", page, startupCells)
 
 	// One test by exact name: only it runs, and the others are skipped by
 	// the test flag.
@@ -308,8 +308,19 @@ func TestInitUpTestDown(t *testing.T) {
 	}
 }
 
-// checkTemplateMatrix checks the nine paths of the startup template.
-func checkTemplateMatrix(t *testing.T, what string, r runner.Run) {
+// startupCells are the nine paths of the startup template on headscale,
+// which refuses its IP set.
+var startupCells = map[string]runner.CellState{
+	"laptop>server:80": runner.CellOpen, "bobs-laptop>server:80": runner.CellOpen, "server>db:5432": runner.CellOpen,
+	"laptop>db:5432": runner.CellClosed, "db>server:80": runner.CellClosed,
+	"laptop>server:9000": runner.CellClosed, "db>server:9000": runner.CellClosed,
+	"bobs-laptop>db:5432": runner.CellRefused, "bobs-laptop>server:9000": runner.CellRefused,
+}
+
+// checkTemplateMatrix checks a template's paths, and that the lab proved
+// each one: the destination itself answered on an open path, and a live
+// control stands behind a closed one.
+func checkTemplateMatrix(t *testing.T, what string, r runner.Run, want map[string]runner.CellState) {
 	t.Helper()
 	if r.Matrix == nil || r.Matrix.Summary == nil {
 		t.Errorf("%s: no matrix: %+v", what, r.Matrix)
@@ -317,19 +328,130 @@ func checkTemplateMatrix(t *testing.T, what string, r runner.Run) {
 	}
 	got := map[string]runner.CellState{}
 	for _, c := range r.Matrix.Cells {
-		got[fmt.Sprintf("%s>%s:%d", c.From, c.To, c.Port)] = c.State
-	}
-	want := map[string]runner.CellState{
-		"laptop>server:80": runner.CellOpen, "bobs-laptop>server:80": runner.CellOpen, "server>db:5432": runner.CellOpen,
-		"laptop>db:5432": runner.CellClosed, "db>server:80": runner.CellClosed,
-		"laptop>server:9000": runner.CellClosed, "db>server:9000": runner.CellClosed,
-		"bobs-laptop>db:5432": runner.CellRefused, "bobs-laptop>server:9000": runner.CellRefused,
+		path := fmt.Sprintf("%s>%s:%d", c.From, c.To, c.Port)
+		got[path] = c.State
+		if c.State == runner.CellOpen && (c.Outcome == nil || c.Outcome.Peer != c.To) {
+			t.Errorf("%s: %s is open, but %s didn't answer: %+v", what, path, c.To, c.Outcome)
+		}
+		if c.State == runner.CellClosed && (c.Control == nil || !c.Control.Alive) {
+			t.Errorf("%s: %s is closed with no live control: %+v", what, path, c.Control)
+		}
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("%s: the matrix is %v, want %v", what, got, want)
 	}
-	if s := *r.Matrix.Summary; s != (runner.MatrixSummary{Open: 3, Closed: 4, Refused: 2}) {
-		t.Errorf("%s: matrix summary %+v", what, s)
+	var sum runner.MatrixSummary
+	for _, s := range want {
+		switch s {
+		case runner.CellOpen:
+			sum.Open++
+		case runner.CellClosed:
+			sum.Closed++
+		case runner.CellUnknown:
+			sum.Unknown++
+		case runner.CellRefused:
+			sum.Refused++
+		}
+	}
+	if s := *r.Matrix.Summary; s != sum {
+		t.Errorf("%s: matrix summary %+v, want %+v", what, s, sum)
+	}
+}
+
+// The wide-open template, as its user meets it: every path open, then the
+// test its comments offer, which fails, then a narrower policy, which
+// passes that test and closes the paths nobody asked for.
+func TestWideOpenTemplate(t *testing.T) {
+	if len(agentbin.Embedded()) == 0 {
+		t.Fatal(agentbin.ErrNotEmbedded)
+	}
+	dir := initTemplate(t, "wide-open")
+	t.Cleanup(func() {
+		if st, ok, _ := readState(dir); ok {
+			runCmd(t, "down", "--run", st.Run)
+		}
+	})
+	stop, _, _ := startUp(t, dir)
+	st, ok, err := readState(dir)
+	if !ok || err != nil {
+		t.Fatalf("up left no lab state: %v", err)
+	}
+	test := func(what string, exit int, want runner.Summary) runner.Run {
+		t.Helper()
+		code, out, errOut := runCmd(t, "test", "--dir", dir, "--json", "--strict")
+		if code != exit {
+			t.Fatalf("%s: exit %d, want %d\n%s\n%s", what, code, exit, out, errOut)
+		}
+		if strings.Contains(errOut, "starting one") {
+			t.Fatalf("%s: test started its own lab with up's running: %s", what, errOut)
+		}
+		r := results(t, out)
+		if r.Summary != want || len(r.Warnings) != 0 {
+			t.Errorf("%s: %+v, warnings %q; want %+v and none", what, r.Summary, r.Warnings, want)
+		}
+		return r
+	}
+
+	open := map[string]runner.CellState{}
+	for path := range startupCells { // the same devices and ports
+		open[path] = runner.CellOpen
+	}
+	checkTemplateMatrix(t, "as shipped", test("as shipped", 0, runner.Summary{Pass: 2}), open)
+
+	// The deny test the template offers, uncommented as an editor does it:
+	// "# " comes off each line of the file's last paragraph, which must hold
+	// the test and none of the prose above it.
+	const deny = "laptops can't reach the database"
+	edit(t, filepath.Join(dir, "tests", "wide-open.yaml"), func(s string) string {
+		i := strings.LastIndex(s, "\n\n")
+		return s[:i+1] + strings.ReplaceAll(s[i+1:], "\n# ", "\n")
+	})
+	r := test("with the deny test", 1, runner.Summary{Pass: 2, Fail: 1})
+	checkTemplateMatrix(t, "with the deny test", r, open)
+	for _, tr := range r.Tests {
+		if (tr.Name == deny) != (tr.Result == runner.Fail) {
+			t.Errorf("with the deny test: %q is %s; want only %q to fail", tr.Name, tr.Result, deny)
+		}
+	}
+
+	// Narrowed to startup's first two grants. Paths that close on this lab
+	// show that open came from the policy, not from a lab that lets
+	// everything through.
+	edit(t, filepath.Join(dir, "policy.hujson"), func(s string) string {
+		return strings.Replace(s, `{"src": ["*"], "dst": ["*"], "ip": ["*"]},`,
+			`{"src": ["group:eng"], "dst": ["tag:prod"], "ip": ["tcp:80"]},
+		{"src": ["tag:prod"], "dst": ["tag:db"], "ip": ["tcp:5432"]},`, 1)
+	})
+	checkTemplateMatrix(t, "narrowed", test("narrowed", 0, runner.Summary{Pass: 3}), map[string]runner.CellState{
+		"laptop>server:80": runner.CellOpen, "bobs-laptop>server:80": runner.CellOpen, "server>db:5432": runner.CellOpen,
+		"laptop>db:5432": runner.CellClosed, "bobs-laptop>db:5432": runner.CellClosed, "db>server:80": runner.CellClosed,
+		"laptop>server:9000": runner.CellClosed, "bobs-laptop>server:9000": runner.CellClosed, "db>server:9000": runner.CellClosed,
+	})
+
+	if code := stop(); code != 0 {
+		t.Fatalf("up after Ctrl-C: exit %d", code)
+	}
+	if _, ok, _ := readState(dir); ok {
+		t.Error("up left the lab state")
+	}
+	if alive, err := runAlive(context.Background(), st.Run); alive || err != nil {
+		t.Errorf("run %s after up stopped: alive %v, %v", st.Run, alive, err)
+	}
+}
+
+// edit rewrites a project's file, and fails if that changes nothing.
+func edit(t *testing.T, path string, change func(string) string) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := change(string(b))
+	if next == string(b) {
+		t.Fatalf("%s has nothing to change:\n%s", path, b)
+	}
+	if err := os.WriteFile(path, []byte(next), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 

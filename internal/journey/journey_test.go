@@ -29,8 +29,8 @@ func noPendingProbe(context.Context, string) (bool, string, error) {
 }
 
 func TestRequiredRegistry(t *testing.T) {
-	if len(RequiredSteps) != 7 {
-		t.Fatalf("required steps = %d, want 7", len(RequiredSteps))
+	if len(RequiredSteps) != 8 {
+		t.Fatalf("required steps = %d, want 8", len(RequiredSteps))
 	}
 	seen := map[string]bool{}
 	for _, s := range RequiredSteps {
@@ -80,11 +80,11 @@ func TestExecuteAllPassAndPendingStubs(t *testing.T) {
 	if !rep.OK {
 		t.Fatalf("report not OK: %+v", rep)
 	}
-	wantLine := "implemented 7/7 PASS; pending 5 SKIPPED (not proven)"
+	wantLine := "implemented 8/8 PASS; pending 5 SKIPPED (not proven)"
 	if rep.SummaryLine != wantLine {
 		t.Errorf("summary line = %q, want %q", rep.SummaryLine, wantLine)
 	}
-	if rep.Summary.Passed != 7 || rep.Summary.Failed != 0 || rep.Summary.Pending != 5 || rep.Summary.PendingListed != 5 {
+	if rep.Summary.Passed != 8 || rep.Summary.Failed != 0 || rep.Summary.Pending != 5 || rep.Summary.PendingListed != 5 {
 		t.Errorf("summary = %+v", rep.Summary)
 	}
 	for _, s := range rep.Steps {
@@ -133,7 +133,7 @@ func TestExecuteFailsWhenRequiredFails(t *testing.T) {
 	if rep.OK {
 		t.Fatal("report OK with a failed required step")
 	}
-	if rep.Summary.Passed != 6 || rep.Summary.Failed != 1 || rep.SummaryLine != "implemented 6/7 PASS; pending 5 SKIPPED (not proven)" {
+	if rep.Summary.Passed != 7 || rep.Summary.Failed != 1 || rep.SummaryLine != "implemented 7/8 PASS; pending 5 SKIPPED (not proven)" {
 		t.Errorf("summary = %+v line %q", rep.Summary, rep.SummaryLine)
 	}
 	if !strings.Contains(rep.Error, "test_json") || !strings.Contains(rep.Error, "boom") {
@@ -184,7 +184,7 @@ func TestExecuteQuarantineReportsSkippedWithIssue(t *testing.T) {
 	if ran {
 		t.Error("quarantined step ran")
 	}
-	if !rep.OK || rep.Summary.Passed != 6 || rep.Summary.Quarantined != 1 {
+	if !rep.OK || rep.Summary.Passed != 7 || rep.Summary.Quarantined != 1 {
 		t.Errorf("report = %+v", rep.Summary)
 	}
 	for _, s := range rep.Steps {

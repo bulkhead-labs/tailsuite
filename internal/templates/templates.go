@@ -15,7 +15,7 @@ import (
 
 // all: keeps the dotfiles, such as .gitignore.
 //
-//go:embed all:startup
+//go:embed all:startup all:wide-open
 var files embed.FS
 
 // Names lists the templates.

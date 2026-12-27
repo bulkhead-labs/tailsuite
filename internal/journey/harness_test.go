@@ -41,6 +41,15 @@ var (
 // to the web tier, and the web tier to the database.
 var templatePaths = []string{"bobs-laptop > server:80", "laptop > server:80", "server > db:5432"}
 
+// wideOpenPaths are the wide-open template's open paths: all nine. It has
+// the startup template's devices and ports, and a policy that allows all.
+var wideOpenPaths = []string{
+	"bobs-laptop > db:5432", "bobs-laptop > server:80", "bobs-laptop > server:9000",
+	"db > server:80", "db > server:9000",
+	"laptop > db:5432", "laptop > server:80", "laptop > server:9000",
+	"server > db:5432",
+}
+
 // openPaths lists a full run's open paths, sorted. A cell for each declared
 // path must be there, and settled one way or the other.
 func openPaths(r runner.Run) ([]string, error) {
@@ -468,6 +477,47 @@ func TestUserJourney(t *testing.T) {
 				}
 				ev, _ := json.Marshal(map[string]any{"exit": r.Exit, "summary": r.Summary, "failedTests": fails, "matrix": r.Matrix.Summary, "opened": opened})
 				return fmt.Sprintf("exit 1; deny test %q FAIL; failed tests: %s; %s is now open", denyTest, strings.Join(fails, ", "), opened), ev, nil
+			},
+		},
+		{
+			Name: "wide_open_template",
+			Run: func(ctx context.Context) (string, json.RawMessage, error) {
+				const what = "test --json --strict on the wide-open template"
+				open := filepath.Join(work, "wide-open")
+				registerProject(open)
+				res, err := runBin(ctx, bin, root, time.Minute, "init", "--template", "wide-open", open)
+				if err != nil {
+					return "", nil, err
+				}
+				if err := requireOK(res, "init --template wide-open"); err != nil {
+					return "", nil, err
+				}
+				res, err = runBin(ctx, bin, open, 8*time.Minute, "test", "--dir", open, "--engine", engineName, "--json", "--strict")
+				if err != nil {
+					return "", nil, err
+				}
+				if err := requireOK(res, what); err != nil {
+					return "", nil, err
+				}
+				r, err := parseRun(res.stdout, what)
+				if err != nil {
+					return "", nil, err
+				}
+				if want := (runner.Summary{Pass: 2}); r.Summary != want {
+					return "", nil, fmt.Errorf("%s: summary = %+v, want %+v", what, r.Summary, want)
+				}
+				paths, err := openPaths(r)
+				if err != nil {
+					return "", nil, err
+				}
+				if !slices.Equal(paths, wideOpenPaths) {
+					return "", nil, fmt.Errorf("%s: open paths are %q, want %q (matrix %+v)", what, paths, wideOpenPaths, *r.Matrix.Summary)
+				}
+				if _, err := os.Stat(filepath.Join(open, ".tailsuite", "lab.json")); !errors.Is(err, fs.ErrNotExist) {
+					return "", nil, fmt.Errorf("%s: its own lab left lab.json: %v", what, err)
+				}
+				ev, _ := json.Marshal(map[string]any{"summary": r.Summary, "exit": r.Exit, "matrix": r.Matrix.Summary})
+				return fmt.Sprintf("exit 0 under --strict, %d passed; %d of %d paths open", r.Summary.Pass, len(paths), len(r.Matrix.Cells)), ev, nil
 			},
 		},
 		{

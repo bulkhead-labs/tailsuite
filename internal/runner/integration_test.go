@@ -58,6 +58,7 @@ type fixture struct {
 	lab     engine.Lab
 	project *project.Project
 	planned func() []suite.Planned
+	matrix  func() *suite.Matrix
 }
 
 func startLab(t *testing.T, extra ...suite.Test) *fixture {
@@ -100,7 +101,8 @@ func startLab(t *testing.T, extra ...suite.Test) *fixture {
 		}
 		return pl
 	}
-	return &fixture{sb: sb, lab: lab, project: p, planned: planned}
+	matrix := func() *suite.Matrix { return suite.BuildMatrix(p, e.Capabilities(), low, suite.Options{}) }
+	return &fixture{sb: sb, lab: lab, project: p, planned: planned, matrix: matrix}
 }
 
 func (f *fixture) config() Config {
@@ -290,4 +292,209 @@ func node(t *testing.T, f *fixture, name string) engine.Node {
 	}
 	t.Fatalf("no node %s", name)
 	return engine.Node{}
+}
+
+// The startup project's matrix, on a real lab: nine paths, three open.
+func TestTheStartupMatrix(t *testing.T) {
+	f := startLab(t)
+	cfg := f.config()
+	cfg.Matrix = f.matrix()
+	cfg.Holds = f.lab.(*headscale.Lab).StillHolds
+	run, err := Execute(context.Background(), cfg, f.planned())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// saw is how the traffic ended. A cell with a control was blocked: with
+	// no route when the policy gives the two devices no path at all, and
+	// with a drop when it gives them another.
+	const answered, dropped, noRoute = "answered", "dropped", "no route"
+	want := map[string]struct {
+		state   CellState
+		saw     string
+		control string
+	}{
+		"laptop>server:80":        {CellOpen, answered, ""},
+		"bobs-laptop>server:80":   {CellOpen, answered, ""},
+		"server>db:5432":          {CellOpen, answered, ""},
+		"laptop>db:5432":          {CellClosed, noRoute, "server"},
+		"db>server:80":            {CellClosed, dropped, "bobs-laptop"},
+		"laptop>server:9000":      {CellClosed, dropped, "server"}, // nobody may reach it, so the server itself
+		"db>server:9000":          {CellClosed, dropped, "server"},
+		"bobs-laptop>db:5432":     {CellRefused, noRoute, ""},
+		"bobs-laptop>server:9000": {CellRefused, dropped, ""},
+	}
+	if len(run.Matrix.Cells) != len(want) {
+		t.Errorf("%d cells, want %d", len(run.Matrix.Cells), len(want))
+	}
+	for p, w := range want {
+		c := cellAt(t, run, p)
+		if c.State != w.state {
+			t.Errorf("%s is %s (%s %s), want %s", p, c.State, c.Cause, c.Reason, w.state)
+			continue
+		}
+		saw := "nothing"
+		if c.Outcome != nil {
+			switch {
+			case c.Outcome.Outcome == agent.Success && c.Outcome.Peer == c.To:
+				saw = answered
+			case c.Outcome.Outcome == agent.Timeout && !c.Outcome.Connected:
+				saw = dropped
+			case strings.Contains(c.Outcome.Detail, "network is unreachable"):
+				saw = noRoute
+			}
+		}
+		if saw != w.saw {
+			t.Errorf("%s saw %s (%+v), want %s", p, saw, c.Outcome, w.saw)
+		}
+		if w.control == "" {
+			if c.Control != nil {
+				t.Errorf("%s is %s with the control %+v", p, c.State, c.Control)
+			}
+		} else if c.Control == nil || !c.Control.Alive || c.Control.From != w.control || c.Control.Outcome == nil || c.Control.Outcome.Peer != c.To {
+			t.Errorf("%s's control: %+v, want %s, answered by %s", p, c.Control, w.control, c.To)
+		}
+		if w.state == CellRefused && (c.Cause != "engine" || len(c.Refusals) != 1 || c.Refusals[0].Rule != "/grants/2") {
+			t.Errorf("%s is refused for %q %+v, want the IP set's rule", p, c.Cause, c.Refusals)
+		}
+	}
+	if want := (MatrixSummary{Open: 3, Closed: 4, Refused: 2}); *run.Matrix.Summary != want {
+		t.Errorf("summary %+v, want %+v", *run.Matrix.Summary, want)
+	}
+
+	// The same tests on the same lab with no matrix: the same results.
+	cfg.Matrix = nil
+	without, err := Execute(context.Background(), cfg, f.planned())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.Matrix = nil
+	if diffs := Compare(without, run); diffs != nil || run.Exit != 0 {
+		t.Errorf("the matrix changed the tests' run (exit %d): %q", run.Exit, diffs)
+	}
+}
+
+// A dead service never reads as closed (0001), as in
+// TestADeadServiceIsNeverADeny: db resets every connection to 5432, its
+// own included, while its listener stays declared.
+func TestMatrixDeadServiceIsNeverClosed(t *testing.T) {
+	f := startLab(t)
+	var out strings.Builder
+	code, err := f.sb.Exec(context.Background(), node(t, f, "db").Sandbox, sandbox.ExecSpec{
+		Cmd:    []string{"iptables", "-I", "INPUT", "-p", "tcp", "--dport", "5432", "-j", "REJECT", "--reject-with", "tcp-reset"},
+		Stdout: &out, Stderr: &out,
+	})
+	if err != nil || code != 0 {
+		t.Fatalf("iptables: %d %v %s", code, err, out.String())
+	}
+	cfg := f.config()
+	cfg.Matrix = f.matrix()
+	run, err := Execute(context.Background(), cfg, f.planned())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := cellAt(t, run, "laptop>db:5432"); c.State != CellUnknown || c.Cause != "control-dead" || c.Control == nil || c.Control.Alive {
+		t.Errorf("laptop to a dead service: %+v control %+v", c, c.Control)
+	}
+	if c := cellAt(t, run, "server>db:5432"); c.State != CellUnknown || c.Cause != "target-refused" {
+		t.Errorf("server to a dead service: %+v", c)
+	}
+	for _, c := range run.Matrix.Cells {
+		if c.To == "db" && (c.State == CellClosed || c.State == CellOpen) {
+			t.Errorf("%s to a dead service is %s", c.From, c.State)
+		}
+	}
+	// The server's ports are as they were.
+	if s := run.Matrix.Summary; s.Open != 2 || s.Closed != 3 || s.Unknown != 2 || s.Refused != 2 {
+		t.Errorf("summary %+v", *s)
+	}
+}
+
+// Listeners another process changes once the tests are done take back the
+// cells to that node, and no test's result: here db's are closed.
+func TestMatrixChangedListenersAreUnknown(t *testing.T) {
+	f := startLab(t)
+	cfg := f.config()
+	cfg.Matrix = f.matrix()
+	cfg.afterTests = func() {
+		s, err := control.Start(context.Background(), f.sb, node(t, f, "db").Sandbox)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = s.Close() }()
+		if _, _, err := s.SetListeners(context.Background(), []agent.Listener{}); err != nil {
+			t.Error(err)
+		}
+	}
+	run, err := Execute(context.Background(), cfg, f.planned())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"laptop>db:5432", "server>db:5432"} {
+		if c := cellAt(t, run, p); c.State != CellUnknown || c.Cause != "moved" || !strings.Contains(c.Reason, "listeners changed") {
+			t.Errorf("%s: %+v", p, c)
+		}
+	}
+	if c := cellAt(t, run, "bobs-laptop>db:5432"); c.State != CellRefused {
+		t.Errorf("bobs-laptop to db: %+v", c)
+	}
+	if c := cellAt(t, run, "laptop>server:80"); c.State != CellOpen {
+		t.Errorf("the server's weren't touched: %+v", c)
+	}
+	for _, name := range []string{"laptops can't reach the database", "the web tier reaches the database"} {
+		if r := test(t, run, name); r.Result != Pass {
+			t.Errorf("a test that was done before: %+v", r)
+		}
+	}
+	if run.Exit != 0 {
+		t.Errorf("exit %d", run.Exit)
+	}
+}
+
+// A policy another process applies once the tests are done takes back every
+// open and closed cell, and no test's result. This one allows everything,
+// so the cells would otherwise show paths the project's policy doesn't
+// have.
+func TestMatrixReplacedPolicyProvesNothing(t *testing.T) {
+	f := startLab(t)
+	cfg := f.config()
+	cfg.Matrix = f.matrix()
+	cfg.Holds = f.lab.(*headscale.Lab).StillHolds
+	cfg.afterTests = func() {
+		var names []string
+		for _, n := range f.lab.Nodes() {
+			names = append(names, n.Name)
+		}
+		sb, err := docker.Attach(context.Background(), f.sb.RunID())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = sb.Close() }()
+		other, err := headscale.New(headscale.Config{Sandbox: sb}).Attach(context.Background(), sb.Nodes(), names)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := other.Apply(context.Background(), []byte(`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`)); err != nil {
+			t.Error(err)
+		}
+	}
+	run, err := Execute(context.Background(), cfg, f.planned())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range run.Matrix.Cells {
+		switch {
+		case c.From == "bobs-laptop":
+			if c.State != CellRefused {
+				t.Errorf("%s to %s:%d: %+v", c.From, c.To, c.Port, c)
+			}
+		case c.State != CellUnknown || c.Cause != "unproved":
+			t.Errorf("%s to %s:%d: %+v", c.From, c.To, c.Port, c)
+		}
+	}
+	if r := test(t, run, "laptops can't reach the database"); r.Result != Pass || run.Exit != 0 {
+		t.Errorf("a test that was done before: %+v, exit %d", r, run.Exit)
+	}
 }

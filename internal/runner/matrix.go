@@ -70,8 +70,8 @@ type MatrixSummary struct {
 type CellResult struct {
 	From string `json:"from"`
 	To   string `json:"to"`
-	// Protocol is what a rule allows, tcp; Probe is what was sent over it,
-	// tcp or http.
+	// Protocol is what a rule allows, tcp or udp; Probe is what was sent
+	// over it, tcp, http or udp.
 	Protocol string `json:"protocol"`
 	Port     int    `json:"port"`
 	Probe    string `json:"probe"`

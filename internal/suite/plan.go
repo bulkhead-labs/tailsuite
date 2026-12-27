@@ -56,19 +56,19 @@ type PlannedPair struct {
 	Needs      Needs    `json:"-"`
 }
 
-// probes are what the pair is probed with, one for each protocol that can
-// be.
-func (pp PlannedPair) probes(protocols []string) []string {
-	var out []string
-	if pp.Probe != "" {
-		out = append(out, pp.Probe)
+// ProbeFor is what one of the test's protocols is probed with, or "" when
+// it can't be: nothing listens for it, or there's no probe for it. Each
+// protocol has its own, so a listener on one never answers for another.
+func (pp PlannedPair) ProbeFor(protocol string) string {
+	switch {
+	case slices.Contains(pp.NoListener, protocol):
+		return ""
+	case protocol == "udp" || protocol == "icmp":
+		return protocol
+	case protocol == "tcp" && slices.Contains([]string{"tcp", "http", "ssh"}, pp.Probe):
+		return pp.Probe
 	}
-	for _, proto := range protocols {
-		if (proto == "udp" || proto == "icmp") && proto != pp.Probe && !slices.Contains(pp.NoListener, proto) {
-			out = append(out, proto)
-		}
-	}
-	return out
+	return ""
 }
 
 // LoadError is a suite that can't run: exit 3 (0015). It lists every
@@ -262,8 +262,10 @@ func labels(pt Planned) []string {
 		set[l] = true
 	}
 	for _, p := range pt.Pairs {
-		for _, probe := range p.probes(pt.Protocols) {
-			set["probe:"+probe] = true
+		for _, proto := range pt.Protocols {
+			if probe := p.ProbeFor(proto); probe != "" {
+				set["probe:"+probe] = true
+			}
 		}
 		for _, c := range p.Needs.All {
 			set["needs:"+string(c)] = true

@@ -62,6 +62,11 @@ func TestUnreadableSourceAdmitsEverything(t *testing.T) {
 			t.Errorf("the unreadable source %q admits nothing", src)
 		}
 	}
+	for src, want := range map[string]bool{"*": false, "100.64.0.1": false, "100.64.0.0/24": false, "100.64.0.1-100.64.0.9": false, "fd7a:115c:a1e0::9": false, "cap:example.com/x": true, "a-b": true} {
+		if got := (FilterRule{SrcIPs: []string{"100.64.0.2", src}}).SrcUnreadable(); got != want {
+			t.Errorf("a rule from %q is unreadable: %v, want %v", src, got, want)
+		}
+	}
 }
 
 func markedSections(t *testing.T, src string) policy.Policy {

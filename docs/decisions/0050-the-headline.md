@@ -41,8 +41,9 @@ On `startup`:
   without the other.
 - **A cell that's neither `open` nor `closed` couldn't be proven.** It has
   its own number. It's never counted as closed, and with even one of them no
-  sentence says "all" (0001). A state this version doesn't know counts the
-  same way.
+  sentence says "all" (0001). Nor does one say "the only open path": it's
+  "the one path proven open", because an unproven path may be open too. A
+  state this version doesn't know counts the same way.
 - **When no path is open and some weren't proven, the line starts with
   those**, so it can't be read as "locked down".
 - **Admin ports** are SSH 22, Docker 2375, RDP 3389, Postgres 5432, Redis
@@ -187,6 +188,7 @@ One at a time, in a copy of the code. Each was caught:
 | Fault | Caught by |
 |---|---|
 | UNKNOWN counted as closed | `TestHeadlineTitle`, `TestHeadlineDetail`, `TestHeadlineNeverRoundsUp` |
+| "The only open path" said while others weren't proven | `TestHeadlineDetail`, `TestHeadlineNeverRoundsUp` |
 | REFUSED left out of the total | `TestHeadlineTitle`, `TestHeadlineDetail`, `TestHeadlineOnTheTemplates`, `TestHeadlineWhenAllIsRefused`, `TestHeadlineJSON` |
 | `[]` read as a missing section | `TestAllowAll` |
 | `srcPosture` ignored | `TestAllowAll` |

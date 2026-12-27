@@ -260,7 +260,7 @@ func TestInitUpTestDown(t *testing.T) {
 	}
 	checkHeadline(t, "with the grant removed", checkText(t, "with the grant removed", dir, out), [3]string{
 		"1 of 9 paths is open, 5 are closed, and 3 couldn't be proven.",
-		"4 devices. The only open path reaches an admin port (Postgres, 5432). 1 more path to an admin port couldn't be proven.",
+		"4 devices. The one path proven open reaches an admin port (Postgres, 5432). 1 more path to an admin port couldn't be proven.",
 		startupLines[2],
 	}, false)
 	// The terminal test wrote results after the policy edit: the page's

@@ -53,7 +53,7 @@ const (
 //
 // A cell that's neither open nor closed couldn't be proven, whatever its
 // state is called. It's counted apart, never as closed, and with even one
-// of them no sentence says "all" (0001).
+// of them no sentence says "all", or "the only open path" (0001).
 func NewHeadline(m *Matrix, reading policy.AllowAll, failed bool) *Headline {
 	if m == nil {
 		return nil
@@ -183,6 +183,11 @@ func adminSentence(paths tally, ports []AdminPortPaths) string {
 	if admin.open > 0 {
 		s := ""
 		switch reach := " an admin port " + named(open) + "."; {
+		// With a path unproven, these may not be all the open ones.
+		case admin.open == paths.open && paths.unproven > 0 && admin.open == 1:
+			s = "The one path proven open reaches" + reach
+		case admin.open == paths.open && paths.unproven > 0:
+			s = fmt.Sprintf("The %d paths proven open reach", admin.open) + reach
 		case admin.open == paths.open && admin.open == 1:
 			s = "The only open path reaches" + reach
 		case admin.open == paths.open:

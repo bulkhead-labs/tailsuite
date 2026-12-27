@@ -105,6 +105,12 @@ func TestHeadlineDetail(t *testing.T) {
 		{"o", "", "oouu", "2 of the open paths reach an admin port (Postgres, 5432). 2 more paths to an admin port couldn't be proven."},
 		{"o", "u", "o", "1 of the open paths reaches an admin port (Postgres, 5432). 1 more path to an admin port (SSH, 22) couldn't be proven."},
 		{"o", "o", "ou", "2 of the open paths reach an admin port (SSH, 22; Postgres, 5432). 1 more path to an admin port (Postgres, 5432) couldn't be proven."},
+		// Every open one does, and yet another path may be open too.
+		{"u", "", "o", "The one path proven open reaches an admin port (Postgres, 5432)."},
+		{"cr", "", "oc", "The one path proven open reaches an admin port (Postgres, 5432)."},
+		{"cu", "", "ooo", "The 3 paths proven open reach an admin port (Postgres, 5432)."},
+		{"cc", "", "ou", "The one path proven open reaches an admin port (Postgres, 5432). 1 more path to an admin port couldn't be proven."},
+		{"", "u", "oo", "The 2 paths proven open reach an admin port (Postgres, 5432). 1 more path to an admin port (SSH, 22) couldn't be proven."},
 		// None open.
 		{"o", "", "c", "The only path to an admin port (Postgres, 5432) is closed."},
 		{"o", "", "cc", "Neither of the 2 paths to an admin port (Postgres, 5432) is open."},
@@ -125,10 +131,12 @@ func TestHeadlineDetail(t *testing.T) {
 }
 
 // For every mix of up to six paths, some to an admin port: the numbers are
-// the cells' own, and with even one unproven path nothing says "all".
+// the cells' own, and with even one unproven path nothing says "all", or
+// gives the open or closed ones as if there could be no more.
 func TestHeadlineNeverRoundsUp(t *testing.T) {
 	number := regexp.MustCompile(`\d+`)
 	all := regexp.MustCompile(`(?i)\b(all|both|every|each)\b`)
+	noMore := regexp.MustCompile(`(?i)\bthe (only|one|\d+) (open|closed)\b`)
 	mixes := 0
 	for n := 1; n <= 6; n++ {
 		for i := range pow(3, n) {
@@ -144,6 +152,9 @@ func TestHeadlineNeverRoundsUp(t *testing.T) {
 				said := h.Title + " " + h.Detail
 				if unproven > 0 && all.MatchString(said) {
 					t.Errorf("%s/%d: %q, with %d not proven", states, admin, said, unproven)
+				}
+				if unproven > 0 && noMore.MatchString(said) {
+					t.Errorf("%s/%d: %q leaves no room for the %d not proven", states, admin, said, unproven)
 				}
 				if unproven > 0 && !strings.Contains(h.Title, "couldn't be proven") && !strings.Contains(h.Title, "could be proven") {
 					t.Errorf("%s/%d: %q doesn't say that %d couldn't be proven", states, admin, h.Title, unproven)

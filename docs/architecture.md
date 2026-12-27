@@ -301,7 +301,8 @@ What a run says first, on `startup`
 
 - **The first two lines count the matrix's cells**, and nothing else. A cell
   that's neither open nor closed has its own number. It's never counted as
-  closed, and with even one of them no sentence says "all".
+  closed, and with even one of them no sentence says "all", or "the only open
+  path".
 - **The third reads the policy file** (`policy.File.AllowAll`): `found`, with
   the rule or the lack of any that makes it allow-all; `unclear`, with why;
   or `not-found`, which means only that no one rule does it. A path proven

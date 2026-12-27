@@ -108,11 +108,11 @@ func NewHeadline(m *Matrix, reading policy.AllowAll, failed bool) *Headline {
 
 // lines are the headline's sentences, for the terminal.
 func (h *Headline) lines() string {
-	out := h.Title + "\n"
+	out := OneLine(h.Title) + "\n"
 	if h.Detail != "" {
-		out += h.Detail + "\n"
+		out += OneLine(h.Detail) + "\n"
 	}
-	return out + h.Policy + "\n"
+	return out + OneLine(h.Policy) + "\n"
 }
 
 // tally counts paths by what was proven of them.

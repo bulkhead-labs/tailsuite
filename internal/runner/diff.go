@@ -362,7 +362,7 @@ func (p DiffPath) only() *CellResult {
 // name says a path as a person would: laptop -> db on TCP 5432 (admin port:
 // Postgres).
 func (p DiffPath) name() string {
-	s := fmt.Sprintf("%s -> %s on %s %d", p.From, p.To, strings.ToUpper(p.Protocol), p.Port)
+	s := fmt.Sprintf("%s -> %s on %s %d", OneLine(p.From), OneLine(p.To), OneLine(strings.ToUpper(p.Protocol)), p.Port)
 	if p.AdminPort != "" {
 		s += " (admin port: " + p.AdminPort + ")"
 	}
@@ -374,15 +374,16 @@ func said(c *CellResult) string {
 	if c.Reason == "" {
 		return string(c.State)
 	}
-	return string(c.State) + ": " + c.Reason
+	return string(c.State) + ": " + OneLine(c.Reason)
 }
 
 // WriteDiffText writes the diff for a person: the title, and every path that
 // opens or closes. Then, apart, the paths that couldn't be compared, by
-// reason, and those that only one version has.
+// reason, and those that only one version has. As in WriteText, a project's
+// own words are each kept to one printable line.
 func WriteDiffText(w io.Writer, d *Diff) error {
 	var b strings.Builder
-	b.WriteString(d.Title + "\n")
+	b.WriteString(OneLine(d.Title) + "\n")
 	of := func(c Change) []DiffPath {
 		return slices.DeleteFunc(slices.Clone(d.Paths), func(p DiffPath) bool { return p.Change != c })
 	}
@@ -445,7 +446,7 @@ func (d *Diff) writeOnly(b *strings.Builder, paths []DiffPath, where, what strin
 		c := g.paths[0].only()
 		capped(b, g.paths, fmt.Sprintf("  %-7s ", c.State))
 		if c.Reason != "" {
-			b.WriteString("          " + c.Reason + "\n")
+			b.WriteString("          " + OneLine(c.Reason) + "\n")
 		}
 	}
 }

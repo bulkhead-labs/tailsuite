@@ -22,10 +22,11 @@ func WriteJSON(w io.Writer, r *Run) error {
 // the unproven ones listed apart, so they're never read as passes (0015),
 // then what reaches what, with the unproven paths apart too (0048). The
 // headline goes first, or after the tests when one failed or no path was
-// counted (0050).
+// counted (0050). A project's own words are each kept to one printable line
+// (OneLine), so none can pass for a line of tailsuite's.
 func WriteText(w io.Writer, r *Run) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "tailsuite test: %s, profile %s", r.Version, r.Profile)
+	fmt.Fprintf(&b, "tailsuite test: %s, profile %s", OneLine(r.Version), OneLine(r.Profile))
 	if r.Strict {
 		b.WriteString(", strict")
 	}
@@ -35,12 +36,12 @@ func WriteText(w io.Writer, r *Run) error {
 	}
 	for _, t := range r.Tests {
 		if t.Skipped != "" {
-			fmt.Fprintf(&b, "  %-7s %s (%s)\n", "skipped", t.Name, t.Skipped)
+			fmt.Fprintf(&b, "  %-7s %s (%s)\n", "skipped", OneLine(t.Name), OneLine(t.Skipped))
 			continue
 		}
-		fmt.Fprintf(&b, "  %-7s %s\n", t.Result, t.Name)
+		fmt.Fprintf(&b, "  %-7s %s\n", t.Result, OneLine(t.Name))
 		if t.Result == Fail {
-			fmt.Fprintf(&b, "          %s\n", t.Reason)
+			fmt.Fprintf(&b, "          %s\n", OneLine(t.Reason))
 		}
 	}
 	var unproven []TestResult
@@ -52,7 +53,7 @@ func WriteText(w io.Writer, r *Run) error {
 	if len(unproven) > 0 {
 		b.WriteString("\nNot proven in this lab (never a pass, never a deny):\n")
 		for _, t := range unproven {
-			fmt.Fprintf(&b, "  %-7s %s\n          %s\n", t.Result, t.Name, t.Reason)
+			fmt.Fprintf(&b, "  %-7s %s\n          %s\n", t.Result, OneLine(t.Name), OneLine(t.Reason))
 		}
 	}
 	s := r.Summary
@@ -67,7 +68,7 @@ func WriteText(w io.Writer, r *Run) error {
 		}
 	}
 	for _, warn := range r.Warnings {
-		fmt.Fprintf(&b, "warning: %s\n", warn)
+		fmt.Fprintf(&b, "warning: %s\n", OneLine(warn))
 	}
 	switch r.Exit {
 	case 1:
@@ -87,8 +88,12 @@ func WriteText(w io.Writer, r *Run) error {
 // it only counts the rest. The JSON has every cell.
 const maxNames = 8
 
-// listed joins names, up to maxNames of them.
+// listed joins names, up to maxNames of them, each on one line.
 func listed(names []string) string {
+	names = slices.Clone(names)
+	for i := range names {
+		names[i] = OneLine(names[i])
+	}
 	if len(names) <= maxNames {
 		return strings.Join(names, ", ")
 	}
@@ -102,7 +107,7 @@ func (c CellResult) target() string {
 	if c.Protocol != "tcp" {
 		t += "/" + c.Protocol
 	}
-	return t
+	return OneLine(t)
 }
 
 // writeMatrix writes a line for each declared port, with who reaches it,
@@ -136,9 +141,9 @@ func writeMatrix(b *strings.Builder, m *Matrix) {
 				}
 				from = append(from, c.From)
 				if state == CellClosed && c.Control != nil {
-					control = " (control: " + c.Control.From + ")"
+					control = " (control: " + OneLine(c.Control.From) + ")"
 					if c.Control.From == c.To {
-						control = " (control: " + c.To + " itself)"
+						control = " (control: " + OneLine(c.To) + " itself)"
 					}
 				}
 			}
@@ -174,12 +179,12 @@ func writeMatrix(b *strings.Builder, m *Matrix) {
 	for _, w := range whys {
 		sources := slices.Sorted(maps.Keys(paths[w]))
 		for _, from := range sources[:min(len(sources), maxNames)] {
-			fmt.Fprintf(b, "  %-7s %s → %s\n", w.state, from, listed(paths[w][from]))
+			fmt.Fprintf(b, "  %-7s %s → %s\n", w.state, OneLine(from), listed(paths[w][from]))
 		}
 		if more := len(sources) - maxNames; more > 0 {
 			fmt.Fprintf(b, "          and from %d more\n", more)
 		}
-		fmt.Fprintf(b, "          %s\n", w.reason)
+		fmt.Fprintf(b, "          %s\n", OneLine(w.reason))
 	}
 }
 

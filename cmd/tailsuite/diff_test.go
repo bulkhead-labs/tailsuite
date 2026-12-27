@@ -153,6 +153,17 @@ func TestDiffFollowsTheLabs(t *testing.T) {
 	if !slices.Equal(f.sides, []string{"base", "now"}) {
 		t.Errorf("the labs ran were %q, want the base's and then this version's", f.sides)
 	}
+	page := filepath.Join(t.TempDir(), "page.md")
+	if code, out, errOut := f.diff(t.Context(), dir, "--base", "HEAD", "--markdown", page); code != 0 || out != want {
+		t.Errorf("--markdown: exit %d\n%s\n%s", code, out, errOut)
+	}
+	if b, err := os.ReadFile(page); err != nil || !strings.HasPrefix(string(b), "## tailsuite: this change opens 1 path\n") || !strings.Contains(string(b), "OPENS   laptop -&gt; db on TCP 5432") {
+		t.Errorf("--markdown wrote %q, %v", b, err)
+	}
+	if code, out, _ := f.diff(t.Context(), dir, "--base", "HEAD", "--markdown", filepath.Join(page, "no")); code != exitCouldNotRun || out != "" {
+		t.Errorf("an unwritable --markdown: exit %d, %q", code, out)
+	}
+	f.sides, f.ran = f.sides[:2], f.ran[:2]
 	if !strings.Contains(errOut, "Comparing this version with HEAD (") {
 		t.Errorf("stderr doesn't say what's compared: %s", errOut)
 	}

@@ -13,7 +13,8 @@ import (
 type AllowAll struct {
 	State AllowAllState `json:"state"`
 	// Rule is the rule the answer is about, as a pointer such as /grants/0:
-	// the first that opens everything, or the one that can't be settled.
+	// the first that opens everything, or the one that can't be settled. It's
+	// in the file's own spelling, /ACLs/0 if that's how the file has it.
 	Rule string `json:"rule,omitempty"`
 	// Cause is why it's found with no rule (CauseNoSection), or why it's
 	// unclear.
@@ -87,6 +88,9 @@ func (f *File) AllowAll() AllowAll {
 	// an earlier one that doesn't.
 	answer := AllowAll{State: AllowAllNotFound}
 	settled := func(rule string, all, readable bool, cause string) bool {
+		if own, ok := f.FilePointer(rule); ok {
+			rule = own
+		}
 		switch {
 		case !readable:
 			cause = CausePorts

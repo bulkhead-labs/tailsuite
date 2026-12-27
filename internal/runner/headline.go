@@ -301,9 +301,13 @@ func policySentence(a policy.AllowAll, closed int) string {
 }
 
 // ruleName turns a rule's pointer into its name, counted from 1: /grants/0
-// is grant 1, and /acls/1 is acl 2.
+// is grant 1, and /acls/1 is acl 2, however the file capitalises them.
 func ruleName(pointer string) string {
 	section, index, _ := strings.Cut(strings.TrimPrefix(pointer, "/"), "/")
 	i, _ := strconv.Atoi(index)
-	return strings.TrimSuffix(section, "s") + " " + strconv.Itoa(i+1)
+	name := "grant"
+	if strings.EqualFold(section, "acls") {
+		name = "acl"
+	}
+	return name + " " + strconv.Itoa(i+1)
 }

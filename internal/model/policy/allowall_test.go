@@ -21,7 +21,8 @@ func TestAllowAll(t *testing.T) {
 		{"a grant", grant(`["*"]`), found("/grants/0")},
 		{"an ACL", acl(`"dst": ["*:*"]`), found("/acls/0")},
 		{"an ACL in the older spelling", `{"acls": [{"action": "accept", "users": ["*"], "ports": ["*:*"]}]}`, found("/acls/0")},
-		{"capitalised, as older files are", `{"ACLs": [{"Action": "accept", "Src": ["*"], "Dst": ["*:*"]}]}`, found("/acls/0")},
+		{"capitalised, as older files are", `{"ACLs": [{"Action": "accept", "Src": ["*"], "Dst": ["*:*"]}]}`, found("/ACLs/0")},
+		{"a capitalised grant", `{"Grants": [{"Src": ["*"], "Dst": ["*"], "IP": ["*"]}]}`, found("/Grants/0")},
 		{"neither section", `{}`, noSection},
 		{"neither section, beside others", `{"groups": {"group:eng": ["alice@example.com"]}, "tests": []}`, noSection},
 		{"a grant beside an empty acls", `{"acls": [], "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, found("/grants/0")},
@@ -46,6 +47,7 @@ func TestAllowAll(t *testing.T) {
 		// Can't tell: a condition, or something that can't be read.
 		{"a srcPosture", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": ["posture:p"]}]}`, unclear("/grants/0", CausePosture)},
 		{"an ACL's srcPosture", acl(`"dst": ["*:*"], "srcPosture": ["posture:p"]`), unclear("/acls/0", CausePosture)},
+		{"a capitalised ACL's srcPosture", `{"ACLs": [{"Action": "accept", "Src": ["*"], "Dst": ["*:*"], "SrcPosture": ["posture:p"]}]}`, unclear("/ACLs/0", CausePosture)},
 		{"a defaultSrcPosture", `{"defaultSrcPosture": ["posture:p"], "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, unclear("/grants/0", CauseDefaultPosture)},
 		{"a defaultSrcPosture with neither section", `{"defaultSrcPosture": ["posture:p"]}`, unclear("", CauseDefaultPosture)},
 		{"a via", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "via": ["tag:router"]}]}`, unclear("/grants/0", CauseVia)},
@@ -100,6 +102,8 @@ func TestAllowAll(t *testing.T) {
 		}
 		if got := f.AllowAll(); got != c.want {
 			t.Errorf("%s: %+v, want %+v\n%s", c.name, got, c.want, c.policy)
+		} else if got.Rule != "" && f.tree.Find(got.Rule) == nil {
+			t.Errorf("%s: %s names nothing in the file\n%s", c.name, got.Rule, c.policy)
 		}
 	}
 

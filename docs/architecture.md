@@ -330,7 +330,8 @@ In the JSON it's the run's `headline`:
 
 - **The sentences are for people, and their wording can change.** A script
   reads `allowAll`, `adminPorts` and `matrix.summary`.
-- **`allowAll.rule`** is a pointer into the policy file, such as `/grants/0`.
+- **`allowAll.rule`** is a pointer into the policy file, such as `/grants/0`,
+  in the file's own spelling: `/ACLs/0` if it says `"ACLs"`.
   **`allowAll.cause`** says why it's `unclear`: `posture`, `default-posture`,
   `via`, `ports`, `unknown-key`, `duplicate-key`, `null`, `no-policy`, `tofu`
   or `closed-path`. With `found` it's `no-section`, or there's none.

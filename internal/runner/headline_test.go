@@ -268,6 +268,8 @@ func TestHeadlinePolicy(t *testing.T) {
 	}{
 		{firstRule, "ooo", "This policy is allow-all: grant 1 lets every device reach every other on every port.", policy.AllowAllFound, ""},
 		{policy.AllowAll{State: policy.AllowAllFound, Rule: "/acls/1"}, "ooo", "This policy is allow-all: acl 2 lets every device reach every other on every port.", policy.AllowAllFound, ""},
+		{policy.AllowAll{State: policy.AllowAllFound, Rule: "/ACLs/1"}, "ooo", "This policy is allow-all: acl 2 lets every device reach every other on every port.", policy.AllowAllFound, ""},
+		{policy.AllowAll{State: policy.AllowAllFound, Rule: "/Grants/0"}, "ooo", "This policy is allow-all: grant 1 lets every device reach every other on every port.", policy.AllowAllFound, ""},
 		{firstRule, "rrr", "This policy is allow-all: grant 1 lets every device reach every other on every port.", policy.AllowAllFound, ""},
 		{noSection, "ooo", "This policy is allow-all: with no acls or grants section, Tailscale lets every device reach every other on every port.", policy.AllowAllFound, policy.CauseNoSection},
 		{notFound, "ooo", noAllowAll, policy.AllowAllNotFound, ""},

@@ -1,7 +1,8 @@
 # Ready-PR and on-demand tiers (issue #13, decision 0046): integration on
-# headscale, the built-artifact user journey, and the UI smoke test. They
-# run only when a PR is marked ready or a push lands on a ready PR, and on
-# demand for any branch (no inputs, so dispatch selects the ref's code).
+# headscale, the built-artifact user journey, the UI smoke test and the
+# GitHub Action (0052). They run only when a PR is marked ready or a push
+# lands on a ready PR, and on demand for any branch (no inputs, so dispatch
+# selects the ref's code).
 # No secrets and no environment: least-privilege contents: read.
 name: journey
 
@@ -70,3 +71,19 @@ jobs:
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
       - name: Playwright UI smoke test
         run: nix develop .#default --command go test -count=1 -tags ui ./internal/ui/
+
+  # The Action's own steps, on synthetic pull requests and real labs, with
+  # this commit's snapshot in place of a release; then its real install step,
+  # on a release that exists (0052).
+  github-action:
+    name: GitHub Action
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - name: Run the Action on synthetic pull requests
+        run: nix develop .#default --command sh scripts/journey.sh --action

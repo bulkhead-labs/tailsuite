@@ -101,6 +101,9 @@ func TestRunFromPageRefusedTofuSavesAllRefused(t *testing.T) {
 	if err := json.Unmarshal(b, &saved); err != nil || saved.Exit != r.Exit || saved.Summary != r.Summary {
 		t.Errorf("saved results = %+v (%v), want exit %d summary %+v", saved, err, r.Exit, r.Summary)
 	}
+	if saved.Matrix == nil || saved.Matrix.Summary == nil || saved.Matrix.Summary.Refused != 9 {
+		t.Errorf("saved matrix = %+v, want nine REFUSED cells", saved.Matrix)
+	}
 	if _, ok, _ := readState(dir); ok {
 		t.Error("a page run left a lab state")
 	}

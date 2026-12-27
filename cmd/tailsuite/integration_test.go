@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -54,6 +56,7 @@ func TestInitUpTestDown(t *testing.T) {
 	if own.Summary.Pass == 0 || own.Summary.Fail != 0 {
 		t.Errorf("the template's suite: %+v", own.Summary)
 	}
+	checkTemplateMatrix(t, "test's own lab", own)
 	if _, ok, _ := readState(dir); ok {
 		t.Error("test's own lab left a lab state")
 	}
@@ -79,9 +82,11 @@ func TestInitUpTestDown(t *testing.T) {
 	}
 	// up serves the local UI: the map, then that run's results (#11).
 	base, sess := checkUI(t, upOut.String())
-	if got := results(t, out); got.Summary != own.Summary {
-		t.Errorf("on the lab that's up: %+v; on its own lab: %+v", got.Summary, own.Summary)
+	onUp := results(t, out)
+	if onUp.Summary != own.Summary {
+		t.Errorf("on the lab that's up: %+v; on its own lab: %+v", onUp.Summary, own.Summary)
 	}
+	checkTemplateMatrix(t, "up's lab", onUp)
 	if code, _, _ := runCmd(t, "test", "--dir", dir, "--strict"); code != 2 {
 		t.Errorf("test --strict with unproven results: exit %d, want 2", code)
 	}
@@ -117,6 +122,7 @@ func TestInitUpTestDown(t *testing.T) {
 	if page.Summary != own.Summary || page.Exit != own.Exit {
 		t.Errorf("page run on up's lab: %+v exit %d; test's own lab: %+v exit %d", page.Summary, page.Exit, own.Summary, own.Exit)
 	}
+	checkTemplateMatrix(t, "the page's run", page)
 
 	// One test by exact name: only it runs, and the others are skipped by
 	// the test flag.
@@ -129,6 +135,9 @@ func TestInitUpTestDown(t *testing.T) {
 		t.Errorf("one-test run id = %d, want 2", done.ID)
 	}
 	oneRun := savedResults(t, dir)
+	if m := oneRun.Matrix; m == nil || len(m.Cells) != 0 || m.Summary != nil || m.SkippedBy == nil || m.SkippedBy.Flag != "test" || m.SkippedBy.Value != one {
+		t.Errorf("a one-test run's matrix isn't left out by the test flag: %+v", m)
+	}
 	for _, tr := range oneRun.Tests {
 		if tr.Name == one {
 			if tr.Skipped != "" || tr.Result != runner.Pass {
@@ -293,6 +302,31 @@ func TestInitUpTestDown(t *testing.T) {
 	checkGatewayWarning(t, "test's lab after a gone lab", gap, goneOut, errOut, 1)
 	if _, ok, _ := readState(dir); ok {
 		t.Error("the gone lab's state is still there")
+	}
+}
+
+// checkTemplateMatrix checks the nine paths of the startup template.
+func checkTemplateMatrix(t *testing.T, what string, r runner.Run) {
+	t.Helper()
+	if r.Matrix == nil || r.Matrix.Summary == nil {
+		t.Errorf("%s: no matrix: %+v", what, r.Matrix)
+		return
+	}
+	got := map[string]runner.CellState{}
+	for _, c := range r.Matrix.Cells {
+		got[fmt.Sprintf("%s>%s:%d", c.From, c.To, c.Port)] = c.State
+	}
+	want := map[string]runner.CellState{
+		"laptop>server:80": runner.CellOpen, "bobs-laptop>server:80": runner.CellOpen, "server>db:5432": runner.CellOpen,
+		"laptop>db:5432": runner.CellClosed, "db>server:80": runner.CellClosed,
+		"laptop>server:9000": runner.CellClosed, "db>server:9000": runner.CellClosed,
+		"bobs-laptop>db:5432": runner.CellRefused, "bobs-laptop>server:9000": runner.CellRefused,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("%s: the matrix is %v, want %v", what, got, want)
+	}
+	if s := *r.Matrix.Summary; s != (runner.MatrixSummary{Open: 3, Closed: 4, Refused: 2}) {
+		t.Errorf("%s: matrix summary %+v", what, s)
 	}
 }
 

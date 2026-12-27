@@ -42,6 +42,7 @@ func runOnHeld(ctx context.Context, dir, runID string, p *project.Project, o sui
 		Project:  p,
 		Options:  o,
 		Progress: progress,
+		Matrix:   suite.BuildMatrix(p, e.Capabilities(), low, o),
 	}
 	return onUpsLab(ctx, dir, st, engine.PlanEveryDevice(p.Tailnet), low, planned, cfg)
 }

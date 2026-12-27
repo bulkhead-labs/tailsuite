@@ -96,7 +96,7 @@ func runSuite(ctx context.Context, dir string, flags suite.Options, on labFunc) 
 	// A lab can stand in for production only if tofu/ applies nothing but
 	// tailsuite's module (0014, 0032): otherwise nothing here is proven.
 	if problems := tofu.CheckProject(filepath.Join(p.Dir, "tofu")); len(problems) > 0 {
-		r := runner.RefuseAll(e.Name(), e.Version(), o, planned, nil, refusedTofu(problems))
+		r := runner.RefuseAll(e.Name(), e.Version(), o, planned, suite.BuildMatrix(p, e.Capabilities(), low, o), refusedTofu(problems))
 		r.Warnings = append(r.Warnings, warnings...)
 		sr.Run = r
 		return sr, nil
@@ -146,7 +146,7 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 	if err != nil {
 		return nil, err
 	}
-	cfg := runner.Config{Engine: e.Name(), Version: e.Version(), Project: p, Options: o}
+	cfg := runner.Config{Engine: e.Name(), Version: e.Version(), Project: p, Options: o, Matrix: suite.BuildMatrix(p, e.Capabilities(), low, o)}
 	plan := engine.PlanEveryDevice(p.Tailnet)
 
 	st, up, err := readState(dir)
@@ -230,15 +230,8 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 		if err := holds.StillHolds(ctx); err != nil {
 			return nil, fmt.Errorf("the lab that's up (run %s) no longer holds its policy: %w%s", st.Run, err, again)
 		}
-		cfg.Sandbox, cfg.Lab = sb, lab
-		r, err := runner.Execute(ctx, cfg, planned)
-		if err != nil {
-			return nil, err
-		}
-		if err := holds.StillHolds(ctx); err != nil {
-			r.Unprove("not read under this run's policy: " + err.Error())
-		}
-		return r, nil
+		cfg.Sandbox, cfg.Lab, cfg.Holds = sb, lab, holds.StillHolds
+		return runner.Execute(ctx, cfg, planned)
 	}
 	lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), planNames(st.Devices), 0)
 	if err != nil {
@@ -256,17 +249,10 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 	if _, err := hl.Apply(ctx, low.Policy); err != nil {
 		return nil, fmt.Errorf("applying the policy to the lab: %w", err)
 	}
-	cfg.Sandbox, cfg.Lab = sb, lab
-	r, err := runner.Execute(ctx, cfg, planned)
-	if err != nil {
-		return nil, err
-	}
-	// Another process may have applied its own policy while this one
-	// probed: then no result here was read under this run's policy.
-	if err := hl.StillHolds(ctx); err != nil {
-		r.Unprove("not read under this run's policy: " + err.Error())
-	}
-	return r, nil
+	// Another process may apply its own policy while this one probes: the
+	// run asks after its tests, and again after its matrix.
+	cfg.Sandbox, cfg.Lab, cfg.Holds = sb, lab, hl.StillHolds
+	return runner.Execute(ctx, cfg, planned)
 }
 
 // onOwnLab starts a lab for this run alone, and always tears it down. A

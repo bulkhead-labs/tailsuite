@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/bulkhead-labs/tailsuite/internal/model"
+	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 )
 
 // roleOf maps each role autogroup to the lab.yaml role it means.
@@ -33,6 +34,24 @@ func NewResolver(t model.Tailnet) *Resolver { return &Resolver{t: t} }
 type Match struct {
 	Devices []string
 	Self    bool
+	// Unclear are the devices it may name, when tailsuite can't tell (0056).
+	Unclear []Unclear
+
+	id string
+}
+
+// Unclear is a device an identity may name, and why that can't be told.
+type Unclear struct{ Device, Why string }
+
+// of says whether the match has a device.
+func (m Match) of(device string) reading {
+	if slices.Contains(m.Devices, device) {
+		return surely(true)
+	}
+	if i := slices.IndexFunc(m.Unclear, func(u Unclear) bool { return u.Device == device }); i >= 0 {
+		return reading{Naming: MayName, why: m.Unclear[i].Why}
+	}
+	return surely(false)
 }
 
 // Kinds of ResolveError, for the page's plain words: the Reason stays the
@@ -43,6 +62,9 @@ const (
 	ResolveUnbuildable     = "unbuildable"
 	ResolveUnknownIdentity = "unknown-identity"
 	ResolveNoDevice        = "no-device"
+	// ResolveUnclear is an identity that names no device for sure, and may
+	// name one.
+	ResolveUnclear = "unclear"
 )
 
 // ResolveError says why an identity names no lab device.
@@ -55,8 +77,10 @@ type ResolveError struct {
 func (e *ResolveError) Error() string { return e.Identity + ": " + e.Reason }
 
 // Resolve returns the lab devices an identity names: a device by name, or
-// every device the identity matches (0015).
-func (r *Resolver) Resolve(id string) (Match, error) {
+// every device the identity matches (0015), as a rule on that side would name
+// them. A device it may name, when tailsuite can't tell, is in the match's
+// Unclear, so nothing is quietly narrower than what it names (0056).
+func (r *Resolver) Resolve(id string, side Side) (Match, error) {
 	t := r.t
 	var hosts map[string]string
 	var groups map[string][]string
@@ -67,75 +91,42 @@ func (r *Resolver) Resolve(id string) (Match, error) {
 		if a, isHost := hosts[id]; isHost && a != d.IPv4 {
 			return Match{}, &ResolveError{Identity: id, Kind: ResolveConflict, Reason: fmt.Sprintf("is both a device and a host (%s) whose address isn't the device's", a)}
 		}
-		return Match{Devices: []string{d.Name}}, nil
+		return Match{Devices: []string{d.Name}, id: id}, nil
 	}
-	pick := func(keep func(model.Device) bool) Match {
-		var m Match
-		for _, d := range t.Devices {
-			if keep(d) {
-				m.Devices = append(m.Devices, d.Name)
-			}
-		}
-		return m
-	}
-	tagged := func(d model.Device) bool { return len(d.Tags) > 0 }
-	ownedBy := func(logins ...string) func(model.Device) bool {
-		return func(d model.Device) bool { return !tagged(d) && slices.Contains(logins, d.User) }
-	}
-	var m Match
-	switch {
-	case id == "*":
-		m = pick(func(model.Device) bool { return true })
-	case strings.HasPrefix(id, "group:"):
-		members, ok := groups[id]
-		if !ok {
+	switch policy.KindOf(id, hosts) {
+	case policy.Group:
+		if _, ok := groups[id]; !ok {
 			return Match{}, &ResolveError{Identity: id, Kind: ResolveNotAGroup, Reason: "isn't a group in the policy"}
 		}
-		m = pick(ownedBy(members...))
-	case strings.HasPrefix(id, "tag:"):
-		m = pick(func(d model.Device) bool { return slices.Contains(d.Tags, id) })
-	case id == "autogroup:member":
-		m = pick(func(d model.Device) bool { return !tagged(d) })
-	case id == "autogroup:tagged":
-		m = pick(tagged)
-	case id == "autogroup:self":
-		m = pick(func(d model.Device) bool { return !tagged(d) })
-		m.Self = true
-	case roleOf[id] != "":
-		var logins []string
-		for _, u := range t.Users {
-			if slices.Contains(u.Roles, roleOf[id]) {
-				logins = append(logins, u.Login)
-			}
+	case policy.Autogroup:
+		switch {
+		case id == "autogroup:member", id == "autogroup:tagged", id == "autogroup:self", roleOf[id] != "":
+		default:
+			return Match{}, &ResolveError{Identity: id, Kind: ResolveUnbuildable, Reason: "names no device the lab can build"}
 		}
-		m = pick(ownedBy(logins...))
-	case strings.HasPrefix(id, "autogroup:"):
-		return Match{}, &ResolveError{Identity: id, Kind: ResolveUnbuildable, Reason: "names no device the lab can build"}
-	case strings.Contains(id, "@"):
-		m = pick(ownedBy(id))
-	default:
-		addr := id
-		if a, ok := hosts[id]; ok {
-			addr = a
+	case policy.IPSet, policy.Other:
+		kind := ResolveUnknownIdentity
+		if strings.HasPrefix(id, "ipset:") {
+			kind = ResolveUnbuildable
 		}
-		p, ok := asPrefix(addr)
-		if !ok {
-			kind := ResolveUnknownIdentity
-			if strings.HasPrefix(id, "ipset:") {
-				kind = ResolveUnbuildable
-			}
-			return Match{}, &ResolveError{Identity: id, Kind: kind, Reason: "isn't a device in lab.yaml, or an identity the policy uses"}
-		}
-		m = pick(func(d model.Device) bool {
-			a, err := netip.ParseAddr(d.IPv4)
-			// A range that covers the tailnet's holds every device, pinned or not.
-			return err == nil && p.Contains(a) || p.Bits() <= tailnetV4.Bits() && p.Overlaps(tailnetV4)
-		})
+		return Match{}, &ResolveError{Identity: id, Kind: kind, Reason: "isn't a device in lab.yaml, or an identity the policy uses"}
 	}
-	if len(m.Devices) == 0 {
-		return Match{}, &ResolveError{Identity: id, Kind: ResolveNoDevice, Reason: "matches no device in the lab"}
+	m := Match{Self: id == "autogroup:self", id: id}
+	for _, d := range t.Devices {
+		switch in := r.names(id, side, d); in.Naming {
+		case Names:
+			m.Devices = append(m.Devices, d.Name)
+		case MayName:
+			m.Unclear = append(m.Unclear, Unclear{Device: d.Name, Why: in.why})
+		}
 	}
-	return m, nil
+	switch {
+	case len(m.Devices) > 0:
+		return m, nil
+	case len(m.Unclear) > 0:
+		return Match{}, &ResolveError{Identity: id, Kind: ResolveUnclear, Reason: whether("names no device for sure", m.Unclear[0].Device, m.Unclear[0].Why)}
+	}
+	return Match{}, &ResolveError{Identity: id, Kind: ResolveNoDevice, Reason: "matches no device in the lab"}
 }
 
 func asPrefix(s string) (netip.Prefix, bool) {
@@ -154,23 +145,34 @@ type Pair struct {
 	To   string `json:"to"`
 }
 
-// Pairs expands a test's from and to into device pairs. A device is never
+// Pairs expands a test's from and to into device pairs. One that isn't Sure
+// says why: it's planned as REFUSED, and never left out. A device is never
 // paired with itself: its traffic to itself never meets a filter.
-func (r *Resolver) Pairs(from, to Match) []Pair {
-	var out []Pair
-	for _, f := range from.Devices {
-		fd, _ := r.t.Device(f)
-		for _, d := range to.Devices {
-			if f == d {
+func (r *Resolver) Pairs(from, to Match) []Joined {
+	var out []Joined
+	for _, a := range r.t.Devices {
+		for _, b := range r.t.Devices {
+			src, dst := from.of(a.Name), to.of(b.Name)
+			if a.Name == b.Name || src.Naming == NamesNot || dst.Naming == NamesNot {
 				continue
 			}
+			j := Joined{Pair: Pair{From: a.Name, To: b.Name}, Sure: src.Naming == Names && dst.Naming == Names}
+			switch {
+			case src.Naming == MayName:
+				j.Why = whether("the test's from is "+quoteOdd(from.id), a.Name, src.why)
+			case dst.Naming == MayName:
+				j.Why = whether("the test's to is "+quoteOdd(to.id), b.Name, dst.why)
+			}
 			if to.Self {
-				td, _ := r.t.Device(d)
-				if len(fd.Tags) > 0 || fd.User != td.User {
+				same := sameUser(a, b)
+				if same.Naming == NamesNot {
 					continue
 				}
+				if j.Sure && same.Naming == MayName {
+					j.Sure, j.Why = false, whether("the test's to is autogroup:self", b.Name, fmt.Sprintf("its user is %s, and %s's is %s. %s", b.User, a.Name, a.User, capFirst(same.why)))
+				}
 			}
-			out = append(out, Pair{From: f, To: d})
+			out = append(out, j)
 		}
 	}
 	return out

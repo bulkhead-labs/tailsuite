@@ -251,6 +251,7 @@ export const CAUSE = {
       if (kind === "not-a-group") return `${id} isn't a group in the policy`;
       if (kind === "unbuildable") return `No lab device can stand in for ${id}`;
       if (kind === "conflict") return `${id} is both a device and a host`;
+      if (kind === "unclear") return `tailsuite can't tell who ${id} names`;
       return `${id} names nobody in this lab`;
     },
     text: (row) => {
@@ -263,6 +264,7 @@ export const CAUSE = {
       if (kind === "not-a-group") return `The policy has no group named ${id}, so the test names nobody.`;
       if (kind === "unbuildable") return `${id} isn't something the lab builds, such as an IP set or autogroup:internet.`;
       if (kind === "conflict") return `${id} names a lab device and a policy host whose address isn't the device's, so it's ambiguous.`;
+      if (kind === "unclear") return row.detail ? capFirst(stop(row.detail)) + "." : `${id} names no lab device for sure, and may name one.`;
       return `lab.yaml has no device ${id}, and the policy doesn't use it as a user, group, tag or host.`;
     },
     prove: (row) => {
@@ -271,6 +273,7 @@ export const CAUSE = {
       if (kind === "not-a-group") return `Add a group for ${id} to the policy, or fix the test's ${side}.`;
       if (kind === "unbuildable") return "Test a device, user, group or tag this lab has.";
       if (kind === "conflict") return "Make the host's address the device's, or rename one of them.";
+      if (kind === "unclear") return `Write the test's ${side} another way, such as a device's name, then run the tests again.`;
       return `Add a device for ${id} to lab.yaml, or fix the test's ${side}.`;
     },
   },

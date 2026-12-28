@@ -682,7 +682,7 @@ func TestTheBaselineAndTheViewReadAlike(t *testing.T) {
 				}
 				var want, got []string
 				for _, o := range w.Opens {
-					m, err := r.Resolve(o.Dst)
+					m, err := r.Resolve(o.Dst, suite.AsDestination)
 					if err != nil {
 						continue
 					}

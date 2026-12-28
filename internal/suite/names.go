@@ -43,11 +43,14 @@ const (
 	AsDestination
 )
 
-// Joined is two devices a rule's source and destination join. Sure is false when
+// Joined is two devices a source and a destination join. Sure is false when
 // an entry only may name one of them.
 type Joined struct {
 	Pair
 	Sure bool
+	// Why is what can't be told, for a test's pair that isn't Sure. Joins
+	// doesn't give it.
+	Why string
 }
 
 // reading is what an entry says of one device. why, set only for MayName, is

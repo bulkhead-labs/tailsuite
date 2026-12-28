@@ -113,7 +113,7 @@ func TestResolve(t *testing.T) {
 		"autogroup:tagged":  {"db", "server"},
 		"autogroup:admin":   {"laptop"},
 	} {
-		m, err := r.Resolve(id)
+		m, err := r.Resolve(id, AsDestination)
 		got := slices.Clone(m.Devices)
 		slices.Sort(got)
 		if err != nil || !slices.Equal(got, want) {
@@ -122,7 +122,7 @@ func TestResolve(t *testing.T) {
 	}
 	for _, id := range []string{"carol@example.com", "group:ops", "autogroup:internet", "tag:none", "somewhere"} {
 		var re *ResolveError
-		if _, err := r.Resolve(id); !errors.As(err, &re) {
+		if _, err := r.Resolve(id, AsDestination); !errors.As(err, &re) {
 			t.Errorf("%s resolved: %v", id, err)
 		}
 	}
@@ -568,7 +568,7 @@ func TestResolveKinds(t *testing.T) {
 		"somewhere":          ResolveUnknownIdentity,
 	} {
 		var re *ResolveError
-		if _, err := r.Resolve(id); !errors.As(err, &re) || re.Kind != want {
+		if _, err := r.Resolve(id, AsDestination); !errors.As(err, &re) || re.Kind != want {
 			t.Errorf("%s: %v, want kind %s", id, err, want)
 		}
 	}
@@ -640,5 +640,127 @@ func TestDefaultSrcPostureIsANeed(t *testing.T) {
 	n := pl.Needs(Test{Name: "x", From: "laptop", To: "db", Port: 5432, Expect: Deny}, Pair{From: "laptop", To: "db"})
 	if !slices.Contains(n.All, engine.Posture) || !slices.ContainsFunc(n.Refused, func(r string) bool { return strings.Contains(r, "refuses posture") }) {
 		t.Errorf("%+v", n)
+	}
+}
+
+// A test never quietly covers fewer devices than its from and to name. The
+// ones it surely names run; any other it may name is REFUSED, so the test
+// can't pass. When none is sure it's an error, or UNKNOWN for a policy's own.
+func TestATestNeverCoversFewerDevicesThanItNames(t *testing.T) {
+	const pol = `{"tagOwners": {"tag:prod": [], "tag:db": []}, "hosts": {"net": "100.64.0.0/24"},
+		"groups": {"group:odd": ["alice@example.com", "user:*@example.com"], "group:case": ["Alice@example.com"], "group:plain": ["alice@example.com"]},
+		"grants": [{"src": ["alice@example.com"], "dst": ["tag:prod", "tag:db"], "ip": ["tcp:80"]}]}`
+	caps := headscale.New(headscale.Config{}).Capabilities()
+	// Only server listens on 80, so a pair to another device that isn't
+	// REFUSED is a load error that says so.
+	plan := func(from, to, source string, edit func(*project.Project)) ([]Planned, error) {
+		t.Helper()
+		p := writeProject(t, pol, noTests)
+		if edit != nil {
+			edit(p)
+		}
+		low, err := headscale.Lower(p.Tailnet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Build(p, []Test{{Name: "a", From: from, To: to, Port: 80, Expect: Deny, Source: source, Protocols: []string{"tcp"}}}, caps, low)
+	}
+	device := func(p *project.Project, name string) *model.Device {
+		i := slices.IndexFunc(p.Tailnet.Devices, func(d model.Device) bool { return d.Name == name })
+		return &p.Tailnet.Devices[i]
+	}
+	pin := func(pins ...string) func(*project.Project) {
+		return func(p *project.Project) {
+			for i := 0; i < len(pins); i += 2 {
+				device(p, pins[i]).IPv4 = pins[i+1]
+			}
+		}
+	}
+	noRoles := func(p *project.Project) {
+		for i := range p.Tailnet.Users {
+			if p.Tailnet.Users[i].Login == "bob@example.com" {
+				p.Tailnet.Users[i].Roles = nil
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		from, to string
+		edit     func(*project.Project)
+		want     []string // each pair, with ! when it's REFUSED
+		why      string
+	}{
+		"a range with one device pinned": {"laptop", "100.64.0.0/24", pin("server", "100.64.0.10"),
+			[]string{"laptop>bobs-laptop!", "laptop>db!", "laptop>server"}, "the test's to is 100.64.0.0/24, and tailsuite can't tell whether that's db: lab.yaml gives db no ip:"},
+		"a host for one": {"laptop", "net", pin("server", "100.64.0.10"),
+			[]string{"laptop>bobs-laptop!", "laptop>db!", "laptop>server"}, "the test's to is net, and"},
+		"a range with every device pinned": {"laptop", "100.64.0.0/24", pin("server", "100.64.0.10", "db", "100.64.1.11", "laptop", "100.64.0.12", "bobs-laptop", "100.64.1.13"),
+			[]string{"laptop>server"}, ""},
+		"a group with an odd member": {"group:odd", "server", nil,
+			[]string{"bobs-laptop>server!", "db>server!", "laptop>server"}, `the test's from is group:odd, and tailsuite can't tell whether that's bobs-laptop: group:odd has the member "user:*@example.com"`},
+		"a group of plain logins":           {"group:plain", "server", nil, []string{"laptop>server"}, ""},
+		"a role one user's roles don't say": {"autogroup:admin", "server", noRoles, []string{"bobs-laptop>server!", "laptop>server"}, "lab.yaml lists no roles for bob@example.com"},
+		"a role with every user's listed":   {"autogroup:admin", "server", nil, []string{"laptop>server"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			planned, err := plan(c.from, c.to, SourceTests, c.edit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, pp := range planned[0].Pairs {
+				s := pp.From + ">" + pp.To
+				if len(pp.Needs.Refused) > 0 {
+					s += "!"
+					last := pp.Needs.Refusals[len(pp.Needs.Refusals)-1]
+					if last.Capability != UnclearName || last.Rule != "" || last.Reason != pp.Needs.Refused[len(pp.Needs.Refused)-1] || pp.Needs.OpenProvable {
+						t.Errorf("%s: %+v", s, pp.Needs)
+					}
+				}
+				got = append(got, s)
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("pairs %v, want %v", got, c.want)
+			}
+			if all := fmt.Sprint(planned[0].Pairs); !strings.Contains(all, c.why) {
+				t.Errorf("no pair says %q: %s", c.why, all)
+			}
+		})
+	}
+
+	// A full range names every device, each of which then needs a listener.
+	if _, err := plan("laptop", "100.64.0.0/10", SourceTests, pin("server", "100.64.0.10")); err == nil || !strings.Contains(err.Error(), "nothing listens on db port 80") {
+		t.Errorf("a full range with one device pinned: %v, want db's missing listener", err)
+	}
+	if planned, err := plan("laptop", "100.64.0.0/10", SourceTests, func(p *project.Project) {
+		listen(p, "db", project.Listen{Proto: "tcp", Port: 80})
+		listen(p, "bobs-laptop", project.Listen{Proto: "tcp", Port: 80})
+	}); err != nil || len(planned[0].Pairs) != 3 {
+		t.Errorf("a full range: %+v, %v; want three pairs", planned, err)
+	}
+
+	// None sure.
+	for id, why := range map[string]string{
+		"100.64.0.0/24":      "lab.yaml gives bobs-laptop no ip:",
+		"user:*@example.com": "Tailscale reads it as the tailnet's members in that domain",
+		"group:case":         "it differs only in case from alice@example.com",
+		"fd7a:115c:a1e0::1":  "the lab's probes are IPv4",
+	} {
+		var le *LoadError
+		if _, err := plan(id, "server", SourceTests, nil); !errors.As(err, &le) || !strings.Contains(err.Error(), "from "+id+": names no device for sure") || !strings.Contains(err.Error(), why) {
+			t.Errorf("from %s: %v, want a load error with %q", id, err, why)
+		}
+		planned, err := plan(id, "server", SourcePolicy, nil)
+		if err != nil || planned[0].Cause != "unresolved" || planned[0].Identity != ResolveUnclear || planned[0].Side != "from" || !strings.Contains(planned[0].Unknown, why) || len(planned[0].Pairs) != 0 {
+			t.Errorf("a policy test from %s: %+v, %v; want UNKNOWN with %q", id, planned, err, why)
+		}
+	}
+
+	// autogroup:self, for two devices whose users differ only in case.
+	planned, err := plan("laptop", "autogroup:self", SourceTests, func(p *project.Project) {
+		device(p, "server").Tags, device(p, "server").User = nil, "alice@example.com"
+		device(p, "bobs-laptop").User = "Alice@example.com"
+	})
+	if err != nil || len(planned[0].Pairs) != 2 || !strings.Contains(fmt.Sprint(planned[0].Pairs[0].Needs.Refused), "its user is Alice@example.com") || strings.Contains(fmt.Sprint(planned[0].Pairs[1].Needs.Refused), "the test's to") {
+		t.Errorf("autogroup:self: %+v, %v", planned, err)
 	}
 }

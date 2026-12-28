@@ -84,7 +84,8 @@ func (e *LoadError) Error() string {
 }
 
 // Build plans every test against the project and one engine: it resolves
-// identities, picks each pair's probe, computes needs, and labels. A test
+// identities, picks each pair's probe, computes needs, and labels. A
+// pair the test only may be about is planned as REFUSED (0056). A test
 // without a probe: is about what listens on its port. Tests
 // from tests/ that can't be resolved are load errors; the policy's own
 // are UNKNOWN instead, since the user didn't write them for the lab.
@@ -110,8 +111,8 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 			}
 			problems = append(problems, fmt.Errorf("%s: test %q: %w", t.Where, t.Name, err))
 		}
-		from, errFrom := r.Resolve(t.From)
-		to, errTo := r.Resolve(t.To)
+		from, errFrom := r.Resolve(t.From, AsSource)
+		to, errTo := r.Resolve(t.To, AsDestination)
 		switch {
 		case errFrom != nil:
 			pt.Cause, pt.Identity, pt.Side = "unresolved", resolveKind(errFrom), "from"
@@ -139,12 +140,19 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 			}
 			for _, pair := range pairs {
 				probe, noListener, err := probeFor(p.Lab, t, pair.To)
+				if !pair.Sure {
+					// It's never probed, so it needs no listener.
+					n := pl.Needs(t, pair.Pair)
+					pl.refuseUnclear(&n, "", pair.Why)
+					pt.Pairs = append(pt.Pairs, PlannedPair{Pair: pair.Pair, Probe: probe, Needs: n})
+					continue
+				}
 				if err != nil {
 					pt.Cause = "no-listener"
 					fail(err)
 					continue
 				}
-				pt.Pairs = append(pt.Pairs, PlannedPair{Pair: pair, Probe: probe, NoListener: noListener, Needs: pl.Needs(t, pair)})
+				pt.Pairs = append(pt.Pairs, PlannedPair{Pair: pair.Pair, Probe: probe, NoListener: noListener, Needs: pl.Needs(t, pair.Pair)})
 			}
 		}
 		pt.AllLabels = labels(pt)
@@ -189,9 +197,12 @@ func listenersOn(lab project.Lab, device string, port int) []project.Listen {
 // settle works out which protocol a test without a probe: is about, from
 // what listens on its port. It never picks between two: a deny proven for
 // one protocol would seem to say something about the other.
-func settle(lab project.Lab, port int, pairs []Pair) (string, error) {
+func settle(lab project.Lab, port int, pairs []Joined) (string, error) {
 	proto, on := "", ""
 	for _, p := range pairs {
+		if !p.Sure {
+			continue // never probed
+		}
 		found := listenersOn(lab, p.To, port)
 		if len(found) > 1 {
 			return "", fmt.Errorf("%s listens on port %d over both TCP and UDP; say which the test is about, with `probe: %s` or `probe: %s`", p.To, port, found[0].Proto, found[1].Proto)

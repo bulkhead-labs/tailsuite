@@ -429,3 +429,75 @@ func TestBaselineOverUDP(t *testing.T) {
 	}
 	closed("a dead UDP service", admin)
 }
+
+// What a user is told for rules of each kind (0055), on a real lab. The only
+// rule from laptop to dns is GRE's, and it closes TCP and UDP and lets a ping
+// through. A protocol tailsuite can't send is UNKNOWN whatever the policy
+// says, and whatever the test expects.
+func TestPortFormsSuite(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(protocolsProject)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "tests")); err != nil {
+		t.Fatal(err)
+	}
+	const policy = `{
+		"tagOwners": {"tag:dns": ["autogroup:admin"], "tag:db": ["autogroup:admin"]},
+		"grants": [{"src": ["alice@example.com"], "dst": ["tag:dns"], "ip": ["gre:*"]}],
+		"acls": [
+			{"action": "accept", "proto": "sctp", "src": ["tag:dns"], "dst": ["tag:db:9000"]},
+			{"action": "accept", "proto": "17", "src": ["tag:dns"], "dst": ["tag:db:22,5000-6000"]},
+		],
+		"tests": [
+			{"src": "alice@example.com", "proto": "tcp", "accept": ["tag:dns:53"]},
+			{"src": "alice@example.com", "proto": "tcp", "deny": ["tag:dns:53"]},
+			{"src": "alice@example.com", "proto": "udp", "deny": ["tag:dns:53"]},
+			{"src": "alice@example.com", "proto": "icmp", "accept": ["tag:dns:0"]},
+			{"src": "alice@example.com", "proto": "icmp", "deny": ["tag:dns:0"]},
+			{"src": "alice@example.com", "proto": "gre", "accept": ["tag:dns:0"]},
+			{"src": "alice@example.com", "proto": "16", "deny": ["tag:dns:0"]},
+			{"src": "tag:dns", "proto": "sctp", "accept": ["tag:db:9000"]},
+			{"src": "tag:dns", "proto": "sctp", "deny": ["tag:db:5432"]},
+			{"src": "tag:dns", "proto": "tcp", "deny": ["tag:db:9000"]},
+			{"src": "tag:dns", "proto": "udp", "accept": ["tag:db:5432"]},
+			{"src": "tag:dns", "proto": "udp", "deny": ["tag:db:5432"]},
+			{"src": "tag:dns", "proto": "tcp", "deny": ["tag:db:5432"]},
+		],
+	}`
+	if err := os.WriteFile(filepath.Join(dir, project.PolicyFile), []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := startProject(t, dir)
+	f.bringUp(t, [2]string{"laptop", "dns"}, [2]string{"dns", "db"})
+	run := f.run(t, f.config(), f.planned())
+	want := []struct {
+		result     Result
+		proto, saw string
+	}{
+		{Fail, "tcp", sawBlocked}, {Pass, "tcp", sawBlocked}, {Pass, "udp", sawBlocked},
+		{Pass, "icmp", sawReached}, {Fail, "icmp", sawReached},
+		{Unknown, "gre", sawUnknown}, {Unknown, "16", sawUnknown}, {Unknown, "sctp", sawUnknown}, {Unknown, "sctp", sawUnknown},
+		{Pass, "tcp", sawBlocked}, {Pass, "udp", sawReached}, {Fail, "udp", sawReached}, {Pass, "tcp", sawBlocked},
+	}
+	if len(run.Tests) != len(want) {
+		t.Fatalf("%d tests, want %d", len(run.Tests), len(want))
+	}
+	for i, w := range want {
+		tr := run.Tests[i]
+		h := halfOf(t, tr, w.proto)
+		if tr.Result != w.result || h.Saw != w.saw {
+			t.Errorf("%s over %s is %s, %s (%s), want %s, %s", tr.Name, w.proto, tr.Result, h.Saw, tr.Reason, w.result, w.saw)
+		}
+		switch w.saw {
+		case sawUnknown:
+			if h.Cause != "no-probe" || h.Outcome != nil || !strings.Contains(h.Reason, "has no probe for ") {
+				t.Errorf("%s over %s: %+v", tr.Name, w.proto, h)
+			}
+		case sawBlocked:
+			if h.Control == nil || !h.Control.Alive {
+				t.Errorf("%s over %s is blocked, with the control %+v", tr.Name, w.proto, h.Control)
+			}
+		}
+	}
+}

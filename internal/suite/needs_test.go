@@ -74,6 +74,17 @@ func TestNeedsOpenProvable(t *testing.T) {
 		"an app grant": {
 			`"grants": [{"src": ["alice@example.com"], "dst": ["tag:prod"], "ip": ["tcp:80"], "app": {"example.com/cap/x": [{}]}}]`, other, other,
 		},
+		// A port that can be read doesn't make the rest of the rule something
+		// the lab can do (0055).
+		"a grant through a router": {
+			`"grants": [{"src": ["alice@example.com"], "dst": ["tag:prod"], "ip": ["tcp:80-90"], "via": ["tag:db"]}]`, other, other,
+		},
+		"a grant to the internet, which isn't about this pair": {
+			`"grants": [` + allowAll + `, {"src": ["alice@example.com"], "dst": ["autogroup:internet"], "ip": ["80"]}]`, exact, exact,
+		},
+		"a grant to a service": {
+			`"grants": [` + allowAll + `, {"src": ["alice@example.com"], "dst": ["svc:web"], "ip": ["tcp:80"]}]`, other, other,
+		},
 		"a node attribute": {
 			`"grants": [` + allowAll + `], "nodeAttrs": [{"target": ["tag:prod"], "attr": ["randomize-client-port"]}]`, other, other,
 		},

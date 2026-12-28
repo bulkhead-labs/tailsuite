@@ -145,9 +145,17 @@ func TestPairAndHalfCauses(t *testing.T) {
 	// A protocol tailsuite has no probe for is no-probe, and waits on no
 	// issue.
 	pp.Probe = ""
-	h := r.half(t.Context(), pp, 5432, "sctp")
-	if h.Saw != sawUnknown || h.Cause != "no-probe" || h.Issue != 0 || h.Probe != "" || !strings.Contains(h.Reason, "has no sctp probe") {
-		t.Errorf("sctp half: %+v", h)
+	for proto, want := range map[string]string{"sctp": "has no probe for sctp", "gre": "has no probe for gre", "16": "has no probe for protocol 16"} {
+		h := r.half(t.Context(), pp, 5432, proto)
+		if h.Saw != sawUnknown || h.Cause != "no-probe" || h.Issue != 0 || h.Probe != "" || !strings.HasSuffix(h.Reason, want) {
+			t.Errorf("%s half: %+v", proto, h)
+		}
+		// So the test is UNKNOWN whatever it expects.
+		for _, expect := range []string{suite.Allow, suite.Deny} {
+			if result, _, _ := judge(expect, []HalfResult{h}); result != Unknown {
+				t.Errorf("%s, expecting %s: %s, want UNKNOWN", proto, expect, result)
+			}
+		}
 	}
 	// A half nothing listens for says how to have it probed, and how to say
 	// that it doesn't matter.

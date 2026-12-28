@@ -177,8 +177,10 @@ unless it says otherwise.
   - `protocols`, on 0049's synthetic project: a rule goes from `tcp:53` to
     `udp:53`, and a UDP listener is newly declared on a port that had only a
     TCP one. One path closes, one opens and 8 are unchanged. The new
-    listener's two are apart, and closed. Every cell was probed over its own
-    protocol, and so was the control behind each closed one.
+    listener's two are apart, and closed. Every cell names its own protocol's
+    probe. The answer to an open cell, and to the control behind a closed one,
+    was a connection for TCP and none for UDP. What a closed cell's own probe
+    sent isn't checked here: `TestUDPCells` does that, on a scripted lab.
   - `interrupted`: cancelled while the second lab's paths are being probed. It
     exits 3 and prints no result.
 - **`internal/gitbase`'s tests** use real repositories: hooks and filters that
@@ -231,5 +233,7 @@ unless it says otherwise.
   request that first adds tailsuite, and the Action (#143) has to allow for it.
 - **A shallow clone can't tell** whether the branch lacks commits, so there's
   no warning in one.
-- **Not run on real Tailscale yet.** The code is the same on both engines, and
-  the nightly journey runs `diff` there from the first night after the merge.
+- **On real Tailscale, only the journey's `diff` has run**, where one TCP path
+  opens. It passed on 2026-12-28
+  ([run](https://github.com/bulkhead-labs/tailsuite/actions/runs/52328151568)).
+  `TestDiff` runs on headscale only, so no UDP path has been compared there.

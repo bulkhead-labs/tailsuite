@@ -270,22 +270,31 @@ One at a time, in a copy of the code, on 2026-12-27. Each was caught:
 | A half with no listener read as blocked | `TestAHalfWithNothingToSend`, and on a real lab `TestTheProtocolsSuite` and `TestTheStartupSuite`: both denies passed |
 | The target not asked whether it holds the address that answered a ping | `TestAPingIsAnsweredByWhoHoldsTheAddress` |
 
-### Not yet proven on Tailscale
+### On Tailscale
 
-No UDP datagram or ping has been sent on Tailscale's own control plane.
-`TestBareGrantsCompiledFilter`, which the nightly runs, and
-`TestTailscaleEngineEndToEnd` now check it: UDP open and closed, a ping each
-way, no route, and nothing through after `{"grants": []}`. Until one of them
-has passed, these results rest on the same client under headscale.
+[A run on Tailscale's own control plane](https://github.com/bulkhead-labs/tailsuite/actions/runs/52328151568),
+on 2026-12-28, passed the two tests that send UDP and pings there. They use
+the same client, 1.102.5, on throwaway tailnets, and each result below is one
+they assert:
 
-[One run there](https://github.com/bulkhead-labs/tailsuite/actions/runs/52187447237),
-on 2026-12-28, did show two things they rest on, before a mistake in the first
-test stopped it:
+| Shown | By |
+|---|---|
+| A UDP port that the policy opens answers, and names its node | Both tests |
+| A port open over TCP only is silent over UDP, after three datagrams. Its UDP service is up: the target's own probe is answered | Both tests |
+| A rule for one TCP port lets a ping through, and the ping back is silent after three | `TestTailscaleEngineEndToEnd` |
+| Two devices that no rule joins have no route: over TCP, UDP and ping, the probe ends as `no_route` and nothing is sent | `TestTailscaleEngineEndToEnd` |
+| A grant for one TCP port and one UDP port reaches the target's compiled filter as both | `TestBareGrantsCompiledFilter` |
+| After `{"grants": []}`, the TCP port, the UDP port and the ping that were open are all closed (silence or no route), and the target still answers itself over each | `TestBareGrantsCompiledFilter` |
 
-- **Two devices with no path between them have no route.** The journey's TCP
-  probe from laptop to db, held to `tailscale0`, ended as `no_route`.
-- **A grant for one TCP port and one UDP port compiles to a rule for each**,
-  naming its protocol, as on headscale.
+**Still shown only on headscale:**
+
+- **`tailsuite test`, the matrix and `diff` over UDP, and `test` with pings.**
+  The two tests drive the agent directly. The user journey passed in the same
+  run, but its templates declare no UDP listener and have no ping test. So how
+  the runner reads UDP and pings, controls included, rests on the lab tests
+  above.
+- **What only the lab tests above cover**, such as a remembered UDP flow, a dead
+  service, a ping nobody answers, and a route that changes during a probe.
 
 ## Alternatives
 

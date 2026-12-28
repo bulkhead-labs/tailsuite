@@ -202,7 +202,8 @@ func aclOpensAll(proto string, dst []string) (all, readable bool) {
 
 const maxPort = 65535
 
-// readPorts reads *, a port, or a range such as 80-90.
+// readPorts reads *, a port from 1, or a range such as 80-90, each number as
+// the docs write one: with no sign, space or leading zero.
 func readPorts(s string) (portRange, bool) {
 	if s == "*" {
 		return portRange{0, maxPort}, true
@@ -211,12 +212,22 @@ func readPorts(s string) (portRange, bool) {
 	if !isRange {
 		hi = lo
 	}
-	first, err1 := strconv.ParseUint(lo, 10, 16)
-	last, err2 := strconv.ParseUint(hi, 10, 16)
-	if err1 != nil || err2 != nil || first > last {
+	first, ok1 := readNumber(lo, maxPort)
+	last, ok2 := readNumber(hi, maxPort)
+	if !ok1 || !ok2 || first > last {
 		return portRange{}, false
 	}
-	return portRange{int(first), int(last)}, true
+	return portRange{first, last}, true
+}
+
+// readNumber reads a number from 1 to most, with nothing before its first
+// digit, a zero included.
+func readNumber(s string, most int) (int, bool) {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 || n > most || strconv.Itoa(n) != s {
+		return 0, false
+	}
+	return n, true
 }
 
 // protocolNumbers are the protocols Tailscale's docs name, by IANA number.
@@ -228,7 +239,8 @@ var protocolNumbers = map[string]string{
 // ProtocolName is tcp, udp, another protocol Tailscale's docs name, or ""
 // when the rule gives none. A protocol can also be its IANA number, 1 to 255:
 // one the docs name is given by that name, and any other as its number. ok is
-// false for anything else, "TCP" included: the docs' names are lowercase.
+// false for anything else, "TCP" and "06" included: the docs' names are
+// lowercase, and their numbers have no leading zero.
 func ProtocolName(p string) (name string, ok bool) {
 	switch p {
 	case "", "tcp", "udp", "icmp", "igmp", "ipv4", "egp", "igp", "gre", "esp", "ah", "sctp":
@@ -236,11 +248,9 @@ func ProtocolName(p string) (name string, ok bool) {
 	case "ip-in-ip":
 		return "ipv4", true
 	}
-	n, err := strconv.ParseUint(p, 10, 8)
-	if err != nil || n == 0 {
+	if _, ok := readNumber(p, 255); !ok {
 		return "", false
 	}
-	p = strconv.FormatUint(n, 10)
 	if name, ok := protocolNumbers[p]; ok {
 		return name, true
 	}

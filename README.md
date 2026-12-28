@@ -20,9 +20,12 @@ the lockdown works on every pull request, and deploys it through OpenTofu.
 > ([0049](docs/decisions/0049-udp-and-icmp-probes.md)), checks every device
 > pair on every declared port ([0048](docs/decisions/0048-matrix-run.md)) and
 > starts with how many of those paths are open
-> ([0050](docs/decisions/0050-the-headline.md)), `diff` says which of them a
-> change opens or closes ([0051](docs/decisions/0051-the-diff.md)), and
-> `init` has the `wide-open` template. A GitHub Action
+> ([0050](docs/decisions/0050-the-headline.md)), `test` checks admin ports,
+> wildcard sources and Funnel on its own
+> ([0053](docs/decisions/0053-the-baseline-pack.md)), not yet run on real
+> Tailscale, `diff` says which declared paths a change opens or closes
+> ([0051](docs/decisions/0051-the-diff.md)), and `init` has the `wide-open`
+> template. A GitHub Action
 > ([0052](docs/decisions/0052-the-github-action.md)) is built and waits for
 > v0.2.0, the release it installs. The user-journey suite and its CI
 > tiers are built
@@ -82,6 +85,12 @@ Then narrow the policy and watch paths close.
   can't prove. It starts with the count, any open path to an admin port such
   as SSH or Postgres, and whether the policy is allow-all. A path it couldn't
   prove is never counted as closed.
+- **The ports you forgot.** Unless you pick only some tests, a run also tries
+  seven TCP admin ports, such as SSH, Docker and Redis, between every pair of
+  devices, even where `lab.yaml` declares nothing. It flags a rule with `*` as
+  its source that really lets every device in, and a policy that allows Funnel.
+  A path your tests expect isn't flagged, and findings fail a run only if its
+  profile says `findings: fail`.
 - **OpenTofu owns the config; tailsuite owns the machines.** The module that
   configures the lab is the one that configures production. On headscale,
   for now, tailsuite applies the module's values itself.
@@ -136,14 +145,19 @@ More in the [architecture](docs/architecture.md) and the
 **Not usable yet: it needs v0.2.0, and the latest release is v0.1.0.** From
 v0.2.0 on, each release comes with `tailsuite-pr.yml`, a workflow file to copy
 into `.github/workflows/`. Then each pull request gets a job page with your
-tests' results, the headline, and the paths the change opens or closes. It
-needs `contents: read` and no secrets, and the lab runs on headscale. It's made
-to work on pull requests from forks too, but **it hasn't been run from a fork
+tests' results, the headline, tailsuite's own checks of admin ports, wildcard
+sources and Funnel, and the paths the change opens or closes. It needs
+`contents: read` and no secrets, and the lab runs on headscale. It's made to
+work on pull requests from forks too, but **it hasn't been run from a fork
 yet**, and GitHub can hold a new contributor's run until a maintainer approves
 it.
 
-- **A failed test fails the job.** A path that opens doesn't, by itself. If the
-  comparison couldn't run, the job fails too.
+- **A failed test fails the job.** If the comparison couldn't run, the job fails
+  too.
+- **A path that opens doesn't fail the job**, unless a test of yours says it
+  shouldn't, or one of tailsuite's own checks finds it and the default profile
+  in `lab.yaml` says `findings: fail`. Without that line, nothing those checks
+  find fails the job.
 - **The comparison covers only the devices and the `listen:` ports in
   `lab.yaml`**, over TCP and UDP. It doesn't say who can ping what.
 - **A green check helps you review. It doesn't stop the author.** A pull

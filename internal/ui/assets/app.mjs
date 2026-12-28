@@ -135,7 +135,7 @@ function Headline({ c, canRun }) {
   const top = c.failed
     ? html`<h1 class="is-failed">${n(c.failed, "intent", "intents")} failed.</h1>`
     : c.untested
-      ? html`<h1>Nothing failed.</h1>`
+      ? html`<h1>No intent failed.</h1>`
       : html`<h1 class="is-held">All ${c.total} intents held.</h1>`;
   return html`<div class="A-head">${top}${rest && html`<p>${rest}.</p>`}</div>`;
 }
@@ -149,6 +149,25 @@ function Tally({ c, tests }) {
     </div>
     <p class="A-unit">${n(c.total, "intent", "intents")} from ${n(tests, "test", "tests")}. An intent is one device reaching one other on one port, or by a ping, so a test that covers two devices is two.</p>
   </div>`;
+}
+
+// Baseline is what tailsuite's own checks say (decision 0053). The runner
+// wrote the sentences, and the page prints them as they are. They aren't the
+// user's tests, so they have no verdict's color: every tag is grey.
+function Baseline({ b }) {
+  const first = b.checks[0].skipped;
+  const none = first && b.checks.every((k) => k.skipped === first);
+  return html`<section class="A-sec A-sec-baseline">
+    <h2><span class="A-h">Baseline checks</span><span class="A-n">${b.checks.length}</span>
+      <span class="A-sub">${none
+        ? `They weren't run (${first}).`
+        : `tailsuite's own checks of the policy, not your tests. ${b.fails ? "A finding fails this profile." : "A finding doesn't fail the run."}`}</span></h2>
+    ${!none && html`<ul class="A-base">${b.checks.map((k) => html`<li key=${k.name} data-check=${k.check}>
+      <span class="base-tag">${k.skipped ? "skipped" : k.result}</span>
+      <span><b>${k.name.replace(/^baseline: /, "")}</b>
+        ${k.proof === "config" && html` <span class="src">read from the policy file</span>`}
+        <span class="base-t">${k.skipped ? `Left out of this run (${k.skipped}).` : k.title}</span></span></li>`)}</ul>`}
+  </section>`;
 }
 
 // OpenPaths is what the run says of the paths and the policy (decision
@@ -457,6 +476,7 @@ function App() {
           ${held.length > 0 && html`<${Section} v="held" title="Held" count=${held.length} sub="Proven with real traffic.">
             ${held.map((r) => html`<${Row} key=${r.id} r=${r} onHot=${setHot} canRun=${canRun} disabled=${locked} onRunTest=${onRunTest} />`)}
           <//>`}
+          ${run && run.baseline && (run.baseline.checks || []).length > 0 && html`<${Baseline} b=${run.baseline} />`}
           ${(view.rules || []).length > 0 && html`<section class="A-sec A-sec-rules">
             <h2><span class="A-h">The policy's rules</span><span class="A-n">${view.rules.length}</span>
               <span class="A-sub">Each accept rule the policy writes, in plain words. No traffic has proven them yet.</span></h2>

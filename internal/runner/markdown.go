@@ -60,31 +60,60 @@ func WriteMarkdown(w io.Writer, r *Run) error {
 		return err
 	}
 	s := r.Summary
-	unproven := s.Unknown + s.Refused
-	title := ""
-	switch {
-	case r.Exit == 1 && s.Fail > 0:
-		title = fmt.Sprintf("%d %s failed", s.Fail, plural(s.Fail, "test", "tests"))
-	case r.Exit == 1:
-		title = "the run failed"
-	case r.Exit == 2 && s.Pass+s.Fail == 0:
-		title = "no test was proven"
-	case r.Exit == 2:
-		title = "unproven results under strict"
-	case r.Exit != 0:
-		title = "the run couldn't finish"
-	case unproven > 0:
-		title = fmt.Sprintf("no test failed, and %d %s proven", unproven, plural(unproven, "wasn't", "weren't"))
-	default:
-		title = "the tests passed"
-	}
 	var head strings.Builder
-	fmt.Fprintf(&head, "## tailsuite: %s\n\nTests: %d passed, %d failed, %d unknown, %d refused, %d skipped.\n", title, s.Pass, s.Fail, s.Unknown, s.Refused, s.Skipped)
+	fmt.Fprintf(&head, "## tailsuite: %s\n\nTests: %d passed, %d failed, %d unknown, %d refused, %d skipped.\n", runTitle(r), s.Pass, s.Fail, s.Unknown, s.Refused, s.Skipped)
 	if r.Matrix != nil && r.Matrix.Summary != nil {
 		m := r.Matrix.Summary
 		fmt.Fprintf(&head, "Paths: %d open, %d closed, %d unknown, %d refused.\n", m.Open, m.Closed, m.Unknown, m.Refused)
 	}
+	if r.Baseline != nil && len(r.Baseline.Checks) > 0 {
+		b := r.Baseline.Summary
+		fmt.Fprintf(&head, "Baseline checks: %d %s, %d clean, %d unknown, %d refused, %d skipped.\n", b.Findings, plural(b.Findings, "finding", "findings"), b.Clean, b.Unknown, b.Refused, b.Skipped)
+	}
 	return writePage(w, head.String(), text.String(), "")
+}
+
+// runTitle says what made the exit code, in fixed words and numbers. The
+// tests and the baseline checks are never counted together: a finding isn't a
+// failed test (0053), and a clean check isn't a test that passed.
+func runTitle(r *Run) string {
+	s, pack := r.Summary, BaselineSummary{}
+	fails := false // whether the baseline checks can fail this run
+	if r.Baseline != nil {
+		pack, fails = r.Baseline.Summary, r.Baseline.Fails
+	}
+	failed := fmt.Sprintf("%d %s failed", s.Fail, plural(s.Fail, "test", "tests"))
+	found := fmt.Sprintf("%d baseline %s", pack.Findings, plural(pack.Findings, "check has findings", "checks have findings"))
+	unproven, packUnproven := s.Unknown+s.Refused, pack.Unknown+pack.Refused
+	switch {
+	case r.Exit == 1 && s.Fail > 0 && fails && pack.Findings > 0:
+		return failed + ", and " + found
+	case r.Exit == 1 && s.Fail > 0:
+		return failed
+	case r.Exit == 1 && fails && pack.Findings > 0:
+		return found + ", which this profile fails on"
+	case r.Exit == 1:
+		return "the run failed"
+	case r.Exit == 2 && r.packOnly && pack.Findings+pack.Clean == 0:
+		return "no baseline check was proven"
+	case r.Exit == 2 && !r.packOnly && s.Pass+s.Fail == 0:
+		return "no test was proven"
+	case r.Exit == 2 && unproven == 0 && packUnproven > 0:
+		return "unproven baseline checks under strict"
+	case r.Exit == 2:
+		return "unproven results under strict"
+	case r.Exit != 0:
+		return "the run couldn't finish"
+	case r.packOnly && pack.Findings > 0:
+		return found
+	case r.packOnly && packUnproven > 0:
+		return fmt.Sprintf("no findings, and %d baseline %s proven", packUnproven, plural(packUnproven, "check wasn't", "checks weren't"))
+	case r.packOnly:
+		return fmt.Sprintf("%d baseline %s clean", pack.Clean, plural(pack.Clean, "check is", "checks are"))
+	case unproven > 0:
+		return fmt.Sprintf("no test failed, and %d %s proven", unproven, plural(unproven, "wasn't", "weren't"))
+	}
+	return "the tests passed"
 }
 
 var hexID = regexp.MustCompile(`^[0-9a-f]{40,64}$`)

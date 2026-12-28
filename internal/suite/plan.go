@@ -289,15 +289,19 @@ type Options struct {
 	// Test selects one test by exact name, alone; the page's "Run this test".
 	// There is no CLI flag for it. It ignores only, skip and run so a
 	// profile's skip can't turn a one-test run into a run of nothing; the
-	// profile still sets the engine and strictness.
+	// profile still sets the engine, strictness and whether findings fail.
 	Test     string
 	Strict   bool
 	Unproven string // report or fail
+	// Findings says whether a baseline finding fails the run: report or fail
+	// (0053).
+	Findings string
 }
 
 // Resolve applies a profile from lab.yaml under flags. With no profile
 // named, or one named default that lab.yaml doesn't define, the implicit
-// default applies: headscale, every test, and unproven: report.
+// default applies: headscale, every test, unproven: report and findings:
+// report.
 func Resolve(lab project.Lab, flags Options) (Options, error) {
 	name := flags.Profile
 	if name == "" {
@@ -307,7 +311,7 @@ func Resolve(lab project.Lab, flags Options) (Options, error) {
 	if !ok {
 		return Options{}, fmt.Errorf("no profile %q in lab.yaml", name)
 	}
-	o := Options{Profile: name, Engine: prof.Engine, Only: prof.Only, Skip: prof.Skip, Unproven: prof.Unproven}
+	o := Options{Profile: name, Engine: prof.Engine, Only: prof.Only, Skip: prof.Skip, Unproven: prof.Unproven, Findings: prof.Findings}
 	if flags.Engine != "" {
 		o.Engine = flags.Engine
 	}
@@ -324,6 +328,9 @@ func Resolve(lab project.Lab, flags Options) (Options, error) {
 	}
 	if o.Unproven == "" {
 		o.Unproven = "report"
+	}
+	if o.Findings == "" {
+		o.Findings = "report"
 	}
 	o.Strict = flags.Strict || o.Unproven == "fail"
 	return o, nil

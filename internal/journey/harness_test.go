@@ -80,6 +80,22 @@ func checkHeadline(r runner.Run, want [3]string) error {
 	return nil
 }
 
+// checkBaseline checks what the baseline pack says of a template (0053): the
+// results of its three checks, and its paths to an admin port.
+func checkBaseline(r runner.Run, want [3]runner.BaselineResult, paths runner.PathSummary) error {
+	if r.Baseline == nil || len(r.Baseline.Checks) != 3 {
+		return fmt.Errorf("the baseline is %+v, want three checks", r.Baseline)
+	}
+	c := r.Baseline.Checks
+	if got := [3]runner.BaselineResult{c[0].Result, c[1].Result, c[2].Result}; got != want {
+		return fmt.Errorf("the baseline says %v, want %v: %q, %q, %q", got, want, c[0].Title, c[1].Title, c[2].Title)
+	}
+	if c[0].Summary == nil || *c[0].Summary != paths {
+		return fmt.Errorf("the baseline's paths to an admin port are %+v, want %+v: %s", c[0].Summary, paths, c[0].Reason)
+	}
+	return nil
+}
+
 // openPaths lists a full run's open paths, sorted. A cell for each declared
 // path must be there, and settled one way or the other.
 func openPaths(r runner.Run) ([]string, error) {
@@ -342,12 +358,19 @@ func TestUserJourney(t *testing.T) {
 				if err := checkHeadline(baseline, templateLines); err != nil {
 					return "", nil, err
 				}
+				// Both engines leave the IP set's grant out, so neither can
+				// judge a closed path from bobs-laptop.
+				if err := checkBaseline(baseline, [3]runner.BaselineResult{runner.BaselineRefused, runner.Clean, runner.Clean},
+					runner.PathSummary{Open: 1, Expected: 1, Closed: 62, Refused: 21}); err != nil {
+					return "", nil, err
+				}
 				ev, _ := json.Marshal(map[string]any{
 					"summary":  baseline.Summary,
 					"exit":     baseline.Exit,
 					"unproven": un,
 					"matrix":   baseline.Matrix.Summary,
 					"headline": baseline.Headline,
+					"baseline": baseline.Baseline.Summary,
 				})
 				return fmt.Sprintf("exit 0, %d passed, %d failed, %d unknown, %d refused recorded; %d of %d paths open",
 					baseline.Summary.Pass, baseline.Summary.Fail, baseline.Summary.Unknown, baseline.Summary.Refused, len(paths), len(baseline.Matrix.Cells)), ev, nil
@@ -610,10 +633,13 @@ func TestUserJourney(t *testing.T) {
 				if err := checkHeadline(r, wideOpenLines); err != nil {
 					return "", nil, fmt.Errorf("%s: %w", what, err)
 				}
+				if err := checkBaseline(r, [3]runner.BaselineResult{runner.Finding, runner.Finding, runner.Clean}, runner.PathSummary{Open: 84, Expected: 1}); err != nil {
+					return "", nil, fmt.Errorf("%s: %w", what, err)
+				}
 				if _, err := os.Stat(filepath.Join(open, ".tailsuite", "lab.json")); !errors.Is(err, fs.ErrNotExist) {
 					return "", nil, fmt.Errorf("%s: its own lab left lab.json: %v", what, err)
 				}
-				ev, _ := json.Marshal(map[string]any{"summary": r.Summary, "exit": r.Exit, "matrix": r.Matrix.Summary, "headline": r.Headline})
+				ev, _ := json.Marshal(map[string]any{"summary": r.Summary, "exit": r.Exit, "matrix": r.Matrix.Summary, "headline": r.Headline, "baseline": r.Baseline.Summary})
 				return fmt.Sprintf("exit 0 under --strict, %d passed; %d of %d paths open", r.Summary.Pass, len(paths), len(r.Matrix.Cells)), ev, nil
 			},
 		},

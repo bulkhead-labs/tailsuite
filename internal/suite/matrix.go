@@ -55,18 +55,24 @@ func BuildMatrix(p *project.Project, caps engine.Capabilities, low engine.Loweri
 				if from == to {
 					continue // its traffic to itself never meets a filter
 				}
-				pair := Pair{From: from, To: to}
-				c := Cell{Protocol: l.Transport(), Port: l.Port}
-				c.PlannedPair = PlannedPair{Pair: pair, Probe: l.Proto}
-				c.Needs = pl.sayOnce(pl.Needs(Test{Port: l.Port, Protocols: []string{c.Protocol}}, pair))
-				m.Cells = append(m.Cells, c)
+				m.Cells = append(m.Cells, pl.cell(Pair{From: from, To: to}, l))
 			}
 		}
 	}
-	slices.SortFunc(m.Cells, func(a, b Cell) int {
-		return cmp.Or(cmp.Compare(a.To, b.To), cmp.Compare(a.Port, b.Port), cmp.Compare(a.Protocol, b.Protocol), cmp.Compare(a.From, b.From))
-	})
+	slices.SortFunc(m.Cells, compareCells)
 	return m
+}
+
+// cell plans one path: a pair, and what listens on the destination.
+func (pl *Planner) cell(pair Pair, l project.Listen) Cell {
+	c := Cell{PlannedPair: PlannedPair{Pair: pair, Probe: l.Proto}, Protocol: l.Transport(), Port: l.Port}
+	c.Needs = pl.sayOnce(pl.Needs(Test{Port: c.Port, Protocols: []string{c.Protocol}}, pair))
+	return c
+}
+
+// compareCells orders cells by destination, port, protocol and source.
+func compareCells(a, b Cell) int {
+	return cmp.Or(cmp.Compare(a.To, b.To), cmp.Compare(a.Port, b.Port), cmp.Compare(a.Protocol, b.Protocol), cmp.Compare(a.From, b.From))
 }
 
 // sayOnce drops a reason that says a rule needs a capability the engine

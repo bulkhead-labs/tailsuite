@@ -31,11 +31,20 @@ const (
 
 // Sources, as the source: labels say.
 const (
-	SourceTests  = "tests"
-	SourcePolicy = "policy"
+	SourceTests    = "tests"
+	SourcePolicy   = "policy"
+	SourceBaseline = "baseline" // tailsuite's own pack (decision 0053)
 )
 
-// Test is one test, from a file in tests/ or from the policy.
+// Checks with no traffic, which read the policy file. Only the baseline pack
+// has them.
+const (
+	NoWildcardSource = "no-wildcard-source"
+	NoFunnel         = "no-funnel"
+)
+
+// Test is one test, from a file in tests/, from the policy, or from
+// tailsuite's baseline pack.
 type Test struct {
 	Name   string   `json:"name"`
 	Labels []string `json:"labels,omitempty"` // the user's own
@@ -64,6 +73,11 @@ type Test struct {
 	// has one: its probe's, or if it has no probe, what listens on the port,
 	// which Build fills in.
 	Protocols []string `json:"protocols,omitempty"`
+
+	// Ports and Policy are the baseline pack's alone (0053): a list of ports,
+	// each pair and port a path, or a check that reads the policy file.
+	Ports  []int  `json:"ports,omitempty"`
+	Policy string `json:"policy,omitempty"`
 }
 
 type fileDoc struct {
@@ -76,13 +90,42 @@ type fileTest struct {
 	Labels  []string          `yaml:"labels"`
 	From    string            `yaml:"from"`
 	To      string            `yaml:"to"`
-	Port    int               `yaml:"port"`
+	Port    portList          `yaml:"port"`
 	Probe   string            `yaml:"probe"`
 	SSH     string            `yaml:"ssh"`
 	Expect  string            `yaml:"expect"`
 	When    map[string]string `yaml:"when"`
+	Policy  string            `yaml:"policy"`
 	comment string
 	line    int
+}
+
+// portList is port: a number, or, in the baseline pack, a list of them.
+type portList struct {
+	ports []int
+	list  bool
+}
+
+// UnmarshalYAML reads either.
+func (p *portList) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.SequenceNode {
+		p.list = true
+		return n.Decode(&p.ports)
+	}
+	var one int
+	if err := n.Decode(&one); err != nil {
+		return err
+	}
+	p.ports = []int{one}
+	return nil
+}
+
+// one is the port when it isn't a list, or 0.
+func (p portList) one() int {
+	if p.list || len(p.ports) == 0 {
+		return 0
+	}
+	return p.ports[0]
 }
 
 // testKeys are a test's keys. A node's Decode doesn't inherit the
@@ -96,7 +139,7 @@ func (t *fileTest) UnmarshalYAML(n *yaml.Node) error {
 		return fmt.Errorf("line %d: a test is a mapping of name, from, to, port and expect", n.Line)
 	}
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		if k := n.Content[i].Value; !slices.Contains(testKeys, k) {
+		if k := n.Content[i].Value; !slices.Contains(testKeys, k) && k != "policy" {
 			return fmt.Errorf("line %d: field %s not found in a test; want %s", n.Content[i].Line, k, strings.Join(testKeys, ", "))
 		}
 	}
@@ -177,7 +220,11 @@ func ReadDir(dir string) ([]Test, error) {
 // ReadFile reads one test file strictly: an unknown key, a second YAML
 // document, or a test that doesn't make sense is an error naming the file
 // and line.
-func ReadFile(b []byte, name string) ([]Test, error) {
+func ReadFile(b []byte, name string) ([]Test, error) { return readFile(b, name, SourceTests) }
+
+// readFile reads a test file of a source: a project's own, or the baseline
+// pack, which alone may list ports and check the policy file (0053).
+func readFile(b []byte, name, source string) ([]Test, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	var doc fileDoc
@@ -201,20 +248,52 @@ func ReadFile(b []byte, name string) ([]Test, error) {
 		bad := func(format string, args ...any) {
 			errs = append(errs, fmt.Errorf("%s: test %q: "+format, append([]any{where, ft.Name}, args...)...))
 		}
+		port := ft.Port.one()
+		pack := source == SourceBaseline
 		switch {
 		case strings.TrimSpace(ft.Name) == "":
 			errs = append(errs, fmt.Errorf("%s: a test needs a name", where))
 			continue
+		case ft.Policy != "" && !pack:
+			bad("policy: is only for tailsuite's own baseline checks")
+			continue
+		case ft.Port.list && !pack:
+			bad("a list of ports is only for tailsuite's own baseline checks; write a test for each port")
+			continue
+		case ft.Policy != "":
+			if ft.Policy != NoWildcardSource && ft.Policy != NoFunnel {
+				bad("policy %q; want %s or %s", ft.Policy, NoWildcardSource, NoFunnel)
+			}
+			if ft.From+ft.To+ft.Probe+ft.SSH+ft.Expect != "" || ft.Port.list || port != 0 || len(ft.When) > 0 {
+				bad("policy: stands alone, with no from, to, port, probe, ssh, expect or when")
+			}
+			out = append(out, Test{Name: ft.Name, Labels: ft.Labels, Policy: ft.Policy, Source: source, Where: where, Comment: ft.comment})
+			continue
+		case pack && (ft.SSH != "" || ft.Probe != "" || len(ft.When) > 0 || ft.Expect != Deny):
+			bad("a baseline check with traffic has from, to, port and expect: deny")
+		case ft.Port.list && len(ft.Port.ports) == 0:
+			bad("no port in the list")
+		case ft.Port.list:
+			seen := map[int]bool{}
+			if ft.From == "" || ft.To == "" {
+				bad("needs from and to")
+			}
+			for _, p := range ft.Port.ports {
+				if p < 1 || p > 65535 || seen[p] {
+					bad("port %d; want 1 to 65535, each once", p)
+				}
+				seen[p] = true
+			}
 		case ft.From == "" || ft.To == "":
 			bad("needs from and to")
 		case ft.Probe == "icmp" && ft.SSH == "":
-			if ft.Port != 0 {
-				bad("port %d with probe: icmp; a ping has no port", ft.Port)
+			if port != 0 {
+				bad("port %d with probe: icmp; a ping has no port", port)
 			}
-		case ft.SSH != "" && ft.Port == 0:
-			ft.Port = 22 // an SSH test's port, unless it says otherwise
-		case ft.Port < 1 || ft.Port > 65535:
-			bad("port %d; want 1 to 65535", ft.Port)
+		case ft.SSH != "" && port == 0:
+			port = 22 // an SSH test's port, unless it says otherwise
+		case port < 1 || port > 65535:
+			bad("port %d; want 1 to 65535", port)
 		}
 		switch {
 		case ft.SSH != "":
@@ -236,7 +315,7 @@ func ReadFile(b []byte, name string) ([]Test, error) {
 		}
 		var protocols []string // without a probe, only lab.yaml says: see Build
 		switch {
-		case ft.SSH != "":
+		case ft.SSH != "" || pack: // an admin port is a TCP one
 			protocols = []string{"tcp"}
 		case ft.Probe != "":
 			protocols = []string{transport(ft.Probe)}
@@ -251,11 +330,15 @@ func ReadFile(b []byte, name string) ([]Test, error) {
 				bad("label %q: a label with \":\" is tailsuite's own (source:, probe:, needs:)", l)
 			}
 		}
-		out = append(out, Test{
-			Name: ft.Name, Labels: ft.Labels, From: ft.From, To: ft.To, Port: ft.Port,
+		t := Test{
+			Name: ft.Name, Labels: ft.Labels, From: ft.From, To: ft.To, Port: port,
 			Probe: ft.Probe, SSH: ft.SSH, Expect: ft.Expect, When: ft.When,
-			Source: SourceTests, Where: where, Comment: ft.comment, Protocols: protocols,
-		})
+			Source: source, Where: where, Comment: ft.comment, Protocols: protocols,
+		}
+		if pack {
+			t.Port, t.Ports = 0, ft.Port.ports
+		}
+		out = append(out, t)
 	}
 	if err := errors.Join(errs...); err != nil {
 		return nil, err

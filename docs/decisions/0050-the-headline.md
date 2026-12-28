@@ -94,13 +94,16 @@ and adds tailsuite's marker.
   always goes first. Go decides, and saves it as `leads`.
 - **It's written last, and again if the results are taken back**, so it can't
   outlive the cells it counted.
-- **Exit codes and JUnit don't change.** An open path isn't a failure. On the
-  page it has no color, because color there means a verdict (0036).
+- **Exit codes and JUnit don't change.** An open path the headline counts isn't
+  a failure. The baseline checks can find the same path, and fail the run under
+  `findings: fail` (0053). On the page it has no color, because color there means
+  a verdict (0036).
 
 ### Rules for the baseline pack (#32)
 
-Its stand-ins are listeners nobody declared. They can't reach the headline
-today, because a cell exists only for a `listen:` entry. #32 keeps it so:
+Its stand-ins are listeners nobody declared. They can't reach the headline,
+because a cell exists only for a `listen:` entry.
+[0053](0053-the-baseline-pack.md) kept all three rules:
 
 1. It never adds a stand-in to the loaded `lab.yaml`. Both the listeners and
    the cells come from it.
@@ -233,7 +236,9 @@ One at a time, in a copy of the code. Each was caught:
 ## Given up
 
 - **Several rules that add up to allow-all read as "no allow-all rule".** The
-  count shows what they open. Flagging wide rules is #32's.
+  count shows what they open. The baseline pack
+  ([0053](0053-the-baseline-pack.md)) flags a rule with `*` or
+  `autogroup:danger-all` as a source, when traffic shows it lets them all in.
 - **Which paths are open isn't on the page yet** (#142). The terminal and the
   JSON list them.
 - **A page left open after the policy changes keeps the last run's lines**,

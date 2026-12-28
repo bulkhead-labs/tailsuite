@@ -20,7 +20,7 @@ var capabilities = engine.Capabilities{
 	{Capability: engine.SSHLocalpart, Support: engine.Refused, Note: "a tagged device has no login; #21 (M3) decides"},
 	{Capability: engine.SSHCheck, Support: engine.Refused, Note: "a tagged device has no login, and Tailscale refuses check mode from a tagged source"},
 	{Capability: engine.SSHRecording, Support: engine.Refused, Target: engine.Native, Milestone: "M3"},
-	{Capability: engine.Funnel, Support: engine.Refused, Target: engine.Native, Milestone: "M2", Note: "configuration checks from #32; #57 settles nodeAttrs in API-only tailnets"},
+	{Capability: engine.Funnel, Support: engine.Refused, Target: engine.Native, Milestone: "M2", Note: "the baseline check reads it from the policy file (0053); #57 settles nodeAttrs in API-only tailnets"},
 	{Capability: engine.NodeAttrs, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "#57 settles nodeAttrs in API-only tailnets"},
 	{Capability: engine.AttrConfig, Support: engine.Refused, Target: engine.Native, Milestone: "M4", Note: "research 0006: this test organization's API-only tailnets are not permitted to use attrConfig; #57 settles it"},
 	{Capability: engine.Services, Support: engine.Refused, Note: "no milestone adds services yet"},

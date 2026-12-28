@@ -1,6 +1,8 @@
 # 0052: The GitHub Action: the tests and the diff on a pull request
 
-Status: **accepted** (2026-12-27). Built in #143. Amends:
+Status: **accepted** (2026-12-27). Built in #143. Amended by
+[0053](0053-the-baseline-pack.md): the page counts the baseline checks, and a
+profile can make their findings fail the job. Amends:
 
 - [0030](0030-the-cli.md): `test` and `diff` have `--markdown <file>`, and a
   value from the project is kept to one printable line in the terminal;
@@ -83,7 +85,7 @@ every event but `pull_request`, so `pull_request_target` never gives it more.
 
 | | Job |
 |---|---|
-| `test` exits 1, 2 or 3 | fails ([0015](0015-test-file-labels-profiles.md)) |
+| `test` exits 1, 2 or 3 | fails ([0015](0015-test-file-labels-profiles.md)). A baseline check's finding makes it exit 1 only when `lab.yaml`'s default profile says `findings: fail` ([0053](0053-the-baseline-pack.md)) |
 | `diff` exits 0, whatever opened | passes |
 | `diff` exits 3 | **fails**. "Couldn't compare" must never look like "nothing opened" ([0001](0001-truth-over-mocks.md)) |
 | The base has neither `lab.yaml` nor `policy.hujson` in that folder | passes, and the page says there's nothing to compare with, and names the base commit |

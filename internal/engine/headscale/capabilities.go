@@ -19,7 +19,7 @@ var capabilities = engine.Capabilities{
 	{Capability: engine.SSHLocalpart, Support: engine.Refused, Note: "headscale's support isn't verified"},
 	{Capability: engine.SSHCheck, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "the demand is proven; completing it is UNKNOWN"},
 	{Capability: engine.SSHRecording, Support: engine.Refused},
-	{Capability: engine.Funnel, Support: engine.Refused},
+	{Capability: engine.Funnel, Support: engine.Refused, Note: "the baseline check reads it from the policy file (0053)"},
 	{Capability: engine.NodeAttrs, Support: engine.Refused},
 	{Capability: engine.AttrConfig, Support: engine.Refused},
 	{Capability: engine.Services, Support: engine.Refused},

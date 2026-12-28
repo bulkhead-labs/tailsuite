@@ -46,7 +46,9 @@ Usage:
                  [--skip <label>] [--run <regex>] [--strict] [--json]
                  [--junit <file>] [--markdown <file>]
                                                     run the suite, then every device
-                                                    against every declared port
+                                                    against every declared port,
+                                                    then tailsuite's own baseline
+                                                    checks
   tailsuite diff --base <git ref> [--profile <name>] [--engine <name>] [--json]
                  [--markdown <file>]
                                                     which paths to declared ports this
@@ -64,11 +66,13 @@ Usage:
 up, test, diff, down and export tofu work on the project in the current folder,
 or the one --dir names. test uses the lab up holds, or starts one for the
 run. --run and --only leave the check of every device against every
-declared port out. diff needs git, and never fetches.
+declared port out, and --skip source:baseline the baseline checks. diff needs
+git, and never fetches.
 
 Exit codes: 0 fine, 1 a test failed, 2 no test proven (or unproven results
-under --strict), 3 tailsuite couldn't run. Only tests decide between 0, 1
-and 2: a path that's open or closed never fails a run, and diff exits 0
+under --strict), 3 tailsuite couldn't run. A path to a declared port never
+changes the code, open or closed. The baseline checks change it only when the
+profile says findings: fail, or when they're all the run picked. diff exits 0
 whatever changed.
 
 The plan: https://github.com/bulkhead-labs/tailsuite/blob/main/docs/plan.md

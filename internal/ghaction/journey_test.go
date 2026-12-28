@@ -103,7 +103,7 @@ func TestActionOnAWideningPR(t *testing.T) {
 		t.Fatalf("%v\n%v", r.outcome, r.log)
 	}
 	text := checkPage(t, r.summary)
-	for _, want := range []string{"## tailsuite: 2 tests failed\n", "## tailsuite: this change opens 1 path\n", opens, "Compared with commit " + pr.base[:12] + ".\n"} {
+	for _, want := range []string{"## tailsuite: 2 tests failed\n", "## tailsuite: this change opens 1 path\n", opens, "Compared with commit " + pr.base[:12] + ".\n", "\nBaseline checks: 1 finding, 2 clean, 0 unknown, 0 refused, 0 skipped.\n"} {
 		if !strings.Contains(r.summary, want) {
 			t.Errorf("the page lacks %q:\n%s", want, r.summary)
 		}
@@ -112,6 +112,7 @@ func TestActionOnAWideningPR(t *testing.T) {
 		"  FAIL    laptops can't reach the database\n", "  PASS    the web tier reaches the database\n", // the tests
 		"  REFUSED engineers reach the web tier\n",                         // headscale has no IP sets, and the page says so
 		"4 of 9 paths are open, 3 are closed, and 2 couldn't be proven.\n", // the headline
+		"  finding  admin ports: the policy lets devices through on ",      // tailsuite's own checks
 		"1 path opens, 0 close, 6 unchanged, 2 couldn't be compared\n",     // the diff
 	} {
 		if !strings.Contains(text, want) {

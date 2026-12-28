@@ -8,7 +8,9 @@ needed for the pack. Amends:
   Funnel is checked the same way on both engines;
 - [0048](0048-matrix-run.md) and [0050](0050-the-headline.md): paths to ports
   nobody declared are probed too, after the matrix, and stay out of it and out
-  of the headline.
+  of the headline;
+- [0052](0052-the-github-action.md): the Action's page counts the checks, and
+  its title says when findings failed the job.
 
 ## Context
 
@@ -170,6 +172,12 @@ And:
   UNKNOWN (`out-of-time`).
 - **JUnit has a second suite, `tailsuite baseline`.** A finding is a
   `<failure>` only under `findings: fail`, else `<skipped>` with its sentence.
+- **The Action's page has a line of counts, and the title says what made the
+  exit code** (0052). Failed tests and checks with findings are never added up:
+  "2 tests failed, and 1 baseline check has findings". When findings alone
+  fail the run, it's "1 baseline check has findings, which this profile fails
+  on". A run of the pack alone never says that tests passed. The sentences are
+  in the page's `<pre>`, each value from the project on one printable line.
 
 ### What the test format gained
 

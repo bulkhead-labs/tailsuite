@@ -58,5 +58,5 @@ table in the same PR.
 | [0049](0049-udp-and-icmp-probes.md) | UDP and ICMP probes: what an answer and a silence prove, and a probe that stays on the tailnet | Accepted 2026-12-27; amends 0015, 0020, 0022, 0026, 0036 and 0048 |
 | [0050](0050-the-headline.md) | The headline: open paths counted from the matrix, admin ports, and whether the policy is allow-all | Accepted 2026-12-27; amends 0036; amended by 0053 |
 | [0051](0051-the-diff.md) | The diff: which paths a change opens or closes, from two proven matrices | Accepted 2026-12-27; amends 0030 and 0048; amended by 0052 |
-| [0052](0052-the-github-action.md) | The GitHub Action: the tests and the diff on a pull request, from one verified release | Accepted 2026-12-27; amends 0030, 0045, 0046 and 0051 |
-| [0053](0053-the-baseline-pack.md) | The baseline pack: admin ports, wildcard sources and Funnel, checked on every run, with stand-in listeners | Accepted 2026-12-27; amends 0016, 0048 and 0050; settles what 0015 left open |
+| [0052](0052-the-github-action.md) | The GitHub Action: the tests and the diff on a pull request, from one verified release | Accepted 2026-12-27; amends 0030, 0045, 0046 and 0051; amended by 0053 |
+| [0053](0053-the-baseline-pack.md) | The baseline pack: admin ports, wildcard sources and Funnel, checked on every run, with stand-in listeners | Accepted 2026-12-27; amends 0016, 0048, 0050 and 0052; settles what 0015 left open |

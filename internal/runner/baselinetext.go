@@ -161,14 +161,15 @@ func (c BaselineCheck) label() string {
 }
 
 // writeBaseline writes the pack: a line for each check, and under it the
-// paths behind the result.
+// paths behind the result. As in WriteText, a project's own words are each
+// kept to one printable line.
 func writeBaseline(b *strings.Builder, base *Baseline) {
 	if len(base.Checks) == 0 {
 		return
 	}
 	first := base.Checks[0].Skipped
 	if first != "" && !slices.ContainsFunc(base.Checks, func(c BaselineCheck) bool { return c.Skipped != first }) {
-		fmt.Fprintf(b, "\nBaseline checks weren't run (%s).\n", first)
+		fmt.Fprintf(b, "\nBaseline checks weren't run (%s).\n", OneLine(first))
 		return
 	}
 	how := "findings don't fail this run"
@@ -178,19 +179,19 @@ func writeBaseline(b *strings.Builder, base *Baseline) {
 	fmt.Fprintf(b, "\nBaseline checks (%s):\n", how)
 	for _, c := range base.Checks {
 		if c.Skipped != "" {
-			fmt.Fprintf(b, "  %-7s  %s (%s)\n", "skipped", c.label(), c.Skipped)
+			fmt.Fprintf(b, "  %-7s  %s (%s)\n", "skipped", OneLine(c.label()), OneLine(c.Skipped))
 			continue
 		}
-		fmt.Fprintf(b, "  %-7s  %s: %s\n", c.Result, c.label(), strings.ToLower(c.Title[:1])+c.Title[1:])
+		fmt.Fprintf(b, "  %-7s  %s: %s\n", c.Result, OneLine(c.label()), OneLine(strings.ToLower(c.Title[:1])+c.Title[1:]))
 		const indent = "             "
 		if c.Cause == causeTofu {
-			fmt.Fprintf(b, "%s%s\n", indent, c.Reason)
+			fmt.Fprintf(b, "%s%s\n", indent, OneLine(c.Reason))
 			continue
 		}
 		writeOpenPaths(b, indent, c.Paths)
 		for _, r := range c.Rules {
 			if r.Result != Finding && r.Reason != "" {
-				fmt.Fprintf(b, "%s%s %s: %s\n", indent, r.Result, strings.TrimSuffix(ruleTitle(r.Rule), ","), r.Reason)
+				fmt.Fprintf(b, "%s%s %s: %s\n", indent, r.Result, OneLine(strings.TrimSuffix(ruleTitle(r.Rule), ",")), OneLine(r.Reason))
 			}
 		}
 	}
@@ -227,7 +228,7 @@ func writeOpenPaths(b *strings.Builder, indent string, paths []BaselinePath) {
 		ports[who] = append(ports[who], strings.TrimSpace(service[port]+" "+strconv.Itoa(port)))
 	}
 	for _, who := range whos {
-		fmt.Fprintf(b, "%s%s: %s\n", indent, strings.Join(ports[who], ", "), who)
+		fmt.Fprintf(b, "%s%s: %s\n", indent, OneLine(strings.Join(ports[who], ", ")), OneLine(who))
 	}
 	if len(whos) > 0 {
 		fmt.Fprintf(b, "%sThese are the ports' usual services. Where lab.yaml declares no listener, tailsuite listened itself.\n", indent)

@@ -145,14 +145,17 @@ More in the [architecture](docs/architecture.md) and the
 **Not usable yet: it needs v0.2.0, and the latest release is v0.1.0.** From
 v0.2.0 on, each release comes with `tailsuite-pr.yml`, a workflow file to copy
 into `.github/workflows/`. Then each pull request gets a job page with your
-tests' results, the headline, and the paths the change opens or closes. It
-needs `contents: read` and no secrets, and the lab runs on headscale. It's made
-to work on pull requests from forks too, but **it hasn't been run from a fork
+tests' results, the headline, tailsuite's own checks of admin ports, wildcard
+sources and Funnel, and the paths the change opens or closes. It needs
+`contents: read` and no secrets, and the lab runs on headscale. It's made to
+work on pull requests from forks too, but **it hasn't been run from a fork
 yet**, and GitHub can hold a new contributor's run until a maintainer approves
 it.
 
 - **A failed test fails the job.** A path that opens doesn't, by itself. If the
   comparison couldn't run, the job fails too.
+- **What tailsuite's own checks find doesn't fail the job**, unless the default
+  profile in `lab.yaml` says `findings: fail`.
 - **The comparison covers only the devices and the `listen:` ports in
   `lab.yaml`**, over TCP and UDP. It doesn't say who can ping what.
 - **A green check helps you review. It doesn't stop the author.** A pull

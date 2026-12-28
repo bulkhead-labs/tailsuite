@@ -272,11 +272,20 @@ One at a time, in a copy of the code, on 2026-12-27. Each was caught:
 
 ### Not yet proven on Tailscale
 
-Nothing here has run against Tailscale's own control plane.
+No UDP datagram or ping has been sent on Tailscale's own control plane.
 `TestBareGrantsCompiledFilter`, which the nightly runs, and
 `TestTailscaleEngineEndToEnd` now check it: UDP open and closed, a ping each
 way, no route, and nothing through after `{"grants": []}`. Until one of them
-has run, these results rest on the same client under headscale.
+has passed, these results rest on the same client under headscale.
+
+[One run there](https://github.com/bulkhead-labs/tailsuite/actions/runs/52187447237),
+on 2026-12-28, did show two things they rest on, before a mistake in the first
+test stopped it:
+
+- **Two devices with no path between them have no route.** The journey's TCP
+  probe from laptop to db, held to `tailscale0`, ended as `no_route`.
+- **A grant for one TCP port and one UDP port compiles to a rule for each**,
+  naming its protocol, as on headscale.
 
 ## Alternatives
 

@@ -94,7 +94,7 @@ func TestAUDPProbeNeverRidesAnOldFlow(t *testing.T) {
 	l.waitFilter("server", func(f engine.Filter) bool {
 		return slices.ContainsFunc(f.Rules, func(r engine.FilterRule) bool { return r.HasPort(81) }) &&
 			!slices.ContainsFunc(f.Rules, func(r engine.FilterRule) bool {
-				return r.SrcAdmits(l.nodes["laptop"].IPv4) && slices.Contains(r.IPProto, 17)
+				return r.SrcAdmits(l.nodes["laptop"].IPv4) && r.HasUDPPort(53)
 			})
 	})
 	if out := ask(); !strings.Contains(out, named) {

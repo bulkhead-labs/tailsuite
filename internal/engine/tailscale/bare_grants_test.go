@@ -164,21 +164,16 @@ func TestBareGrantsCompiledFilter(t *testing.T) {
 	if err := client.SetPolicy(ctx, positive); err != nil {
 		t.Fatal(err)
 	}
-	var posFilter engine.Filter
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		f, err := compiledFilter(ctx, sb, b.node)
-		if err == nil && len(f.Rules) > 0 && filterHasPort(f, 8080) && filterHasPort(f, 8082) {
-			posFilter = f
+		if err == nil && spikeRulesHeld(f) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("positive-control compile filter never allowed 8080 and 8082 on %s: %+v (err %v)", b.name, f.Rules, err)
+			t.Fatalf("positive-control compile filter never allowed TCP 8080 and UDP 8082 on %s: %+v (err %v)", b.name, f.Rules, err)
 		}
 		time.Sleep(250 * time.Millisecond)
-	}
-	if len(posFilter.Rules) == 0 || !filterHasPort(posFilter, 8080) {
-		t.Fatalf("positive-control filter = %+v, want non-empty with 8080 allowed", posFilter.Rules)
 	}
 	// Wait bounded for the positive control to reach real traffic.
 	deadline = time.Now().Add(30 * time.Second)
@@ -294,15 +289,6 @@ func compiledFilter(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node) 
 		return engine.Filter{}, err
 	}
 	return nm.Filter, nil
-}
-
-func filterHasPort(f engine.Filter, port uint16) bool {
-	for _, r := range f.Rules {
-		if r.HasPort(port) {
-			return true
-		}
-	}
-	return false
 }
 
 // probeOver sends one probe, through the tailnet or not at all, as the runner

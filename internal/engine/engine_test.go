@@ -278,3 +278,29 @@ func TestWaitReady(t *testing.T) {
 		}
 	}
 }
+
+// TCP and UDP are read apart, and a rule that names no protocol covers both.
+// The marker is a TCP rule: one for UDP isn't it.
+func TestHasPortIsByProtocol(t *testing.T) {
+	for name, tc := range map[string]struct {
+		protos   []int
+		tcp, udp bool
+	}{
+		"TCP":  {[]int{6}, true, false},
+		"UDP":  {[]int{17}, false, true},
+		"both": {[]int{6, 17}, true, true},
+		"none": {nil, true, true},
+		"ICMP": {[]int{1}, false, false},
+	} {
+		r := FilterRule{SrcIPs: []string{"192.0.2.77"}, DstPorts: []DstPort{{IP: "*", Ports: PortRange{41000, 41002}}}, IPProto: tc.protos}
+		if tcp, udp := r.HasPort(41001), r.HasUDPPort(41001); tcp != tc.tcp || udp != tc.udp {
+			t.Errorf("%s: TCP %v and UDP %v, want %v and %v", name, tcp, udp, tc.tcp, tc.udp)
+		}
+		if r.HasPort(41003) || r.HasUDPPort(41003) {
+			t.Errorf("%s: a port outside the range", name)
+		}
+		if got := (Filter{Rules: []FilterRule{r}}).HasMarker(41001); got != tc.tcp {
+			t.Errorf("%s: read as the marker: %v, want %v", name, got, tc.tcp)
+		}
+	}
+}

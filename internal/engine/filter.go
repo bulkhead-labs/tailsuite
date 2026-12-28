@@ -154,9 +154,15 @@ func (r FilterRule) SrcUnreadable() bool {
 	})
 }
 
-// HasPort says whether the rule allows TCP to port on any destination.
-func (r FilterRule) HasPort(port uint16) bool {
-	if len(r.IPProto) > 0 && !slices.Contains(r.IPProto, 6) {
+// HasPort says whether the rule allows TCP to port on any destination. A
+// rule for UDP alone doesn't: see HasUDPPort.
+func (r FilterRule) HasPort(port uint16) bool { return r.hasPort(6, port) }
+
+// HasUDPPort says whether the rule allows UDP to port on any destination.
+func (r FilterRule) HasUDPPort(port uint16) bool { return r.hasPort(17, port) }
+
+func (r FilterRule) hasPort(ipProto int, port uint16) bool {
+	if len(r.IPProto) > 0 && !slices.Contains(r.IPProto, ipProto) {
 		return false
 	}
 	return slices.ContainsFunc(r.DstPorts, func(d DstPort) bool { return d.Ports.First <= port && port <= d.Ports.Last })

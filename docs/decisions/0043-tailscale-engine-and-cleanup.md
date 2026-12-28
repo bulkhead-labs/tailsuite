@@ -5,7 +5,9 @@ amends [0016](0016-engine-interface-capabilities.md),
 [0021](0021-empty-grants-and-the-marker-on-tailscale.md),
 [0030](0030-the-cli.md), [0032](0032-the-opentofu-module.md) and
 [0038](0038-page-runs.md). Amended by [0048](0048-matrix-run.md): IP sets
-and app grants are M4 (#144). Builds on
+and app grants are M4 (#144). Amended by
+[0055](0055-port-and-protocol-forms.md): a port or protocol in no form
+Tailscale's docs give refuses the run. Builds on
 [research 0006](../research/0006-throwaway-tailnets-spike.md).
 
 ## Context
@@ -153,7 +155,8 @@ pointers, applying an RFC 6902 patch which keeps comments:
   as a `Change` (AutogroupShared).
 - **Refused like headscale:** unknown or duplicate keys, any known
   section written as null (e.g. `acls`, `grants`, `tagOwners`), a rule
-  whose source is the readiness marker's address,
+  whose source is the readiness marker's address, a port or protocol in
+  no form Tailscale's docs give (**added by 0055**),
   `disableIPv4: true`, non-empty `defaultSrcPosture`, and removals that
   leave no user rule in `acls`/`grants`.
 - **Exact settings** (`derpMap`, `oneCGNATRoute`, `disableIPv4: false`)
@@ -163,7 +166,8 @@ pointers, applying an RFC 6902 patch which keeps comments:
 ### Capabilities
 
 The Tailscale engine declares the 0016 matrix, with a milestone and note
-on every row. Native in M1: `grants-acls` basics, `pinned-ipv4`,
+on every row. Native in M1: `grants-acls` basics (**amended by 0055:**
+every documented port and protocol form, not yet proven there), `pinned-ipv4`,
 `compiled-filter-dump`. Lowered: `users-groups` (one user to one tag).
 Refused with targets: posture/attr-config (M4; #57 settles `attrConfig`
 in API-only tailnets), IP sets/app-grants/Funnel (M2; **amended by

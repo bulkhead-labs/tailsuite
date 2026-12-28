@@ -9,7 +9,9 @@ Status: **accepted** (2026-10-26). Built in #5. Builds on
 - **Pinned IPv4 addresses are refused on headscale** until #67, not
   native.
 
-Amended by [0048](0048-matrix-run.md): #67 is on M4, not M2.
+Amended by [0048](0048-matrix-run.md): #67 is on M4, not M2. Amended by
+[0055](0055-port-and-protocol-forms.md): a port or protocol in no form
+Tailscale's docs give refuses the run.
 
 It also settles 0021's open point: the readiness marker's source is
 `192.0.2.77/32`, outside the tailnet's range.
@@ -133,6 +135,7 @@ references, in the file's own spelling (0014, 0022):
 | `acls` or `grants` written as `null` | The run is REFUSED: headscale reads it as absent (allow-all), Tailscale's reading isn't checked, and the marker would make the lab deny everything | Refusal |
 | A rule whose source is exactly the marker's address, `192.0.2.77` or `192.0.2.77/32`, or a host for it | The run is REFUSED: the wait couldn't tell the rule from the marker. Wider prefixes and destinations, such as an exit node's `0.0.0.0/0`, are different rules | Refusal |
 | `disableIPv4: true` | The run is REFUSED: the lab's probes are IPv4 | Refusal |
+| A port or protocol in no form Tailscale's docs give, such as `tcp:80,443` in a grant | The run is REFUSED, naming the place and the form to use: headscale takes some of these (**added by 0055**) | Refusal |
 | `tests`, `sshTests` | Removed: tailsuite runs them itself (0015) | Change, touching no test |
 | `ipsets`, and every rule that names an IP set | Removed | Change: the rule's tests REFUSED |
 | A rule naming `autogroup:shared` | Removed | Change |

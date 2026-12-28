@@ -11,6 +11,8 @@ can also run it after a crash" doesn't hold on the Tailscale engine until
 [0025](0025-headscale-engine.md): on headscale, role autogroups are
 lowered from M1, and pinned IPv4 addresses are refused until #67.
 Amended by [0048](0048-matrix-run.md): IP sets are M4 (#144), not M2.
+Amended by [0055](0055-port-and-protocol-forms.md): the row for grants, ACLs
+and ports, and what the lab can prove for each protocol.
 Amended by [0053](0053-the-baseline-pack.md): what the policy says of Funnel
 is read from the file, the same way on both engines.
 Amended by [0043](0043-tailscale-engine-and-cleanup.md): the Tailscale
@@ -154,7 +156,9 @@ table shows each one's target, and its milestone where that's after M1:
   - pinned IPv4 addresses;
   - the compiled filter.
 - **M2** completes tags, grants and ports: every port and protocol form,
-  and IP sets. **Amended by 0048:** IP sets are M4 (#144).
+  and IP sets. **Amended by 0048:** IP sets are M4 (#144). **Amended by
+  0055:** the forms are those Tailscale's docs give; any other spelling refuses
+  the run, and a protocol the lab has no probe for is UNKNOWN.
 - **M3** adds SSH, `via`, subnet routes, exit nodes, `autogroup:internet`
   and session recording.
 - **M4** completes users and groups (`autogroup:member`, `self` and
@@ -165,7 +169,7 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 
 | Capability | headscale | Tailscale engine |
 |---|---|---|
-| Grants, ACLs, ports, hosts, tags | native (M1's basics; in full from M2) | native (M1's basics; in full from M2) |
+| Grants, ACLs, ports, hosts, tags (**amended by 0055**) | native, in every port and protocol form Tailscale documents; proven with TCP, UDP and pings, and UNKNOWN for traffic over another protocol | the same forms, passed on as written; not yet proven on real Tailscale |
 | Users and groups | native (matched by email) | lowered: one user becomes one tag (#6, 0043). Rules whose meaning depends on the source's login are refused until #21 (rows below) |
 | `autogroup:member`, `autogroup:self` | native from M4 | refused; #21 (M3) decides |
 | `autogroup:tagged` | native from M4 | refused while users are lowered to tags, since every device is then tagged (#21) |

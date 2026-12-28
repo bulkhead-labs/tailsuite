@@ -75,6 +75,10 @@ Then narrow the policy and watch paths close.
   plane: [headscale](https://github.com/juanfont/headscale), or a throwaway
   Tailscale tailnet. Anything the lab can't reproduce shows as UNKNOWN,
   never as a pass.
+- **Only what Tailscale documents.** A grant or an ACL with a port or protocol
+  in no form Tailscale's docs give, such as `"ip": ["tcp:80,443"]`, stops the
+  run before a lab starts, and tailsuite says how to write it. Protocols other
+  than TCP, UDP and pings have no probe yet, so a test over one is UNKNOWN.
 - **Every deny has a positive control.** A dead service looks exactly like
   a blocked one, so each deny is paired with proof that the target is alive.
 - **Silence alone never proves a deny.** A dropped UDP packet looks like a

@@ -13,8 +13,9 @@ import (
 
 // TestTailscaleWorkflowRequiresCredentials proves the guard added for #126:
 // every job in .github/workflows/tailscale.yml fails before running the
-// journey or TestBareGrantsCompiledFilter when either OAuth credential is
-// missing, instead of letting the test skip and report a green job (0001).
+// journey, TestBareGrantsCompiledFilter or TestPortForms when either OAuth
+// credential is missing, instead of letting the test skip and report a green
+// job (0001).
 // It also runs the guard script with synthetic values to check that errors
 // name only the variables and never print credential values.
 func TestTailscaleWorkflowRequiresCredentials(t *testing.T) {
@@ -50,7 +51,7 @@ func TestTailscaleWorkflowRequiresCredentials(t *testing.T) {
 		requiredRuns []string
 	}{
 		{name: "nightly-journey", requiredRuns: []string{"scripts/journey.sh"}},
-		{name: "nightly-bare-grants", requiredRuns: []string{"TestBareGrantsCompiledFilter"}},
+		{name: "nightly-bare-grants", requiredRuns: []string{"TestBareGrantsCompiledFilter", "-run TestPortForms"}},
 		{name: "branch-run", requiredRuns: []string{"scripts/journey.sh", "TestBareGrantsCompiledFilter", "-command go test -count=1 -tags tailscale ./internal/engine/tailscale -v"}},
 	}
 

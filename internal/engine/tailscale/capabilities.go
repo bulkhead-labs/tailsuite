@@ -7,7 +7,7 @@ import "github.com/bulkhead-labs/tailsuite/internal/engine"
 // the milestone that builds it ships; Target and Milestone say where it's
 // going. A capability with no row is refused.
 var capabilities = engine.Capabilities{
-	{Capability: engine.GrantsACLs, Support: engine.Native, Note: "M1's basics: TCP ports between tags, hosts, users (lowered to tags) and groups, *, and \"ip\": [\"*\"]; every port and protocol form in M2"},
+	{Capability: engine.GrantsACLs, Support: engine.Native, Note: "between tags, hosts, users (lowered to tags) and groups, and *, in every port and protocol form Tailscale's docs give; any other spelling refuses the run. Traffic is TCP, UDP and pings: what only another protocol could show is UNKNOWN (decision 0055)"},
 	{Capability: engine.UsersGroups, Support: engine.Lowered, Note: "one user becomes one tag, recorded in the patch; rules whose meaning depends on the source's login are refused until #21 (decision 0043)"},
 	{Capability: engine.AutogroupMember, Support: engine.Refused, Note: "API-only tailnets have no human users; #21 (M3) decides autogroup:member and autogroup:self"},
 	{Capability: engine.AutogroupTagged, Support: engine.Refused, Note: "while users are lowered to tags every lab device is tagged; #21 (M3) decides"},

@@ -4,7 +4,9 @@ Status: **accepted** (2026-12-28). Built in #142. Amends
 [0031](0031-the-local-ui-built.md) and
 [0036](0036-intents-first-verdict-and-map.md): the page gains a matrix
 section. Points [0050](0050-the-headline.md) at it. Reads [0048](0048-matrix-run.md):
-`state` is the only verdict.
+`state` is the only verdict. Amended by
+[0055](0055-port-and-protocol-forms.md): the one reader takes only the forms
+Tailscale's docs give.
 
 ## Context
 

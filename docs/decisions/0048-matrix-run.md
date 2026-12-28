@@ -18,7 +18,11 @@ Amended by:
 - [0049](0049-udp-and-icmp-probes.md) (2026-12-27): a declared UDP port has
   cells too;
 - [0051](0051-the-diff.md) (2026-12-27): the cells are probed in two waves,
-  and `tailsuite diff` runs the matrix with no tests.
+  and `tailsuite diff` runs the matrix with no tests;
+- [0053](0053-the-baseline-pack.md) (2026-12-27): after the matrix, the
+  baseline pack probes ports nobody declared, with the same judge and outside
+  the matrix. Under `findings: fail` it can change the exit code; a cell still
+  can't.
 
 Adds to [0015](0015-test-file-labels-profiles.md) (what a narrowed run
 leaves out, and that a cell never changes the exit code),
@@ -95,7 +99,8 @@ itself, not at something inside it.
 ### A run
 
 1. The tests run, and their results, the summary and the exit code are
-   settled, as before.
+   settled, as before. No cell changes the exit code; the baseline pack, after
+   the matrix, can (0053).
 2. On `up`'s lab, `StillHolds` is asked. If another process replaced the
    policy, the tests' results are taken back as before, and no cell is
    probed.

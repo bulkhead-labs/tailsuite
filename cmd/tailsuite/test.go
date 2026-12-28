@@ -31,10 +31,10 @@ func cmdTest(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var only, skip labels
 	fs.StringVar(&f.Profile, "profile", "", "the profile in lab.yaml (default: default)")
 	fs.StringVar(&f.Engine, "engine", "", "the engine, over the profile's")
-	fs.Var(&only, "only", "run only tests with this label (repeatable)")
-	fs.Var(&skip, "skip", "skip tests with this label (repeatable; wins over --only)")
-	fs.StringVar(&f.Run, "run", "", "run only tests whose name matches this regular expression")
-	fs.BoolVar(&f.Strict, "strict", false, "fail on UNKNOWN and REFUSED results too")
+	fs.Var(&only, "only", "run only tests and baseline checks with this label (repeatable)")
+	fs.Var(&skip, "skip", "skip tests and baseline checks with this label (repeatable; wins over --only)")
+	fs.StringVar(&f.Run, "run", "", "run only tests and baseline checks whose name matches this regular expression")
+	fs.BoolVar(&f.Strict, "strict", false, "fail on UNKNOWN and REFUSED tests too, and on such baseline checks if the profile says findings: fail")
 	asJSON := fs.Bool("json", false, "print the results as JSON")
 	junit := fs.String("junit", "", "also write JUnit XML to this file")
 	markdown := fs.String("markdown", "", "also write the results as Markdown to this file, for a CI job's page")
@@ -43,8 +43,8 @@ func cmdTest(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	f.Only, f.Skip = only, skip
 
-	sr, err := runSuite(ctx, *dir, f, func(ctx context.Context, dir string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned) (*runner.Run, error) {
-		return runOnLab(ctx, dir, p, o, low, planned, stderr)
+	sr, err := runSuite(ctx, *dir, f, func(ctx context.Context, dir string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned, pack *suite.Baseline) (*runner.Run, error) {
+		return runOnLab(ctx, dir, p, o, low, planned, pack, stderr)
 	})
 	if err != nil {
 		return fail(stderr, err)
@@ -62,7 +62,7 @@ type suiteRun struct {
 
 // labFunc runs the planned suite on a lab: the one up holds, or one of
 // its own.
-type labFunc func(ctx context.Context, dir string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned) (*runner.Run, error)
+type labFunc func(ctx context.Context, dir string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned, pack *suite.Baseline) (*runner.Run, error)
 
 // runSuite is the one path for `tailsuite test` and the page: load, lower,
 // plan, check tofu/, then run on the lab the caller chose. Any error is
@@ -88,22 +88,23 @@ func runSuite(ctx context.Context, dir string, flags suite.Options, on labFunc) 
 		return suiteRun{}, err
 	}
 	before := slices.Clone(planned)
-	warnings, err := suite.Select(planned, o)
+	pack, warnings, err := suite.SelectAll(planned, o)
 	if err != nil {
 		return suiteRun{}, err
 	}
 	warnings = append(warnings, suite.Warnings(planned, p.Lab, o.Engine)...)
+	baseline := suite.BuildBaseline(p, e.Capabilities(), low, planned, pack)
 	sr := suiteRun{Project: p, Suite: before}
 
 	// A lab can stand in for production only if tofu/ applies nothing but
 	// tailsuite's module (0014, 0032): otherwise nothing here is proven.
 	if problems := tofu.CheckProject(filepath.Join(p.Dir, "tofu")); len(problems) > 0 {
-		r := runner.RefuseAll(e.Name(), e.Version(), o, planned, suite.BuildMatrix(p, e.Capabilities(), low, o), refusedTofu(problems))
+		r := runner.RefuseAll(e.Name(), e.Version(), o, planned, suite.BuildMatrix(p, e.Capabilities(), low, o), baseline, refusedTofu(problems))
 		r.Warnings = append(r.Warnings, warnings...)
 		sr.Run = r
 		return sr, nil
 	}
-	r, err := on(ctx, dir, p, o, low, planned)
+	r, err := on(ctx, dir, p, o, low, planned, baseline)
 	if err != nil {
 		return suiteRun{}, err
 	}
@@ -134,7 +135,7 @@ func plan(p *project.Project, caps engine.Capabilities, low engine.Lowering, o s
 	if err != nil {
 		return nil, nil, err
 	}
-	warnings, err := suite.Select(planned, o)
+	_, warnings, err := suite.SelectAll(planned, o)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -143,13 +144,14 @@ func plan(p *project.Project, caps engine.Capabilities, low engine.Lowering, o s
 
 // runOnLab runs on the project's lab if it's up, with the current policy
 // applied first; otherwise on a lab of its own, torn down after.
-func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned, stderr io.Writer) (*runner.Run, error) {
+func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned, pack *suite.Baseline, stderr io.Writer) (*runner.Run, error) {
 	e, err := engineFor(o.Engine)
 	if err != nil {
 		return nil, err
 	}
 	cfg := runner.Config{Engine: e.Name(), Version: e.Version(), Project: p, Options: o,
-		Matrix: suite.BuildMatrix(p, e.Capabilities(), low, o), MatrixStarts: sayMatrixStarts(stderr, "The tests are done. Checking every device against every declared port before the results")}
+		Matrix: suite.BuildMatrix(p, e.Capabilities(), low, o), MatrixStarts: sayMatrixStarts(stderr, "The tests are done. Checking every device against every declared port before the results"),
+		Baseline: pack, BaselineStarts: sayMatrixStarts(stderr, "Running tailsuite's baseline checks, on its own listeners where lab.yaml declares none")}
 	plan := engine.PlanEveryDevice(p.Tailnet)
 
 	st, up, err := readState(dir)
@@ -195,9 +197,9 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 // sayMatrixStarts tells whoever waits at a terminal why the results aren't
 // out yet, after what the caller says is going on. It goes to stderr: stdout
 // is the results, often JSON.
-func sayMatrixStarts(stderr io.Writer, doing string) func(cells int, limit time.Duration) {
-	return func(cells int, limit time.Duration) {
-		_, _ = fmt.Fprintf(stderr, "%s: %d paths, %s at most.\n", doing, cells, limit)
+func sayMatrixStarts(stderr io.Writer, doing string) func(paths int, limit time.Duration) {
+	return func(paths int, limit time.Duration) {
+		_, _ = fmt.Fprintf(stderr, "%s: %d paths, %s at most.\n", doing, paths, limit)
 	}
 }
 

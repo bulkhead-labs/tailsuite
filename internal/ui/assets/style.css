@@ -150,6 +150,10 @@ body { margin: 0; background: var(--bh-bg); color: var(--bh-text); }
 .A-bare li { display: flex; gap: 10px; align-items: flex-start; }
 .A-bare .mark { margin-top: 2px; }
 .A-undrawn { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--bh-line); }
+.A-base { display: grid; gap: 8px; }
+.A-base li { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: baseline; background: var(--bh-surface); border: 1px solid var(--bh-line); border-radius: 4px; padding: 10px 12px; }
+.base-tag { font: 600 11.5px/1.6 var(--bh-font-mono); text-align: center; color: var(--bh-muted); border: 1px solid var(--bh-line); border-radius: 3px; }
+.base-t { display: block; margin-top: 2px; font-size: 14px; overflow-wrap: anywhere; }
 .A-rules { display: grid; gap: 8px; }
 .A-rules li { background: var(--bh-surface); border: 1px solid var(--bh-line); border-radius: 4px; padding: 10px 12px; }
 .A-rules li.on { border-color: var(--bh-accent); }

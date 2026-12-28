@@ -50,7 +50,8 @@ func diffWith(ctx context.Context, args []string, stdout, stderr io.Writer, on d
 	if *asJSON {
 		write = runner.WriteDiffJSON
 	}
-	// What changed never fails the run: only a test does that (0051).
+	// What changed never fails this command (0051). Tests, and baseline
+	// findings if the profile says so, fail tailsuite test.
 	if err := write(stdout, d); err != nil {
 		return fail(stderr, err)
 	}
@@ -214,7 +215,7 @@ func (r *renamed) Unwrap() error { return r.err }
 // tailsuite's module, no lab can stand in for it, and every path is REFUSED.
 func onVersion(ctx context.Context, v diffVersion, stderr io.Writer, on diffLab) (*runner.Run, error) {
 	if len(v.refused) > 0 {
-		return runner.RefuseAll(v.engine.Name(), v.engine.Version(), v.options, nil, v.matrix, refusedTofu(v.refused)), nil
+		return runner.RefuseAll(v.engine.Name(), v.engine.Version(), v.options, nil, v.matrix, nil, refusedTofu(v.refused)), nil
 	}
 	r, err := on(ctx, v, stderr)
 	if ctx.Err() != nil {

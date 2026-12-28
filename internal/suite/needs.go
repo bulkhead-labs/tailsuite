@@ -168,11 +168,26 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 			if c.Kind != engine.Removed || !pl.leftOutAt[c.Pointer] {
 				n.OpenProvable = false
 			}
-			n.Refused = append(n.Refused, fmt.Sprintf("%s's copy of the policy %s %s (%s): %s", pl.low.Engine, verb(c.Kind), c.Pointer, c.Capability, c.Reason))
+			n.Refused = append(n.Refused, pl.changed(c))
 			n.Refusals = append(n.Refusals, Refusal{Engine: pl.low.Engine, Capability: c.Capability, Rule: c.Pointer, Change: verb(c.Kind)})
 		}
 	}
 	return n
+}
+
+// changed says what the engine's copy of the policy does to a rule, and why.
+func (pl *Planner) changed(c engine.Change) string {
+	return fmt.Sprintf("%s's copy of the policy %s %s (%s): %s", pl.low.Engine, verb(c.Kind), c.Pointer, c.Capability, c.Reason)
+}
+
+// whyLeftOut is why the engine's copy leaves out a whole rule, given by its
+// pointer in the file's own spelling, or "" when the lab holds it.
+func (pl *Planner) whyLeftOut(at string) string {
+	if !pl.leftOutAt[at] {
+		return ""
+	}
+	i := slices.IndexFunc(pl.low.Changes, func(c engine.Change) bool { return c.Kind == engine.Removed && c.Pointer == at })
+	return pl.changed(pl.low.Changes[i])
 }
 
 func verb(k engine.ChangeKind) string {

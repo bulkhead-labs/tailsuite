@@ -7,8 +7,9 @@ import (
 )
 
 // Ports are ports a rule opens. It's the one reading of a rule's protocols
-// and ports: AllowAll uses it, the page is given it, and a lab starts only on
-// what it can read, so nothing reads them a second way (decisions 0054, 0055).
+// and ports: AllowAll and WildcardRules use it, the page is given it, and a
+// lab starts only on what it can read, so nothing reads them a second way
+// (decisions 0054, 0055).
 type Ports struct {
 	// Protocols are by name, or by number when the docs name none. A rule
 	// that gives none opens TCP and UDP, so both are here.
@@ -187,12 +188,20 @@ func (f *File) UnreadablePorts() []UnreadablePort {
 }
 
 // CutPorts splits an ACL's destination, host:ports, at its last colon, so an
-// IPv6 address keeps its own. ports is "" when there are none.
+// IPv6 address keeps its own, and loses the brackets it's written in. ports
+// is "" when there are none.
 func CutPorts(dst string) (host, ports string) {
-	if i := strings.LastIndexByte(dst, ':'); i >= 0 {
-		return dst[:i], dst[i+1:]
+	i := strings.LastIndexByte(dst, ':')
+	if i < 0 {
+		return dst, ""
 	}
-	return dst, ""
+	host, ports = dst[:i], dst[i+1:]
+	if in, ok := strings.CutPrefix(host, "["); ok {
+		if in, ok = strings.CutSuffix(in, "]"); ok && isAddress(in) {
+			host = in
+		}
+	}
+	return host, ports
 }
 
 // opensAll says whether ports together open every TCP and UDP port.

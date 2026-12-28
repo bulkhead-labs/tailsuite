@@ -23,7 +23,11 @@ import (
 //     structured fields (Engine, Capability, Rule, Change);
 //   - the matrix (0048): whether there is one, why it was skipped, and each
 //     cell keyed by (From, To, Protocol, Port): State, Cause and Refusals;
-//   - the headline (0050), all of it, its sentences included.
+//   - the headline (0050), all of it, its sentences included;
+//   - the baseline pack (0053): whether findings fail, and each check by Name,
+//     its Result, Proof, Title, Cause, AllowAll, Entries and why it was
+//     skipped, each of its rules, and each path as a cell of the matrix, with
+//     Service, StandIn and ExpectedBy.
 //
 // It ignores prose Reason, probe Outcome and Control, half-level detail,
 // timings, run IDs and marker ports: those explain a verdict or vary
@@ -121,7 +125,86 @@ func Compare(a, b *Run) []string {
 	}
 	compareMatrices(a.Matrix, b.Matrix, add)
 	compareHeadlines(a.Headline, b.Headline, add)
+	compareBaselines(a.Baseline, b.Baseline, add)
 	return diffs
+}
+
+func compareBaselines(a, b *Baseline, add func(string, ...any)) {
+	switch {
+	case a == nil && b == nil:
+		return
+	case b == nil:
+		add("baseline is only in the first run")
+		return
+	case a == nil:
+		add("baseline is only in the second run")
+		return
+	}
+	if a.Fails != b.Fails {
+		add("baseline fails: %v != %v", a.Fails, b.Fails)
+	}
+	if a.Summary != b.Summary {
+		add("baseline summary: %+v != %+v", a.Summary, b.Summary)
+	}
+	names := func(b *Baseline) []string {
+		var out []string
+		for _, c := range b.Checks {
+			out = append(out, c.Name)
+		}
+		return out
+	}
+	if na, nb := names(a), names(b); !slices.Equal(na, nb) {
+		add("baseline checks: %q != %q", na, nb)
+		return
+	}
+	for i, x := range a.Checks {
+		y := b.Checks[i]
+		at := fmt.Sprintf("baseline check %q", x.Name)
+		differ := func(what string, x, y any) {
+			if fmt.Sprint(x) != fmt.Sprint(y) {
+				add("%s %s: %v != %v", at, what, x, y)
+			}
+		}
+		if x.Skipped != y.Skipped || !sameSkip(x.SkippedBy, y.SkippedBy) {
+			add("%s skipped: %s != %s", at, skipString(x.Skipped, x.SkippedBy), skipString(y.Skipped, y.SkippedBy))
+		}
+		differ("result", x.Result, y.Result)
+		differ("proof", x.Proof, y.Proof)
+		differ("title", x.Title, y.Title)
+		differ("cause", x.Cause, y.Cause)
+		differ("allow-all", x.AllowAll, y.AllowAll)
+		differ("entries", x.Entries, y.Entries)
+		differ("number of rules", len(x.Rules), len(y.Rules))
+		comparePaths(at, x.Paths, y.Paths, add)
+		for j := range min(len(x.Rules), len(y.Rules)) {
+			rx, ry := x.Rules[j], y.Rules[j]
+			differ(fmt.Sprintf("rule %d", j), rx.Rule, ry.Rule)
+			differ("result of "+rx.Rule, rx.Result, ry.Result)
+			differ("cause of "+rx.Rule, rx.Cause, ry.Cause)
+			comparePaths(at+" "+rx.Rule, rx.Paths, ry.Paths, add)
+		}
+	}
+}
+
+func comparePaths(what string, a, b []BaselinePath, add func(string, ...any)) {
+	cells := func(ps []BaselinePath) *Matrix {
+		m := &Matrix{}
+		for _, p := range ps {
+			m.Cells = append(m.Cells, p.CellResult)
+		}
+		return m
+	}
+	compareMatrices(cells(a), cells(b), func(format string, args ...any) {
+		add(what+": "+strings.Replace(format, "matrix cell", "path", 1), args...)
+	})
+	if len(a) != len(b) {
+		return // said above, path by path
+	}
+	for i, x := range a {
+		if y := b[i]; x.Service != y.Service || x.StandIn != y.StandIn || x.ExpectedBy != y.ExpectedBy {
+			add("%s: path %s → %s: service %q, stand-in %v, expected by %q != %q, %v, %q", what, x.From, x.target(), x.Service, x.StandIn, x.ExpectedBy, y.Service, y.StandIn, y.ExpectedBy)
+		}
+	}
 }
 
 func compareHeadlines(a, b *Headline, add func(string, ...any)) {

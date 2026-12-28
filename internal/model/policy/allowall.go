@@ -61,17 +61,8 @@ func (f *File) AllowAll() AllowAll {
 	unclear := func(rule, cause string) AllowAll {
 		return AllowAll{State: AllowAllUnclear, Rule: rule, Cause: cause}
 	}
-	if f == nil {
-		return unclear("", CauseNoPolicy)
-	}
-	if len(f.Unknown) > 0 {
-		if strings.HasPrefix(f.Unknown[0].Reason, DuplicateKey) {
-			return unclear("", CauseDuplicateKey)
-		}
-		return unclear("", CauseUnknownKey)
-	}
-	if f.IsNull("/acls") || f.IsNull("/grants") {
-		return unclear("", CauseNull)
+	if cause := f.unreadable("/acls", "/grants"); cause != "" {
+		return unclear("", cause)
 	}
 	_, hasACLs := f.FilePointer("/acls")
 	_, hasGrants := f.FilePointer("/grants")
@@ -130,9 +121,10 @@ func (f *File) AllowAll() AllowAll {
 
 // fromEveryone says whether a rule's sources include every device.
 // autogroup:danger-all does: "all devices, even those outside your tailnet".
-func fromEveryone(src []string) bool {
-	return slices.Contains(src, "*") || slices.Contains(src, "autogroup:danger-all")
-}
+func fromEveryone(src []string) bool { return slices.ContainsFunc(src, EverySource) }
+
+// EverySource says whether one entry of a rule's sources is every device.
+func EverySource(src string) bool { return src == "*" || src == "autogroup:danger-all" }
 
 // condition is what limits a rule that would otherwise open everything, as a
 // cause, or "". An empty srcPosture turns defaultSrcPosture off, and an empty

@@ -122,6 +122,28 @@ RUN = {
 }
 
 
+# The baseline pack's section (decision 0053): the run's own sentences.
+BASE_TITLES = {
+    "admin-ports": "The policy lets devices through on 84 of the 84 paths to an admin port. Your tests expect 1 of them.",
+    "wildcard-sources": "No grant or accepting acl has * or autogroup:danger-all as a source. One can still cover every device another way, such as by an address range, and so can several together.",
+    "funnel": "No nodeAttrs entry allows Funnel.",
+}
+RUN["baseline"] = {
+    "fails": False,
+    "checks": [
+        {"name": "baseline: admin ports", "check": "admin-ports", "labels": ["baseline-admin-ports", "source:baseline"],
+         "result": "finding", "proof": "traffic", "title": BASE_TITLES["admin-ports"],
+         "summary": {"open": 84, "expected": 1, "closed": 0, "unknown": 0, "refused": 0}},
+        {"name": "baseline: wildcard sources", "check": "wildcard-sources",
+         "labels": ["baseline-wildcard-sources", "source:baseline"],
+         "result": "clean", "proof": "config", "title": BASE_TITLES["wildcard-sources"]},
+        {"name": "baseline: Funnel", "check": "funnel", "labels": ["baseline-funnel", "source:baseline"],
+         "skipped": "skip baseline-funnel", "skippedBy": {"flag": "skip", "value": "baseline-funnel"}},
+    ],
+    "summary": {"findings": 1, "clean": 1, "unknown": 0, "refused": 0, "skipped": 1},
+}
+
+
 # Page run fixtures (decision 0038).
 ONE_TEST = "laptops can't reach the database"
 RUN_PAGE = copy.deepcopy(RUN)
@@ -136,11 +158,17 @@ _b["pairs"][0].update({
 RUN_PAGE["summary"]["pass"] = 4
 RUN_PAGE["summary"]["fail"] = 0
 RUN_PAGE["exit"] = 0
+RUN_PAGE.pop("baseline")  # as a run saved by an older version
 RUN_PAGE["warnings"] = ['skip "slwo" matches no test']
 
 ONE = copy.deepcopy(RUN)
 ONE["profile"] = "pr"
 ONE["strict"] = False
+for _c in ONE["baseline"]["checks"]:
+    for _k in ("result", "proof", "title", "summary"):
+        _c.pop(_k, None)
+    _c["skipped"] = "test " + ONE_TEST
+    _c["skippedBy"] = {"flag": "test", "value": ONE_TEST}
 ONE["exit"] = 0
 ONE["warnings"] = []
 for _t in ONE["tests"]:
@@ -292,6 +320,23 @@ with sync_playwright() as p:
     expect(page.locator(".A-head h1")).to_have_text("1 intent failed.", timeout=10000)
     expect(page.locator(".state")).to_contain_text("results")
     expect(page.locator(".row")).to_have_count(12)
+    # The baseline checks come after the user's intents, count in no tally,
+    # and carry no verdict's color.
+    base = page.locator(".A-sec-baseline")
+    expect(base).to_contain_text("A finding doesn't fail the run.")
+    for key, tag, config, says in (
+            ("admin-ports", "finding", False, BASE_TITLES["admin-ports"]),
+            ("wildcard-sources", "clean", True, BASE_TITLES["wildcard-sources"]),
+            ("funnel", "skipped", False, "Left out of this run (skip baseline-funnel).")):
+        li = base.locator('li[data-check="%s"]' % key)
+        expect(li.locator(".base-tag")).to_have_text(tag)
+        expect(li.locator(".base-t")).to_have_text(says)
+        check(("read from the policy file" in li.inner_text()) == config, "%s: says the wrong thing of its proof" % key)
+    tags = base.locator(".base-tag").evaluate_all("els => [...new Set(els.map(e => getComputedStyle(e).color))]")
+    check(tags == ["rgb(83, 91, 99)"], "the baseline tags aren't grey: %s" % tags)
+    check(base.evaluate("e => { const rows = [...document.querySelectorAll('.row')].at(-1);"
+                        " return !!(rows.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING); }"),
+          "the baseline checks aren't below the intents")
     # The tally counts the same intents the map's chips do, ghosts included.
     tally_total = page.evaluate("""() => [...document.querySelectorAll('.A-tally .seg-n')]
         .reduce((s, e) => s + Number(e.textContent), 0)""")
@@ -913,7 +958,7 @@ with sync_playwright() as p:
     check(len(run_posts) == 1, "a reload mid-run sent another POST: %s" % run_posts)
     expect(page.locator(".A-older")).to_have_text("From the run before this one")
     write_ctl("1.release", "ok")
-    expect(page.locator(".A-head h1")).to_have_text("Nothing failed.", timeout=10000)
+    expect(page.locator(".A-head h1")).to_have_text("No intent failed.", timeout=10000)
     expect(page.locator(".A-run .run-btn")).to_have_text("Run the tests", timeout=10000)
     expect(page.locator(".A-older")).to_have_count(0)
     expect(page.locator(".A-warnings")).to_contain_text('skip "slwo" matches no test')
@@ -938,7 +983,8 @@ with sync_playwright() as p:
     expect(page.locator(".run-failed")).to_contain_text("the suite can't load (synthetic)", timeout=10000)
     expect(page.locator(".A-run .run-btn")).to_have_text("Run the tests", timeout=10000)
     expect(page.locator(".A-older")).to_contain_text("From the run before this one")
-    expect(page.locator(".A-head h1")).to_have_text("Nothing failed.", timeout=5000)
+    expect(page.locator(".A-head h1")).to_have_text("No intent failed.", timeout=5000)
+    expect(page.locator(".A-sec-baseline")).to_have_count(0)  # an older run has none
     expect(page.locator('.row[data-test="%s"]' % B)).to_contain_text("The block held.")
     check(len(run_posts) == 2 and json.loads(run_posts[1]["body"]).get("after") == 1,
           "the keyboard Run POST: %s" % run_posts)
@@ -977,6 +1023,8 @@ with sync_playwright() as p:
     write_ctl("4.release", "ok")
     expect(page.locator(".A-run .run-btn")).to_have_text("Run the tests", timeout=10000)
     expect(row_b).to_contain_text("The block held.", timeout=10000)
+    expect(page.locator(".A-sec-baseline")).to_contain_text("They weren't run (test %s)." % ONE_TEST)
+    expect(page.locator(".A-base li")).to_have_count(0)
     other = page.locator('.row[data-test="%s"]' % A).first
     expect(other).to_contain_text("Left out of this run")
     skipped = page.locator(".A-group").filter(has=page.locator("h3", has_text="Left out of this run"))

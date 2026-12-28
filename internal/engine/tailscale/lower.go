@@ -780,7 +780,7 @@ func (l *lowerer) sections() {
 			}
 			reason := "node attributes are refused until M3; #57 settles them in API-only tailnets"
 			if c == engine.Funnel {
-				reason = "Funnel configuration checks arrive in M2; #57 settles nodeAttrs in API-only tailnets"
+				reason = "the baseline check reads Funnel from the policy file (0053); #57 settles nodeAttrs in API-only tailnets"
 			}
 			l.out.Changes = append(l.out.Changes, engine.Change{Pointer: l.ptr("/nodeAttrs/" + strconv.Itoa(i)), Kind: engine.Removed, Capability: c, Reason: reason, Targets: a.Target})
 		}

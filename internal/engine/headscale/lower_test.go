@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/portforms"
 	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 )
@@ -470,6 +471,50 @@ func TestStripPortMatchesThePolicyPackage(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
+}
+
+// Every form the docs give reaches the engine as it's written. Only the
+// legacy names move (0055).
+func TestLowerLeavesPortFormsAlone(t *testing.T) {
+	for _, c := range portforms.Cases() {
+		src := string(portforms.Policy([]portforms.Case{c}))
+		l := lower(t, src)
+		switch {
+		case l.Refused():
+			t.Errorf("%s: refused: %v", c.Name(), l.Err())
+		case c.Legacy:
+			if a := typed(t, l.Policy).ACLs[0]; len(l.Patch) != 2 || a.Proto != c.Proto || !slices.Equal(a.Dst, []string{portforms.Tag(portforms.Target) + ":" + c.Ports}) {
+				t.Errorf("%s: lowered to %+v by %+v", c.Name(), a, l.Patch)
+			}
+		case string(l.Policy) != src || len(l.Patch) != 0 || len(l.Rewrites) != 0:
+			t.Errorf("%s: changed: %+v", c.Name(), l)
+		}
+		// An app capability's tests are REFUSED (#144), and no other form's.
+		if app := len(l.Changes) == 1 && l.Changes[0].Capability == engine.AppGrants; app != c.App || (!app && len(l.Changes) != 0) {
+			t.Errorf("%s: changes %+v", c.Name(), l.Changes)
+		}
+	}
+}
+
+// A form they don't give refuses the run, where it's written (0055).
+func TestLowerRefusesUnreadablePorts(t *testing.T) {
+	refused := func(src, at string) {
+		t.Helper()
+		l := lower(t, src)
+		if len(l.Refusals) != 1 || l.Policy != nil || l.Patch != nil {
+			t.Errorf("%s: not refused once: %+v", src, l)
+			return
+		}
+		if r := l.Refusals[0]; r.Engine != Name || r.Capability != engine.GrantsACLs || r.Pointer != at || r.Reason == "" {
+			t.Errorf("%s: %+v, want one at %s", src, r, at)
+		}
+	}
+	for _, b := range portforms.BadRules() {
+		refused(string(b.Policy()), "/"+b.Section+"/0"+b.At)
+	}
+	// In the file's own spelling, and in a rule that's left out anyway.
+	refused(`{"ACLs": [{"Action": "accept", "Src": ["*"], "Dst": ["*:*", "*:0-90"]}]}`, "/ACLs/0/Dst/1")
+	refused(`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}, {"src": ["*"], "dst": ["ipset:a"], "ip": ["80,443"]}], "ipsets": {"ipset:a": ["add 192.0.2.0/24"]}}`, "/grants/1/ip/0")
 }
 
 func FuzzLower(f *testing.F) {

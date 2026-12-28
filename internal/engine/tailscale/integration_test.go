@@ -64,6 +64,11 @@ func buildAgent(t *testing.T) []byte {
 
 func writeProject(t *testing.T) string {
 	t.Helper()
+	return writeProjectWith(t, "devices = {\n  server = { tags = [\"tag:prod\"] }\n  db     = { tags = [\"tag:db\"] }\n}\n", syntheticPolicy)
+}
+
+func writeProjectWith(t *testing.T, values, policy string) string {
+	t.Helper()
 	dir := t.TempDir()
 	tofuDir := filepath.Join(dir, "tofu")
 	if err := os.MkdirAll(tofuDir, 0o700); err != nil {
@@ -72,11 +77,10 @@ func writeProject(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(tofuDir, tofu.ModuleFile), tofu.Current().Module, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	values := "devices = {\n  server = { tags = [\"tag:prod\"] }\n  db     = { tags = [\"tag:db\"] }\n}\n"
 	if err := os.WriteFile(filepath.Join(tofuDir, tofu.ValuesFile), []byte(values), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "policy.hujson"), []byte(syntheticPolicy), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "policy.hujson"), []byte(policy), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return dir

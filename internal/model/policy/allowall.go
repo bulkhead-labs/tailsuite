@@ -61,17 +61,8 @@ func (f *File) AllowAll() AllowAll {
 	unclear := func(rule, cause string) AllowAll {
 		return AllowAll{State: AllowAllUnclear, Rule: rule, Cause: cause}
 	}
-	if f == nil {
-		return unclear("", CauseNoPolicy)
-	}
-	if len(f.Unknown) > 0 {
-		if strings.HasPrefix(f.Unknown[0].Reason, DuplicateKey) {
-			return unclear("", CauseDuplicateKey)
-		}
-		return unclear("", CauseUnknownKey)
-	}
-	if f.IsNull("/acls") || f.IsNull("/grants") {
-		return unclear("", CauseNull)
+	if cause := f.unreadable("/acls", "/grants"); cause != "" {
+		return unclear("", cause)
 	}
 	_, hasACLs := f.FilePointer("/acls")
 	_, hasGrants := f.FilePointer("/grants")

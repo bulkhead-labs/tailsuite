@@ -597,7 +597,7 @@ func TestHeadlineWhenAllIsRefused(t *testing.T) {
 		p := loadTemplate(t, name, nil)
 		for engine, on := range lowered(t, p) {
 			caps, low := on()
-			run := RefuseAll(engine, engine, suite.Options{}, []suite.Planned{plannedTest("a", "laptop>db:5432", suite.Deny)}, suite.BuildMatrix(p, caps, low, suite.Options{}), "tofu/ applies more")
+			run := RefuseAll(engine, engine, suite.Options{}, []suite.Planned{plannedTest("a", "laptop>db:5432", suite.Deny)}, suite.BuildMatrix(p, caps, low, suite.Options{}), nil, "tofu/ applies more")
 			h := run.Headline
 			if h.Title != "None of the 9 paths could be proven open or closed." ||
 				h.Detail != "4 devices. None of the 3 paths to an admin port (Postgres, 5432) could be proven open or closed." ||
@@ -606,7 +606,7 @@ func TestHeadlineWhenAllIsRefused(t *testing.T) {
 			}
 		}
 	}
-	if run := RefuseAll("x", "x", suite.Options{}, nil, nil, "tofu/ applies more"); run.Headline != nil {
+	if run := RefuseAll("x", "x", suite.Options{}, nil, nil, nil, "tofu/ applies more"); run.Headline != nil {
 		t.Errorf("with no matrix: %+v", run.Headline)
 	}
 }

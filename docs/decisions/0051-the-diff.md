@@ -3,7 +3,8 @@
 Status: **accepted** (2026-12-27). Built in #140. Amended by
 [0052](0052-the-github-action.md): in the Action, exit 3 fails the job, a base
 with no project doesn't, and git never takes the project's folder for a
-repository of its own. Amends:
+repository of its own. Amended by [0053](0053-the-baseline-pack.md): a failed
+test is no longer all that fails a pull request. Amends:
 
 - [0030](0030-the-cli.md): a new command, `tailsuite diff`;
 - [0048](0048-matrix-run.md): the matrix probes in two waves, and what a diff
@@ -134,7 +135,9 @@ filter runs, and the user's files, index and `.git` don't change.
 ### What it says
 
 - **Exit 0 whatever changed**, even when nothing could be compared, and 3 when
-  it couldn't run. Only a failed test fails a pull request (0015).
+  it couldn't run. What opens fails a pull request only through `tailsuite
+  test`: by a failed test (0015), or by a baseline check's finding under
+  `findings: fail` (0053).
 - **stdout is the answer alone**, as text or with `--json`. Progress and
   warnings go to stderr. The JSON carries the warnings about the comparison;
   those about the machine (Docker's host gateway, a temporary folder left

@@ -6,7 +6,10 @@ product questions on 2026-10-25. The implementation details are this
 record's. Refines the `profiles` sketch in
 [0014](0014-tailnet-model-and-project-layout.md)'s `lab.yaml`. Amended by
 [0049](0049-udp-and-icmp-probes.md): `probe: udp` and `probe: icmp`, and how
-the two halves of a policy test are proven.
+the two halves of a policy test are proven. Amended by
+[0053](0053-the-baseline-pack.md) (2026-12-27), which settles this record's last
+part of the decision, the baseline pack, adds `findings:` to profiles, and says
+when the pack changes the exit code.
 
 ## Context
 
@@ -169,12 +172,13 @@ tests:
   - `needs:<capability>`, from 0016's matrix, for example `needs:posture`.
 - **Selection:**
   - `--only <label>` (repeatable) runs a test that has any of those labels.
-    One that matches no test is an error (exit 3), on the command line or
-    in a profile, because a typo there would silently run nothing.
+    One that matches no test and no baseline check (0053) is an error
+    (exit 3), on the command line or in a profile, because a typo there would
+    silently run nothing.
   - `--skip <label>` (repeatable) wins over `--only`. tailsuite warns when
-    it names a label no test has.
-  - `--run <regex>` matches test names, as `go test -run` does. One that
-    matches no test is an error (exit 3) too.
+    it names a label no test and no baseline check has.
+  - `--run <regex>` matches the names of tests and baseline checks, as
+    `go test -run` does. One that matches neither is an error (exit 3) too.
 
 ### Profiles
 
@@ -189,7 +193,8 @@ profiles:
   ssh:     { engine: headscale, only: [ssh] }
 ```
 
-- **A profile sets** `engine`, `only`, `skip` and `unproven`.
+- **A profile sets** `engine`, `only`, `skip` and `unproven`, and `findings`
+  (0053).
 - **Choosing one:** `tailsuite test --profile pr`.
 - **Flags override the profile for one run:** `--engine`, `--only`,
   `--skip`, `--run` and `--strict`.
@@ -226,6 +231,11 @@ profiles:
   - 3: tailsuite couldn't run, for example an invalid test file, an
     `--only` or `--run` that matches nothing, or a lab that didn't start
     or didn't become ready (0016).
+  - These are about tests. The baseline checks change the code in two cases
+    only (0053). In a run that `--only` or `--run` narrowed to them alone, it
+    starts from 0 when any ended as a finding or clean, else from 2. Then, in
+    any run, under `findings: fail` alone, a finding makes it 1, and with none,
+    an unproven check turns a 0 into 2 under strict.
 - **Warnings:**
   - a test that no profile ever runs;
   - a test that every profile's engine refuses, so nothing ever proves it.
@@ -237,15 +247,13 @@ profiles:
 ### The baseline pack is #32's proof
 
 #16 asked for the baseline pack to be written in this format as its proof.
-That moves to #32 (M2), where the pack is built. It will probably need:
+That moved to #32 (M2), where the pack is built. **Settled in
+[0053](0053-the-baseline-pack.md):**
 
-- port lists;
-- `*` as a destination;
-- a check kind with no traffic, for things like "Funnel enabled" and
-  "key expiry disabled";
-- findings that report without failing.
-
-#32 settles them, in a new record if they change this format.
+- port lists and `*` as a destination, and a check with no traffic
+  (`policy:`), which only the pack may use for now, `*` apart;
+- findings that report without failing: `findings: report | fail`, on the
+  profile.
 
 ## Why
 

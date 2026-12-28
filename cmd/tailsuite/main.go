@@ -46,7 +46,9 @@ Usage:
                  [--skip <label>] [--run <regex>] [--strict] [--json]
                  [--junit <file>] [--markdown <file>]
                                                     run the suite, then every device
-                                                    against every declared port
+                                                    against every declared port,
+                                                    then tailsuite's own baseline
+                                                    checks
   tailsuite diff --base <git ref> [--profile <name>] [--engine <name>] [--json]
                  [--markdown <file>]
                                                     which paths to declared ports this
@@ -63,13 +65,20 @@ Usage:
 
 up, test, diff, down and export tofu work on the project in the current folder,
 or the one --dir names. test uses the lab up holds, or starts one for the
-run. --run and --only leave the check of every device against every
-declared port out. diff needs git, and never fetches.
+run. --run and --only leave out the check of every device against every
+declared port, and each baseline check they don't pick. --skip source:baseline
+leaves out all the baseline checks. diff needs git, and never fetches.
 
-Exit codes: 0 fine, 1 a test failed, 2 no test proven (or unproven results
-under --strict), 3 tailsuite couldn't run. Only tests decide between 0, 1
-and 2: a path that's open or closed never fails a run, and diff exits 0
-whatever changed.
+Exit codes: 0 fine, 1 a test failed, 2 no test proven (or unproven tests under
+--strict), 3 tailsuite couldn't run. diff exits 0 whatever changed.
+The check of every device against every declared port never changes the code.
+The baseline checks change it in two cases only:
+  - --run or --only (or the profile's only:) picks baseline checks and no test.
+    Then it's 0 if any check ended as a finding or clean, else 2. So findings
+    exit 0 here too, unless the profile says findings: fail.
+  - The profile says findings: fail. Then, in any run, a finding exits 1, also
+    when it's an open path to a declared port. With no finding, an unproven
+    check turns a 0 into 2 under --strict.
 
 The plan: https://github.com/bulkhead-labs/tailsuite/blob/main/docs/plan.md
 `

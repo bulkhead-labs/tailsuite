@@ -27,8 +27,8 @@ SAYS = {
                    "This policy has no allow-all rule (* to * on every port)."],
         "one": ["Open paths weren't checked in this run (test engineers reach the web tier).",
                 "This policy has no allow-all rule (* to * on every port)."],
-        "h1": {"run": "Nothing failed.", "failed": "2 intents failed.", "one": "Nothing failed.",
-               "refused": "Nothing failed."},
+        "h1": {"run": "No intent failed.", "failed": "2 intents failed.", "one": "No intent failed.",
+               "refused": "No intent failed."},
     },
     "wide-open": {
         "run": ["All 9 paths checked are open.",
@@ -39,8 +39,8 @@ SAYS = {
                    "This policy is allow-all: grant 1 lets every device reach every other on every port."],
         "one": ["Open paths weren't checked in this run (test engineers reach the web tier).",
                 "This policy is allow-all: grant 1 lets every device reach every other on every port."],
-        "h1": {"run": "All 3 intents held.", "failed": "1 intent failed.", "one": "Nothing failed.",
-               "refused": "Nothing failed."},
+        "h1": {"run": "All 3 intents held.", "failed": "1 intent failed.", "one": "No intent failed.",
+               "refused": "No intent failed."},
     },
 }
 REFUSED = ["None of the 9 paths could be proven open or closed.",

@@ -18,11 +18,30 @@ section. Points [0050](0050-the-headline.md) at it. Reads [0048](0048-matrix-run
 
 The page has one new section, **What can reach what**: a table with a row for
 each device and a column for each port `lab.yaml` declares. It is drawn from
-the run's `matrix`, already sent in the `results` event; the run's JSON and
-the API don't change. The view's rule gains an ACL's `proto` (as written), and
-an ACL's path ports carry its protocol like a grant's, so the page matches
-rules and test rows to a path by port **and** protocol; a protocol the
-planner can't read (`internal/model/policy`) matches nothing the page claims.
+the run's `matrix`, already sent in the `results` event; the run's JSON
+doesn't change. The page's view gains `reads`, below.
+
+### Which rules allow a path
+
+- **Go reads the rules, once** (`policy.GrantPorts`, `policy.ACLPorts`), for
+  the allow-all check ([0050](0050-the-headline.md)) and for the page. The
+  view's `reads` say, for each pair of devices, which rules open which
+  protocols and ports. The page compares numbers and names, and parses no
+  rule. Two readings, one in Go and one in the page, had already disagreed on
+  port lists, protocol case and an ACL's `proto`.
+- **An ACL's ports belong to their own destination**: `tag:prod:80` and
+  `tag:db:5432` in one rule don't open 80 on `db`.
+- **No protocol means TCP and UDP.** Tailscale's docs say so for ACLs, and say
+  a grant's also implies ICMP (checked 2026-12-27); neither means SCTP. The
+  page claims only TCP and UDP.
+- **What can't be read is said, not guessed.** One entry the planner can't read
+  leaves the whole rule unread: it draws nothing, and its words say what
+  couldn't be read. A path that rule might allow says "tailsuite can't say
+  whether these allow it", and never "No rule". A rule with a condition
+  (`srcPosture`, `defaultSrcPosture`, `via`) and one that names something that
+  could be either device, such as an IP set, get the same words.
+- **"In the policy, with no test" names a rule only when it opens the whole
+  port or range listed**, where any overlap used to do.
 
 ### Cells and the section
 
@@ -62,7 +81,8 @@ picking it again closes it.
 - **Not tested**: the lab can't say whether the path is open or closed, then
   the cause's title, text and what would prove it.
 - **The rules** for the pair, port and protocol come under the traffic,
-  worded with an ACL's protocol too. "Not tested" never says "No rule allows
+  worded with an ACL's protocol too. A closed cell with none lists the pair's
+  other rules, whose own words give their ports and protocols. "Not tested" never says "No rule allows
   it": that would read as closed.
 - **Technical detail**, collapsed, is the cell's raw `state`, `reason`,
   `outcome` and `control`; the page parses none of it.
@@ -96,8 +116,14 @@ picking it again closes it.
   the 9 open on `wide-open`, every no-table state, each cause, picking a cell,
   keyboard and phone width in light and dark, TCP and UDP on one port, rules
   and REFUSED-test notes matched by protocol, and no console error on either
-  template's two pages. `TestTheViewCarriesAnACLsProtocol` pins the ACL's
-  `proto` and decoded path ports in the view.
+  template's two pages.
+- **`TestTheViewReadsRules` and `TestRuleWordsOnThePage`** share one table of
+  policies: grants and ACLs with `*`, a port, a range, a list, protocols by
+  name, by number, in uppercase and unknown, SCTP, ICMP, conditions and an IP
+  set. The first checks what the view reads. The second checks, in the browser,
+  every place the page names a rule, over 26 paths a policy. The page ignoring
+  protocols, an unsure rule counted as allowing, and only the first port of a
+  list being read were each planted, and caught.
 - **The six faults planted** were each caught by that test: REFUSED shown as
   closed; a missing cell shown as closed; an unknown state shown as open; the
   last table kept after a one-test run; the older label dropped; two protocols

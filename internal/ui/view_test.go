@@ -117,9 +117,9 @@ func TestWithSuitePlansTestsOrRecordsProblems(t *testing.T) {
 	}
 }
 
-// An ACL's protocol is carried into its view rule and its path ports,
-// read as the planner reads it: none means TCP and UDP both, "6" is TCP,
-// and an unreadable value is kept as written so the page claims nothing.
+// An ACL's protocol is carried into its view rule and its path ports, by
+// name: none means TCP and UDP both, and "6" is TCP. A rule whose protocol
+// can't be read is kept as written, says so, and draws nothing.
 func TestTheViewCarriesAnACLsProtocol(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) {
@@ -149,30 +149,21 @@ devices:
 	if len(v.Rules) != 4 {
 		t.Fatalf("rules = %+v, want the policy's four ACLs", v.Rules)
 	}
-	for i, want := range []string{"udp", "", "6", "quic"} {
+	for i, want := range []string{"udp", "", "tcp", "quic"} {
 		if got := v.Rules[i].Proto; got != want {
 			t.Errorf("%s proto = %q, want %q", v.Rules[i].ID, got, want)
 		}
+		if unread := v.Rules[i].Unread; (unread != "") != (want == "quic") {
+			t.Errorf("%s unread = %q", v.Rules[i].ID, unread)
+		}
 	}
 	want := []Path{
-		{From: "db", To: "laptop", Ports: []string{"quic:443", "tcp:80"}, Rules: []string{"acl 3", "acl 4"}},
+		{From: "db", To: "laptop", Ports: []string{"tcp:80"}, Rules: []string{"acl 3"}},
 		{From: "laptop", To: "db", Ports: []string{"22", "udp:5432"}, Rules: []string{"acl 1", "acl 2"}},
 	}
 	if !slices.EqualFunc(v.Paths, want, func(a, b Path) bool {
 		return a.From == b.From && a.To == b.To && slices.Equal(a.Ports, b.Ports) && slices.Equal(a.Rules, b.Rules)
 	}) {
 		t.Errorf("paths = %+v, want %+v", v.Paths, want)
-	}
-}
-
-func TestCutPort(t *testing.T) {
-	for in, want := range map[string][2]string{"tag:db:5432": {"tag:db", "5432"}, "*:*": {"*", "*"}, "fd7a::1:22": {"fd7a::1", "22"}} {
-		h, p, ok := cutPort(in)
-		if !ok || h != want[0] || p != want[1] {
-			t.Errorf("cutPort(%q) = %q %q %v", in, h, p, ok)
-		}
-	}
-	if _, _, ok := cutPort("db:"); ok {
-		t.Error("cutPort accepted an empty port")
 	}
 }

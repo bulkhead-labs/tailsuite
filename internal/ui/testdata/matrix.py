@@ -265,7 +265,7 @@ def picking_checks(page, template, base):
           "and server was up: it answered itself. That shows the service was running, "
           "not that any device can reach it." in txt, "closed self-control evidence: %r" % txt)
     check("No rule on the page allows it." in txt, "closed self-control no rule: %r" % txt)
-    check("Rules for laptop and server on other ports:" in txt and "grant 1" in txt,
+    check("Other rules for laptop and server:" in txt and "grant 1" in txt,
           "closed other-port rules: %r" % txt)
     page.locator('button[data-cell="laptop>server:9000/tcp"]').click()
 
@@ -399,8 +399,8 @@ def cause_checks(page, template, base):
 def evaluate_checks(page):
     res = page.evaluate("""async () => {
       const m = await import('/matrix.mjs');
-      const w = await import('/words.mjs');
-      const { ruleCoversTest, rulesFor, policyOnly } = await import('/model.mjs');
+      // The rules' own reading is Go's (rules.py checks the page against it).
+      const opens = (rule, protocol, port) => ({rule, protocols: [protocol], first: port, last: port, spec: protocol + ':' + port});
       const view = {
         devices: [{name: 'a'}, {name: 'b'}],
         rules: [
@@ -408,44 +408,15 @@ def evaluate_checks(page):
           {id: 'grant 2', pointer: '/grants/1', src: ['*'], dst: ['*'], ports: ['tcp:81']},
         ],
         paths: [{from: 'a', to: 'b', ports: ['tcp:80', 'tcp:81'], rules: ['grant 1', 'grant 2']}],
+        reads: [{from: 'a', to: 'b', opens: [opens('grant 1', 'tcp', 80), opens('grant 2', 'tcp', 81)]}],
       };
       const cell = (over) => Object.assign({from: 'a', to: 'b', port: 80, protocol: 'tcp', probe: 'tcp'}, over);
       const tu = m.matrixOf({devices: [{name: 'a'}, {name: 'b'}]}, {matrix: {cells: [
         {from: 'a', to: 'b', port: 53, protocol: 'tcp', probe: 'tcp', state: 'open'},
         {from: 'a', to: 'b', port: 53, protocol: 'udp', probe: 'udp', state: 'closed'},
       ]}});
-      const pv = {
-        devices: [{name: 'a'}, {name: 'b'}],
-        rules: [
-          {id: 'grant 1', pointer: '/grants/0', src: ['*'], dst: ['*'], ports: ['tcp:80']},
-          {id: 'grant 2', pointer: '/grants/1', src: ['*'], dst: ['*'], ports: ['udp:53']},
-          {id: 'grant 3', pointer: '/grants/2', src: ['*'], dst: ['*'], ports: ['17:*']},
-          {id: 'grant 4', pointer: '/grants/3', src: ['*'], dst: ['*'], ports: ['8080']},
-          {id: 'acl 1', pointer: '/acls/0', src: ['a'], dst: ['b:53'], proto: 'udp'},
-          {id: 'acl 2', pointer: '/acls/1', src: ['a'], dst: ['b:80']},
-          {id: 'acl 3', pointer: '/acls/2', src: ['a'], dst: ['b:80'], proto: '6'},
-          {id: 'acl 4', pointer: '/acls/3', src: ['a'], dst: ['b:80'], proto: 'quic'},
-        ],
-        paths: [{from: 'a', to: 'b', ports: ['tcp:80', 'udp:53', '8080', '8081'],
-                 rules: ['grant 1', 'grant 2', 'grant 3', 'grant 4', 'acl 1', 'acl 2', 'acl 3', 'acl 4']}],
-      };
-      const ids = (port, protocol) => rulesFor(pv, 'a', 'b', {port, protocols: [protocol]}).map(r => r.id).sort();
-      const aclView = {
-        devices: [{name: 'a'}, {name: 'b'}],
-        rules: [{id: 'acl 1', pointer: '/acls/0', src: ['a'], dst: ['b:53'], proto: 'udp'}],
-        paths: [{from: 'a', to: 'b', ports: ['udp:53'], rules: ['acl 1']}],
-      };
-      const aclOpen = m.cellSays(aclView, cell({port: 53, protocol: 'tcp', state: 'open'}), []);
-      const aclClosed = m.cellSays(aclView, cell({port: 53, protocol: 'tcp', state: 'closed', control: {from: 'a', alive: true}}), []);
-      const aclUdp = m.cellSays(aclView, cell({port: 53, protocol: 'udp', state: 'open'}), []);
       const note = (ps) => m.cellSays(view, cell({state: 'open'}),
         [{from: 'a', to: 'b', port: 80, causeCode: 'engine', protocols: ps}]).refusedTest;
-      const po = policyOnly({
-        devices: [{name: 'a'}, {name: 'b'}],
-        rules: [{id: 'acl 1', src: ['a'], dst: ['b:5432'], proto: 'udp'}],
-        paths: [{from: 'a', to: 'b', ports: ['udp:5432'], rules: ['acl 1']}],
-      }, [{loose: false, from: 'a', to: 'b', deny: false, test: {port: 5432, protocols: ['tcp']},
-           testId: 't0', state: 'held', verdict: 'held'}]);
       return {
         open: m.cellSays(view, cell({state: 'open'}), []),
         openNoRule: m.cellSays(view, cell({state: 'open', port: 999}), []),
@@ -455,27 +426,10 @@ def evaluate_checks(page):
         untestedNone: m.cellSays(view, cell({state: 'UNKNOWN', cause: 'moved', port: 999}), []),
         tcpudp: {kind: tu.kind, cols: tu.cols.map(c => c.key),
                  rows: tu.rows.map(r => [r.name, r.cells.map(c => c.state)])},
-        proto: {
-          tcp80: ids(80, 'tcp'),
-          udp53: ids(53, 'udp'),
-          tcp53: ids(53, 'tcp'),
-          udp80: ids(80, 'udp'),
-          udp8081: ids(8081, 'udp'),
-          bare8080: ids(8080, 'tcp'),
-          aclOpenRules: aclOpen.rules,
-          aclClosedRules: aclClosed.rules,
-          aclClosedOther: aclClosed.otherRules,
-          aclUdpRules: aclUdp.rules,
-          aclSays: w.ruleSays({id: 'acl 1', src: ['a'], dst: ['b:53'], proto: 'udp'}),
-          numericPort: w.portLabel({port: '17:53'}),
-          numericRule: ruleCoversTest({id: 'g', ports: ['6:80']}, {port: 80, protocols: ['tcp']}),
-          udpRuleTcp: ruleCoversTest({id: 'g', ports: ['udp:53']}, {port: 53, protocols: ['tcp']}),
-          noProtoUdp: ruleCoversTest({id: 'acl', dst: ['b:53']}, {port: 53, protocols: ['udp']}),
-          quicTcp: ruleCoversTest({id: 'acl', dst: ['b:80'], proto: 'quic'}, {port: 80, protocols: ['tcp']}),
+        note: {
           noteUdp: note(['udp']),
           noteTcp: note(['tcp']),
           noteBoth: note(['tcp', 'udp']),
-          po: po.map(x => [x.port.port, x.rules.map(r => r.id)]),
         },
       };
     }""")
@@ -487,8 +441,8 @@ def evaluate_checks(page):
     check(res["closed"]["traffic"].endswith("db was up: it answered a in this run.") or
           "it answered a in this run." in res["closed"]["traffic"], "evaluate closed control wording: %r" % res["closed"]["traffic"])
     check(res["closedNone"]["rules"]["label"] == "No rule on the page allows it.", "evaluate closed no rule")
-    check(res["closedNone"]["otherRules"]["label"] == "Rules for a and b on other ports:",
-          "evaluate closed other ports label")
+    check(res["closedNone"]["otherRules"]["label"] == "Other rules for a and b:",
+          "evaluate closed other rules label")
     check(len(res["closedNone"]["otherRules"]["rules"]) == 2, "evaluate closed other ports rules")
     check(res["untested"]["rules"]["label"] == "On paper these allow it. No traffic has shown it:",
           "evaluate untested rules label")
@@ -498,31 +452,9 @@ def evaluate_checks(page):
     rows = dict(res["tcpudp"]["rows"])
     check(rows.get("a") == ["open", "closed"] and rows.get("b") == ["self", "self"],
           "evaluate tcp/udp states: %r" % rows)
-    pr = res["proto"]
-    check(pr["tcp80"] == ["acl 2", "acl 3", "grant 1"], "evaluate tcp 80 rules: %r" % pr["tcp80"])
-    check(pr["udp53"] == ["acl 1", "grant 2", "grant 3"], "evaluate udp 53 rules: %r" % pr["udp53"])
-    check(pr["tcp53"] == [], "evaluate tcp 53 rules: %r" % pr["tcp53"])
-    check(pr["udp80"] == ["acl 2", "grant 3"], "evaluate udp 80 rules: %r" % pr["udp80"])
-    check(pr["udp8081"] == ["grant 3"], "evaluate udp 8081 rules: %r" % pr["udp8081"])
-    check(pr["bare8080"] == ["grant 4"], "evaluate bare 8080 rules: %r" % pr["bare8080"])
-    check(pr["aclOpenRules"] == {"label": "No rule on the page explains it.", "rules": []},
-          "a UDP ACL was listed for a TCP path: %r" % (pr["aclOpenRules"],))
-    check(pr["aclClosedRules"]["label"] == "No rule on the page allows it."
-          and pr["aclClosedRules"]["rules"] == [],
-          "a UDP ACL was listed as allowing a closed TCP path: %r" % (pr["aclClosedRules"],))
-    check(pr["aclClosedOther"]["label"] == "Rules for a and b on other protocols:"
-          and [r["id"] for r in pr["aclClosedOther"]["rules"]] == ["acl 1"],
-          "a UDP ACL wasn't listed as another protocol: %r" % (pr["aclClosedOther"],))
-    check(pr["aclUdpRules"]["label"] == "Rules that allow it:"
-          and [r["id"] for r in pr["aclUdpRules"]["rules"]] == ["acl 1"],
-          "a UDP ACL wasn't listed for the UDP path: %r" % (pr["aclUdpRules"],))
-    check(pr["aclSays"] == "a can reach b:53 over UDP.", "ACL rule wording: %r" % pr["aclSays"])
-    check(pr["numericPort"] == "UDP 53", "numeric protocol port wording: %r" % pr["numericPort"])
-    check(pr["numericRule"] and not pr["udpRuleTcp"] and pr["noProtoUdp"] and not pr["quicTcp"],
-          "protocol coverage: %r" % pr)
+    pr = res["note"]
     check(not pr["noteUdp"] and pr["noteTcp"] and pr["noteBoth"],
           "REFUSED test note matched across protocols: %r" % pr)
-    check(pr["po"] == [["udp:5432", ["acl 1"]]], "policy-only UDP port rules: %r" % pr["po"])
 
 
 def color_checks(page, template):

@@ -104,6 +104,10 @@ func protocols(proto string) []string {
 	case "17":
 		return []string{"udp"}
 	default:
+		// By name, as a rule's is read: "132" is sctp.
+		if name, ok := policy.ProtocolName(p); ok {
+			p = name
+		}
 		return []string{p}
 	}
 }

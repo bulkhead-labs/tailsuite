@@ -29,28 +29,9 @@ export const CAPABILITY = {
 export const up = (s) => String(s).toUpperCase();
 export const unique = (xs) => [...new Set(xs)];
 export const andList = (xs) => (xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]);
+export const orList = (xs) => (xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " or " + xs[xs.length - 1]);
 export const stop = (s) => String(s || "").replace(/\.$/, "");
 export const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
-
-// The protocols the planner knows by name (internal/model/policy).
-const NAMED_PROTOCOLS = new Set(["tcp", "udp", "icmp", "igmp", "ipv4", "ip-in-ip", "egp", "igp", "gre", "esp", "ah", "sctp"]);
-
-// protoName reads a protocol as the planner does: "tcp", "udp", another
-// name it knows, or its IANA number 1 to 255; "" when none is given;
-// null when it isn't one the planner can read, so the page can't claim it.
-export function protoName(p) {
-  if (p === undefined || p === null) return "";
-  const s = String(p).trim().toLowerCase();
-  if (!s) return "";
-  if (s === "6") return "tcp";
-  if (s === "17") return "udp";
-  if (NAMED_PROTOCOLS.has(s)) return s;
-  if (/^\d+$/.test(s)) {
-    const n = Number(s);
-    if (n >= 1 && n <= 255) return s;
-  }
-  return null;
-}
 
 // protocols is what a test asserts: its own list, or TCP.
 export function protocols(t) {
@@ -71,18 +52,21 @@ export function onWords(t) {
   return ps.length === 1 ? `${up(ps[0])} ${t.port}` : `port ${t.port} (${ps.map(up).join(" and ")})`;
 }
 
-// portLabel says a policy port in words: "tcp:80" is TCP 80, a bare
-// port is any protocol on it, "*" every port. An open port whose TCP or
-// UDP was proven (see untested) is the protocols other than those.
+// otherThan is the protocol of a bare port that `except` leaves: no
+// protocol means TCP and UDP.
+const otherThan = (except) => ["tcp", "udp"].filter((x) => !except.includes(x)).map(up).join(" and ");
+
+// portLabel says a policy port in words, as the view spells it: "tcp:80" is
+// TCP 80, a bare port is TCP and UDP on it, "*" every port. A bare port one
+// of whose protocols was proven (see untested) is the other one.
 export function portLabel(o) {
   const p = o.port;
   if (p === "app") return "an app capability";
   if (p === "*") return "every port";
   const i = p.indexOf(":");
-  if (i < 0) return o.except ? `protocols other than ${o.except.map((x) => up(protoName(x) || x)).join(" and ")} on ${p}` : "any protocol on " + p;
-  const raw = p.slice(0, i), port = p.slice(i + 1);
-  const proto = up(protoName(raw) || raw);
-  return proto + " " + (port === "*" ? "every port" : port);
+  if (i < 0) return o.except ? `${otherThan(o.except)} ${p}` : `port ${p} (TCP and UDP)`;
+  const port = p.slice(i + 1);
+  return up(p.slice(0, i)) + " " + (port === "*" ? "every port" : port);
 }
 
 // shortPort is portLabel for a line on the map, where space is short.
@@ -90,24 +74,30 @@ export function shortPort(o) {
   const p = o.port;
   if (p === "*") return "all";
   const i = p.indexOf(":");
-  if (i < 0) return p === "app" ? p : (o.except ? "other " : "any ") + p;
-  const raw = p.slice(0, i);
-  return up(protoName(raw) || raw) + " " + (p.slice(i + 1) === "*" ? "all" : p.slice(i + 1));
+  if (i < 0) return o.except ? `${otherThan(o.except)} ${p}` : p;
+  return up(p.slice(0, i)) + " " + (p.slice(i + 1) === "*" ? "all" : p.slice(i + 1));
 }
 
 const list = (xs, all) => xs.map((x) => (x === "*" ? all : x)).join(", ");
 
-// ruleSays is a rule in a sentence: who may reach what, on which ports,
-// over an ACL's protocol when it names one.
+// onlyIf is a rule's condition, which the page never says is met.
+const onlyIf = (r) => (r.condition ? `, if its ${r.condition} condition is met` : "");
+
+// ruleSays is a rule in a sentence: who may reach what, on which ports, over
+// an ACL's protocol when it names one. A rule tailsuite can't read says so,
+// and never what it allows.
 export function ruleSays(r) {
+  if (r.unread) {
+    return `From ${list(r.src, "anyone")} to ${list(r.dst, "anything")}: tailsuite can't read ${r.unread}, so it can't say what this allows.`;
+  }
   const on = r.ports && r.ports.length ? " on " + r.ports.map((p) => portLabel({ port: p })).join(", ") : "";
-  const over = r.proto ? " over " + up(protoName(r.proto) || r.proto) : "";
-  return `${list(r.src, "anyone")} can reach ${list(r.dst, "anything")}${over}${on}.`;
+  const over = r.proto ? " over " + up(r.proto) : "";
+  return `${list(r.src, "anyone")} can reach ${list(r.dst, "anything")}${over}${on}${onlyIf(r)}.`;
 }
 
 // ruleRef names a rule in a sentence: its author's words, or what it says.
 export function ruleRef(r) {
-  return r.comment ? `${r.id} (“${r.comment.replace(/\.$/, "")}”)` : `${r.id} (${ruleSays(r).replace(/\.$/, "")})`;
+  return r.comment ? `${r.id} (“${r.comment.replace(/\.$/, "")}”${onlyIf(r)})` : `${r.id} (${ruleSays(r).replace(/\.$/, "")})`;
 }
 
 // ruleAt is the view's rule a results pointer, such as /grants/2, is in.
@@ -125,17 +115,14 @@ export function probed(from, to, run) {
   for (const t of (run && run.tests) || []) {
     if (t.skipped) continue;
     if (!(t.pairs || []).some((p) => p.from === from && p.to === to && (p.result === "PASS" || p.result === "FAIL"))) continue;
-    for (const proto of protocols(t)) {
-      const p = protoName(proto);
-      if (p) seen.add(p + ":" + t.port);
-    }
+    for (const proto of protocols(t)) seen.add(proto + ":" + t.port);
   }
   return seen;
 }
 
 // untested is a policy path's ports nothing proved, as {port, except}: a
 // result on one port and protocol proves nothing about the others. A
-// bare port is every protocol, so proving its TCP or UDP leaves the rest.
+// bare port is TCP and UDP, so proving one leaves the other.
 export function untested(ports, seen) {
   const out = [];
   for (const p of ports) {
@@ -143,12 +130,11 @@ export function untested(ports, seen) {
     const n = i < 0 ? p : p.slice(i + 1);
     if (!/^\d+$/.test(n)) { out.push({ port: p }); continue; }
     if (i >= 0) {
-      const proto = protoName(p.slice(0, i)) || p.slice(0, i).toLowerCase();
-      if (!seen.has(proto + ":" + n)) out.push({ port: p });
+      if (!seen.has(p)) out.push({ port: p });
       continue;
     }
     const done = ["tcp", "udp"].filter((x) => seen.has(x + ":" + n));
-    out.push(done.length > 0 ? { port: p, except: done } : { port: p });
+    if (done.length < 2) out.push(done.length > 0 ? { port: p, except: done } : { port: p });
   }
   return out;
 }

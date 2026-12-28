@@ -277,7 +277,7 @@ export function picked(sel) {
   if (sel.device) return `everything from or to ${sel.device}`;
   if (sel.intent) return `${sel.who}, which has no device in this lab`;
   if (sel.rule) return sel.label || `the lines drawn by ${sel.rule}`;
-  if (sel.policy) return `${sel.from} → ${sel.to}, which a rule allows and no test covers`;
+  if (sel.policy) return `${sel.from} → ${sel.to}, which a rule ${sel.maybe ? "may allow" : "allows"} and no test covers`;
   return `${sel.from} should ${sel.deny ? "not " : ""}connect to ${sel.to}`;
 }
 
@@ -347,6 +347,7 @@ export function LabMap({ view, rows, policy, sel, hot, onPick }) {
   const key = (f) => (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); f(); } };
   const pickLine = (l) => onPick(sel && sel.line === l.key ? null : {
     line: l.key, from: l.from, to: l.to, deny: l.deny, policy: l.policy && l.claims.length === 0,
+    maybe: l.policies.length > 0 && l.policies.every((p) => p.maybe),
   });
   const pickDevice = (n) => onPick(sel && sel.device === n ? null : { device: n });
   const ghosts = [];

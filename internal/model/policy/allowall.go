@@ -153,22 +153,7 @@ func (f *File) condition(at string, posture, via []string) string {
 	return ""
 }
 
-// opened are the TCP and UDP ports a rule opens.
-type opened struct{ tcp, udp []portRange }
-
 type portRange struct{ first, last int }
-
-// add takes in ports of a protocol. No protocol means TCP and UDP both.
-func (o *opened) add(protocol string, r portRange) {
-	if protocol == "" || protocol == "tcp" {
-		o.tcp = append(o.tcp, r)
-	}
-	if protocol == "" || protocol == "udp" {
-		o.udp = append(o.udp, r)
-	}
-}
-
-func (o opened) all() bool { return coversAll(o.tcp) && coversAll(o.udp) }
 
 // coversAll says whether ranges together hold every port, 1 to 65535.
 func coversAll(rs []portRange) bool {
@@ -183,53 +168,36 @@ func coversAll(rs []portRange) bool {
 	return next > maxPort
 }
 
-// grantOpensAll reads a grant's ip list: *, a port or range, or either after
-// a protocol. readable is false when an entry is anything else.
+// grantOpensAll reads a grant's ip list. readable is false when an entry
+// can't be read.
 func grantOpensAll(ip []string) (all, readable bool) {
-	var o opened
+	var opened []Ports
 	for _, e := range ip {
-		protocol, ports, ok := strings.Cut(e, ":")
-		if !ok {
-			protocol, ports = "", e
-		} else if protocol, ok = protocolName(protocol); !ok || protocol == "" {
-			return false, false
-		}
-		r, ok := readPorts(ports)
+		p, ok := GrantPorts(e)
 		if !ok {
 			return false, false
 		}
-		o.add(protocol, r)
+		opened = append(opened, p)
 	}
-	return o.all(), true
+	return opensAll(opened), true
 }
 
 // aclOpensAll reads an ACL's destinations, host:ports, that name every
-// device. An ACL's ports can be a list, with commas.
+// device.
 func aclOpensAll(proto string, dst []string) (all, readable bool) {
-	protocol, ok := protocolName(proto)
-	var o opened
+	var opened []Ports
 	for _, d := range dst {
-		host, ports := "", ""
-		if i := strings.LastIndexByte(d, ':'); i >= 0 {
-			host, ports = d[:i], d[i+1:]
-		} else {
-			host = d
-		}
+		host, ports := CutPorts(d)
 		if host != "*" {
 			continue
 		}
+		ps, ok := ACLPorts(proto, ports)
 		if !ok {
 			return false, false
 		}
-		for p := range strings.SplitSeq(ports, ",") {
-			r, ok := readPorts(p)
-			if !ok {
-				return false, false
-			}
-			o.add(protocol, r)
-		}
+		opened = append(opened, ps...)
 	}
-	return o.all(), true
+	return opensAll(opened), true
 }
 
 const maxPort = 65535
@@ -251,23 +219,30 @@ func readPorts(s string) (portRange, bool) {
 	return portRange{int(first), int(last)}, true
 }
 
-// ProtocolName is a rule's protocol as the planner reads it: tcp, udp,
-// another protocol Tailscale's docs name, or "" when the rule gives none.
-// A protocol can also be its IANA number, 1 to 255, returned as written;
-// ok is false when it isn't one the planner can read.
-func ProtocolName(p string) (string, bool) { return protocolName(p) }
+// protocolNumbers are the protocols Tailscale's docs name, by IANA number.
+var protocolNumbers = map[string]string{
+	"1": "icmp", "2": "igmp", "4": "ipv4", "6": "tcp", "8": "egp", "9": "igp",
+	"17": "udp", "47": "gre", "50": "esp", "51": "ah", "132": "sctp",
+}
 
-// protocolName is tcp, udp, another protocol Tailscale's docs name, or ""
-// when the rule gives none. A protocol can also be its IANA number, 1 to 255.
-func protocolName(p string) (string, bool) {
+// ProtocolName is tcp, udp, another protocol Tailscale's docs name, or ""
+// when the rule gives none. A protocol can also be its IANA number, 1 to 255:
+// one the docs name is given by that name, and any other as its number. ok is
+// false for anything else, "TCP" included: the docs' names are lowercase.
+func ProtocolName(p string) (name string, ok bool) {
 	switch p {
-	case "", "tcp", "udp", "icmp", "igmp", "ipv4", "ip-in-ip", "egp", "igp", "gre", "esp", "ah", "sctp":
+	case "", "tcp", "udp", "icmp", "igmp", "ipv4", "egp", "igp", "gre", "esp", "ah", "sctp":
 		return p, true
-	case "6":
-		return "tcp", true
-	case "17":
-		return "udp", true
+	case "ip-in-ip":
+		return "ipv4", true
 	}
 	n, err := strconv.ParseUint(p, 10, 8)
-	return p, err == nil && n > 0
+	if err != nil || n == 0 {
+		return "", false
+	}
+	p = strconv.FormatUint(n, 10)
+	if name, ok := protocolNumbers[p]; ok {
+		return name, true
+	}
+	return p, true
 }

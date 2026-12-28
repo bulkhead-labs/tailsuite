@@ -6,7 +6,7 @@
 import { h, render } from "./vendor/preact.mjs";
 import { useEffect, useMemo, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
-import { portLabel, ruleRef, ruleSays, MEANING } from "./words.mjs";
+import { ruleRef, ruleSays, MEANING } from "./words.mjs";
 import { rows as buildRows, groups as buildGroups, counts as countRows, policyOnly, undrawnRules, rulesFor, STATE_WORD, mergeJob, pickProfile, runPhase, runAnnounce } from "./model.mjs";
 import { LabMap, matches, matchesPolicy, matchesRule, picked } from "./map.mjs";
 import { Matrix } from "./matrix.mjs";
@@ -470,7 +470,7 @@ function App() {
               <span class="A-sub">Rules say these connect, or name something the map can't draw. No test has asked.</span></h2>
             <ul class="A-bare">${bare.map((x) => html`<li key=${x.id}>
               <${Mark} v="notest" small />
-              <span><code class="nm">${x.from}</code> can connect to <code class="nm">${x.to}</code> on ${portLabel(x.port)}
+              <span><code class="nm">${x.from}</code> ${x.does} <code class="nm">${x.to}</code>${x.on}
                 ${x.rules.length > 0 && html`<span class="src"> · ${x.rules.map((r) => ruleRef(r)).join(", ")}</span>`}
               </span></li>`)}</ul>
             ${undrawn.length > 0 && html`<ul class="A-bare A-undrawn">${undrawn.map((r) => html`<li key=${"undrawn:" + r.id}>

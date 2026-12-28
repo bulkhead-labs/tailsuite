@@ -306,16 +306,28 @@ word beside a distinct mark; a device on both sides is a dash. Picking a cell
 fills a panel that stays in the page with the table, with the traffic, the
 rules for that pair, port and protocol, the cause for "not tested", any note
 that the cell's own test (same devices, port and protocol) is REFUSED, and
-collapsed technical detail. The view's rules carry an ACL's `proto`, and a
-grant's port specs and numeric protocol values (`6` is TCP, `17` is UDP) are
-read as the planner reads them; a protocol the planner can't read matches
-nothing the page claims. A rule or test row is never matched to a path of
-another protocol. The section shows no table before a run, when a run left
+collapsed technical detail. The section shows no table before a run, when a run left
 the matrix out, with no `matrix` key, or with no cells; a skipped run never
 keeps the last full table. An older result while a run is on, failed or
 stopped is labelled, as is a disconnected page. The table scrolls in its own
 box with a sticky device column, and sits after Failed and before "Couldn't
 be tested here".
+
+**Which rules allow a path is read in Go, once.** `policy.GrantPorts` and
+`policy.ACLPorts` read a rule's protocols and ports (names and IANA numbers,
+ranges, an ACL's comma lists) for the allow-all check and for the view, whose
+`reads` say what each rule opens from one device to another. The page only
+compares numbers and names. That covers everywhere it names a rule: a cell's
+panel, a test's row, a failed deny, the map and "In the policy, with no test".
+
+- **No protocol means TCP and UDP**, never SCTP or another one.
+- **A rule tailsuite can't read** (`"proto": "TCP"`, say: the names are
+  lowercase) draws nothing. Its own words say what can't be read, and a path it
+  might allow says "tailsuite can't say whether these allow it", never "No
+  rule".
+- **The same goes for** a rule with a condition (`srcPosture`,
+  `defaultSrcPosture`, `via`), which is still drawn and says "if its … condition
+  is met", and for a name that could be one of the devices, such as an IP set.
 
 ### The headline
 

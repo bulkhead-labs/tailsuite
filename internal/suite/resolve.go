@@ -137,6 +137,24 @@ func (r *Resolver) Resolve(id string) (Match, error) {
 	return m, nil
 }
 
+// CouldName says whether an identity Resolve finds no device for could still
+// be a device: an IP set, say, or an address when the device's isn't pinned.
+func (r *Resolver) CouldName(id, device string) bool {
+	if d, ok := r.t.Device(device); ok && d.IPv4 != "" {
+		addr := id
+		if r.t.Policy != nil {
+			if a, isHost := r.t.Policy.Policy.Hosts[id]; isHost {
+				addr = a
+			}
+		}
+		if p, ok := asPrefix(addr); ok && p.Addr().Is4() {
+			a, err := netip.ParseAddr(d.IPv4)
+			return err != nil || p.Contains(a)
+		}
+	}
+	return (&Planner{t: r.t}).couldMatch([]string{id}, device)
+}
+
 func asPrefix(s string) (netip.Prefix, bool) {
 	if a, err := netip.ParseAddr(s); err == nil {
 		return netip.PrefixFrom(a, a.BitLen()), true

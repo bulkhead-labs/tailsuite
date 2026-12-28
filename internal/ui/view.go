@@ -1,10 +1,12 @@
 package ui
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
@@ -22,6 +24,9 @@ type View struct {
 	Devices    []Device `json:"devices"`
 	Rules      []Rule   `json:"rules,omitempty"`
 	Paths      []Path   `json:"paths"`
+	// Reads are what each rule opens, device to device. The page takes every
+	// "this rule allows it" from here, and reads no port or protocol itself.
+	Reads []Read `json:"reads,omitempty"`
 	// Tests is the suite as planned, before any traffic. Problems are why
 	// the suite couldn't be planned; the page stays up either way.
 	Tests    []suite.Planned `json:"tests,omitempty"`
@@ -50,11 +55,19 @@ type Rule struct {
 	Comment string   `json:"comment,omitempty"`
 	Src     []string `json:"src"`
 	Dst     []string `json:"dst"`
-	// Ports are a grant's; an ACL's are in its Dst, as host:port.
+	// Ports are a grant's, as policy.Ports spells them; an ACL's are in its
+	// Dst, as host:ports. "app" is an app capability, with no port.
 	Ports []string `json:"ports,omitempty"`
-	// Proto is an ACL's protocol, as written: empty means TCP and UDP both,
-	// "6" is TCP and "17" is UDP. A grant's protocols are in its Ports.
+	// Proto is an ACL's protocol, by name: empty means TCP and UDP both. A
+	// grant's protocols are in its Ports.
 	Proto string `json:"proto,omitempty"`
+	// Unread is what in the rule tailsuite can't read, such as proto "TCP".
+	// The page then never says what the rule allows. Ports and Proto are as
+	// written.
+	Unread string `json:"unread,omitempty"`
+	// Condition is the field that limits the rule beyond its source,
+	// destination and ports, such as srcPosture.
+	Condition string `json:"condition,omitempty"`
 	// Missing says, per entry, why the map can't draw it, such as an IP
 	// set that names no lab device.
 	Missing []string `json:"missing,omitempty"`
@@ -76,6 +89,41 @@ type Path struct {
 	Ports []string `json:"ports"`
 	// Rules are the IDs of the rules that draw it.
 	Rules []string `json:"rules"`
+}
+
+// Read is what the policy's rules open from one device to another. A rule
+// with no Open here opens nothing between them.
+type Read struct {
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Opens []Open `json:"opens"`
+}
+
+// Open is ports one rule opens between two devices, read by policy.Ports.
+type Open struct {
+	Rule      string   `json:"rule"`
+	Protocols []string `json:"protocols"`
+	First     int      `json:"first"`
+	Last      int      `json:"last"`
+	// Spec is the ports as the path's Ports has them.
+	Spec string `json:"spec"`
+	// Unsure is why tailsuite can't say the rule opens them, or "" when it
+	// does.
+	Unsure string `json:"unsure,omitempty"`
+}
+
+// Why an Open is unsure.
+const (
+	UnsureCondition = "condition" // the rule has a Condition
+	UnsureNames     = "names"     // it names something that could be one of the devices
+	UnsureUnread    = "unread"    // its ports or protocol can't be read, so it could be any
+)
+
+// conditionField is the policy field behind a rule's condition.
+var conditionField = map[string]string{
+	policy.CausePosture:        "srcPosture",
+	policy.CauseDefaultPosture: "defaultSrcPosture",
+	policy.CauseVia:            "via",
 }
 
 // WithSuite fills the planned tests, or the reasons they couldn't be
@@ -105,14 +153,28 @@ func NewView(p *project.Project) View {
 	if p.Tailnet.Policy == nil {
 		return v
 	}
+	f := p.Tailnet.Policy
 	r := suite.NewResolver(p.Tailnet)
 	paths := map[suite.Pair]*Path{}
-	newRule := func(id, ptr string, src, dst, ports []string, proto string) *Rule {
-		file, ok := p.Tailnet.Policy.FilePointer(ptr)
+	reads := map[suite.Pair]*Read{}
+	newRule := func(id, ptr string, src, dst []string) *Rule {
+		file, ok := f.FilePointer(ptr)
 		if !ok {
 			file = ptr
 		}
-		return &Rule{ID: id, Pointer: ptr, Comment: p.Tailnet.Policy.Comment(file), Src: src, Dst: dst, Ports: ports, Proto: proto}
+		rule := &Rule{ID: id, Pointer: ptr, Comment: f.Comment(file), Src: src, Dst: dst}
+		cause := f.Condition(ptr)
+		rule.Condition = conditionField[cause]
+		if cause != "" && rule.Condition == "" {
+			rule.Unread = "a null in it"
+		}
+		for _, u := range f.Unknown {
+			if key, ok := strings.CutPrefix(u.Pointer, file+"/"); ok {
+				rule.Unread = fmt.Sprintf("its key %q", key)
+				break
+			}
+		}
+		return rule
 	}
 	resolve := func(rule *Rule, id string) (suite.Match, bool) {
 		m, err := r.Resolve(id)
@@ -124,71 +186,142 @@ func NewView(p *project.Project) View {
 		}
 		return m, true
 	}
-	add := func(rule *Rule, srcs []string, dst string, ports []string) {
-		to, ok := resolve(rule, dst)
-		if !ok {
-			return
+	open := func(rule *Rule, pr suite.Pair, ports []policy.Ports, unsure string) {
+		read := reads[pr]
+		if read == nil {
+			read = &Read{From: pr.From, To: pr.To}
 		}
-		for _, s := range srcs {
-			from, ok := resolve(rule, s)
-			if !ok {
-				continue
+		for _, p := range ports {
+			o := Open{Rule: rule.ID, Protocols: p.Protocols, First: p.First, Last: p.Last, Spec: p.Spec, Unsure: unsure}
+			if !slices.ContainsFunc(read.Opens, func(x Open) bool {
+				return x.Rule == o.Rule && x.Spec == o.Spec && x.Unsure == o.Unsure
+			}) {
+				read.Opens = append(read.Opens, o)
 			}
-			for _, pr := range r.Pairs(from, to) {
-				path := paths[pr]
-				if path == nil {
-					path = &Path{From: pr.From, To: pr.To}
-					paths[pr] = path
-				}
-				for _, port := range ports {
-					if !slices.Contains(path.Ports, port) {
-						path.Ports = append(path.Ports, port)
+			reads[pr] = read
+		}
+	}
+	draw := func(rule *Rule, pr suite.Pair, ports []string) {
+		path := paths[pr]
+		if path == nil {
+			path = &Path{From: pr.From, To: pr.To}
+			paths[pr] = path
+		}
+		for _, port := range ports {
+			if !slices.Contains(path.Ports, port) {
+				path.Ports = append(path.Ports, port)
+			}
+		}
+		if !slices.Contains(path.Rules, rule.ID) {
+			path.Rules = append(path.Rules, rule.ID)
+		}
+	}
+	// add takes in one destination of a rule: the ports it opens there, and
+	// the specs to draw. A rule that can't be read draws nothing, and could
+	// open anything.
+	add := func(rule *Rule, srcs []string, dst string, ports []policy.Ports, specs []string) {
+		unsure := ""
+		if rule.Condition != "" {
+			unsure = UnsureCondition
+		}
+		if rule.Unread != "" {
+			unsure, ports = UnsureUnread, []policy.Ports{{Last: 65535}}
+		}
+		to, toOK := resolve(rule, dst)
+		for _, s := range srcs {
+			from, fromOK := resolve(rule, s)
+			if fromOK && toOK {
+				for _, pr := range r.Pairs(from, to) {
+					open(rule, pr, ports, unsure)
+					if rule.Unread == "" {
+						draw(rule, pr, specs)
 					}
 				}
-				if !slices.Contains(path.Rules, rule.ID) {
-					path.Rules = append(path.Rules, rule.ID)
+				continue
+			}
+			could := func(m suite.Match, ok bool, id, device string) bool {
+				if ok {
+					return slices.Contains(m.Devices, device)
+				}
+				return r.CouldName(id, device)
+			}
+			why := UnsureNames
+			if rule.Unread != "" {
+				why = UnsureUnread
+			}
+			for _, a := range v.Devices {
+				for _, b := range v.Devices {
+					if a.Name != b.Name && could(from, fromOK, s, a.Name) && could(to, toOK, dst, b.Name) {
+						open(rule, suite.Pair{From: a.Name, To: b.Name}, ports, why)
+					}
 				}
 			}
 		}
 	}
-	pol := p.Tailnet.Policy.Policy
-	for i, g := range pol.Grants {
-		ports := g.IP
-		if len(g.App) > 0 && len(ports) == 0 {
-			ports = []string{"app"}
+	for i, g := range f.Policy.Grants {
+		rule := newRule(fmt.Sprintf("grant %d", i+1), fmt.Sprintf("/grants/%d", i), g.Src, g.Dst)
+		var ports []policy.Ports
+		var specs []string
+		for _, e := range g.IP {
+			ps, ok := policy.GrantPorts(e)
+			if !ok {
+				rule.Unread = strconv.Quote(e)
+				break
+			}
+			ports, specs = append(ports, ps), append(specs, ps.Spec)
 		}
-		rule := newRule(fmt.Sprintf("grant %d", i+1), fmt.Sprintf("/grants/%d", i), g.Src, g.Dst, ports, "")
+		if len(g.App) > 0 && len(g.IP) == 0 {
+			specs = []string{"app"}
+		}
+		rule.Ports = specs
+		if rule.Unread != "" {
+			rule.Ports = g.IP
+		}
 		for _, d := range g.Dst {
-			add(rule, g.Src, d, ports)
+			add(rule, g.Src, d, ports, specs)
 		}
 		v.Rules = append(v.Rules, *rule)
 	}
-	for i, a := range pol.ACLs {
+	for i, a := range f.Policy.ACLs {
 		if a.Action != "accept" {
 			continue
 		}
 		srcs := append(slices.Clone(a.Src), a.Users...)
 		dsts := append(slices.Clone(a.Dst), a.Ports...)
-		rule := newRule(fmt.Sprintf("acl %d", i+1), fmt.Sprintf("/acls/%d", i), srcs, dsts, nil, a.Proto)
-		// Path ports carry an ACL's protocol the way a grant's do: a bare
-		// port means both protocols, "udp:53" only UDP.
-		proto := a.Proto
+		rule := newRule(fmt.Sprintf("acl %d", i+1), fmt.Sprintf("/acls/%d", i), srcs, dsts)
+		rule.Proto = a.Proto
 		if name, ok := policy.ProtocolName(a.Proto); ok {
-			proto = name
+			rule.Proto = name
+		} else {
+			rule.Unread = fmt.Sprintf("its proto %q", a.Proto)
 		}
-		for _, d := range dsts {
-			host, port, ok := cutPort(d)
-			if !ok {
-				rule.Missing = append(rule.Missing, d+" has no port")
-				continue
+		// One entry that can't be read is enough to not say what the rule
+		// allows, so every entry is read before any is drawn.
+		ports := make([][]policy.Ports, len(dsts))
+		for j, d := range dsts {
+			_, spec := policy.CutPorts(d)
+			ps, ok := policy.ACLPorts(a.Proto, spec)
+			if !ok && rule.Unread == "" {
+				rule.Unread = "the port in " + strconv.Quote(d)
 			}
-			if proto != "" {
-				port = proto + ":" + port
+			ports[j] = ps
+		}
+		for j, d := range dsts {
+			host, _ := policy.CutPorts(d)
+			var specs []string
+			for _, ps := range ports[j] {
+				specs = append(specs, ps.Spec)
 			}
-			add(rule, srcs, host, []string{port})
+			add(rule, srcs, host, ports[j], specs)
 		}
 		v.Rules = append(v.Rules, *rule)
 	}
+	for _, read := range reads {
+		v.Reads = append(v.Reads, *read)
+	}
+	slices.SortFunc(v.Reads, func(a, b Read) int {
+		return cmp.Or(strings.Compare(a.From, b.From), strings.Compare(a.To, b.To))
+	})
 	for _, path := range paths {
 		slices.Sort(path.Ports)
 		v.Paths = append(v.Paths, *path)
@@ -200,14 +333,4 @@ func NewView(p *project.Project) View {
 		return strings.Compare(a.To, b.To)
 	})
 	return v
-}
-
-// cutPort splits an ACL destination, host:port, at its last colon, so an
-// IPv6 address keeps its own.
-func cutPort(d string) (host, port string, ok bool) {
-	i := strings.LastIndexByte(d, ':')
-	if i <= 0 || i == len(d)-1 {
-		return "", "", false
-	}
-	return d[:i], d[i+1:], true
 }

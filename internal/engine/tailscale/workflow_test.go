@@ -27,6 +27,7 @@ func TestTailscaleWorkflowRequiresCredentials(t *testing.T) {
 	var wf struct {
 		Jobs map[string]struct {
 			Steps []struct {
+				ID   string            `yaml:"id"`
 				Name string            `yaml:"name"`
 				If   string            `yaml:"if"`
 				Run  string            `yaml:"run"`
@@ -51,7 +52,7 @@ func TestTailscaleWorkflowRequiresCredentials(t *testing.T) {
 		requiredRuns []string
 	}{
 		{name: "nightly-journey", requiredRuns: []string{"scripts/journey.sh"}},
-		{name: "nightly-bare-grants", requiredRuns: []string{"TestBareGrantsCompiledFilter", "-run TestPortForms"}},
+		{name: "nightly-bare-grants", requiredRuns: []string{"TestBareGrantsCompiledFilter", "-run TestPortForms -v -timeout 20m"}},
 		{name: "branch-run", requiredRuns: []string{"scripts/journey.sh", "TestBareGrantsCompiledFilter", "-command go test -count=1 -tags tailscale ./internal/engine/tailscale -v -timeout 20m"}},
 	}
 
@@ -81,6 +82,18 @@ func TestTailscaleWorkflowRequiresCredentials(t *testing.T) {
 			}
 			if !strings.Contains(guardRun, "exit 1") {
 				t.Errorf("credential guard in %s never exits non-zero", jobCase.name)
+			}
+			// A check after another runs even when that one failed, and still
+			// never without credentials.
+			ran := false
+			for _, step := range job.Steps[guardIndex+1:] {
+				if !strings.Contains(step.Run, "go test") && !strings.Contains(step.Run, "scripts/journey.sh") {
+					continue
+				}
+				if ran && (step.If != "${{ !cancelled() && steps.credentials.outcome == 'success' }}" || job.Steps[guardIndex].ID != "credentials") {
+					t.Errorf("%s: %q has if: %q, so a failure before it would lose its answers", jobCase.name, step.Name, step.If)
+				}
+				ran = true
 			}
 			for _, want := range jobCase.requiredRuns {
 				found := false

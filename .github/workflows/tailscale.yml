@@ -84,6 +84,7 @@ jobs:
       # test if either credential is absent (a missing secret is empty).
       # The message names only the variables, never values.
       - name: Require Tailscale OAuth credentials
+        id: credentials
         env:
           TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
           TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
@@ -109,12 +110,14 @@ jobs:
           TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
           TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
         run: nix develop .#default --command go test -count=1 -tags tailscale ./internal/engine/tailscale -run TestBareGrantsCompiledFilter -v
-      # Every port and protocol form, with real traffic (0055).
+      # Every port and protocol form, with real traffic (0055), even if the
+      # check above failed.
       - name: Run the port and protocol forms check
+        if: ${{ !cancelled() && steps.credentials.outcome == 'success' }}
         env:
           TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
           TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
-        run: nix develop .#default --command go test -count=1 -tags tailscale ./internal/engine/tailscale -run TestPortForms -v
+        run: nix develop .#default --command go test -count=1 -tags tailscale ./internal/engine/tailscale -run TestPortForms -v -timeout 20m
 
   branch-run:
     name: Branch Tailscale journey, bare-grants and engine integration checks
@@ -127,6 +130,7 @@ jobs:
       # test if either credential is absent (a missing secret is empty).
       # The message names only the variables, never values.
       - name: Require Tailscale OAuth credentials
+        id: credentials
         env:
           TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
           TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
@@ -147,7 +151,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      # Each approved run brings back all it can: a check runs even if the one
+      # before it failed, and the journey (3 minutes when it passes) can't use
+      # up the others' time.
       - name: Tailscale journey and sanitized fixture recording
+        timeout-minutes: 35
         env:
           TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
           TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
@@ -161,11 +169,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Run the bare-grants compiled-filter check
+        if: ${{ !cancelled() && steps.credentials.outcome == 'success' }}
         env:
           TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
           TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
         run: nix develop .#default --command go test -count=1 -tags tailscale ./internal/engine/tailscale -run TestBareGrantsCompiledFilter -v
       - name: Run the Tailscale engine integration suite
+        if: ${{ !cancelled() && steps.credentials.outcome == 'success' }}
         env:
           TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
           TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}

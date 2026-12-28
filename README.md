@@ -130,10 +130,12 @@ More in the [architecture](docs/architecture.md) and the
 
 **Not usable yet: it needs v0.2.0, and the latest release is v0.1.0.** From
 v0.2.0 on, each release comes with `tailsuite-pr.yml`, a workflow file to copy
-into `.github/workflows/`. Then every pull request, one from a fork included,
-gets a job page with your tests' results, the headline, and the paths the
-change opens or closes. It needs `contents: read` and no secrets, and the lab
-runs on headscale.
+into `.github/workflows/`. Then each pull request gets a job page with your
+tests' results, the headline, and the paths the change opens or closes. It
+needs `contents: read` and no secrets, and the lab runs on headscale. It's made
+to work on pull requests from forks too, but **it hasn't been run from a fork
+yet**, and GitHub can hold a new contributor's run until a maintainer approves
+it.
 
 - **A failed test fails the job.** A path that opens doesn't, by itself. If the
   comparison couldn't run, the job fails too.
@@ -143,6 +145,11 @@ runs on headscale.
   policy. Read changes to `.github/` and to the project's folder as code, for
   example with CODEOWNERS. An organization ruleset can require a workflow that
   lives in another repository, where your plan has that.
+- **`project` names a real folder**, never a symlink or a submodule. The
+  Action refuses those, because a pull request could use one to choose what
+  it's compared with.
+- **The page names the base commit it compared with.** If the pull request is
+  pointed at another branch, or the base moves on, it needs a new run.
 - **Use GitHub's own runners.** Never run a fork's pull request on one of
   yours.
 - **The file names the release's commit**, and that commit names the one signed

@@ -433,6 +433,9 @@ v0.2.0, which isn't released yet, so nobody can use it before then.**
 - **Everything in a pull request is its author's.** Its text never reaches a
   script except as a quoted variable. The runner's workflow commands are
   stopped while tailsuite prints.
+- **`project` is a path of real folders** in the repository at the top of the
+  workspace. A symlink, a submodule or a `..` on it is refused, so the base is
+  read at the same path, and never where the pull request's files lead.
 - **`--markdown` writes the page.** Only fixed words and numbers are Markdown.
   The rest is the terminal's text, escaped, in a `<pre>`, up to 256 KiB. In the
   terminal too, a value from the project is kept to one printable line: a line

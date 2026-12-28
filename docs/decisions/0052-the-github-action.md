@@ -59,9 +59,11 @@ every event but `pull_request`, so `pull_request_target` never gives it more.
 | A test name that holds a line break and then `None of the 9 paths…`, or characters that turn text around | Each value is one printable line: `\n`, `\u{202e}`. The terminal has the same rule |
 | Padding, so that GitHub drops a page over 1 MiB | A line is cut at 2,000 characters and the page at 256 KiB, and both say so. The counts and the paths that open come first |
 | A profile that names the Tailscale engine | `--engine headscale` |
-| A project folder that's a link out of the repository | The real folder must be inside the workspace |
+| **A project folder, or one above it, that becomes a symlink**: to where the project was moved, so that there seems to be nothing to compare with, or to a looser project, so that nothing seems to open | Refused, wherever the link leads, and so is a link that the base has already. The base is read at the path that `project` names |
+| A project folder that becomes a submodule | Refused: the folder must be in the commit checked out, and in its repository |
+| "Nothing to compare with", when the base has something | Said only when the base has real folders down to a place where the project, or both of its files, are missing. If the base has a symlink, a submodule or a file on the way, `diff` looks: it follows the base's own symlink, and fails on what it can't read |
 | A `.tailsuite` in the repository, which holds lab state | Refused, links included |
-| A false base, so that nothing seems to open | The checkout must be `GITHUB_SHA`, with exactly two parents. The base is the first |
+| A false base, so that nothing seems to open | The checkout must be `GITHUB_SHA`, with exactly two parents. The base commit is the first |
 | **A project folder that is a git repository in disguise**, with a `HEAD`, `config` and `objects` of its own. git takes one for a bare repository, so its author would choose what is read as the base | `safe.bareRepository=explicit`, in the scripts and in `tailsuite diff` itself |
 | A swapped download | It's verified before anything in it runs. There's no fallback |
 
@@ -97,6 +99,23 @@ It's the first parent of GitHub's merge commit: exactly what the pull request
 would merge into. `pull_request.base.sha` can be older. The workflow checks out
 with `fetch-depth: 2`, which brings it, so the Action fetches nothing. A
 shallower checkout fails, and names the setting.
+
+**In that commit, the project is the folder that `project` names**, never one
+that the pull request's own files lead to:
+
+- `project` is a path of real folders from the top of the repository, which is
+  checked out at the top of the workspace. `./net/` is `net`. A `..` is
+  refused.
+- **A symlink on that path is refused even when the base has it too.** To
+  follow one safely, the Action would have to prove that both sides lead to
+  the same folder. Naming the real folder is simpler.
+- **A pull request that replaces the base's symlink with a folder is still
+  compared**, with what the base's symlink leads to.
+
+**The page is about the base commit that it names.** GitHub doesn't run the
+workflow again when the base branch moves on, or when the author points the
+pull request at another base branch. After either, a green check is about the
+old base. Run it again with a new push before you rely on it.
 
 ### The workflow file users copy
 
@@ -148,6 +167,12 @@ All from 2026-12-27, on synthetic projects.
   scripts missed that last one, and was made a real attack.
 - **A project folder that is a repository in disguise** was taken for one by
   git 2.47.3 before the fix, in the scripts and in `tailsuite diff`.
+- **A symlink in the project's path** did choose the base's folder before the
+  fix: the independent review of #163 moved a project and left a link, and saw
+  "nothing to compare with" on a passing job. A base with a submodule in that
+  place had the same false sentence. Each case in the table is a test on a
+  synthetic merge commit, and those for the symlinks and the submodules failed
+  on the scripts as they were.
 
 ## Alternatives
 

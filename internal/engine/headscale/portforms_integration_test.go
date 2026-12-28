@@ -22,48 +22,30 @@ func TestPortForms(t *testing.T) {
 	for name, n := range l.nodes {
 		nodes[name] = portforms.Node{Sandbox: n.Sandbox, IPv4: n.IPv4}
 	}
-	// lowered is headscale's copy: the policy goes through Lower, as a run's
-	// does.
-	lowered := func(src []byte) ([]byte, error) {
-		low, err := Lower(tailnet(t, string(src)))
-		return low.Policy, errors.Join(err, low.Err())
-	}
-	check := func(ctx context.Context, src []byte) error {
+	ask := func(ctx context.Context, src []byte) (string, error) {
 		_, err := l.headscale(ctx, src, "policy", "check", "-f", "/dev/stdin")
-		return err
+		var ee *execError
+		if errors.As(err, &ee) {
+			return ee.stderr, nil
+		}
+		return "", err
 	}
+	// First, so that nothing the cases meet can lose the answers.
+	portforms.LogBadRules(t.Context(), t, ask)
+
 	portforms.Check(t.Context(), t, portforms.Lab{
 		Sandbox: l.sb,
 		Nodes:   nodes,
-		Valid: func(ctx context.Context, src []byte) error {
-			pol, err := lowered(src)
-			if err != nil {
-				return err
-			}
-			return check(ctx, pol)
+		Marker:  l.port,
+		// headscale's copy: the policy goes through Lower, as a run's does.
+		Lower: func(src []byte) ([]byte, error) {
+			low, err := Lower(tailnet(t, string(src)))
+			return low.Policy, errors.Join(err, low.Err())
 		},
-		Apply: func(ctx context.Context, src []byte) error {
-			pol, err := lowered(src)
-			if err != nil {
-				return err
-			}
-			_, err = l.Apply(ctx, pol)
-			return err
-		},
-		Filter: func(ctx context.Context, name string) (engine.Filter, error) {
-			return l.CompiledFilter(ctx, l.nodes[name])
+		Ask: ask,
+		Set: l.SetPolicy,
+		Netmap: func(ctx context.Context, name string) (engine.Netmap, error) {
+			return l.Netmap(ctx, l.nodes[name])
 		},
 	}, portforms.Cases())
-
-	portforms.LogBadRules(t, func(src []byte) string {
-		var ee *execError
-		switch err := check(t.Context(), src); {
-		case err == nil:
-			return "taken"
-		case errors.As(err, &ee):
-			return "rejected: " + ee.stderr
-		default:
-			return "no answer: " + err.Error()
-		}
-	})
 }

@@ -6,16 +6,49 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"os/exec"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/portforms"
+	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox/docker"
 )
+
+// TestPortFormsRefused logs what Tailscale makes of each rule tailsuite
+// refuses (0055). It has a throwaway tailnet of its own, with no device, so
+// that nothing that happens to TestPortForms can lose the answers, and they
+// can't use up its time. `-run TestPortForms` runs both.
+func TestPortFormsRefused(t *testing.T) {
+	creds := orgCreds(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	org, err := NewOrgAPI(DefaultBaseURL, nil, creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID, err := sandbox.NewRunID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tn, err := org.CreateTailnet(ctx, "tailsuite-"+runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := org.TailnetClient(*tn.OAuthClient, tn.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		tctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if err := client.DeleteTailnet(tctx); err != nil && !IsNotFound(err) {
+			t.Errorf("deleting the tailnet: %v", err)
+		}
+	}()
+	portforms.LogBadRules(ctx, t, ask(client))
+}
 
 // TestPortForms proves every port and protocol form the docs give on one
 // throwaway tailnet, by the same table and the same check as headscale's test
@@ -28,8 +61,13 @@ func TestPortForms(t *testing.T) {
 		// Not a skip: the nightly job would pass with nothing proven.
 		t.Fatal("OpenTofu (tofu) isn't in PATH")
 	}
-	// Under go test's own 10 minutes, so that the tailnet is always deleted.
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	// It ends before go test's own timeout, whatever ran before it, so that
+	// what it found is reported and the tailnet deleted.
+	limit := 12 * time.Minute
+	if d, ok := t.Deadline(); ok {
+		limit = min(limit, time.Until(d)-150*time.Second)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	sb, err := docker.New(ctx)
 	if err != nil {
@@ -43,15 +81,9 @@ func TestPortForms(t *testing.T) {
 		plan.Devices = append(plan.Devices, engine.PlanDevice{Name: d, Tags: []string{portforms.Tag(d)}})
 		values += fmt.Sprintf("  %s = { tags = [%q] }\n", d, portforms.Tag(d))
 	}
-	// lowered is the engine's copy: the policy goes through Lower, as a run's
-	// does.
-	lowered := func(src []byte) (engine.Lowering, error) {
-		low, err := Lower(tailnet(t, string(src)))
-		return low, errors.Join(err, low.Err())
-	}
 	first := portforms.Policy(nil)
-	low, err := lowered(first)
-	if err != nil {
+	low, err := Lower(tailnet(t, string(first)))
+	if err := errors.Join(err, low.Err()); err != nil {
 		t.Fatal(err)
 	}
 	e := New(Config{Sandbox: sb, Agent: buildAgent(t), Org: creds, ProjectDir: writeProjectWith(t, values+"}\n", string(first))})
@@ -60,7 +92,6 @@ func TestPortForms(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := started.(*Lab)
-	client := l.client
 	defer func() {
 		tctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
@@ -78,96 +109,15 @@ func TestPortForms(t *testing.T) {
 	portforms.Check(ctx, t, portforms.Lab{
 		Sandbox: sb,
 		Nodes:   nodes,
-		Valid: func(ctx context.Context, src []byte) error {
-			low, err := lowered(src)
-			if err != nil {
-				return err
-			}
-			v, err := validate(ctx, client, low.Policy)
-			if err == nil && !v.Valid {
-				err = errors.New(v.String())
-			}
-			return err
+		Marker:  l.Marker(),
+		Lower: func(src []byte) ([]byte, error) {
+			low, err := Lower(tailnet(t, string(src)))
+			return low.Policy, errors.Join(err, low.Err())
 		},
-		Apply: func(ctx context.Context, src []byte) error {
-			low, err := lowered(src)
-			if err != nil {
-				return err
-			}
-			var current []engine.Filter
-			for _, n := range l.Nodes() {
-				f, err := l.CompiledFilter(ctx, n)
-				if err != nil {
-					return err
-				}
-				current = append(current, f)
-			}
-			port, err := engine.NewMarkerPort(current)
-			if err != nil {
-				return err
-			}
-			withMarker, _, err := engine.WithMarker(low.Policy, port)
-			if err != nil {
-				return err
-			}
-			if err := patiently(ctx, func() (int, error) {
-				err := client.SetPolicy(ctx, withMarker)
-				var ae *APIError
-				if errors.As(err, &ae) {
-					return ae.Status, err
-				}
-				return 0, err
-			}); err != nil {
-				return err
-			}
-			return l.WaitReady(ctx, port)
-		},
-		Filter: func(ctx context.Context, name string) (engine.Filter, error) {
-			return l.CompiledFilter(ctx, byName[name])
+		Ask: ask(l.client),
+		Set: save(l.client),
+		Netmap: func(ctx context.Context, name string) (engine.Netmap, error) {
+			return l.Netmap(ctx, byName[name])
 		},
 	}, portforms.Cases())
-
-	portforms.LogBadRules(t, func(src []byte) string {
-		switch v, err := validate(ctx, client, src); {
-		case err != nil:
-			return "no answer: " + err.Error()
-		case v.Valid:
-			return "taken"
-		default:
-			return "rejected: " + strings.TrimSpace(v.String())
-		}
-	})
-}
-
-// validate asks Tailscale whether it takes a policy. An error is no answer:
-// the API was busy or down, which says nothing about the policy.
-func validate(ctx context.Context, client *TailnetAPI, pol []byte) (Validation, error) {
-	var v Validation
-	err := patiently(ctx, func() (int, error) {
-		var err error
-		if v, err = client.ValidatePolicy(ctx, pol); err == nil && busy(v.Status) {
-			err = errors.New(v.String())
-		}
-		return v.Status, err
-	})
-	return v, err
-}
-
-func busy(status int) bool {
-	return status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
-}
-
-// patiently makes an API request again while the API is busy, a few times.
-func patiently(ctx context.Context, do func() (status int, err error)) error {
-	for wait := time.Second; ; wait *= 2 {
-		status, err := do()
-		if err == nil || !busy(status) || wait > 8*time.Second {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(wait):
-		}
-	}
 }

@@ -17,57 +17,111 @@ import (
 )
 
 func TestRead(t *testing.T) {
+	noRoute := agent.ProbeResult{Outcome: agent.Error, NoRoute: true, Detail: "network is unreachable through tailscale0: the node has no route to 100.64.0.2; nothing was sent"}
+	const silence = "no reply to 3 datagrams in 3s: a timeout, not a refusal"
 	for name, c := range map[string]struct {
+		probe string
 		res   agent.ProbeResult
 		want  string
 		cause string
 	}{
-		"reached":              {agent.ProbeResult{Outcome: agent.Success, Connected: true, Peer: "db"}, sawReached, ""},
-		"the wrong node":       {agent.ProbeResult{Outcome: agent.Success, Connected: true, Peer: "server"}, sawUnknown, "other-peer"},
-		"something else":       {agent.ProbeResult{Outcome: agent.Success, Connected: true}, sawUnknown, "other-peer"},
-		"dropped":              {agent.ProbeResult{Outcome: agent.Timeout}, sawBlocked, ""},
-		"connected then quiet": {agent.ProbeResult{Outcome: agent.Timeout, Connected: true}, sawUnknown, "silent"},
-		"no route":             {agent.ProbeResult{Outcome: agent.Error, Detail: "dial tcp 100.64.0.2:5432: connect: network is unreachable"}, sawBlocked, ""},
-		"refused":              {agent.ProbeResult{Outcome: agent.Refused}, sawUnknown, "target-refused"},
-		"other error":          {agent.ProbeResult{Outcome: agent.Error, Detail: "no buffer space"}, sawUnknown, "probe-error"},
+		"reached":              {"tcp", agent.ProbeResult{Outcome: agent.Success, Connected: true, Peer: "db"}, sawReached, ""},
+		"the wrong node":       {"tcp", agent.ProbeResult{Outcome: agent.Success, Connected: true, Peer: "server"}, sawUnknown, "other-peer"},
+		"something else":       {"tcp", agent.ProbeResult{Outcome: agent.Success, Connected: true}, sawUnknown, "other-peer"},
+		"dropped":              {"tcp", agent.ProbeResult{Outcome: agent.Timeout}, sawBlocked, ""},
+		"connected then quiet": {"http", agent.ProbeResult{Outcome: agent.Timeout, Connected: true}, sawUnknown, "silent"},
+		"no route":             {"tcp", noRoute, sawBlocked, ""},
+		// The words alone aren't enough: only the agent's lookup, before it
+		// sends anything, says there's no route through the tailnet.
+		"unreachable, by the words only": {"tcp", agent.ProbeResult{Outcome: agent.Error, Detail: "sending: network is unreachable"}, sawUnknown, "probe-error"},
+		"refused":                        {"tcp", agent.ProbeResult{Outcome: agent.Refused}, sawUnknown, "target-refused"},
+		"other error":                    {"tcp", agent.ProbeResult{Outcome: agent.Error, Detail: "no buffer space"}, sawUnknown, "probe-error"},
+
+		"udp, answered":                {"udp", agent.ProbeResult{Outcome: agent.Success, Peer: "db", Sent: 1}, sawReached, ""},
+		"udp, the wrong node":          {"udp", agent.ProbeResult{Outcome: agent.Success, Peer: "server", Sent: 1}, sawUnknown, "other-peer"},
+		"udp, not to this probe":       {"udp", agent.ProbeResult{Outcome: agent.Success, Sent: 3}, sawUnknown, "other-peer"},
+		"udp, silence":                 {"udp", agent.ProbeResult{Outcome: agent.Timeout, Sent: 3, Detail: silence}, sawBlocked, ""},
+		"udp, no route":                {"udp", noRoute, sawBlocked, ""},
+		"udp, port unreachable":        {"udp", agent.ProbeResult{Outcome: agent.Refused, Sent: 1}, sawUnknown, "target-refused"},
+		"udp, no source port left":     {"udp", agent.ProbeResult{Outcome: agent.Error, Detail: "no unused UDP source port is left"}, sawUnknown, "probe-error"},
+		"a ping, answered":             {"icmp", agent.ProbeResult{Outcome: agent.Success, Sent: 1}, sawReached, ""},
+		"a ping, silence":              {"icmp", agent.ProbeResult{Outcome: agent.Timeout, Sent: 3, Detail: "no reply to 3 pings in 3s"}, sawBlocked, ""},
+		"a ping, no route":             {"icmp", noRoute, sawBlocked, ""},
+		"a ping, someone else's":       {"icmp", agent.ProbeResult{Outcome: agent.Error, Sent: 3, Detail: "no reply to 3 pings in 3s from 100.64.0.2, but a reply came without this probe's value"}, sawUnknown, "probe-error"},
+		"a ping, turned away":          {"icmp", agent.ProbeResult{Outcome: agent.Error, Sent: 1, Detail: "read: connection refused"}, sawUnknown, "probe-error"},
+		"a ping, no socket to send it": {"icmp", agent.ProbeResult{Outcome: agent.Error, Detail: "the node may not open a ping socket"}, sawUnknown, "probe-error"},
 	} {
-		if got, _, cause := read(c.res, "db"); got != c.want || cause != c.cause {
+		got, reason, cause := read(c.probe, c.res, "db")
+		if got != c.want || cause != c.cause {
 			t.Errorf("%s: saw %s cause %q, want %s %q", name, got, cause, c.want, c.cause)
+		}
+		if (reason == "") != (got == sawReached) {
+			t.Errorf("%s: saw %s, with the reason %q", name, got, reason)
+		}
+		// Silence says how much was sent, and that it isn't a refusal.
+		if c.probe != "tcp" && c.res.Outcome == agent.Timeout && !c.res.Connected && reason != c.res.Detail {
+			t.Errorf("%s: the reason is %q, want the agent's own", name, reason)
 		}
 	}
 }
 
+// Every pair of halves a policy test that names no protocol can have, and
+// every half a test of one protocol can.
 func TestJudge(t *testing.T) {
-	h := func(saws ...string) []HalfResult {
-		var out []HalfResult
-		for i, s := range saws {
-			out = append(out, HalfResult{Protocol: []string{"tcp", "udp"}[i], Saw: s})
+	half := func(proto, saw string) HalfResult {
+		h := HalfResult{Protocol: proto, Saw: saw}
+		if saw != sawReached {
+			h.Reason = proto + " " + saw
 		}
-		return out
+		return h
 	}
-	for name, c := range map[string]struct {
-		expect    string
-		halves    []HalfResult
-		want      Result
-		wantCause string
+	const R, B, U = sawReached, sawBlocked, sawUnknown
+	for _, c := range []struct {
+		tcp, udp    string
+		allow, deny Result
+		through     string
 	}{
-		"allow, reached":                 {suite.Allow, h(sawReached), Pass, "halves"},
-		"allow, blocked":                 {suite.Allow, h(sawBlocked), Fail, "halves"},
-		"allow, unknown":                 {suite.Allow, h(sawUnknown), Unknown, "halves"},
-		"deny, blocked":                  {suite.Deny, h(sawBlocked), Pass, "halves"},
-		"deny, reached":                  {suite.Deny, h(sawReached), Fail, "halves"},
-		"deny, unknown":                  {suite.Deny, h(sawUnknown), Unknown, "halves"},
-		"accept, tcp reached, udp ?":     {suite.Allow, h(sawReached, sawUnknown), Pass, "halves"},
-		"accept, tcp blocked, udp ?":     {suite.Allow, h(sawBlocked, sawUnknown), Unknown, "halves"},
-		"deny, tcp blocked, udp ?":       {suite.Deny, h(sawBlocked, sawUnknown), Unknown, "halves"},
-		"deny, tcp reached, udp ?":       {suite.Deny, h(sawReached, sawUnknown), Fail, "halves"},
-		"accept, both blocked":           {suite.Allow, h(sawBlocked, sawBlocked), Fail, "halves"},
-		"deny, both blocked":             {suite.Deny, h(sawBlocked, sawBlocked), Pass, "halves"},
-		"check without an SSH probe yet": {suite.Check, h(sawUnknown), Refused, "needs-ssh"},
+		{R, R, Pass, Fail, "TCP and UDP"},
+		{R, B, Pass, Fail, "TCP"},
+		{R, U, Pass, Fail, "TCP"},
+		{B, R, Pass, Fail, "UDP"},
+		{U, R, Pass, Fail, "UDP"},
+		{B, B, Fail, Pass, ""},
+		{B, U, Unknown, Unknown, ""},
+		{U, B, Unknown, Unknown, ""},
+		{U, U, Unknown, Unknown, ""},
 	} {
-		if got, _, cause := judge(c.expect, c.halves); got != c.want || cause != c.wantCause {
-			t.Errorf("%s: %s cause %q, want %s %q", name, got, cause, c.want, c.wantCause)
+		halves := []HalfResult{half("tcp", c.tcp), half("udp", c.udp)}
+		if got, _, cause := judge(suite.Allow, halves); got != c.allow || cause != "halves" {
+			t.Errorf("accept, tcp %s, udp %s: %s (%s), want %s", c.tcp, c.udp, got, cause, c.allow)
 		}
+		got, reason, cause := judge(suite.Deny, halves)
+		if got != c.deny || cause != "halves" {
+			t.Errorf("deny, tcp %s, udp %s: %s (%s), want %s", c.tcp, c.udp, got, cause, c.deny)
+		}
+		if want := "expected deny, and the traffic got through over " + c.through; got == Fail && reason != want {
+			t.Errorf("deny, tcp %s, udp %s says %q, want %q", c.tcp, c.udp, reason, want)
+		}
+		if got == Unknown && (!strings.Contains(reason, "tcp: ") || !strings.Contains(reason, "udp: ")) {
+			t.Errorf("deny, tcp %s, udp %s says %q, want both halves", c.tcp, c.udp, reason)
+		}
+	}
+	for _, proto := range []string{"tcp", "udp", "icmp"} {
+		for saw, want := range map[string][2]Result{R: {Pass, Fail}, B: {Fail, Pass}, U: {Unknown, Unknown}} {
+			halves := []HalfResult{half(proto, saw)}
+			if got, _, _ := judge(suite.Allow, halves); got != want[0] {
+				t.Errorf("allow, %s %s: %s, want %s", proto, saw, got, want[0])
+			}
+			if got, _, _ := judge(suite.Deny, halves); got != want[1] {
+				t.Errorf("deny, %s %s: %s, want %s", proto, saw, got, want[1])
+			}
+		}
+	}
+	if _, reason, _ := judge(suite.Deny, []HalfResult{half("icmp", R)}); reason != "expected deny, and the ping got through" {
+		t.Errorf("a ping that got through: %q", reason)
+	}
+	if got, _, cause := judge(suite.Check, []HalfResult{half("tcp", U)}); got != Refused || cause != "needs-ssh" {
+		t.Errorf("a check, without an SSH probe yet: %s %q", got, cause)
 	}
 }
 
@@ -88,11 +142,24 @@ func TestPairAndHalfCauses(t *testing.T) {
 	if pr.Cause != "needs-ssh" || pr.Result != Refused || len(pr.Halves) != 1 || pr.Halves[0].Cause != "no-probe" || pr.Halves[0].Issue != 59 {
 		t.Errorf("ssh pair: %+v", pr)
 	}
-	// A protocol with no probe yet is no-probe with its issue.
-	pp.Probe = "tcp"
-	h := r.half(t.Context(), pp, 53, "udp")
-	if h.Saw != sawUnknown || h.Cause != "no-probe" || h.Issue != 56 {
-		t.Errorf("udp half: %+v", h)
+	// A protocol tailsuite has no probe for is no-probe, and waits on no
+	// issue.
+	pp.Probe = ""
+	h := r.half(t.Context(), pp, 5432, "sctp")
+	if h.Saw != sawUnknown || h.Cause != "no-probe" || h.Issue != 0 || h.Probe != "" || !strings.Contains(h.Reason, "has no sctp probe") {
+		t.Errorf("sctp half: %+v", h)
+	}
+	// A half nothing listens for says how to have it probed, and how to say
+	// that it doesn't matter.
+	for _, c := range []struct{ probe, missing, want string }{
+		{"tcp", "udp", "nothing listens on b UDP 5432 in the lab; add `{ udp: 5432 }` to devices.b.listen, or give the policy's test `\"proto\": \"tcp\"` if only TCP matters"},
+		{"udp", "tcp", "nothing listens on b TCP 5432 in the lab; add `{ tcp: 5432 }` to devices.b.listen, or give the policy's test `\"proto\": \"udp\"` if only UDP matters"},
+	} {
+		pp.Probe, pp.NoListener = c.probe, []string{c.missing}
+		h := r.half(t.Context(), pp, 5432, c.missing)
+		if h.Saw != sawUnknown || h.Cause != "no-listener" || h.Issue != 0 || h.Probe != "" || h.Outcome != nil || h.Reason != c.want {
+			t.Errorf("no %s listener: %+v, want %q", c.missing, h, c.want)
+		}
 	}
 }
 
@@ -137,8 +204,8 @@ func sampleRun(strict bool) *Run {
 		Engine: "headscale", Version: "headscale 0.29.5", Profile: "pr", Strict: strict,
 		Tests: []TestResult{
 			{Name: "engineers reach the web tier", Source: "tests", Result: Pass},
-			{Name: "laptops can't reach the database", Source: "tests", Result: Fail, Reason: "expected deny, and the traffic got through"},
-			{Name: "policy tests[0]: alice@example.com → tag:db:5432", Source: "policy", Result: Unknown, Reason: "udp: there's no udp probe yet (#56)"},
+			{Name: "laptops can't reach the database", Source: "tests", Result: Fail, Reason: "expected deny, and the traffic got through over TCP"},
+			{Name: "policy tests[0]: alice@example.com → tag:db:5432", Source: "policy", Result: Unknown, Reason: "udp: nothing listens on db UDP 5432 in the lab"},
 			{Name: "bob reaches the office", Source: "tests", Result: Refused, Reason: "headscale refuses ip-sets"},
 			{Name: "slow one", Source: "tests", Skipped: "skip slow", SkippedBy: &suite.Skip{Flag: "skip", Value: "slow"}},
 		},
@@ -203,25 +270,44 @@ func TestWriteText(t *testing.T) {
 
 func TestFilterAdmits(t *testing.T) {
 	db := netip.MustParseAddr("100.64.0.3")
-	nodes := map[string]netip.Addr{"laptop": netip.MustParseAddr("100.64.0.1"), "server": netip.MustParseAddr("100.64.0.2"), "db": db}
-	f := engine.Filter{Rules: []engine.FilterRule{
-		// tag:prod → tag:db on 5432, compiled for db.
-		{SrcIPs: []string{"100.64.0.2"}, DstPorts: []engine.DstPort{{IP: db.String(), Ports: engine.PortRange{First: 5432, Last: 5432}}}},
-		// A rule to another address on the same port admits no one to db.
-		{SrcIPs: []string{"100.64.0.1"}, DstPorts: []engine.DstPort{{IP: "192.0.2.9", Ports: engine.PortRange{First: 5432, Last: 5432}}}},
-		// The marker admits no node.
-		{SrcIPs: []string{"192.0.2.77"}, DstPorts: []engine.DstPort{{IP: "*", Ports: engine.PortRange{First: 41000, Last: 41000}}}, IPProto: []int{6}},
-	}}
-	if got := filterAdmits(f, 5432, nodes, db); !slices.Equal(got, []string{"server"}) {
-		t.Errorf("5432: %v", got)
+	nodes := map[string]netip.Addr{"laptop": netip.MustParseAddr("100.64.0.1"), "server": netip.MustParseAddr("100.64.0.2"), "phone": netip.MustParseAddr("100.64.0.4"), "tablet": netip.MustParseAddr("100.64.0.5"), "db": db}
+	on := func(src, dst string, port uint16, protos ...int) engine.FilterRule {
+		return engine.FilterRule{SrcIPs: []string{src}, DstPorts: []engine.DstPort{{IP: dst, Ports: engine.PortRange{First: port, Last: port}}}, IPProto: protos}
 	}
-	if got := filterAdmits(f, 80, nodes, db); len(got) != 0 {
-		t.Errorf("80: %v", got)
+	f := engine.Filter{Rules: []engine.FilterRule{
+		// tag:prod → tag:db on 5432, compiled for db. No protocols means TCP,
+		// UDP and ICMP.
+		on("100.64.0.2", db.String(), 5432),
+		// The same port, over one protocol.
+		on("100.64.0.4", db.String(), 5432, 17),
+		on("100.64.0.5", db.String(), 80, 6),
+		// A rule to another address on the same port admits no one to db.
+		on("100.64.0.1", "192.0.2.9", 5432),
+		// The marker admits no node.
+		on("192.0.2.77", "*", 41000, 6),
+	}}
+	for _, c := range []struct {
+		proto string
+		port  uint16
+		want  []string
+	}{
+		{"tcp", 5432, []string{"server"}},
+		{"udp", 5432, []string{"phone", "server"}},
+		{"tcp", 80, []string{"tablet"}},
+		{"udp", 80, nil},
+		// A ping gets in wherever anything does, over any protocol.
+		{"icmp", 0, []string{"phone", "server", "tablet"}},
+	} {
+		if got := filterAdmits(f, c.proto, c.port, nodes, db); !slices.Equal(got, c.want) {
+			t.Errorf("%s %d: %v, want %v", c.proto, c.port, got, c.want)
+		}
 	}
 	// An unreadable source gets no benefit of the doubt here.
-	f.Rules = append(f.Rules, engine.FilterRule{SrcIPs: []string{"something-new"}, DstPorts: []engine.DstPort{{IP: "*", Ports: engine.PortRange{First: 0, Last: 65535}}}})
-	if got := filterAdmits(f, 80, nodes, db); len(got) != 0 {
-		t.Errorf("unreadable: %v", got)
+	f = engine.Filter{Rules: []engine.FilterRule{{SrcIPs: []string{"something-new"}, DstPorts: []engine.DstPort{{IP: "*", Ports: engine.PortRange{First: 0, Last: 65535}}}}}}
+	for _, proto := range []string{"tcp", "udp", "icmp"} {
+		if got := filterAdmits(f, proto, 80, nodes, db); len(got) != 0 {
+			t.Errorf("unreadable, %s: %v", proto, got)
+		}
 	}
 }
 
@@ -230,25 +316,39 @@ func TestLabsFault(t *testing.T) {
 	rule := func(src, dstIP string, proto ...int) engine.Filter {
 		return engine.Filter{Rules: []engine.FilterRule{{SrcIPs: []string{src}, DstPorts: []engine.DstPort{{IP: dstIP, Ports: engine.PortRange{First: 5000, Last: 6000}}}, IPProto: proto}}}
 	}
+	const may = "filter-may-admit"
 	for name, c := range map[string]struct {
-		f     engine.Filter
-		err   error
-		fault string
+		f              engine.Filter
+		err            error
+		tcp, udp, icmp string
 	}{
-		"no rule for the source":     {rule("100.64.0.2", db.String()), nil, ""},
-		"the source is admitted":     {rule(laptop.String(), db.String()), nil, "filter-may-admit"},
-		"a range admits it":          {rule("100.64.0.0-100.64.0.9", "*"), nil, "filter-may-admit"},
-		"an unreadable source":       {rule("something-new", "*"), nil, "filter-may-admit"},
-		"an unreadable destination":  {rule(laptop.String(), "something-new"), nil, "filter-may-admit"},
-		"another destination":        {rule(laptop.String(), "192.0.2.9"), nil, ""},
-		"UDP only":                   {rule(laptop.String(), "*", 17), nil, ""},
-		"a CIDR destination with db": {rule(laptop.String(), "100.64.0.0/24"), nil, "filter-may-admit"},
-		"an unreadable filter":       {engine.Filter{}, errors.New("exec failed"), "filter-unreadable"},
-		"an empty filter":            {engine.Filter{}, nil, ""},
-		"another port only":          {engine.Filter{Rules: []engine.FilterRule{{SrcIPs: []string{"*"}, DstPorts: []engine.DstPort{{IP: "*", Ports: engine.PortRange{First: 80, Last: 80}}}}}}, nil, ""},
+		"no rule for the source":     {rule("100.64.0.2", db.String()), nil, "", "", ""},
+		"the source is admitted":     {rule(laptop.String(), db.String()), nil, may, may, may},
+		"a range admits it":          {rule("100.64.0.0-100.64.0.9", "*"), nil, may, may, may},
+		"an unreadable source":       {rule("something-new", "*"), nil, may, may, may},
+		"an unreadable destination":  {rule(laptop.String(), "something-new"), nil, may, may, may},
+		"another destination":        {rule(laptop.String(), "192.0.2.9"), nil, "", "", ""},
+		"a CIDR destination with db": {rule(laptop.String(), "100.64.0.0/24"), nil, may, may, may},
+		// Whatever a rule opens, it lets pings through.
+		"TCP only":          {rule(laptop.String(), "*", 6), nil, may, "", may},
+		"UDP only":          {rule(laptop.String(), "*", 17), nil, "", may, may},
+		"ICMP only":         {rule(laptop.String(), "*", 1), nil, "", "", may},
+		"SCTP only":         {rule(laptop.String(), "*", 132), nil, "", "", may},
+		"another port only": {engine.Filter{Rules: []engine.FilterRule{{SrcIPs: []string{"*"}, DstPorts: []engine.DstPort{{IP: "*", Ports: engine.PortRange{First: 80, Last: 80}}}}}}, nil, "", "", may},
+		// A source admitted by capability is let ping whatever the rule's
+		// destination.
+		"an unreadable source to another destination": {rule("cap:example.com/x", "192.0.2.9"), nil, "", "", may},
+		"an unreadable filter":                        {engine.Filter{}, errors.New("exec failed"), "filter-unreadable", "filter-unreadable", "filter-unreadable"},
+		"an empty filter":                             {engine.Filter{}, nil, "", "", ""},
 	} {
-		if cause, why := labsFault(c.f, c.err, 5432, laptop, db); cause != c.fault || (cause != "") != (why != "") {
-			t.Errorf("%s: cause %q why %q, want %q", name, cause, why, c.fault)
+		for proto, want := range map[string]string{"tcp": c.tcp, "udp": c.udp, "icmp": c.icmp} {
+			port := uint16(5432)
+			if proto == "icmp" {
+				port = 0
+			}
+			if cause, why := labsFault(c.f, c.err, proto, port, laptop, db); cause != want || (cause != "") != (why != "") {
+				t.Errorf("%s, %s: cause %q why %q, want %q", name, proto, cause, why, want)
+			}
 		}
 	}
 }

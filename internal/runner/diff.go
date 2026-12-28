@@ -228,7 +228,7 @@ func portsOnlyIn(a, b project.Lab) []DiffPort {
 		out := map[DiffPort]bool{}
 		for name, d := range lab.Devices {
 			for _, l := range d.Listen {
-				out[DiffPort{Device: name, Protocol: suite.ProtocolOf(l.Proto), Port: l.Port}] = true
+				out[DiffPort{Device: name, Protocol: l.Transport(), Port: l.Port}] = true
 			}
 		}
 		return out

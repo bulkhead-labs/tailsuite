@@ -358,7 +358,7 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, lowered, agentBina
 // agent runs real tailscaled in kernel TUN mode with no log uploads
 // (research 0006). It's a function so its exact arguments are unit-tested.
 func tailscaledEntrypoint(name string) []string {
-	return control.Entrypoint(name, "tailscaled", "--state=mem:", "--tun=tailscale0", "--no-logs-no-support")
+	return control.Entrypoint(name, "tailscaled", "--state=mem:", "--tun="+engine.TailnetInterface, "--no-logs-no-support")
 }
 
 // joinArgs is the tailscale up command for one node. The auth key travels
@@ -386,7 +386,7 @@ func (l *Lab) join(ctx context.Context, i int, d engine.PlanDevice) error {
 	if _, err := l.run(ctx, node.Sandbox, []byte(key), joinArgs(d.Name)...); err != nil {
 		return fmt.Errorf("tailscale: joining %s: %s", d.Name, redact(err.Error(), key))
 	}
-	if err := sandbox.CheckKernelTUN(ctx, l.sb, node.Sandbox, "tailscale0"); err != nil {
+	if err := sandbox.CheckKernelTUN(ctx, l.sb, node.Sandbox, engine.TailnetInterface); err != nil {
 		return fmt.Errorf("tailscale: %w", err)
 	}
 	s, err := control.Start(ctx, l.sb, node.Sandbox)

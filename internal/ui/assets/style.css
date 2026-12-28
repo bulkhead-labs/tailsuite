@@ -2,7 +2,7 @@
    inside the page color means the verdict and nothing else: solid green
    held, solid red failed, dashed amber not tested, dotted grey where only
    the policy draws it or before a run. Shape is the intent: an arrow where
-   devices should connect, a wall where they should not. */
+   one device should reach the other, a wall where it should not. */
 :root {
   --ui-gap: 16px;
 }

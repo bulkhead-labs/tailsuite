@@ -284,7 +284,7 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, agentBinary []byte
 			Name:       d.Name,
 			Image:      TailscaleImage,
 			Networks:   []sandbox.Network{net},
-			Entrypoint: control.Entrypoint(d.Name, "tailscaled", "--state=mem:", "--tun=tailscale0", "--no-logs-no-support"),
+			Entrypoint: control.Entrypoint(d.Name, "tailscaled", "--state=mem:", "--tun="+engine.TailnetInterface, "--no-logs-no-support"),
 			Env:        map[string]string{"SSL_CERT_FILE": caPath},
 			Files: []sandbox.File{
 				control.AgentFile(agentBinary),
@@ -487,7 +487,7 @@ func (l *Lab) join(ctx context.Context, i int, d engine.PlanDevice, userID uint6
 	); err != nil {
 		return fmt.Errorf("headscale: joining %s: %w", d.Name, err)
 	}
-	if err := sandbox.CheckKernelTUN(ctx, l.sb, n.Sandbox, "tailscale0"); err != nil {
+	if err := sandbox.CheckKernelTUN(ctx, l.sb, n.Sandbox, engine.TailnetInterface); err != nil {
 		return fmt.Errorf("headscale: %w", err)
 	}
 	s, err := control.Start(ctx, l.sb, n.Sandbox)

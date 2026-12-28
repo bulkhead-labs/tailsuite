@@ -1,11 +1,11 @@
 // Package runner runs a planned suite against a running lab, with real
 // traffic, and turns what the node agents saw into PASS, FAIL, UNKNOWN or
-// REFUSED (decisions 0001, 0015, 0016, 0020).
+// REFUSED (decisions 0001, 0015, 0016, 0020, 0049).
 //
 // It never decides allow or deny from the policy. A deny is proven only by
 // traffic that didn't arrive, together with a positive control: proof, in
-// the same run, that the target is alive, from an allowed source or from
-// itself.
+// the same run and over the same protocol, that the target is alive, from an
+// allowed source or from itself.
 package runner
 
 import (
@@ -133,7 +133,8 @@ type TestResult struct {
 	Side      string      `json:"side,omitempty"`
 	Skipped   string      `json:"skipped,omitempty"`
 	SkippedBy *suite.Skip `json:"skippedBy,omitempty"`
-	// Protocols are what the test asserts on the port, "tcp" and "udp".
+	// Protocols are what the test asserts: "tcp" and "udp" on the port, or
+	// "icmp" for a ping, which has none.
 	Protocols []string     `json:"protocols,omitempty"`
 	Result    Result       `json:"result,omitempty"`
 	Reason    string       `json:"reason,omitempty"`
@@ -142,8 +143,10 @@ type TestResult struct {
 
 // PairResult is one device pair's result.
 type PairResult struct {
-	From   string `json:"from"`
-	To     string `json:"to"`
+	From string `json:"from"`
+	To   string `json:"to"`
+	// Probe is the first half's that something listens for. Each half has
+	// its own.
 	Probe  string `json:"probe"`
 	Result Result `json:"result"`
 	// Cause is why a pair isn't PASS or FAIL: engine, moved, unproved,
@@ -158,12 +161,15 @@ type PairResult struct {
 // HalfResult is what one protocol of a pair saw.
 type HalfResult struct {
 	Protocol string `json:"protocol"`
+	// Probe is what the half was probed with: tcp, http, udp or icmp. It's
+	// empty when nothing was sent, with the cause no-probe or no-listener.
+	Probe string `json:"probe,omitempty"`
 	// Saw is reached, blocked or unknown.
 	Saw    string `json:"saw"`
 	Reason string `json:"reason,omitempty"`
-	// Cause is why an unknown half is unknown: no-probe (with Issue),
-	// probe-error, other-peer, silent, target-refused, filter-may-admit,
-	// filter-unreadable or control-dead.
+	// Cause is why an unknown half is unknown: no-probe (with the Issue that
+	// brings one, if one does), no-listener, probe-error, other-peer, silent,
+	// target-refused, filter-may-admit, filter-unreadable or control-dead.
 	Cause   string             `json:"cause,omitempty"`
 	Issue   int                `json:"issue,omitempty"`
 	Outcome *agent.ProbeResult `json:"outcome,omitempty"`
@@ -171,8 +177,8 @@ type HalfResult struct {
 	Control *Control `json:"control,omitempty"`
 }
 
-// Control is a positive control: the target answered, from an allowed
-// source or from itself (0001).
+// Control is a positive control: the target answered, over the same
+// protocol, from an allowed source or from itself (0001).
 type Control struct {
 	// From is the target itself when its filter admits no other lab node,
 	// or when none of those it admits got through. So it shows that the
@@ -198,6 +204,7 @@ type runner struct {
 	mu       sync.Mutex
 	controls map[string]*Control // by "to:port:probe"
 	filters  map[string]engine.Filter
+	holds    map[string]bool        // see holdsItsAddress
 	busy     map[string]*sync.Mutex // see turn
 }
 
@@ -222,7 +229,7 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 		cfg.matrixChecks = defaultMatrixChecks
 	}
 	r := &runner{cfg: cfg, nodes: map[string]engine.Node{}, sessions: map[string]*control.Session{},
-		gens: map[string]uint64{}, controls: map[string]*Control{}, filters: map[string]engine.Filter{}, busy: map[string]*sync.Mutex{}}
+		gens: map[string]uint64{}, controls: map[string]*Control{}, filters: map[string]engine.Filter{}, holds: map[string]bool{}, busy: map[string]*sync.Mutex{}}
 	for _, n := range cfg.Lab.Nodes() {
 		r.nodes[n.Name] = n
 	}
@@ -502,46 +509,74 @@ func (r *runner) pair(ctx context.Context, pt suite.Planned, pp suite.PlannedPai
 		pr.Halves = append(pr.Halves, r.half(ctx, pp, pt.Port, proto))
 	}
 	pr.Result, pr.Reason, pr.Cause = judge(pt.Expect, pr.Halves)
+	// Whoever opened only a port will wonder: the policy doesn't say ping.
+	if pr.Result == Fail && slices.ContainsFunc(pr.Halves, func(h HalfResult) bool { return h.Protocol == "icmp" && h.Saw == sawReached }) {
+		pr.Reason += fmt.Sprintf(". Tailscale lets a ping through when any rule opens anything from %s to %s", pp.From, pp.To)
+	}
 	return pr
 }
 
+// half probes one protocol of a pair, and says what the traffic did.
+// Everything about it is that protocol's own: its listener, its probe, what
+// the target's filter admits, and its positive control.
 func (r *runner) half(ctx context.Context, pp suite.PlannedPair, port int, proto string) HalfResult {
 	h := HalfResult{Protocol: proto}
 	if pp.Probe == "ssh" {
 		h.Saw, h.Reason, h.Cause, h.Issue = sawUnknown, "there's no SSH probe yet (#59)", "no-probe", 59
 		return h
 	}
-	if proto != "tcp" {
-		h.Saw, h.Reason, h.Cause, h.Issue = sawUnknown, fmt.Sprintf("there's no %s probe yet (#56)", proto), "no-probe", 56
+	if slices.Contains(pp.NoListener, proto) {
+		h.Saw, h.Reason, h.Cause = sawUnknown, noListener(pp.To, port, proto), "no-listener"
 		return h
 	}
-	res, err := r.probe(ctx, pp.From, pp.To, port, pp.Probe)
+	if h.Probe = pp.ProbeFor(proto); h.Probe == "" {
+		h.Saw, h.Reason, h.Cause = sawUnknown, "tailsuite sends TCP, UDP and pings, and has no "+proto+" probe", "no-probe"
+		return h
+	}
+	res, err := r.probe(ctx, pp.From, pp.To, port, h.Probe)
 	if err != nil {
 		h.Saw, h.Reason, h.Cause = sawUnknown, err.Error(), "probe-error"
 		return h
 	}
 	h.Outcome = &res
-	h.Saw, h.Reason, h.Cause = read(res, pp.To)
+	h.Saw, h.Reason, h.Cause = r.saw(ctx, h.Probe, res, pp.To)
 	// A block the target's own filter says shouldn't happen isn't the
 	// policy's: it's the lab (a peer not yet set up, a lost packet). It
 	// can't be a proven deny.
 	if h.Saw == sawBlocked {
 		f, err := r.filter(ctx, pp.To)
-		if cause, why := labsFault(f, err, uint16(port), r.nodes[pp.From].IPv4, r.nodes[pp.To].IPv4); why != "" { //nolint:gosec // G115: checked when the suite loaded
+		if cause, why := labsFault(f, err, proto, uint16(port), r.nodes[pp.From].IPv4, r.nodes[pp.To].IPv4); why != "" { //nolint:gosec // G115: checked when the suite loaded
 			h.Saw, h.Reason, h.Cause = sawUnknown, "blocked, but "+why+", so the block may not be the policy's", cause
 		}
 	}
 	if h.Saw == sawBlocked {
-		c := r.control(ctx, pp, port)
+		c := r.control(ctx, pp, port, proto, h.Probe)
 		h.Control = c
 		if !c.Alive {
-			h.Saw, h.Reason, h.Cause = sawUnknown, "blocked, but the positive control couldn't show "+pp.To+" alive on that port, so a dead service can't be ruled out", "control-dead"
+			dead := map[string]string{
+				"tcp":  " alive on that port, so a dead service",
+				"udp":  " alive on that UDP port, so a dead service",
+				"icmp": " answering a ping, so a device that answers none",
+			}[proto]
+			h.Saw, h.Reason, h.Cause = sawUnknown, "blocked, but the positive control couldn't show "+pp.To+dead+" can't be ruled out", "control-dead"
 		}
 	}
 	return h
 }
 
-func (r *runner) probe(ctx context.Context, from, to string, port int, proto string) (agent.ProbeResult, error) {
+// noListener says why one half of a policy test wasn't probed, and both
+// ways out: have the lab listen, or have the test say it's about the other
+// protocol only.
+func noListener(to string, port int, proto string) string {
+	other := map[string]string{"tcp": "udp", "udp": "tcp"}[proto]
+	return fmt.Sprintf("nothing listens on %s %s %d in the lab; add `{ %s: %d }` to devices.%s.listen, or give the policy's test `\"proto\": \"%s\"` if only %s matters",
+		to, strings.ToUpper(proto), port, proto, port, to, other, strings.ToUpper(other))
+}
+
+// probe sends one probe, through the tailnet or not at all: without Via, a
+// node with another way out could reach the target, or something else, past
+// the policy.
+func (r *runner) probe(ctx context.Context, from, to string, port int, probe string) (agent.ProbeResult, error) {
 	src, ok := r.sessions[from]
 	if !ok {
 		return agent.ProbeResult{}, fmt.Errorf("no session with %s", from)
@@ -550,29 +585,82 @@ func (r *runner) probe(ctx context.Context, from, to string, port int, proto str
 	if !ok || !dst.IPv4.IsValid() {
 		return agent.ProbeResult{}, fmt.Errorf("%s has no tailnet address in the lab", to)
 	}
-	spec := agent.ProbeSpec{Proto: proto, Host: dst.IPv4.String(), Port: port, Timeout: agent.Duration(r.cfg.ProbeTimeout)}
-	if proto == "http" {
+	spec := agent.ProbeSpec{Proto: probe, Host: dst.IPv4.String(), Port: port, Via: engine.TailnetInterface, Timeout: agent.Duration(r.cfg.ProbeTimeout)}
+	switch probe {
+	case "http":
 		spec.Path = "/"
+	case "icmp":
+		spec.Port = 0
 	}
 	return src.Probe(ctx, spec)
+}
+
+// saw is read, and for a ping also who answered. A kernel's reply names no
+// one: it's tied to the probed address, and Tailscale takes a packet only
+// from the peer that owns its source address. So the reply is the target's
+// only if the target holds that address, which its own agent says (0049).
+func (r *runner) saw(ctx context.Context, probe string, res agent.ProbeResult, to string) (saw, reason, cause string) {
+	saw, reason, cause = read(probe, res, to)
+	if probe != "icmp" || saw != sawReached {
+		return saw, reason, cause
+	}
+	switch holds, err := r.holdsItsAddress(ctx, to); {
+	case err != nil:
+		return sawUnknown, fmt.Sprintf("the ping was answered, but %s's agent couldn't say whether the address is its own: %v", to, err), "probe-error"
+	case !holds:
+		return sawUnknown, fmt.Sprintf("the ping was answered, but not by %s: it doesn't hold that address", to), "other-peer"
+	}
+	return sawReached, "", ""
+}
+
+// holdsItsAddress asks a node's own agent, through the sandbox and never the
+// network, whether the address the lab gives the node is on its tailnet
+// interface. It asks once per run; a question that failed is asked again.
+func (r *runner) holdsItsAddress(ctx context.Context, name string) (bool, error) {
+	defer r.turn("address " + name)()
+	r.mu.Lock()
+	holds, ok := r.holds[name]
+	r.mu.Unlock()
+	if ok {
+		return holds, nil
+	}
+	s, ok := r.sessions[name]
+	if !ok {
+		return false, fmt.Errorf("no session with %s", name)
+	}
+	hello, err := s.Hello(ctx)
+	if err != nil {
+		return false, err
+	}
+	holds = slices.Contains(hello.Addrs[engine.TailnetInterface], r.nodes[name].IPv4)
+	r.mu.Lock()
+	r.holds[name] = holds
+	r.mu.Unlock()
+	return holds, nil
 }
 
 // read turns an agent's outcome into what the traffic did, and a cause
 // when it's unknown. A deny has two forms (0025): a drop between peers is
 // a timeout; between nodes the policy gives no path, there's no route at
-// all.
-func read(res agent.ProbeResult, to string) (saw, reason, cause string) {
+// all, and nothing is sent. Neither is a deny by itself: see half.
+func read(probe string, res agent.ProbeResult, to string) (saw, reason, cause string) {
 	switch {
-	case res.Outcome == agent.Success && res.Peer == to:
+	case res.Outcome == agent.Success && (res.Peer == to || probe == "icmp"): // see saw
 		return sawReached, "", ""
+	case res.Outcome == agent.Success && probe == "udp" && res.Peer == "":
+		return sawUnknown, "something answered, but no answer carried this probe's value, so none can be told to be " + to + "'s", "other-peer"
 	case res.Outcome == agent.Success:
 		return sawUnknown, fmt.Sprintf("something answered, but not %s (peer %q)", to, res.Peer), "other-peer"
-	case res.Outcome == agent.Timeout && !res.Connected:
-		return sawBlocked, "dropped: no answer", ""
-	case res.Outcome == agent.Timeout:
+	case res.Outcome == agent.Timeout && res.Connected:
 		return sawUnknown, "the connection opened, then nothing answered", "silent"
-	case res.Outcome == agent.Error && strings.Contains(res.Detail, "network is unreachable"):
+	case res.Outcome == agent.Timeout && (probe == "udp" || probe == "icmp"):
+		return sawBlocked, res.Detail, "" // how many went out, and for how long
+	case res.Outcome == agent.Timeout:
+		return sawBlocked, "dropped: no answer", ""
+	case res.Outcome == agent.Error && res.NoRoute:
 		return sawBlocked, "no route: the policy gives the two devices no path, so they aren't peers", ""
+	case res.Outcome == agent.Refused && probe == "udp":
+		return sawUnknown, "port unreachable came back: nothing listened, though lab.yaml declares a UDP listener there", "target-refused"
 	case res.Outcome == agent.Refused:
 		return sawUnknown, "the target refused the connection: nothing listened, though lab.yaml declares a listener there", "target-refused"
 	default:
@@ -584,9 +672,10 @@ func read(res agent.ProbeResult, to string) (saw, reason, cause string) {
 // the target's compiled filter admits on that port, other than the
 // test's source. When there's no such node, or none of them gets through,
 // it's the target itself, whose traffic to its own address never meets the
-// filter. It's done once per target and port.
-func (r *runner) control(ctx context.Context, pp suite.PlannedPair, port int) *Control {
-	key := fmt.Sprintf("%s:%d:%s", pp.To, port, pp.Probe)
+// filter. It's done once per target, port and probe: what answers over TCP
+// says nothing about UDP, or about pings.
+func (r *runner) control(ctx context.Context, pp suite.PlannedPair, port int, proto, probe string) *Control {
+	key := fmt.Sprintf("%s:%d:%s", pp.To, port, probe)
 	defer r.turn("control " + key)()
 	r.mu.Lock()
 	if c, ok := r.controls[key]; ok {
@@ -597,16 +686,16 @@ func (r *runner) control(ctx context.Context, pp suite.PlannedPair, port int) *C
 
 	c := &Control{}
 	try := func(from string) bool {
-		res, err := r.probe(ctx, from, pp.To, port, pp.Probe)
+		res, err := r.probe(ctx, from, pp.To, port, probe)
 		if err != nil {
 			return false
 		}
 		c.From, c.Outcome = from, &res
-		saw, _, _ := read(res, pp.To)
+		saw, _, _ := r.saw(ctx, probe, res, pp.To)
 		c.Alive = saw == sawReached
 		return c.Alive
 	}
-	allowed := r.admitted(ctx, pp.To, uint16(port)) //nolint:gosec // G115: a port, checked when the suite loaded
+	allowed := r.admitted(ctx, pp.To, proto, uint16(port)) //nolint:gosec // G115: a port, checked when the suite loaded
 	ok := false
 	for _, from := range allowed {
 		if from != pp.From && from != pp.To && try(from) {
@@ -624,8 +713,8 @@ func (r *runner) control(ctx context.Context, pp suite.PlannedPair, port int) *C
 }
 
 // admitted lists the lab nodes whose addresses the target's compiled
-// filter admits on port, by name.
-func (r *runner) admitted(ctx context.Context, to string, port uint16) []string {
+// filter admits on port, over a protocol, by name.
+func (r *runner) admitted(ctx context.Context, to, proto string, port uint16) []string {
 	f, err := r.filter(ctx, to)
 	if err != nil {
 		return nil
@@ -634,7 +723,7 @@ func (r *runner) admitted(ctx context.Context, to string, port uint16) []string 
 	for name, n := range r.nodes {
 		addrs[name] = n.IPv4
 	}
-	return filterAdmits(f, port, addrs, r.nodes[to].IPv4)
+	return filterAdmits(f, proto, port, addrs, r.nodes[to].IPv4)
 }
 
 // turn waits until no one else is working out what key names, and returns
@@ -678,36 +767,57 @@ func (r *runner) filter(ctx context.Context, name string) (engine.Filter, error)
 // that might admit the source (a source or destination it can't parse),
 // is enough. A deny is proven only when the filter shows nothing that
 // could have let the probe in.
-func labsFault(f engine.Filter, err error, port uint16, from, to netip.Addr) (cause, why string) {
+func labsFault(f engine.Filter, err error, proto string, port uint16, from, to netip.Addr) (cause, why string) {
 	if err != nil {
 		return "filter-unreadable", "the target's compiled filter couldn't be read"
 	}
+	mayAdmit := map[string]string{
+		"tcp":  "the target's compiled filter may admit the source on that port",
+		"udp":  "the target's compiled filter may admit the source on that UDP port",
+		"icmp": "the target's compiled filter may admit the source to something, and a ping gets through wherever anything does",
+	}[proto]
 	for _, fr := range f.Rules {
-		if len(fr.IPProto) > 0 && !slices.Contains(fr.IPProto, 6) {
-			continue
+		// Tailscale lets a ping in for a source it admits by capability,
+		// whatever the rule's destination.
+		if proto == "icmp" && fr.SrcUnreadable() {
+			return "filter-may-admit", mayAdmit
 		}
-		if !fr.SrcAdmits(from) {
+		if !carries(fr, proto) || !fr.SrcAdmits(from) {
 			continue
 		}
 		for _, d := range fr.DstPorts {
-			if d.Ports.First > port || port > d.Ports.Last {
+			if !covers(d, proto, port) {
 				continue
 			}
 			if d.IP == "*" || (engine.FilterRule{SrcIPs: []string{d.IP}}).SrcAdmits(to) {
-				return "filter-may-admit", "the target's compiled filter may admit the source on that port"
+				return "filter-may-admit", mayAdmit
 			}
 		}
 	}
 	return "", ""
 }
 
-// filterAdmits lists, by name, the nodes a filter certainly admits on a
-// port to the target's address.
-func filterAdmits(f engine.Filter, port uint16, nodes map[string]netip.Addr, target netip.Addr) []string {
+// carries says whether a filter's rule is about a protocol. Every rule is
+// about pings, whatever protocols it names: Tailscale lets a ping through as
+// soon as a rule opens anything between the two (0049).
+func carries(fr engine.FilterRule, proto string) bool {
+	number := map[string]int{"tcp": 6, "udp": 17}[proto]
+	return proto == "icmp" || len(fr.IPProto) == 0 || slices.Contains(fr.IPProto, number)
+}
+
+// covers says whether a destination's ports include the probe's. Any port
+// will do for a ping, which has none.
+func covers(d engine.DstPort, proto string, port uint16) bool {
+	return proto == "icmp" || (d.Ports.First <= port && port <= d.Ports.Last)
+}
+
+// filterAdmits lists, by name, the nodes a filter certainly admits to the
+// target's address, over a protocol and on a port.
+func filterAdmits(f engine.Filter, proto string, port uint16, nodes map[string]netip.Addr, target netip.Addr) []string {
 	var out []string
 	for name, a := range nodes {
 		if slices.ContainsFunc(f.Rules, func(fr engine.FilterRule) bool {
-			return reachesOn(fr, port, target) && admitsOnly(fr, a)
+			return reachesOn(fr, proto, port, target) && admitsOnly(fr, a)
 		}) {
 			out = append(out, name)
 		}
@@ -716,21 +826,12 @@ func filterAdmits(f engine.Filter, port uint16, nodes map[string]netip.Addr, tar
 	return out
 }
 
-// reachesOn says whether a rule allows TCP to port on the target's
+// reachesOn says whether a rule allows a protocol to port on the target's
 // address, not only on some destination.
-func reachesOn(fr engine.FilterRule, port uint16, target netip.Addr) bool {
-	if len(fr.IPProto) > 0 && !slices.Contains(fr.IPProto, 6) {
-		return false
-	}
-	for _, d := range fr.DstPorts {
-		if d.Ports.First > port || port > d.Ports.Last {
-			continue
-		}
-		if d.IP == "*" || admitsOnly(engine.FilterRule{SrcIPs: []string{d.IP}}, target) {
-			return true
-		}
-	}
-	return false
+func reachesOn(fr engine.FilterRule, proto string, port uint16, target netip.Addr) bool {
+	return carries(fr, proto) && slices.ContainsFunc(fr.DstPorts, func(d engine.DstPort) bool {
+		return covers(d, proto, port) && (d.IP == "*" || admitsOnly(engine.FilterRule{SrcIPs: []string{d.IP}}, target))
+	})
 }
 
 // admitsOnly is SrcAdmits without its benefit of the doubt: a control
@@ -780,6 +881,20 @@ func judge(expect string, halves []HalfResult) (Result, string, string) {
 		}
 		return strings.Join(out, "; ")
 	}
+	// through names what a deny let through.
+	through := func() string {
+		var out []string
+		for _, h := range halves {
+			switch {
+			case h.Saw != sawReached:
+			case h.Protocol == "icmp":
+				return "the ping got through" // always a half on its own
+			default:
+				out = append(out, strings.ToUpper(h.Protocol))
+			}
+		}
+		return "the traffic got through over " + strings.Join(out, " and ")
+	}
 	reached, blocked := count(sawReached), count(sawBlocked)
 	switch expect {
 	case suite.Allow:
@@ -792,7 +907,7 @@ func judge(expect string, halves []HalfResult) (Result, string, string) {
 	case suite.Deny:
 		switch {
 		case reached > 0:
-			return Fail, "expected deny, and the traffic got through", "halves"
+			return Fail, "expected deny, and " + through(), "halves"
 		case blocked == len(halves):
 			return Pass, "", "halves"
 		}

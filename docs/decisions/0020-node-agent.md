@@ -3,7 +3,9 @@
 Status: **accepted** (2026-10-25). Built in #7. The tailsuite binary
 carries the agent since #52 ([0027](0027-embedded-agent.md)). Builds on
 [0019](0019-docker-sandbox.md), which put agent control on the sandbox's
-exec channel.
+exec channel. Amended by [0049](0049-udp-and-icmp-probes.md): UDP listeners,
+UDP and ICMP probes, and a probe that goes through the tailnet or isn't
+sent.
 
 ## Context
 
@@ -104,7 +106,7 @@ exec channel.
 - **Requests run concurrently,** so responses can come back in any order.
 - **Ops:** `hello`, `set_listeners`, `listeners` and `probe`.
 - **`ProtocolVersion` is 1.** The host refuses an agent that speaks
-  another.
+  another. **It's 2 since 0049.**
 - **A request that doesn't decode gets an error, and the session goes on.**
   The error carries the request's ID when it has one, so its caller
   isn't left waiting.
@@ -129,6 +131,11 @@ exec channel.
 | `refused` | Something answered with a refusal | Usually the target, with nothing on that port. A REJECT rule on the path answers the same way. It isn't a drop, and a Tailscale filter only drops, so it isn't the lab's deny |
 | `timeout` | No answer within the timeout | A Tailscale filter drop, or a node that's down |
 | `error` | Anything else, with the detail | No route, a bad address |
+
+**Amended by 0049:** for UDP, `success` is a datagram from the probed
+address and port, `refused` is a "port unreachable", and `timeout` is
+silence, which a closed port can also give. A ping is never `refused`. An
+`error` with `no_route` says the tailnet has no route, so nothing was sent.
 
 - **`Connected` says whether the TCP connection opened.** An HTTP server
   that accepts and never answers is a connected timeout, which a drop
@@ -264,7 +271,8 @@ exec channel.
   node can reach, not traffic forwarded through it. Subnet routers and
   exit nodes are M3.
 - **Only TCP and HTTP so far.** HTTPS, Postgres, UDP and ICMP are #56
-  (M2); SSH is #59 (M3).
+  (M2); SSH is #59 (M3). **Amended by 0049:** UDP and ICMP are built;
+  HTTPS and Postgres are #145.
 - **Every node needs its engine's init binary**: docker-init on Docker,
   catatonit on Podman. It isn't checked.
 - **Probes take IP addresses only.** The runner resolves device names

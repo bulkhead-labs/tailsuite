@@ -16,6 +16,11 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 )
 
+// TailnetInterface is the name both engines give tailscaled's interface in
+// every node. A probe that tests the policy goes through it, or isn't sent
+// (0049).
+const TailnetInterface = "tailscale0"
+
 // An Engine runs labs on one control plane.
 type Engine interface {
 	// Name is the engine's name in lab.yaml's profiles: headscale or

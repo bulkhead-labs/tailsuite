@@ -1,0 +1,103 @@
+package policy
+
+import (
+	"reflect"
+	"slices"
+	"testing"
+)
+
+// Which rules have every device as their source, and what each opens. Every
+// form 0050's table calls allow-all is here, and narrower ones.
+func TestWildcardRules(t *testing.T) {
+	every := func(dst, protocol string) Opening { return Opening{Dst: dst, Protocol: protocol, Last: maxPort} }
+	port := func(dst, protocol string, p int) Opening { return Opening{dst, protocol, p, p} }
+	one := func(rule string, opens ...Opening) []WildcardRule { return []WildcardRule{{Rule: rule, Opens: opens}} }
+	grant := func(ip string) string { return `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ` + ip + `}]}` }
+	for _, c := range []struct {
+		name, policy string
+		want         []WildcardRule
+		cause        string
+	}{
+		{"a grant", grant(`["*"]`), one("/grants/0", every("*", "")), ""},
+		{"an ACL", `{"acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}]}`, one("/acls/0", every("*", "")), ""},
+		{"an ACL in the older spelling", `{"acls": [{"action": "accept", "users": ["*"], "ports": ["*:*"]}]}`, one("/acls/0", every("*", "")), ""},
+		{"capitalised", `{"ACLs": [{"Action": "accept", "Src": ["*"], "Dst": ["*:*"]}]}`, one("/ACLs/0", every("*", "")), ""},
+		{"neither section", `{}`, one("", every("*", "")), ""},
+		{"from autogroup:danger-all", `{"grants": [{"src": ["autogroup:danger-all"], "dst": ["*"], "ip": ["*"]}]}`, one("/grants/0", every("*", "")), ""},
+		{"TCP only", grant(`["tcp:*"]`), one("/grants/0", every("*", "tcp")), ""},
+		{"protocols by number", grant(`["6:22", "17:53"]`), one("/grants/0", port("*", "tcp", 22), port("*", "udp", 53)), ""},
+		{"beside other sources, to one tag on one port", `{"grants": [{"src": ["tag:a", "*"], "dst": ["tag:db"], "ip": ["tcp:5432"]}]}`, one("/grants/0", port("tag:db", "tcp", 5432)), ""},
+		{"each destination and range", `{"grants": [{"src": ["*"], "dst": ["tag:a", "tag:b"], "ip": ["80-90"]}]}`, one("/grants/0", Opening{"tag:a", "", 80, 90}, Opening{"tag:b", "", 80, 90}), ""},
+		{"an ACL's ports, each destination its own", `{"acls": [{"action": "accept", "proto": "tcp", "src": ["*"], "dst": ["tag:a:22,80-90", "[fd7a:115c:a1e0::1]:443"]}]}`,
+			one("/acls/0", port("tag:a", "tcp", 22), Opening{"tag:a", "tcp", 80, 90}, port("fd7a:115c:a1e0::1", "tcp", 443)), ""},
+		{"with a posture, which traffic settles", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": ["posture:p"]}]}`, one("/grants/0", every("*", "")), ""},
+		{"only an app, which opens no port", `{"grants": [{"src": ["*"], "dst": ["*"], "app": {"example.com/cap/x": [{}]}}]}`, one("/grants/0"), ""},
+		{"the second and third of three", `{"grants": [{"src": ["tag:a"], "dst": ["*"], "ip": ["*"]}, {"src": ["*"], "dst": ["tag:a"], "ip": ["80"]}], "acls": [{"action": "accept", "src": ["*"], "dst": ["tag:b:22"]}]}`,
+			[]WildcardRule{{Rule: "/grants/1", Opens: []Opening{port("tag:a", "", 80)}}, {Rule: "/acls/0", Opens: []Opening{port("tag:b", "", 22)}}}, ""},
+
+		{"every member and every tagged device", `{"grants": [{"src": ["autogroup:member", "autogroup:tagged"], "dst": ["*"], "ip": ["*"]}]}`, nil, ""},
+		{"an ACL that doesn't accept", `{"acls": [{"action": "drop", "src": ["*"], "dst": ["*:*"]}]}`, nil, ""},
+		{"an SSH rule", `{"grants": [], "ssh": [{"action": "accept", "src": ["*"], "dst": ["*"], "users": ["root"]}]}`, nil, ""},
+		{"empty sections", `{"grants": [], "acls": []}`, nil, ""},
+
+		// Part of the rule can't be read: the rest still stands.
+		{"a port we can't read, beside one we can", grant(`["http", "22"]`), []WildcardRule{{Rule: "/grants/0", Opens: []Opening{port("*", "", 22)}, Cause: CausePorts}}, ""},
+		{"a protocol we don't know", `{"acls": [{"action": "accept", "proto": "quic", "src": ["*"], "dst": ["*:*"]}]}`, []WildcardRule{{Rule: "/acls/0", Cause: CausePorts}}, ""},
+		{"an ACL's destination with no port", `{"acls": [{"action": "accept", "src": ["*"], "dst": ["*"]}]}`, []WildcardRule{{Rule: "/acls/0", Cause: CausePorts}}, ""},
+		{"a null source", `{"grants": [{"src": null, "dst": ["*"], "ip": ["22"]}]}`, []WildcardRule{{Rule: "/grants/0", Opens: []Opening{port("*", "", 22)}, Cause: CauseNull}}, ""},
+		{"a null in the source", `{"grants": [{"src": ["tag:a", null], "dst": ["*"], "ip": ["22"]}]}`, []WildcardRule{{Rule: "/grants/0", Opens: []Opening{port("*", "", 22)}, Cause: CauseNull}}, ""},
+		{"a null action", `{"acls": [{"action": null, "src": ["*"], "dst": ["*:22"]}]}`, []WildcardRule{{Rule: "/acls/0", Opens: []Opening{port("*", "", 22)}, Cause: CauseNull}}, ""},
+
+		// Nothing in the file can be vouched for.
+		{"a key we don't know", `{"grants": [], "futureSection": {}}`, nil, CauseUnknownKey},
+		{"a section written twice", `{"grants": [], "grants": []}`, nil, CauseDuplicateKey},
+		{"a null section", `{"grants": null}`, nil, CauseNull},
+	} {
+		f, err := Parse([]byte(c.policy))
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		got, cause := f.WildcardRules()
+		if !reflect.DeepEqual(got, c.want) || cause != c.cause {
+			t.Errorf("%s: %+v %q, want %+v %q", c.name, got, cause, c.want, c.cause)
+		}
+		// Whatever one rule makes allow-all is one of these rules too.
+		if a := f.AllowAll(); a.State == AllowAllFound && !slices.ContainsFunc(got, func(r WildcardRule) bool { return r.Rule == a.Rule }) {
+			t.Errorf("%s: allow-all by %q, which isn't listed", c.name, a.Rule)
+		}
+	}
+	if _, cause := (*File)(nil).WildcardRules(); cause != CauseNoPolicy {
+		t.Errorf("no policy: %q", cause)
+	}
+}
+
+func TestFunnelEntries(t *testing.T) {
+	for _, c := range []struct {
+		name, policy string
+		want         []string
+		cause        string
+	}{
+		{"no nodeAttrs", `{}`, nil, ""},
+		{"another attribute", `{"nodeAttrs": [{"target": ["*"], "attr": ["nextdns:abc"]}]}`, nil, ""},
+		{"funnel, second, among others", `{"nodeAttrs": [{"target": ["*"], "attr": ["x"]}, {"target": ["autogroup:member"], "attr": ["x", "funnel"]}]}`, []string{"/nodeAttrs/1"}, ""},
+		{"capitalised", `{"NodeAttrs": [{"Target": ["tag:db"], "Attr": ["funnel"]}]}`, []string{"/NodeAttrs/0"}, ""},
+		{"a null section", `{"nodeAttrs": null}`, nil, CauseNull},
+		{"a null attr", `{"nodeAttrs": [{"target": ["*"], "attr": null}]}`, nil, CauseNull},
+		{"a null entry", `{"nodeAttrs": [null]}`, nil, CauseNull},
+		{"a key we don't know", `{"nodeAttrs": [{"target": ["*"], "attr": ["funnel"], "futureField": 1}]}`, nil, CauseUnknownKey},
+		{"written twice", `{"nodeAttrs": [{"target": ["*"], "attr": ["funnel"]}], "nodeAttrs": []}`, nil, CauseDuplicateKey},
+	} {
+		f, err := Parse([]byte(c.policy))
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if got, cause := f.FunnelEntries(); !slices.Equal(got, c.want) || cause != c.cause {
+			t.Errorf("%s: %v %q, want %v %q", c.name, got, cause, c.want, c.cause)
+		}
+	}
+	if _, cause := (*File)(nil).FunnelEntries(); cause != CauseNoPolicy {
+		t.Errorf("no policy: %q", cause)
+	}
+}

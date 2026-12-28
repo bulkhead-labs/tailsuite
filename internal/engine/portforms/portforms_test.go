@@ -10,7 +10,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 )
 
-var numbers = map[string]int{"icmp": 1, "igmp": 2, "ipv4": 4, "tcp": 6, "egp": 8, "igp": 9, "udp": 17, "gre": 47, "esp": 50, "ah": 51, "sctp": 132}
+var numbers = map[string]int{"icmp": 1, "igmp": 2, "ip-in-ip": 4, "tcp": 6, "egp": 8, "igp": 9, "udp": 17, "gre": 47, "esp": 50, "ah": 51, "sctp": 132}
 
 func parse(t *testing.T, src []byte) *policy.File {
 	t.Helper()

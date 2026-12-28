@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agentbin"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
@@ -860,8 +861,12 @@ func TestAPortNoFormIsGivenForStopsTheRun(t *testing.T) {
 		refused("test on "+engine, code, out, errOut)
 		// up gets there only in a build with the node agent in it.
 		if len(agentbin.Embedded()) > 0 {
-			code, out, errOut = runCmd(t, "up", "--dir", dir, "--engine", engine)
-			refused("up on "+engine, code, out, errOut)
+			// Were it not refused, up would hold its lab until it's stopped.
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			var o, e bytes.Buffer
+			code = run(ctx, []string{"up", "--dir", dir, "--engine", engine}, &o, &e)
+			cancel()
+			refused("up on "+engine, code, o.String(), e.String())
 		}
 	}
 	f := &fakeLabs{t: t}

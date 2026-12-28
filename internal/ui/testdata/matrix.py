@@ -6,6 +6,7 @@
 import copy
 import json
 import os
+import re
 import sys
 from urllib.parse import urlparse
 
@@ -61,7 +62,8 @@ CAUSE_TITLES = {
     "filter-may-admit": ["The target's filter may admit the source"],
     "filter-unreadable": ["The target's filter couldn't be read"],
     "control-dead": ["The target couldn't be shown alive"],
-    "no-probe": ["can't probe"],
+    "no-probe": ["tailsuite has no SCTP probe"],
+    "no-listener": ["Nothing listens on server's TCP 80 in the lab", "Add { tcp: 80 } to devices.server.listen in lab.yaml."],
 }
 
 
@@ -247,7 +249,7 @@ def picking_checks(page, template, base):
     page.locator('button[data-cell="laptop>db:5432/tcp"]').click()
     expect(page.locator(".mx-panel-in")).to_be_visible()
     txt = page.locator(".mx-panel").inner_text()
-    check("laptop couldn't reach db on TCP 5432. db's filter lets nothing from laptop in on that port, "
+    check("laptop couldn't reach db on TCP 5432. db's filter lets nothing from laptop in on TCP 5432, "
           "and db was up: it answered server in this run." in txt, "closed evidence: %r" % txt)
     check("No rule on the page allows it." in txt, "closed with no rule: %r" % txt)
     page.locator(".mx-panel details.mx-tech summary").click()
@@ -261,7 +263,7 @@ def picking_checks(page, template, base):
     page.locator('button[data-cell="laptop>server:9000/tcp"]').click()
     expect(page.locator(".mx-panel-in")).to_be_visible()
     txt = page.locator(".mx-panel").inner_text()
-    check("laptop couldn't reach server on TCP 9000. server's filter lets nothing from laptop in on that port, "
+    check("laptop couldn't reach server on TCP 9000. server's filter lets nothing from laptop in on TCP 9000, "
           "and server was up: it answered itself. That shows the service was running, "
           "not that any device can reach it." in txt, "closed self-control evidence: %r" % txt)
     check("No rule on the page allows it." in txt, "closed self-control no rule: %r" % txt)
@@ -325,10 +327,9 @@ def cause_checks(page, template, base):
         if cause == "engine":
             c["refusals"] = [{"engine": "headscale", "capability": "ip-sets", "rule": "/grants/2", "change": "leaves out"}]
         if cause == "no-probe":
-            c["issue"] = 56
-            c["probe"] = "udp"
-            c["protocol"] = "udp"
-        key = target if cause != "no-probe" else "laptop>server:80/udp"
+            c["probe"] = ""
+            c["protocol"] = "sctp"
+        key = target if cause != "no-probe" else "laptop>server:80/sctp"
         show(page, template, run)
         st = page.locator('[data-cell="%s"]' % key).get_attribute("data-state")
         check(st == "untested", "%s %s: data-state %s" % (template, cause, st))
@@ -341,6 +342,8 @@ def cause_checks(page, template, base):
             check(t in txt, "%s %s: panel missing %r: %r" % (template, cause, t, txt))
         check("undefined" not in txt and "undefined" not in page.locator(".mx-sec").inner_text(),
               "%s %s: shows undefined: %r" % (template, cause, txt))
+        check(not re.search(r"\b(the|a) (policy's )?test\b", txt, re.I),
+              "%s %s: a cell speaks of a test: %r" % (template, cause, txt))
         if cause == "out-of-time":
             check("Synthetic reason for out-of-time." in txt, "%s out-of-time reason: %r" % (template, txt))
         page.locator('[data-cell="%s"]' % key).click()
@@ -361,6 +364,8 @@ def cause_checks(page, template, base):
         txt = page.locator(".mx-panel").inner_text()
         check("The lab can't say whether this path is open or closed." in txt, "%s state %r lead: %r" % (template, state, txt))
         check("undefined" not in txt, "%s state %r: undefined" % (template, state))
+        check("The run doesn't say why." in txt and not re.search(r"\bthe test\b", txt),
+              "%s state %r: no reason given: %r" % (template, state, txt))
         page.locator('[data-cell="%s"]' % target).click()
 
     run = copy.deepcopy(base)
@@ -377,23 +382,41 @@ def cause_checks(page, template, base):
     check("undefined" not in txt, "missing cell shows undefined")
     page.locator('[data-cell="%s"]' % missing_key).click()
 
-    # A UDP cell in the right column and cause.
+    # UDP cells (0049), beside TCP on the same port: each protocol has its own
+    # column, state, rules and words.
     run = copy.deepcopy(base)
-    run["matrix"]["cells"].append({
-        "from": "laptop", "to": "server", "protocol": "udp", "port": 53, "probe": "udp",
-        "state": "UNKNOWN", "cause": "no-probe", "issue": 56, "reason": "there's no udp probe yet (#56)",
-    })
+    udp = {"to": "server", "protocol": "udp", "port": 80, "probe": "udp"}
+    silent = {"outcome": "timeout", "detail": "no reply to 3 datagrams in 3s: a timeout, not a refusal", "sent": 3}
+    run["matrix"]["cells"] += [
+        dict(udp, **{"from": "laptop", "state": "closed", "outcome": silent,
+                     "control": {"from": "server", "alive": True}}),
+        dict(udp, **{"from": "db", "state": "open", "outcome": {"outcome": "success", "peer": "server", "sent": 1}}),
+        dict(udp, **{"from": "bobs-laptop", "state": "UNKNOWN", "cause": "target-refused", "reason": "synthetic",
+                     "outcome": {"outcome": "refused"}}),
+    ]
     show(page, template, run)
-    udp_head = page.locator('th[data-col="server:53/udp"] .mx-colname')
-    udp_cell = page.locator('button[data-cell="laptop>server:53/udp"]')
-    check(udp_head.count() == 1 and udp_cell.count() == 1, "UDP column or cell missing")
-    if udp_head.count() == 1 and udp_cell.count() == 1:
-        check(udp_head.inner_text() == "server:53/udp", "UDP column name")
-        udp_cell.click()
+    head = page.locator('th[data-col="server:80/udp"] .mx-colname')
+    check(head.count() == 1 and head.inner_text() == "server:80/udp", "UDP column name")
+    want = dict(STARTUP_CELLS, **{"laptop>server:80/udp": "closed", "db>server:80/udp": "open",
+                                  "bobs-laptop>server:80/udp": "untested", "server>server:80/udp": "self"})
+    check(cell_states(page) == want, "UDP cells: %r" % cell_states(page))
+    for src, wants, never in (
+        ("laptop", ["laptop couldn't reach server on UDP 80. server's filter lets nothing from laptop in on UDP 80, "
+                    "and server was up: it answered itself.", "No rule on the page allows it.",
+                    "Other rules for laptop and server:", "TCP 80"], ["look as if they allow it", "on that port"]),
+        ("db", ["db reached server on UDP 80. server answered by its own name.",
+                "No rule on the page explains it."], ["Rules that allow it", "HTTP"]),
+        ("bobs-laptop", ["Port unreachable came back", "lab.yaml declares a UDP listener there"], ["No rule"]),
+    ):
+        cell = page.locator('button[data-cell="%s>server:80/udp"]' % src)
+        cell.click()
         expect(page.locator(".mx-panel-in")).to_be_visible()
         txt = page.locator(".mx-panel").inner_text()
-        check("tailsuite can't probe UDP yet" in txt and "Waits on #56" in txt, "UDP no-probe: %r" % txt)
-        udp_cell.click()
+        for t in wants:
+            check(t in txt, "UDP cell from %s lacks %r: %r" % (src, t, txt))
+        for t in never:
+            check(t not in txt, "UDP cell from %s says %r: %r" % (src, t, txt))
+        cell.click()
 
 
 def evaluate_checks(page):
@@ -426,6 +449,11 @@ def evaluate_checks(page):
         untestedNone: m.cellSays(view, cell({state: 'UNKNOWN', cause: 'moved', port: 999}), []),
         tcpudp: {kind: tu.kind, cols: tu.cols.map(c => c.key),
                  rows: tu.rows.map(r => [r.name, r.cells.map(c => c.state)])},
+        older: {
+          closed: m.cellSays(view, cell({state: 'closed', control: {from: 'c', alive: true}}), [], true).traffic,
+          skipped: m.matrixOf(view, {matrix: {cells: [], skipped: 'only smoke'}}, true).text,
+          norecord: m.matrixOf(view, {}, true).text,
+        },
         note: {
           noteUdp: note(['udp']),
           noteTcp: note(['tcp']),
@@ -452,6 +480,10 @@ def evaluate_checks(page):
     rows = dict(res["tcpudp"]["rows"])
     check(rows.get("a") == ["open", "closed"] and rows.get("b") == ["self", "self"],
           "evaluate tcp/udp states: %r" % rows)
+    # An older run is never "this run".
+    for k, t in (("closed", "it answered c in that run."), ("skipped", "Not checked in that run (only smoke)."),
+                 ("norecord", "That run didn't record which paths are open.")):
+        check(t in res["older"][k] and "his run" not in res["older"][k], "older %s: %r" % (k, res["older"][k]))
     pr = res["note"]
     check(not pr["noteUdp"] and pr["noteTcp"] and pr["noteBoth"],
           "REFUSED test note matched across protocols: %r" % pr)
@@ -755,6 +787,16 @@ with sync_playwright() as p:
         clear_ctl(template, "fail")
         expect(page.locator(".mx-sec .mx-note")).to_contain_text("From the run before this one")
         check(page.locator(".mx-table").count() == 1, "%s: no older table after failure" % template)
+
+        # The same words for a run that left the matrix out.
+        if template == "startup":
+            show(page, template, read_run(template, "one"))
+            page.locator(".A-run .run-btn").click()
+            expect(page.locator(".mx-sec")).to_contain_text("Not checked in that run", timeout=5000)
+            page.locator(".A-run .run-btn").click()
+            expect(page.locator(".A-run .run-btn")).to_have_text("Run the tests", timeout=10000)
+            check("this run" not in page.locator(".mx-sec").inner_text(), "a stopped run's older result is this run")
+            show(page, template, base)
 
         # The page loses its connection: the table stays, labelled.
         write_ctl(template, "close", "close")

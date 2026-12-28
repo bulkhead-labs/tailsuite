@@ -158,7 +158,7 @@ check_blob_cyclonedx() {
 (cd "$dir" && sha256sum -c checksums.txt >/dev/null) || fail "checksums.txt does not match the downloaded files"
 
 for blob in "${dir}/checksums.txt" "${dir}"/tailsuite_"${version}"_*.tar.gz "${dir}"/tailsuite_"${version}"_*.sbom.json \
-  "${dir}/install.sh" "${dir}/provenance.json" "${dir}/digests.txt" \
+  "${dir}/install.sh" "${dir}/tailsuite-pr.yml" "${dir}/provenance.json" "${dir}/digests.txt" \
   "${dir}/image.sbom.json" "${dir}/image.provenance.json"; do
   [ -f "$blob" ] || fail "missing ${blob}"
   verify_blob "$blob"
@@ -259,6 +259,12 @@ jq -e --arg uri "$image_ref" --arg sum "${digest#sha256:}" --arg sha "$GITHUB_SH
   .buildDefinition.internalParameters.github.run_id == $run and
   (.buildDefinition.resolvedDependencies | any(.uri == $uri and .digest.sha256 == $sum))
 ' "${dir}/image.provenance.json" >/dev/null || fail "image provenance does not match ${image_ref}"
+
+# The workflow file users copy runs the Action at this tag's commit, and is
+# what this commit's template makes (decision 0052).
+"$helper" user-workflow --version "$tag" --commit "$GITHUB_SHA" --template action/tailsuite-pr.yml.in --out "$work/tailsuite-pr.yml" \
+  || fail "could not render the workflow file"
+cmp -s "$work/tailsuite-pr.yml" "${dir}/tailsuite-pr.yml" || fail "tailsuite-pr.yml does not match ${tag} and its commit"
 
 # The downloaded linux/amd64 binary, and the release's install script for
 # real (it downloads from the public release and verifies checksums.txt).

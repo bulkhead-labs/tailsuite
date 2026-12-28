@@ -45,8 +45,9 @@ function columnName(c) {
 // the run can't add or hide a path. Kinds: none (no run yet, or a first
 // run that is still on or failed before results), norecord (the run has
 // no matrix key), skipped (the run left the matrix out), empty (no cells
-// and not skipped), table.
-export function matrixOf(view, run) {
+// and not skipped), table. older is a run that another one followed, which
+// the page then calls "that run".
+export function matrixOf(view, run, older) {
   const out = { kind: "none", text: "", cols: [], rows: [] };
   if (!run) {
     out.text = "Not checked yet. A run of all the tests checks every path at the end.";
@@ -55,7 +56,7 @@ export function matrixOf(view, run) {
   const m = run.matrix;
   if (!m) {
     out.kind = "norecord";
-    out.text = "This run didn't record which paths are open.";
+    out.text = `${older ? "That" : "This"} run didn't record which paths are open.`;
     return out;
   }
   if (m.skipped) {
@@ -64,7 +65,7 @@ export function matrixOf(view, run) {
     const next = flag === "test"
       ? "Run the tests to check every path."
       : "Run without that filter, or under another profile.";
-    out.text = `Not checked in this run (${m.skipped}). A run of chosen tests leaves this out. ${next}`;
+    out.text = `Not checked in ${older ? "that" : "this"} run (${m.skipped}). A run of chosen tests leaves this out. ${next}`;
     return out;
   }
   const cells = Array.isArray(m.cells) ? m.cells : [];
@@ -140,8 +141,9 @@ function causeOfCell(cell, view) {
   let causeCode = cell.cause || "";
   if (cell.missing) causeCode = "";
   if (causeCode === "engine" && !(cell.refusals && cell.refusals.length)) causeCode = "";
-  const detail = cell.reason || (cell.missing ? "The run has no result for this path." : "");
+  const detail = cell.reason || (cell.missing ? "The run has no result for this path." : "The run doesn't say why.");
   const row = {
+    cell: true,
     from, to, port, detail,
     test: { port, protocols: [protocol] },
     causeCode,
@@ -151,7 +153,7 @@ function causeOfCell(cell, view) {
     row.half = null;
     row.pair = { halves: [] };
   } else {
-    // #156 reads row.half.protocol with no check, so it is always there.
+    // The words read row.half.protocol with no check, so it is always there.
     const half = {
       protocol,
       probe: cell.probe,
@@ -169,8 +171,8 @@ function causeOfCell(cell, view) {
 
 // cellSays returns what the panel shows for one cell: the traffic, why
 // it wasn't tested, the rules, any unproven test's note, and the raw
-// technical detail.
-export function cellSays(view, cell, rows) {
+// technical detail. older is matrixOf's.
+export function cellSays(view, cell, rows, older) {
   const from = cell.from, to = cell.to;
   const port = Number(cell.port);
   const protocol = protoOf(cell);
@@ -201,11 +203,13 @@ export function cellSays(view, cell, rows) {
     });
   } else if (state === "closed") {
     const ctl = cell.control && cell.control.alive ? cell.control : null;
-    let s = `${from} couldn't reach ${to} on ${up(protocol)} ${port}. ${to}'s filter lets nothing from ${from} in on that port`;
+    // The filter was read for this protocol alone: the port can be open over
+    // the other.
+    let s = `${from} couldn't reach ${to} on ${up(protocol)} ${port}. ${to}'s filter lets nothing from ${from} in on ${up(protocol)} ${port}`;
     if (ctl && ctl.from === to) {
       s += `, and ${to} was up: it answered itself. That shows the service was running, not that any device can reach it.`;
     } else if (ctl) {
-      s += `, and ${to} was up: it answered ${ctl.from} in this run.`;
+      s += `, and ${to} was up: it answered ${ctl.from} in ${older ? "that" : "this"} run.`;
     } else {
       s += ".";
     }
@@ -290,7 +294,7 @@ function PanelBody({ says }) {
 // own for the picked cell: the page does, so the pick survives new
 // results by its key, and the panel closes when the key is gone.
 export function Matrix({ view, run, all, older, offline, cell, onPick }) {
-  const m = matrixOf(view, run);
+  const m = matrixOf(view, run, older);
   const panel = useRef(null);
   const picked = m.kind === "table" && cell && m.rows.some((r) =>
     r.cells.some((c) => !c.self && c.key === cell)) ? cell : null;
@@ -306,7 +310,7 @@ export function Matrix({ view, run, all, older, offline, cell, onPick }) {
     for (const r of m.rows) {
       const c = r.cells.find((x) => !x.self && x.key === picked);
       if (c) {
-        says = cellSays(view, { ...c.cell, from: r.name, to: c.col.to, port: c.col.port, protocol: c.col.protocol }, all);
+        says = cellSays(view, { ...c.cell, from: r.name, to: c.col.to, port: c.col.port, protocol: c.col.protocol }, all, older);
         break;
       }
     }

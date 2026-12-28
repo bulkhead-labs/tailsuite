@@ -23,6 +23,10 @@ def names(rules, joiner):
     return rules[0] if len(rules) == 1 else ", ".join(rules[:-1]) + joiner + rules[-1]
 
 
+def lower_first(s):
+    return s[0].lower() + s[1:]
+
+
 def check_case(c, got):
     def same(what, have, want):
         check(have == want, "%s: %s = %r, want %r" % (c["name"], what, have, want))
@@ -30,9 +34,10 @@ def check_case(c, got):
     allows = c["allows"] or {}
     unknown = set(allows) - set(got["paths"])
     check(not unknown, "%s: paths never asked: %s" % (c["name"], unknown))
+    ends = {}
     for path, g in got["paths"].items():
         want = allows.get(path, "")
-        sure = [want] if want and not want.endswith(("?", " if")) else []
+        sure = want.split(", ") if want and not want.endswith(("?", " if")) else []
         cond = [want[:-3]] if want.endswith(" if") else []
         may = [want[:-1]] if want.endswith("?") else cond
         for state, yes, no in (
@@ -49,19 +54,42 @@ def check_case(c, got):
         check(not other or (other[0] == "Other rules for laptop and %s:" % path.split(":")[0]
                             and not set(other[1]) & set(sure + may)),
               "%s: other rules for %s = %r" % (c["name"], path, other))
-        ends = (" %s allows it." % sure[0].capitalize() if sure
-                else " tailsuite can't say whether %s allows it." % may[0] if may
-                else " No rule on the page explains it.")
-        for k in ("denied", "both"):
-            if g[k] is not None:
-                check(g[k].endswith("." + ends), "%s: failed deny (%s) of %s = %r, want it to end %r"
-                      % (c["name"], k, path, g[k], ends))
+        ends[path] = ("%s%s it." % (names(sure, " and ").capitalize(), " allow" if len(sure) > 1 else " allows") if sure
+                      else "tailsuite can't say whether %s allows it." % may[0] if may
+                      else "No rule on the page explains it.")
+        to, on = path.split(":")
+        port, protocol = on.split("/")
+        did = ("laptop pinged %s." % to if protocol == "icmp"
+               else "laptop connected to %s on %s %s." % (to, protocol.upper(), port))
+        why = (" Tailscale lets a ping through when any rule opens anything from laptop to %s." % to
+               if protocol == "icmp" else "")
+        same("failed deny of " + path, g["denied"], "%s %s%s" % (did, ends[path], why))
+        if g["both"] is not None:
+            same("failed deny of TCP and UDP, over " + path, g["both"],
+                 "%s %s %s was blocked." % (did, ends[path], "UDP" if protocol == "tcp" else "TCP"))
         # A conditional grant beside a sure one is still named on a test.
         extra = [r for r in g["allowed"] if r not in sure + cond]
         check(all(r in g["allowed"] for r in sure + cond) and all(
             "condition is met" in c["says"][[x["id"] for x in c["view"]["rules"]].index(r)] for r in extra),
               "%s: a test of %s names %r, want %r" % (c["name"], path, g["allowed"], sure + cond))
-    same("policy with no test", got["only"], c["only"] or [])
+    # When both protocols got through, a rule for one isn't named for the other.
+    for path, g in got["paths"].items():
+        if g["through"] is None:
+            continue
+        tcp, udp = ends[path], ends[path.replace("/tcp", "/udp")]
+        to, port = path.split("/")[0].split(":")
+        same("failed deny, both through, " + path, g["through"], "laptop connected to %s on port %s (TCP and UDP). %s" % (
+            to, port, tcp if tcp == udp else "On TCP, %s On UDP, %s" % (lower_first(tcp), lower_first(udp))))
+    only = c["only"] or []
+    same("policy with no test", got["only"], only)
+    # A ping covers what a rule for ICMP opens, and nothing else.
+    same("policy with no test, after pings", got["onlyAfterPings"],
+         [x.split(" · ")[0] for x in only if " ping " not in x])
+    for line in got["lines"]:
+        to = line.split()[-1]
+        verbs = [v for v, says in (("connect to", ("connect to %s " % to, "capability on %s " % to)),
+                                   ("ping", ("ping %s " % to,))) if any(x in o for o in only for x in says)]
+        same("map line", line, "laptop should %s %s" % (" and ".join(verbs), to))
     same("rule words", got["says"], c["says"])
     for rule, ref in zip(c["view"]["rules"], got["refs"]):
         check(("condition is met" in ref) == bool(rule.get("condition")),

@@ -5,6 +5,12 @@
 # Usage:
 #   scripts/journey.sh [--engine headscale|tailscale] [--record-fixtures]
 #   scripts/journey.sh --installed-bin /path/to/tailsuite [--engine ...] [--record-fixtures]
+#   scripts/journey.sh --action
+#
+# --action runs the GitHub Action's own steps on synthetic pull requests
+# instead (decision 0052), with the snapshot binary in place of the release
+# it would install. With --installed-bin nothing is replaced: the Action
+# installs the release that action/version names.
 #
 # The default builds a GoReleaser snapshot, checks checksums.txt, checks the
 # binary's snapshot version and both embedded Linux agents, and runs the
@@ -19,11 +25,12 @@ fail() {
 }
 
 usage() {
-  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 engine=headscale
 record=0
+action=0
 installed_bin=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -38,6 +45,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --record-fixtures)
       record=1
+      shift
+      ;;
+    --action)
+      action=1
       shift
       ;;
     --installed-bin)
@@ -64,6 +75,9 @@ case "$engine" in
 esac
 if [ "$record" = 1 ] && [ "$engine" != tailscale ]; then
   fail "--record-fixtures is for --engine tailscale"
+fi
+if [ "$action" = 1 ] && [ "$engine" != headscale ]; then
+  fail "--action always runs headscale"
 fi
 if [ "$engine" = tailscale ]; then
   if [ -z "${TAILSCALE_OAUTH_CLIENT_ID:-}" ] || [ -z "${TAILSCALE_OAUTH_CLIENT_SECRET:-}" ]; then
@@ -121,6 +135,15 @@ else
   printf '%s\n' "$version_out" | grep -Fqx 'node agent: linux/amd64, linux/arm64' >/dev/null 2>&1 \
     || fail "snapshot binary does not embed both Linux node agents"
   printf 'journey: verified snapshot %s and both embedded agents\n' "$version"
+fi
+
+if [ "$action" = 1 ]; then
+  if [ -n "$installed_bin" ]; then
+    TAILSUITE_ACTION_RELEASED=1
+    export TAILSUITE_ACTION_RELEASED
+  fi
+  TAILSUITE_BIN="$bin" go test -count=1 -timeout 30m -tags journey -v ./internal/ghaction/ || fail "the Action's tests failed"
+  exit 0
 fi
 
 report_dir=${TAILSUITE_JOURNEY_REPORT_DIR:-$root/.tmp/journey}

@@ -34,6 +34,12 @@ doesn't change. The page's view gains `reads`, below.
 - **No protocol means TCP and UDP.** Tailscale's docs say so for ACLs, and say
   a grant's also implies ICMP (checked 2026-12-27); neither means SCTP. The
   page claims only TCP and UDP.
+- **Any rule that opens anything between two devices lets a ping through**
+  ([0049](0049-udp-and-icmp-probes.md)), so a ping test names them all. If
+  only a rule that can't be read, or one with a condition, joins the two, the
+  page says it can't tell. An app capability opens nothing.
+- **A deny that both protocols got through names each one's own rules**: "On
+  TCP, grant 1 allows it. On UDP, no rule on the page explains it."
 - **What can't be read is said, not guessed.** One entry the planner can't read
   leaves the whole rule unread: it draws nothing, and its words say what
   couldn't be read. A path that rule might allow says "tailsuite can't say
@@ -41,7 +47,9 @@ doesn't change. The page's view gains `reads`, below.
   (`srcPosture`, `defaultSrcPosture`, `via`) and one that names something that
   could be either device, such as an IP set, get the same words.
 - **"In the policy, with no test" names a rule only when it opens the whole
-  port or range listed**, where any overlap used to do.
+  port or range listed**, where any overlap used to do. ICMP has no ports, so
+  a rule for it reads "laptop can ping server", once, and a test that pings
+  covers it.
 
 ### Cells and the section
 
@@ -62,7 +70,8 @@ doesn't change. The page's view gains `reads`, below.
   - no cells and not skipped: "No path to check: that takes two devices, and
     a `listen:` entry in `lab.yaml`."
 - **An older result with a run on, failed or stopped** keeps the table,
-  labelled "From the run before this one". A disconnected page keeps it,
+  labelled "From the run before this one", and the section then says "that
+  run", never "this run". A disconnected page keeps it,
   labelled "The page is disconnected, so this may be out of date". A run that
   skipped the matrix never keeps the last full run's table.
 - **A refused `tofu/`, results taken back or no time left** keeps the table:
@@ -76,10 +85,12 @@ picking it again closes it.
 
 - **The traffic**: what the probe saw (an open path reached the target by its
   own name; a closed path says the target's filter admits nothing from the
-  source, and how the positive control answered, including when it was the
+  source on that protocol and port, since the other protocol may be open, and
+  how the positive control answered, including when it was the
   target itself).
 - **Not tested**: the lab can't say whether the path is open or closed, then
-  the cause's title, text and what would prove it.
+  the cause's title, text and what would prove it. A path isn't a test, so
+  these never speak of one.
 - **The rules** for the pair, port and protocol come under the traffic,
   worded with an ACL's protocol too. A closed cell with none lists the pair's
   other rules, whose own words give their ports and protocols. "Not tested" never says "No rule allows
@@ -114,14 +125,15 @@ picking it again closes it.
 - **`TestMatrixOnThePage`** reads both templates in a browser: the 12
   positions on `startup` (3 open, 4 closed, 2 not tested, 3 same device) and
   the 9 open on `wide-open`, every no-table state, each cause, picking a cell,
-  keyboard and phone width in light and dark, TCP and UDP on one port, rules
+  keyboard and phone width in light and dark, TCP and UDP on one port (one
+  open, one closed, one not tested), rules
   and REFUSED-test notes matched by protocol, and no console error on either
   template's two pages.
 - **`TestTheViewReadsRules` and `TestRuleWordsOnThePage`** share one table of
   policies: grants and ACLs with `*`, a port, a range, a list, protocols by
   name, by number, in uppercase and unknown, SCTP, ICMP, conditions and an IP
   set. The first checks what the view reads. The second checks, in the browser,
-  every place the page names a rule, over 26 paths a policy. The page ignoring
+  every place the page names a rule, over 26 paths a policy, pings included. The page ignoring
   protocols, an unsure rule counted as allowing, and only the first port of a
   list being read were each planted, and caught.
 - **The six faults planted** were each caught by that test: REFUSED shown as

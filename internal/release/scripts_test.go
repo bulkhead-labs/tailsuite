@@ -1,6 +1,7 @@
 package release
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"os"
@@ -210,8 +211,10 @@ exit 1
 	}
 }
 
-func TestReleasePreflightChecksTapInstallation(t *testing.T) {
-	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "release-preflight.sh"))
+// The preflight runs before anything is published: the tap's token opens the
+// tap alone, and the Action at this commit installs this release.
+func TestReleasePreflight(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "..", "scripts", "release-preflight.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +227,12 @@ func TestReleasePreflightChecksTapInstallation(t *testing.T) {
 		token           string
 		wantErr         bool
 		wantInstallCall bool
+		// action is what action/version says, when it isn't the tag.
+		action  string
+		wantOut string
 	}{
+		{name: "an Action for another release fails", repos: tap, token: "tap-token", action: "v1.2.2", wantErr: true, wantOut: "action/version says v1.2.2, not v1.2.3"},
+		{name: "an Action for no release fails", repos: tap, token: "tap-token", action: "latest", wantErr: true, wantOut: "action/version says latest"},
 		{name: "exactly the tap repo passes", repos: tap, token: "tap-token", wantInstallCall: true},
 		{name: "an extra repo fails", repos: tap + "\nbulkhead-labs/other", token: "tap-token", wantErr: true, wantInstallCall: true},
 		{name: "another repo fails", repos: "bulkhead-labs/other", token: "tap-token", wantErr: true, wantInstallCall: true},
@@ -234,8 +242,17 @@ func TestReleasePreflightChecksTapInstallation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			fakebin := filepath.Join(root, "fakebin")
-			if err := os.MkdirAll(fakebin, 0o700); err != nil {
-				t.Fatal(err)
+			script := filepath.Join(root, "scripts", "release-preflight.sh")
+			action := cmp.Or(tc.action, "v1.2.3")
+			for _, dir := range []string{fakebin, filepath.Dir(script), filepath.Join(root, "action")} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for name, content := range map[string]string{script: string(source), filepath.Join(root, "action", "version"): action + "\n"} {
+				if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			logPath := filepath.Join(root, "gh.log")
 			writeExecutable(t, filepath.Join(fakebin, "gh"), `#!/bin/sh
@@ -309,6 +326,9 @@ exit 1
 				}
 			} else if runErr != nil {
 				t.Fatalf("preflight failed: %v\n%s", runErr, out)
+			}
+			if !strings.Contains(string(out), tc.wantOut) {
+				t.Errorf("preflight said %q, want %q", out, tc.wantOut)
 			}
 			if tc.wantInstallCall {
 				logBytes, err := os.ReadFile(logPath)

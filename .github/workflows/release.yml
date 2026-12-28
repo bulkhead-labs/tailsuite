@@ -123,6 +123,8 @@ jobs:
           if [ "$RUNNER_OS" = "Linux" ]; then
             export TAILSUITE_JOURNEY_REPORT_DIR="$work/journey"
             nix develop .#default --command sh scripts/journey.sh --installed-bin "$work/bin/tailsuite"
+            # The Action as users run it: it installs this release itself (0052).
+            nix develop .#default --command sh scripts/journey.sh --action --installed-bin "$work/bin/tailsuite"
             curl -fsSL --proto '=https' --tlsv1.2 --retry 2 \
               "https://github.com/bulkhead-labs/tailsuite/releases/download/${tag}/digests.txt" -o "$work/digests.txt"
             digest_ref=$(grep -Ex 'ghcr\.io/bulkhead-labs/tailsuite@sha256:[0-9a-f]{64}' "$work/digests.txt" || true)

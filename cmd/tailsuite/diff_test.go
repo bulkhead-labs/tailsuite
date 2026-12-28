@@ -35,15 +35,23 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 // asked, and commits it.
 func committed(t *testing.T, template string, change func(dir string)) string {
 	t.Helper()
+	return committedIn(t, func(dir string) {
+		if code, _, errOut := runCmd(t, "init", "--template", template, dir); code != 0 {
+			t.Fatalf("init: exit %d: %s", code, errOut)
+		}
+	}, change)
+}
+
+// committedIn is committed for a project that fill writes.
+func committedIn(t *testing.T, fill, change func(dir string)) string {
+	t.Helper()
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	gitIn(t, repo, "init", "-q", "-b", "main")
 	dir := filepath.Join(repo, "net")
-	if code, _, errOut := runCmd(t, "init", "--template", template, dir); code != 0 {
-		t.Fatalf("init: exit %d: %s", code, errOut)
-	}
+	fill(dir)
 	if change != nil {
 		change(dir)
 	}
@@ -89,8 +97,8 @@ func laptopToDB(t *testing.T, dir string) {
 // answers, never what a lab would answer: TestDiff does, on real ones.
 type fakeLabs struct {
 	t *testing.T
-	// open are the paths each version's lab finds open, "laptop>db:5432"; the
-	// rest are closed.
+	// open are the paths each version's lab finds open, "laptop>db:5432", or
+	// "laptop>db:5432/udp"; the rest are closed.
 	open map[string][]string
 	// before, if set, runs in place of a version's lab until it returns nil.
 	before func(ctx context.Context, side string) error
@@ -113,8 +121,11 @@ func (f *fakeLabs) lab(ctx context.Context, v diffVersion, _ io.Writer) (*runner
 	}
 	m := &runner.Matrix{Summary: &runner.MatrixSummary{}, Skipped: v.matrix.Skipped}
 	for _, c := range v.matrix.Cells {
-		state := runner.CellClosed
-		if slices.Contains(f.open[side], fmt.Sprintf("%s>%s:%d", c.From, c.To, c.Port)) {
+		state, path := runner.CellClosed, fmt.Sprintf("%s>%s:%d", c.From, c.To, c.Port)
+		if c.Protocol != "tcp" {
+			path += "/" + c.Protocol
+		}
+		if slices.Contains(f.open[side], path) {
 			state = runner.CellOpen
 		}
 		m.Cells = append(m.Cells, runner.CellResult{From: c.From, To: c.To, Protocol: c.Protocol, Port: c.Port, Probe: c.Probe, State: state})
@@ -153,6 +164,17 @@ func TestDiffFollowsTheLabs(t *testing.T) {
 	if !slices.Equal(f.sides, []string{"base", "now"}) {
 		t.Errorf("the labs ran were %q, want the base's and then this version's", f.sides)
 	}
+	page := filepath.Join(t.TempDir(), "page.md")
+	if code, out, errOut := f.diff(t.Context(), dir, "--base", "HEAD", "--markdown", page); code != 0 || out != want {
+		t.Errorf("--markdown: exit %d\n%s\n%s", code, out, errOut)
+	}
+	if b, err := os.ReadFile(page); err != nil || !strings.HasPrefix(string(b), "## tailsuite: this change opens 1 path\n") || !strings.Contains(string(b), "OPENS   laptop -&gt; db on TCP 5432") {
+		t.Errorf("--markdown wrote %q, %v", b, err)
+	}
+	if code, out, _ := f.diff(t.Context(), dir, "--base", "HEAD", "--markdown", filepath.Join(page, "no")); code != exitCouldNotRun || out != "" {
+		t.Errorf("an unwritable --markdown: exit %d, %q", code, out)
+	}
+	f.sides, f.ran = f.sides[:2], f.ran[:2]
 	if !strings.Contains(errOut, "Comparing this version with HEAD (") {
 		t.Errorf("stderr doesn't say what's compared: %s", errOut)
 	}
@@ -206,6 +228,41 @@ func TestDiffClaimsOnlyWhatWasChecked(t *testing.T) {
 	const apart = "None of the 9 paths checked in both versions opens, 0 close, 9 unchanged. 3 more are declared only in this version (1 open)\n"
 	if code, out, errOut := f.diff(t.Context(), dir, "--base", "HEAD"); code != 0 || !strings.HasPrefix(out, apart) || !strings.Contains(out, "  open    laptop -> db on TCP 22 (admin port: SSH)\n") {
 		t.Errorf("declared: exit %d\n%s\n%s", code, out, errOut)
+	}
+}
+
+// One port over TCP and over UDP is two paths, in lab.yaml and in the answer.
+// A UDP listener that only this version has makes paths that nobody checked
+// in the base, and an open one of those doesn't open.
+func TestDiffTellsUDPFromTCP(t *testing.T) {
+	dir := committed(t, "wide-open", func(dir string) {
+		narrowed(t, dir)
+		rewrite(t, filepath.Join(dir, project.LabFile), "listen: [{ tcp: 5432 }]", "listen: [{ tcp: 5432 }, { udp: 5432 }]")
+	})
+	rewrite(t, filepath.Join(dir, project.PolicyFile), `"ip": ["tcp:5432"]`, `"ip": ["udp:5432"]`)
+	web := threeOpen[:2]
+	f := &fakeLabs{t: t, open: map[string][]string{"base": threeOpen, "now": append([]string{"server>db:5432/udp"}, web...)}}
+	const want = `1 path opens, 1 closes, 10 unchanged
+  OPENS   server -> db on UDP 5432
+  CLOSES  server -> db on TCP 5432 (admin port: Postgres)
+`
+	if code, out, errOut := f.diff(t.Context(), dir, "--base", "HEAD"); code != 0 || out != want {
+		t.Errorf("from TCP to UDP: exit %d\n%s\n%s", code, out, errOut)
+	}
+
+	rewrite(t, filepath.Join(dir, project.LabFile), "listen: [{ http: 80 }, { tcp: 9000 }]", "listen: [{ http: 80 }, { udp: 80 }, { tcp: 9000 }]")
+	f.open["now"] = append(f.open["now"], "laptop>server:80/udp")
+	const apart = `1 path opens, 1 closes, 10 unchanged. 3 more are declared only in this version (1 open)
+  OPENS   server -> db on UDP 5432
+  CLOSES  server -> db on TCP 5432 (admin port: Postgres)
+
+Declared only in this version, so there's nothing to compare with (new port: server UDP 80):
+  open    laptop -> server on UDP 80
+  closed  bobs-laptop -> server on UDP 80
+  closed  db -> server on UDP 80
+`
+	if code, out, errOut := f.diff(t.Context(), dir, "--base", "HEAD"); code != 0 || out != apart {
+		t.Errorf("a new UDP listener: exit %d\n%s\n%s", code, out, errOut)
 	}
 }
 

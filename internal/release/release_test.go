@@ -125,6 +125,37 @@ func TestRenderInstallScript(t *testing.T) {
 	}
 }
 
+func TestRenderUserWorkflow(t *testing.T) {
+	template, err := os.ReadFile(filepath.Join("..", "..", "action", "tailsuite-pr.yml.in"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const commit = "0123456789abcdef0123456789abcdef01234567"
+	out, err := RenderUserWorkflow(template, "v1.2.3", commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "- uses: bulkhead-labs/tailsuite/action@" + commit + " # v1.2.3\n"; strings.Count(string(out), want) != 1 {
+		t.Errorf("no line %q in\n%s", want, out)
+	}
+	if strings.Contains(string(out), "TAILSUITE_") {
+		t.Errorf("a marker is left:\n%s", out)
+	}
+	for name, c := range map[string]struct{ template, tag, commit string }{
+		"no v":           {string(template), "1.2.3", commit},
+		"latest":         {string(template), "latest", commit},
+		"a branch":       {string(template), "v1.2.3", "main"},
+		"a short commit": {string(template), "v1.2.3", commit[:12]},
+		"no marker":      {"name: x\n", "v1.2.3", commit},
+		"two uses":       {string(template) + string(template), "v1.2.3", commit},
+		"another marker": {string(template) + "# " + WorkflowCommitMarker + "\n", "v1.2.3", commit},
+	} {
+		if out, err := RenderUserWorkflow([]byte(c.template), c.tag, c.commit); err == nil {
+			t.Errorf("%s: rendered\n%s", name, out)
+		}
+	}
+}
+
 func TestRenderFormula(t *testing.T) {
 	tag := "v1.2.3"
 	sums := testChecksums(t, tag)
@@ -367,6 +398,9 @@ func TestCheckDistAndAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(names) != 39 {
+		t.Errorf("a release has %d files, and docs/architecture.md says 39", len(names))
+	}
 	if !slices.Equal(names, signed) {
 		t.Errorf("ReleaseAssets = %v, want %v", names, signed)
 	}
@@ -376,7 +410,7 @@ func TestCheckDistAndAssets(t *testing.T) {
 		"tailsuite_1.2.3_linux_amd64.tar.gz.slsaprovenance1.sigstore.json",
 		"tailsuite_1.2.3_linux_amd64.tar.gz.cyclonedx.sigstore.json",
 		"tailsuite_1.2.3_linux_amd64.tar.gz.sbom.json.sigstore.json",
-		"install.sh", "provenance.json", "digests.txt", "image.sbom.json", "image.provenance.json",
+		"install.sh", "tailsuite-pr.yml", "tailsuite-pr.yml.sigstore.json", "provenance.json", "digests.txt", "image.sbom.json", "image.provenance.json",
 	} {
 		if !slices.Contains(names, want) {
 			t.Errorf("release assets missing %s", want)

@@ -16,13 +16,15 @@ first) and [0044](0044-tofu-export-and-roundtrip.md) (`Compare` covers it).
   matter of traffic. Whether the policy is allow-all is a matter of what its
   file says. A policy can open every declared path and still have no
   allow-all rule.
-- **Three things show it**: the terminal, the JSON and the page. #143 will
-  too. `tailsuite diff` doesn't: it has a first line of its own, which counts
-  what changed, not what's open ([0051](0051-the-diff.md)).
+- **Four things show it**: the terminal, the JSON, the page, and the
+  Action's job page, which holds the terminal's text
+  ([0052](0052-the-github-action.md)). `tailsuite diff` doesn't: it has a
+  first line of its own, which counts what changed, not what's open
+  ([0051](0051-the-diff.md)).
 
 ## Decision
 
-After a run, all three say the same three lines. On `wide-open`:
+After a run, all four say the same three lines. On `wide-open`:
 
 > **All 9 paths checked are open.**
 > 4 devices. 3 of the open paths reach an admin port (Postgres, 5432).
@@ -39,7 +41,8 @@ On `startup`:
 - **One path is one cell of the matrix** (0048): one device reaching another
   on one port and protocol that `lab.yaml` declares. The lines read nothing
   else. TCP and UDP on one port are two paths, because a rule can open one
-  without the other.
+  without the other. A ping has no cell ([0049](0049-udp-and-icmp-probes.md)),
+  so it's never one of them.
 - **A cell that's neither `open` nor `closed` couldn't be proven.** It has
   its own number. It's never counted as closed, and with even one of them no
   sentence says "all" (0001). Nor does one say "the only open path": it's
@@ -83,7 +86,8 @@ and adds tailsuite's marker.
   narrowed run, which says what narrowed it. That's the value of `--run`, the
   labels of `--only` or of a profile's `only:` in `lab.yaml`, or the name of
   the one test the page was asked to run. A pull request can change
-  `lab.yaml`, so #143 must escape the line before it goes on a job page.
+  `lab.yaml`, so the job page escapes it, with the rest of the text
+  ([0052](0052-the-github-action.md)).
 - **Nothing else is quoted from the user's files.** A rule is "grant 1", as
   the page's list of rules calls it.
 - **They go first when a path was counted and no test failed.** A failed test
@@ -179,6 +183,14 @@ headscale 0.29.6, through the CLI:
 - **A listener nobody declared changes nothing.** Both tests open db:6379.
   On `wide-open`, laptop is first shown to reach it. It's the same nine cells
   and the same three lines.
+- **With UDP**, in the runner's own lab tests, on 0049's synthetic project (ten
+  paths, four of them over UDP):
+  - `TestTheProtocolsMatrix`: 3 of the 10 are open, two of those over UDP.
+    One is UDP 5432, and only TCP's 5432 is said to reach an admin port;
+  - `TestAClosedUDPPortIsNeverADeny`: with nothing listening on UDP, those
+    four are the ones that "couldn't be proven";
+  - `TestAllowAllOpensUDP`: under an allow-all grant all ten are open, so the
+    traffic agrees with the claim over UDP too.
 
 `TestHeadlineOnThePage` reads the page in a browser, on both templates, in
 light and dark, at 1280 and 390 px. The user journey checks both templates'
@@ -196,7 +208,10 @@ One at a time, in a copy of the code. Each was caught:
 | REFUSED left out of the total | `TestHeadlineTitle`, `TestHeadlineDetail`, `TestHeadlineOnTheTemplates`, `TestHeadlineWhenAllIsRefused`, `TestHeadlineJSON` |
 | `[]` read as a missing section | `TestAllowAll` |
 | `srcPosture` ignored | `TestAllowAll` |
-| UDP 5432 counted as an admin path | `TestAdminPort`, `TestHeadlineCountsByProtocol` |
+| UDP 5432 counted as an admin path | `TestAdminPort`, `TestHeadlineCountsByProtocol`, `TestHeadlineOverUDP` |
+| TCP and UDP on one port counted as one path | `TestHeadlineOverUDP` |
+| A UDP path that wasn't proven counted as closed | `TestHeadlineOverUDP` |
+| A rule for every TCP port read as allow-all | `TestAllowAll`, `TestHeadlineOverUDP` |
 | These lines first after a failed test | `TestHeadlineOrder` |
 | One word changed on the page only | `TestHeadlineOnThePage` |
 

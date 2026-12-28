@@ -38,7 +38,7 @@ func TestCellState(t *testing.T) {
 		"blocked past a rule left out":           {blocked, ruleLeftOut, CellRefused, "engine"},
 		"blocked, with no control":               {HalfResult{Saw: sawBlocked, Outcome: timeout}, suite.Needs{}, CellUnknown, "control-dead"},
 		"blocked, with a dead control":           {HalfResult{Saw: sawBlocked, Outcome: timeout, Control: dead}, suite.Needs{}, CellUnknown, "control-dead"},
-		"no probe yet":                           {HalfResult{Saw: sawUnknown, Cause: "no-probe", Issue: 56}, suite.Needs{}, CellUnknown, "no-probe"},
+		"no probe yet":                           {HalfResult{Saw: sawUnknown, Cause: "no-probe", Issue: 59}, suite.Needs{}, CellUnknown, "no-probe"},
 		"a failed probe past a rule left out":    {unknown("probe-error"), ruleLeftOut, CellRefused, "engine"},
 		"a dead control past a rule left out":    {HalfResult{Saw: sawUnknown, Cause: "control-dead", Control: dead}, ruleLeftOut, CellRefused, "engine"},
 		"something new, that no state is due to": {HalfResult{Saw: "something-new"}, suite.Needs{}, CellUnknown, ""},
@@ -600,7 +600,7 @@ func startupMatrix() *Matrix {
 	reached := func(peer string) *agent.ProbeResult {
 		return &agent.ProbeResult{Outcome: agent.Success, Connected: true, Peer: peer, Connect: ms(2), Total: ms(3)}
 	}
-	noRoute := &agent.ProbeResult{Outcome: agent.Error, Detail: "connect: network is unreachable", Total: ms(1)}
+	noRoute := &agent.ProbeResult{Outcome: agent.Error, NoRoute: true, Detail: "network is unreachable through tailscale0", Total: ms(1)}
 	open := func(from, to string, port int, probe string) CellResult {
 		return CellResult{From: from, To: to, Protocol: "tcp", Port: port, Probe: probe, State: CellOpen, Outcome: reached(to)}
 	}
@@ -643,9 +643,9 @@ func TestMatrixJSON(t *testing.T) {
 		`{"from":"bobs-laptop","to":"db","protocol":"tcp","port":5432,"probe":"tcp","state":"REFUSED","cause":"engine",` +
 		`"reason":"blocked, but headscale's copy of the policy leaves out /grants/2 (ip-sets): it names an IP set (ipset:office), which headscale has no section for",` +
 		`"refusals":[{"engine":"headscale","capability":"ip-sets","rule":"/grants/2","change":"leaves out"}],` +
-		`"outcome":{"outcome":"error","detail":"connect: network is unreachable","connected":false,"total":"1ms"}},` +
+		`"outcome":{"outcome":"error","detail":"network is unreachable through tailscale0","no_route":true,"connected":false,"total":"1ms"}},` +
 		`{"from":"laptop","to":"db","protocol":"tcp","port":5432,"probe":"tcp","state":"closed",` +
-		`"outcome":{"outcome":"error","detail":"connect: network is unreachable","connected":false,"total":"1ms"},` +
+		`"outcome":{"outcome":"error","detail":"network is unreachable through tailscale0","no_route":true,"connected":false,"total":"1ms"},` +
 		`"control":{"from":"server","alive":true,"outcome":{"outcome":"success","connected":true,"peer":"db","connect":"2ms","total":"3ms"}}},` +
 		`{"from":"server","to":"db","protocol":"tcp","port":5432,"probe":"tcp","state":"open",` +
 		`"outcome":{"outcome":"success","connected":true,"peer":"db","connect":"2ms","total":"3ms"}}` +
@@ -727,22 +727,21 @@ FAIL
 	// Long lists are cut, and counted; the reason is said once.
 	run.Matrix = &Matrix{}
 	for i := range 10 {
-		c := newCell(path(fmt.Sprintf("n%02d>db:53", i)))
-		c.Protocol = "udp"
-		c.notProven("no-probe", "there's no udp probe yet (#56)")
+		c := newCell(path(fmt.Sprintf("n%02d>db:53/udp", i)))
+		c.notProven("target-refused", "port unreachable came back")
 		run.Matrix.Cells = append(run.Matrix.Cells, c)
 	}
 	run.Matrix.count()
 	out = text(run)
 	for _, want := range []string{
 		"  db:53/udp  UNKNOWN from n00, n01, n02, n03, n04, n05, n06, n07 and 2 more\n",
-		"  UNKNOWN n07 → db:53/udp\n          and from 2 more\n          there's no udp probe yet (#56)\n",
+		"  UNKNOWN n07 → db:53/udp\n          and from 2 more\n          port unreachable came back\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
 	}
-	if n := strings.Count(out, "#56"); n != 2 { // once for the sample's own test
+	if n := strings.Count(out, "port unreachable"); n != 1 {
 		t.Errorf("the reason is said %d times:\n%s", n, out)
 	}
 	// A run that proved paths but no test says so.
@@ -792,6 +791,8 @@ func TestMatrixProbesOnePathPerPairFirst(t *testing.T) {
 		"both ways are one pair":          {[]suite.Cell{path("a>b:1"), path("b>a:1"), path("b>a:2")}, [2][]int{{0}, {1, 2}}},
 		"each pair has its own":           {[]suite.Cell{path("a>b:1"), path("a>c:1"), path("c>b:1"), path("c>a:1")}, [2][]int{{0, 1, 2}, {3}}},
 		"one that isn't probed waits":     {[]suite.Cell{path("a>b:1", conditionRemoved), path("b>a:1"), path("a>b:2")}, [2][]int{{1}, {0, 2}}},
+		"TCP and UDP are one pair":        {[]suite.Cell{path("a>b:1"), path("a>b:1/udp"), path("b>a:1/udp")}, [2][]int{{0}, {1, 2}}},
+		"UDP can go first":                {[]suite.Cell{path("a>b:1/udp"), path("a>b:2"), path("b>a:1")}, [2][]int{{0}, {1, 2}}},
 		"past a rule left out, it can go": {[]suite.Cell{path("a>b:1", ruleLeftOut), path("b>a:1")}, [2][]int{{0}, {1}}},
 	} {
 		if got := waves(newMatrix(&suite.Matrix{Cells: c.cells}).Cells); !reflect.DeepEqual(got, c.want) {

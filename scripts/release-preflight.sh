@@ -22,6 +22,11 @@ printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail "tag ${tag} 
 [ -n "${HOMEBREW_TAP_TOKEN:-}" ] || fail "HOMEBREW_TAP_TOKEN is not set (the GitHub App token; decision 0047)"
 [ -n "${GHCR_TOKEN:-}" ] || fail "GHCR_TOKEN is not set in the release environment (a classic PAT owned by the tag pusher; decision 0047)"
 
+# The Action at this commit installs the release that action/version names,
+# so it must be this one (decision 0052).
+action_version=$(cat "$(dirname -- "$0")/../action/version") || fail "action/version can't be read"
+[ "$action_version" = "$tag" ] || fail "action/version says ${action_version}, not ${tag}: set it on main before the tag"
+
 head=$(git rev-parse HEAD)
 [ "$head" = "$GITHUB_SHA" ] || fail "checked-out commit ${head} is not GITHUB_SHA ${GITHUB_SHA}"
 tag_commit=$(git rev-parse "refs/tags/${tag}^{commit}" 2>/dev/null) || fail "tag ${tag} is missing from the checkout"

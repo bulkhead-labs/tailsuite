@@ -132,9 +132,9 @@ where they apply. Update it in the same pull request as any change to it.
 | **Planner** | `TailnetModel + LabConfig → LabPlan` | Pure and deterministic. It chooses one representative node per equivalence class, the networks and the listeners. It computes each test's needs, and calls the chosen engine's `Lower`, which returns a patch on the user's file that records every rewrite | [0014](decisions/0014-tailnet-model-and-project-layout.md), [0016](decisions/0016-engine-interface-capabilities.md), [#22](https://github.com/bulkhead-labs/tailsuite/issues/22) |
 | **Engines** | `Capabilities()`, `Lower(model)`, `Start(plan)`; the lab: `CompiledFilter(node)`, `Teardown()`. Both engines also have `Attach`, which reopens a lab another process started; headscale's has `Apply` and both have `StillHolds`, which checks no other process replaced the policy since ([0030](decisions/0030-the-cli.md), [0043](decisions/0043-tailscale-engine-and-cleanup.md)) | **Built:** headscale 0.29.6 (`internal/engine/headscale`): its own internal network, TLS from the run's own CA, its embedded DERP server, the policy set through its CLI with no restart. Its copy of the policy leaves out what headscale can't take, and records each change; role autogroups are lowered to lab.yaml's roles; pinned addresses aren't honoured there yet (#67). **Built:** the Tailscale throwaway-tailnet engine (`internal/engine/tailscale`, 0043): one API-only tailnet named `tailsuite-<runID>` per run, created and always deleted by the engine (leaks from a killed process are cleaned up by the nightly `tailsuite-cleanup` job, 6 h default minimum age configurable by `TS_CLEANUP_MIN_AGE`, strict prefix, and explicit required protection of the original tailnet by ID/name; age is not a lab-lifetime bound); users lowered to one tag each with every rewrite recorded; the 0021 validate gate; tagged ephemeral keys on stdin, kernel-TUN nodes under the node agent with `--no-logs-no-support`, `CheckKernelTUN` on every node, pinned IPv4 by API, tags verified per node; policy applied through OpenTofu from tailsuite's run directory; 60 s readiness wait; `tailscale`-tagged integration tests skip without the test organization's credentials. Later: NetBird. Each declares every capability as native, lowered (by a rewrite that's exact for every test it touches) or refused. Lowering is pure, and every test an inexact rewrite would touch is REFUSED. `Start` returns once every node's filter holds the apply's readiness marker, each node knows its own DERP region, and every peer its filters call for is online with one | [0002](decisions/0002-two-engines.md), [0016](decisions/0016-engine-interface-capabilities.md), [0021](decisions/0021-empty-grants-and-the-marker-on-tailscale.md), [0025](decisions/0025-headscale-engine.md), [0043](decisions/0043-tailscale-engine-and-cleanup.md) |
 | **Sandbox** | `CreateNetwork`, `StartNode`, `Exec`, `Teardown`; `sandbox.Run` tears down however a run ends. Docker's `Attach` and `Nodes` reopen a running run | **Built:** Docker, through the official client (Podman through the same API). It follows the current Docker context as the `docker` CLI does (`DOCKER_HOST`, `DOCKER_CONTEXT`, `currentContext`, then the default socket); TLS and `ssh://` contexts are refused with an error naming the context, and a failed connection names the host and context tried. Every resource is named and labelled with its run's ID, so teardown works after a crash. Lab networks are internal unless an engine needs the internet: no route out, and on Docker 28+ (API 1.48+) no address on the host either, using isolated gateway mode; older Docker engines and Podman still let nodes reach the host through the network's gateway, and `up` and `test` warn where a lab starts (#54, [0042](decisions/0042-sandbox-isolated-gateway.md)). Docker Engines whose internal networks leak DNS (CVE-2024-29018) are refused; Podman isn't checked. Tailnet nodes get a kernel TUN device. Userspace mode is refused before start, and `CheckKernelTUN` catches it on a running node; both engines call it on every tailnet node. Later: a VM driver (Lima) and real macOS or Windows nodes for verify runs | [0003](decisions/0003-docker-one-container-per-node.md), [0009](decisions/0009-os-mimicry.md), [0019](decisions/0019-docker-sandbox.md), [0042](decisions/0042-sandbox-isolated-gateway.md) |
-| **Node agent** | Each tailsuite process opens its own sessions through the sandbox's exec channel (newline-delimited JSON), never over a network, so never the tailnet. `set_listeners` declares a node's whole set of listeners | **Built:** `tailsuite-agent`, a small stdlib-only binary and each node's entrypoint, running the node's own command under it. It owns the node's listeners, so they outlive sessions, and `up` and `test` share them. TCP and HTTP listeners name their node; TCP and HTTP probes have four outcomes that are never merged: success, refused, timeout (what a filter drop looks like), error | [0019](decisions/0019-docker-sandbox.md), [0020](decisions/0020-node-agent.md) |
-| **Tests** | YAML files in `tests/`, plus the policy's own `tests` and `sshTests`; the built-artifact user journey in `internal/journey` / `scripts/journey.sh` | **Built** (`internal/suite`, `internal/runner`, [0026](decisions/0026-test-runner.md)), run by `tailsuite test` or from the page on the lab `up` holds ([0038](decisions/0038-page-runs.md)). The user-journey suite and the headscale PR / Tailscale nightly tiers are built ([0046](decisions/0046-journey-suite-and-ci-triggers.md)); its pending steps stay explicitly SKIPPED/unproven. A test names devices or identities (every matching device), probes the real protocol, and expects allow, deny or, for SSH, check. The planner computes each test's needs, and turns a missing capability into REFUSED or UNKNOWN before anything runs. Every deny gets a positive control. Labels and profiles choose what runs where; the page can run the suite, a profile or one test by exact name. After the tests, a run probes the **reachability matrix**: every ordered pair of different devices on every port `lab.yaml` declares ([0048](decisions/0048-matrix-run.md), [below](#the-reachability-matrix)). `runner.Compare` compares two runs' structured results, the matrix included, for the round-trip check ([0044](decisions/0044-tofu-export-and-roundtrip.md)) | [0015](decisions/0015-test-file-labels-profiles.md), [0016](decisions/0016-engine-interface-capabilities.md), [0026](decisions/0026-test-runner.md), [0044](decisions/0044-tofu-export-and-roundtrip.md), [0048](decisions/0048-matrix-run.md) |
-| **Outputs** | Reporters and writers | **Built:** text, JSON and JUnit (`internal/runner`), through `tailsuite test --json` and `--junit`. The text, the JSON and the page carry the reachability matrix ([0048](decisions/0048-matrix-run.md), [0054](decisions/0054-the-matrix-on-the-page.md), [below](#on-the-page)); JUnit has only the tests. The text, the JSON and the page all carry the headline: open paths, admin ports and whether the policy is allow-all, above everything else unless a test failed ([0050](decisions/0050-the-headline.md), [below](#the-headline)). `tailsuite diff` compares two versions' matrices, as text or JSON ([0051](decisions/0051-the-diff.md), [below](#the-diff)); the page doesn't show it (M6, #34). The local UI (`internal/ui`, [0031](decisions/0031-the-local-ui-built.md), [0036](decisions/0036-intents-first-verdict-and-map.md)) leads with the verdict, under those lines: its own headline and tally of intents (one row per test and device pair on one port), Failed, **What can reach what** (the matrix table, [below](#on-the-page)), "Couldn't be tested here" grouped by cause with what would prove each, Held, then "In the policy, with no test". Each row's plain sentence leads ("laptop should not connect to db on TCP 5432"); its verdict is "The block held / failed" or "The allow held / failed", with PASS, FAIL, UNKNOWN and REFUSED only as small grey tags that are keyboard-focusable and explain themselves on hover or focus. The view carries the planned suite and the policy's rules and paths; results merge by test name and arrive over Server-Sent Events, the same JSON as `tailsuite test --json`. The page lists the policy's rules in plain words with their comments and "Not in this lab" notes for entries it can't draw, includes undrawn or Missing rules in "In the policy, with no test", and lets picking a rule light its lines; rows and picked lines name their rules. The map sits beside the list (under the headline when narrow): arrows where devices should connect, walls where they should not in shape; color and stroke are only the verdict (solid green held, solid red failed, dashed amber not tested, dotted grey policy-only or before a run). Chips are one per port and verdict, with ×n when rows share one; policy-only ports ride as grey chips; picking a line or device filters the piles, lines and devices are keyboard buttons (Enter or Space), and hovering a row lights its line. The map lays itself out deterministically with cycles broken for ranking only, and has no drag or zoom. Rules, refusals and test comments say what they mean in plain words; causes come from structured fields, never parsed prose, and a pair with several refusal reasons lists all of them in its group. The page also has the Run bar ([0038](decisions/0038-page-runs.md)): Run the tests, a profile picker that lists engines this lab can't run but disables them (unless the lab runs an engine no profile names, when all run on that engine, 0043), Stop, a count while a run is on ("Probing 3 of 16", the tests' pairs and the matrix's paths together) with no per-row verdicts, the run's warnings, and "Run this test" in each opened row. A page run goes through the same `runSuite` path as `tailsuite test`, saves `results.json`, and sends a rebuilt view from the project it loaded. A new results file from a terminal run refreshes the view from the project before its results are sent ([0039](decisions/0039-view-refresh-on-results.md)). Later: a PR comment; a policy file, a checklist, OpenTofu | [0015](decisions/0015-test-file-labels-profiles.md), [0017](decisions/0017-local-ui.md), [0036](decisions/0036-intents-first-verdict-and-map.md), [0038](decisions/0038-page-runs.md), [0039](decisions/0039-view-refresh-on-results.md), [0051](decisions/0051-the-diff.md), [0054](decisions/0054-the-matrix-on-the-page.md) |
+| **Node agent** | Each tailsuite process opens its own sessions through the sandbox's exec channel (newline-delimited JSON), never over a network, so never the tailnet. `set_listeners` declares a node's whole set of listeners | **Built:** `tailsuite-agent`, a small stdlib-only binary and each node's entrypoint, running the node's own command under it. It owns the node's listeners, so they outlive sessions, and `up` and `test` share them. TCP, HTTP and UDP listeners name their node; TCP, HTTP, UDP and ICMP probes have four outcomes that are never merged: success, refused, timeout (what a filter drop looks like), error. A UDP answer carries the probe's own random value, and every UDP probe has a source port the node never used before. A ping uses Linux's unprivileged ping sockets, and the target's kernel answers it. A probe names the interface it has to go through (`tailscale0`), and isn't sent when the node's route leads anywhere else | [0019](decisions/0019-docker-sandbox.md), [0020](decisions/0020-node-agent.md), [0049](decisions/0049-udp-and-icmp-probes.md) |
+| **Tests** | YAML files in `tests/`, plus the policy's own `tests` and `sshTests`; the built-artifact user journey in `internal/journey` / `scripts/journey.sh` | **Built** (`internal/suite`, `internal/runner`, [0026](decisions/0026-test-runner.md)), run by `tailsuite test` or from the page on the lab `up` holds ([0038](decisions/0038-page-runs.md)). The user-journey suite and the headscale PR / Tailscale nightly tiers are built ([0046](decisions/0046-journey-suite-and-ci-triggers.md)); its pending steps stay explicitly SKIPPED/unproven. A test names devices or identities (every matching device), probes the real protocol (TCP, HTTP, UDP or a ping so far, [0049](decisions/0049-udp-and-icmp-probes.md)), and expects allow, deny or, for SSH, check. The planner computes each test's needs, and turns a missing capability into REFUSED or UNKNOWN before anything runs. Every deny gets a positive control, over its own protocol. Labels and profiles choose what runs where; the page can run the suite, a profile or one test by exact name. After the tests, a run probes the **reachability matrix**: every ordered pair of different devices on every port `lab.yaml` declares ([0048](decisions/0048-matrix-run.md), [below](#the-reachability-matrix)). `runner.Compare` compares two runs' structured results, the matrix included, for the round-trip check ([0044](decisions/0044-tofu-export-and-roundtrip.md)) | [0015](decisions/0015-test-file-labels-profiles.md), [0016](decisions/0016-engine-interface-capabilities.md), [0026](decisions/0026-test-runner.md), [0044](decisions/0044-tofu-export-and-roundtrip.md), [0048](decisions/0048-matrix-run.md), [0049](decisions/0049-udp-and-icmp-probes.md) |
+| **Outputs** | Reporters and writers | **Built:** text, JSON, JUnit and Markdown (`internal/runner`), through `tailsuite test --json`, `--junit` and `--markdown`. The text, the JSON and the page carry the reachability matrix ([0048](decisions/0048-matrix-run.md), [0054](decisions/0054-the-matrix-on-the-page.md), [below](#on-the-page)); JUnit has only the tests. The text, the JSON and the page all carry the headline: open paths, admin ports and whether the policy is allow-all, above everything else unless a test failed ([0050](decisions/0050-the-headline.md), [below](#the-headline)). `tailsuite diff` compares two versions' matrices, as text, JSON or Markdown ([0051](decisions/0051-the-diff.md), [below](#the-diff)); the page doesn't show it (M6, #34). The local UI (`internal/ui`, [0031](decisions/0031-the-local-ui-built.md), [0036](decisions/0036-intents-first-verdict-and-map.md)) leads with the verdict, under those lines: its own headline and tally of intents (one row per test and device pair on one port, or by a ping), Failed, **What can reach what** (the matrix table, [below](#on-the-page)), "Couldn't be tested here" grouped by cause with what would prove each, Held, then "In the policy, with no test". Each row's plain sentence leads ("laptop should not connect to db on TCP 5432", "laptop should not ping db"); its verdict is "The block held / failed" or "The allow held / failed", with PASS, FAIL, UNKNOWN and REFUSED only as small grey tags that are keyboard-focusable and explain themselves on hover or focus. The view carries the planned suite and the policy's rules and paths; results merge by test name and arrive over Server-Sent Events, the same JSON as `tailsuite test --json`. The page lists the policy's rules in plain words with their comments and "Not in this lab" notes for entries it can't draw, includes undrawn or Missing rules in "In the policy, with no test", and lets picking a rule light its lines; rows and picked lines name their rules. The map sits beside the list (under the headline when narrow): arrows where one device should reach the other, walls where it should not in shape; color and stroke are only the verdict (solid green held, solid red failed, dashed amber not tested, dotted grey policy-only or before a run). Chips are one per port and verdict, with ×n when rows share one; policy-only ports ride as grey chips; picking a line or device filters the piles, lines and devices are keyboard buttons (Enter or Space), and hovering a row lights its line. The map lays itself out deterministically with cycles broken for ranking only, and has no drag or zoom. Rules, refusals and test comments say what they mean in plain words; causes come from structured fields, never parsed prose, and a pair with several refusal reasons lists all of them in its group. The page also has the Run bar ([0038](decisions/0038-page-runs.md)): Run the tests, a profile picker that lists engines this lab can't run but disables them (unless the lab runs an engine no profile names, when all run on that engine, 0043), Stop, a count while a run is on ("Probing 3 of 16", the tests' pairs and the matrix's paths together) with no per-row verdicts, the run's warnings, and "Run this test" in each opened row. A page run goes through the same `runSuite` path as `tailsuite test`, saves `results.json`, and sends a rebuilt view from the project it loaded. A new results file from a terminal run refreshes the view from the project before its results are sent ([0039](decisions/0039-view-refresh-on-results.md)). Later: a PR comment; a policy file, a checklist, OpenTofu | [0015](decisions/0015-test-file-labels-profiles.md), [0017](decisions/0017-local-ui.md), [0036](decisions/0036-intents-first-verdict-and-map.md), [0038](decisions/0038-page-runs.md), [0039](decisions/0039-view-refresh-on-results.md), [0051](decisions/0051-the-diff.md), [0054](decisions/0054-the-matrix-on-the-page.md) |
 
 ## Results
 
@@ -155,18 +155,20 @@ Every test ends in one of four results:
 UNKNOWN and REFUSED are never shown as a pass or a deny. A test that a
 profile or flag leaves out is counted as skipped, never dropped silently.
 The local UI says the same thing in its own words: a row is one device
-pair on one port, its plain sentence leads ("laptop should not connect to
-db on TCP 5432"), and its verdict is "The block held" or "The block
-failed", or "The allow held" or "The allow failed". PASS, FAIL, UNKNOWN
-and REFUSED stay as small grey tags, each explaining what it means on
-hover or keyboard focus. Nothing unproven ever looks held:
-UNKNOWN, REFUSED, skipped and not-run rows are dashed amber or dotted
-grey, never green, and a test's result never rounds a pair up. A
+pair on one port, or one device pinging another, its plain sentence leads
+("laptop should not connect to db on TCP 5432"), and its verdict is "The
+block held" or "The block failed", or "The allow held" or "The allow
+failed". PASS, FAIL, UNKNOWN and REFUSED stay as small grey tags, each
+explaining what it means on hover or keyboard focus. Nothing unproven ever
+looks held: UNKNOWN, REFUSED, skipped and not-run rows are dashed amber or
+dotted grey, never green, and a test's result never rounds a pair up. A
 protocol-allow that passed on one protocol while the other couldn't be
 probed stays held, with a note that the other protocol wasn't probed; a
-deny with the same halves stays UNKNOWN. A path the local UI draws from
-the policy before any traffic is **unverified**: its rules allow it, but
-no test has proven it yet.
+deny with the same halves stays UNKNOWN. A row is worded from the protocol
+that decided it: a deny that failed because UDP got through says UDP. When
+both protocols are unproven, its group says why for each. A
+path the local UI draws from the policy before any traffic is
+**unverified**: its rules allow it, but no test has proven it yet.
 
 The UI's words live in one place, `internal/ui/assets/words.mjs`: what
 each result means, what each capability is called, the rule sentences and
@@ -204,6 +206,61 @@ they can be proven. They fail the run only under `unproven: fail` or
 `--strict`, which nightly runs and release gates use. A cell of the
 matrix never fails a run, not even there.
 
+### What a probe proves
+
+A result comes from what one device's traffic did, per protocol: TCP
+(HTTP included), UDP or ICMP
+([0026](decisions/0026-test-runner.md),
+[0049](decisions/0049-udp-and-icmp-probes.md)). Each protocol of a test is a
+**half**, and ends in one of three ways:
+
+- **`reached`**: the target answered, by its own name. A ping's reply names
+  no one, so the target's own agent has to say that it holds the address
+  that answered.
+- **`blocked`**, when all three hold:
+  1. nothing came back, or the source had no route on the tailnet and so
+     sent nothing;
+  2. the target's compiled filter was read, and nothing in it might admit
+     the source on that port over that protocol;
+  3. a positive control was answered over the same protocol and port in this
+     run.
+- **`unknown`**, with a `cause`: anything else. **Silence alone never proves
+  a deny.** Nor does "port unreachable": something was reached, but not the
+  service.
+
+What follows from that:
+
+- **A policy test that names no protocol has a TCP and a UDP half.** A deny
+  passes only when both are blocked, each with its own control. A half
+  `lab.yaml` declares no listener for isn't probed (`no-listener`), and its
+  `reason` says what to add.
+- **Tailscale lets a ping through as soon as any rule opens anything** from
+  one device to the other. So `expect: deny` with `probe: icmp` passes only
+  where no rule does, and for a ping the filter check counts every rule.
+- **A stray or rejected ping is an `error`**, never a `timeout`: something
+  came back, so it wasn't silence.
+- **A probe goes through `tailscale0` or isn't sent.** `no_route` means the
+  node had no route there, so nothing left it.
+
+In the JSON, a half says its `protocol`, the `probe` it was sent (absent when
+nothing was), what it `saw`, and its `outcome`. A policy test's UDP half that
+was proven blocked:
+
+```json
+{
+  "protocol": "udp", "probe": "udp", "saw": "blocked",
+  "reason": "no reply to 3 datagrams in 3s: a timeout, not a refusal",
+  "outcome": {"outcome": "timeout", "detail": "no reply to 3 datagrams in 3s: a timeout, not a refusal",
+              "connected": false, "sent": 3, "total": "3s"},
+  "control": {"from": "dns", "alive": true,
+              "outcome": {"outcome": "success", "connected": false, "peer": "db", "sent": 1, "total": "2ms"}}
+}
+```
+
+- **`outcome.sent`** is how many datagrams or pings went out.
+- **`outcome.no_route`** comes with `error`, and means that none did.
+- **`outcome.connected`** is about TCP only.
+
 ### The reachability matrix
 
 A test checks one path the user named. The matrix checks them all: after
@@ -211,13 +268,14 @@ the tests, `tailsuite test` probes one **cell** for each ordered pair of
 different devices and each `listen:` entry of the destination
 ([0048](decisions/0048-matrix-run.md)). Both templates have the same
 nine; in `wide-open`, all nine are open. Cells come from `lab.yaml` alone,
-so a port nobody declared has none. A cell is probed exactly as a test's
+so a port nobody declared has none, and nor does a ping. A port declared
+over TCP and UDP has a cell for each. A cell is probed exactly as a test's
 pair is, with the listener's own protocol, and ends in one of four states:
 
 | State | Means |
 |---|---|
 | `open` | The destination answered, by its own name |
-| `closed` | Proven blocked. All four hold: the probe was dropped or had no route; the destination's compiled filter was read, and nothing in it might admit the source on that port; a positive control reached the port in this run; and the engine's copy of the policy is exact for the pair |
+| `closed` | Proven blocked. All four hold: the probe was dropped or had no route; the destination's compiled filter was read, and nothing in it might admit the source on that port and protocol; a positive control reached the port, over the same protocol, in this run; and the engine's copy of the policy is exact for the pair |
 | `REFUSED` | The engine's copy of the policy isn't exact for the pair, and no traffic got through |
 | `UNKNOWN` | Anything else: a dead service or control, an unreadable filter, a filter that may admit the source, listeners or a policy that changed during the run, or no time left |
 
@@ -258,10 +316,12 @@ In `tailsuite test --json` (and `.tailsuite/results.json`) it's the run's
      "state": "REFUSED", "cause": "engine",
      "reason": "blocked, but headscale's copy of the policy leaves out /grants/2 (ip-sets): it names an IP set (ipset:office), which headscale has no section for",
      "refusals": [{"engine": "headscale", "capability": "ip-sets", "rule": "/grants/2", "change": "leaves out"}],
-     "outcome": {"outcome": "error", "detail": "connect: network is unreachable", "connected": false, "total": "1ms"}},
+     "outcome": {"outcome": "error", "detail": "network is unreachable through tailscale0: the node has no route to 100.64.0.4; nothing was sent",
+                 "no_route": true, "connected": false, "total": "1ms"}},
     {"from": "laptop", "to": "db", "protocol": "tcp", "port": 5432, "probe": "tcp",
      "state": "closed",
-     "outcome": {"outcome": "error", "detail": "connect: network is unreachable", "connected": false, "total": "1ms"},
+     "outcome": {"outcome": "error", "detail": "network is unreachable through tailscale0: the node has no route to 100.64.0.4; nothing was sent",
+                 "no_route": true, "connected": false, "total": "1ms"},
      "control": {"from": "server", "alive": true,
                  "outcome": {"outcome": "success", "connected": true, "peer": "db", "connect": "2ms", "total": "3ms"}}},
     {"from": "server", "to": "db", "protocol": "tcp", "port": 5432, "probe": "tcp",
@@ -287,8 +347,8 @@ What a reader of it can rely on:
   tailsuite's module), `moved` (listeners changed during the run),
   `unproved` (the policy was replaced during the run), `out-of-time`, or
   a probe's own cause, as on a test's half. `reason` is the same in
-  words, for people. `refusals` comes with the cause `engine`, `issue`
-  with `no-probe`, and `control` with `closed` and `control-dead`.
+  words, for people. `refusals` comes with the cause `engine`, and
+  `control` with `closed` and `control-dead`.
 - **`cells` is always a list.** A matrix that was left out is
   `{"cells": [], "skipped": "--run web", "skippedBy": {"flag": "run", "value": "web"}}`
   with no `summary`, so it can't be read as "nothing is open". A results
@@ -309,7 +369,8 @@ that the cell's own test (same devices, port and protocol) is REFUSED, and
 collapsed technical detail. The section shows no table before a run, when a run left
 the matrix out, with no `matrix` key, or with no cells; a skipped run never
 keeps the last full table. An older result while a run is on, failed or
-stopped is labelled, as is a disconnected page. The table scrolls in its own
+stopped is labelled, and the section calls it "that run"; a disconnected page
+is labelled too. The table scrolls in its own
 box with a sticky device column, and sits after Failed and before "Couldn't
 be tested here".
 
@@ -321,6 +382,10 @@ compares numbers and names. That covers everywhere it names a rule: a cell's
 panel, a test's row, a failed deny, the map and "In the policy, with no test".
 
 - **No protocol means TCP and UDP**, never SCTP or another one.
+- **A ping needs no rule of its own**: every rule that opens anything between
+  the two devices is named for it, and a rule for ICMP reads "laptop can ping
+  server", since ICMP has no ports.
+- **When both protocols get through a deny**, each one's rules are named apart.
 - **A rule tailsuite can't read** (`"proto": "TCP"`, say: the names are
   lowercase) draws nothing. Its own words say what can't be read, and a path it
   might allow says "tailsuite can't say whether these allow it", never "No
@@ -338,10 +403,10 @@ What a run says first, on `startup`
 > 4 devices. 1 of the open paths reaches an admin port (Postgres, 5432). 1 more path to an admin port couldn't be proven.
 > This policy has no allow-all rule (\* to \* on every port).
 
-- **The first two lines count the matrix's cells**, and nothing else. A cell
-  that's neither open nor closed has its own number. It's never counted as
-  closed, and with even one of them no sentence says "all", or "the only open
-  path".
+- **The first two lines count the matrix's cells**, and nothing else. One
+  port over TCP and UDP is two paths, and a ping isn't one. A cell that's
+  neither open nor closed has its own number. It's never counted as closed,
+  and with even one of them no sentence says "all", or "the only open path".
 - **The third reads the policy file** (`policy.File.AllowAll`): `found`, with
   the rule or the lack of any that makes it allow-all; `unclear`, with why;
   or `not-found`, which means only that no one rule does it. A path proven
@@ -351,8 +416,9 @@ What a run says first, on `startup`
 - **They lead when a path was counted and no test failed.** Otherwise the
   tests' result goes first, and these lines follow its tally.
 - **`runner.NewHeadline` writes every sentence**, from the finished matrix,
-  the reading and whether a test failed. The terminal, the JSON and the page
-  print the same strings. It runs again when a run's results are taken back.
+  the reading and whether a test failed. The terminal, the JSON, the page and
+  the Action's job page print the same strings. It runs again when a run's
+  results are taken back.
 
 In the JSON it's the run's `headline`:
 
@@ -374,8 +440,9 @@ In the JSON it's the run's `headline`:
   **`allowAll.cause`** says why it's `unclear`: `posture`, `default-posture`,
   `via`, `ports`, `unknown-key`, `duplicate-key`, `null`, `no-policy`, `tofu`
   or `closed-path`. With `found` it's `no-section`, or there's none.
-- **`adminPorts`** lists only the declared ones. **`detail`** isn't there when
-  no path was counted.
+- **`adminPorts`** lists only the declared ones, and counts only their TCP
+  paths: a UDP cell on 5432 is in `matrix`, and not here. **`detail`** isn't
+  there when no path was counted.
 - **A results file from before 0050 has no `headline`**, and nothing works one
   out from its cells.
 
@@ -386,8 +453,9 @@ In the JSON it's the run's `headline`:
 that commit has it, then on the project as it is now, uncommitted changes
 included, and compares the two results path by path. It never compares rules
 on paper. **Only the devices and `listen:` ports in `lab.yaml` are checked**, so
-a change that opens any other port isn't seen, and when nothing opens the
-first line says "None of the 9 paths checked opens". For Alice's laptop newly
+a change that opens any other port isn't seen, nor is a ping, and when nothing
+opens the first line says "None of the 9 paths checked opens". One port over
+TCP and UDP is two paths, each with its own change. For Alice's laptop newly
 allowed to the database, on `startup`:
 
 ```
@@ -451,6 +519,35 @@ Couldn't be compared (never counted as unchanged):
 - **`warnings`** also go to stderr, once each: the base has commits this branch lacks,
   its `tailnet.auto.tfvars` isn't committed, or a lab wasn't fully removed.
 
+### The GitHub Action
+
+`action/` is a composite Action that puts the tests and the diff on a pull
+request's job page ([0052](decisions/0052-the-github-action.md)). **It installs
+v0.2.0, which isn't released yet, so nobody can use it before then.**
+
+| Step | Does |
+|---|---|
+| Install | Checks the event, the project's folder and the merge commit, then installs the one release that `action/version` names, with `scripts/install.sh.in` from the same commit and `TAILSUITE_COSIGN=pinned` |
+| Run the tests | `tailsuite test --engine headscale --markdown <file>`. Its exit code is the step's |
+| Compare with the base | `tailsuite diff --base <first parent of the merge commit> --engine headscale --markdown <file>`, even after a failed test. Exit 3 fails the step; what changed never does |
+
+- **It needs `contents: read` and no secrets**, runs on `pull_request` alone,
+  and has one input, `project`.
+- **Everything in a pull request is its author's.** Its text never reaches a
+  script except as a quoted variable. The runner's workflow commands are
+  stopped while tailsuite prints.
+- **`project` is a path of real folders** in the repository at the top of the
+  workspace. A symlink, a submodule or a `..` on it is refused, so the base is
+  read at the same path, and never where the pull request's files lead.
+- **`--markdown` writes the page.** Only fixed words and numbers are Markdown.
+  The rest is the terminal's text, escaped, in a `<pre>`, up to 256 KiB. In the
+  terminal too, a value from the project is kept to one printable line: a line
+  break in a name shows as `\n`.
+- **`tailsuite-pr.yml`** is the workflow file users copy, a release asset made
+  from `action/tailsuite-pr.yml.in`.
+- **`internal/ghaction` tests it**: it reads `action.yml` and runs its steps on
+  synthetic pull requests.
+
 ## A user's project
 
 A folder the user owns. Nobody clones tailsuite. **A fact lives in the
@@ -482,8 +579,8 @@ Built ([0030](decisions/0030-the-cli.md)); `up`, `test`, `diff`, `down` and
 |---|---|
 | `tailsuite init --template <name> [--nix] [dir]` | Writes a project from a template embedded in the binary, never over an existing one: `startup` (the default), or `wide-open`, the same devices and ports under a policy that allows everything. `--nix` adds a flake pinning this release and OpenTofu |
 | `tailsuite up [--profile <name>] [--engine <name>] [--detach] [--clean] [--no-browser] [--no-redirect-file]` | Starts the lab, with the embedded node agent, and holds it until Ctrl-C, which tears it down. `--detach` holds it in a background process instead, until `down`; `--clean` first tears down this project's earlier labs; `lab.yaml`'s `up:` sets both defaults ([0033](decisions/0033-up-start-and-stop-options.md)). While it holds the lab, it serves the local UI and opens it in the browser (not in CI, or with `--no-browser`; `--no-redirect-file` skips the redirect file); localhost only, behind a one-time link, and Enter prints a fresh one ([0017](decisions/0017-local-ui.md), [0031](decisions/0031-the-local-ui-built.md)). The page can run the suite, a profile or one test on the lab it holds, one run at a time ([0038](decisions/0038-page-runs.md)); the UI closes before the lab tears down |
-| `tailsuite test [--profile <name>] [--engine <name>] [--only <label>] [--skip <label>] [--run <regex>] [--strict] [--json] [--junit <file>]` | Runs the suite on the lab `up` holds, after applying the current policy, or on a lab of its own. Then checks every device pair on every declared port ([0048](decisions/0048-matrix-run.md)), unless `--run` or `--only` (or the profile's `only:`) narrows the run. Says first how many paths are open, which reach an admin port, and whether the policy is allow-all, or after the tests when one failed ([0050](decisions/0050-the-headline.md)). The profile picks the engine, the tests and the strictness, and flags override it. The page's Run bar uses the same path ([0038](decisions/0038-page-runs.md)). Exit codes: 0 fine, 1 a FAIL, 2 no test proven or unproven under strict, 3 couldn't run ([0015](decisions/0015-test-file-labels-profiles.md)); the matrix never changes them |
-| `tailsuite diff --base <git ref> [--profile <name>] [--engine <name>] [--json]` | Checks every device pair on every declared port on two labs of its own, for the project at that commit and as it is now, and says which paths open, close, stay or couldn't be compared ([0051](decisions/0051-the-diff.md), [above](#the-diff)). Runs no tests. Needs `git`, and never fetches. Exit codes: 0 whatever changed, 3 couldn't run |
+| `tailsuite test [--profile <name>] [--engine <name>] [--only <label>] [--skip <label>] [--run <regex>] [--strict] [--json] [--junit <file>] [--markdown <file>]` | Runs the suite on the lab `up` holds, after applying the current policy, or on a lab of its own. Then checks every device pair on every declared port ([0048](decisions/0048-matrix-run.md)), unless `--run` or `--only` (or the profile's `only:`) narrows the run. Says first how many paths are open, which reach an admin port, and whether the policy is allow-all, or after the tests when one failed ([0050](decisions/0050-the-headline.md)). The profile picks the engine, the tests and the strictness, and flags override it. The page's Run bar uses the same path ([0038](decisions/0038-page-runs.md)). Exit codes: 0 fine, 1 a FAIL, 2 no test proven or unproven under strict, 3 couldn't run ([0015](decisions/0015-test-file-labels-profiles.md)); the matrix never changes them |
+| `tailsuite diff --base <git ref> [--profile <name>] [--engine <name>] [--json] [--markdown <file>]` | Checks every device pair on every declared port on two labs of its own, for the project at that commit and as it is now, and says which paths open, close, stay or couldn't be compared ([0051](decisions/0051-the-diff.md), [above](#the-diff)). Runs no tests. Needs `git`, and never fetches. Exit codes: 0 whatever changed, 3 couldn't run |
 | `tailsuite capabilities [--json]` | Prints what each engine does natively, after a rewrite, or refuses ([0016](decisions/0016-engine-interface-capabilities.md)) |
 | `tailsuite down [--run <id> \| --all]` | Tears down the project's lab (ending a detached `up`), a run by its ID, or every run |
 | `tailsuite upgrade tofu [--force]` | Writes this release's `tofu/tailsuite.tf` and shipped `.terraform.lock.hcl`, leaving the values alone; an edited module only with `--force` ([0032](decisions/0032-the-opentofu-module.md), [0045](decisions/0045-release-pipeline.md)) |
@@ -530,18 +627,19 @@ One signed Go binary, built by GoReleaser ([0005](decisions/0005-go-single-binar
   `bulkhead-labs/homebrew-tap-tailsuite`, and a multi-arch container image. `go
   install github.com/bulkhead-labs/tailsuite/cmd/tailsuite@vX.Y.Z` works
   from the tag as a source build without the embedded node agents, so it
-  cannot run `up`; the release archives embed them. A GitHub Action is
-  still to come (#143).
-- **Release assets** for tag `vX.Y.Z` (37 files): the four
+  cannot run `up`; the release archives embed them. The GitHub Action
+  installs a release archive ([below](#the-github-action)).
+- **Release assets** for tag `vX.Y.Z` (39 files; 37 in v0.1.0): the four
   `tailsuite_<version>_<os>_<arch>.tar.gz` archives, each containing
   `tailsuite`, `LICENSE` and `README.md`; `checksums.txt`; a CycloneDX
   `...tar.gz.sbom.json` per archive; `install.sh` (version-stamped, never a
-  "latest" lookup); `provenance.json` (SLSA v1 predicate naming the tag,
+  "latest" lookup); `tailsuite-pr.yml` (the workflow file users copy, which
+  names the tag's commit; from v0.2.0 on); `provenance.json` (SLSA v1 predicate naming the tag,
   commit, run and subject hashes); `digests.txt` (the container's
   digest-only reference); `image.sbom.json` and `image.provenance.json`.
   Each signed release file — `checksums.txt`, each archive, each archive
-  SBOM, `install.sh`, `provenance.json`, `digests.txt`, `image.sbom.json`
-  and `image.provenance.json` — has a keyless cosign `.sigstore.json`
+  SBOM, `install.sh`, `tailsuite-pr.yml`, `provenance.json`, `digests.txt`,
+  `image.sbom.json` and `image.provenance.json` — has a keyless cosign `.sigstore.json`
   signature bundle. Attestations are bound to each archive
   (`.slsaprovenance1.sigstore.json` and `.cyclonedx.sigstore.json`),
   `checksums.txt` (`.slsaprovenance1.sigstore.json`), and the container
@@ -564,7 +662,7 @@ One signed Go binary, built by GoReleaser ([0005](decisions/0005-go-single-binar
   stamped with that tag) and run `sh install.sh`. It maps Linux/Darwin and
   amd64/arm64, refuses other platforms, uses an existing `cosign` or
   downloads pinned cosign v3.1.6 verified by the script's embedded
-  SHA-256, verifies `checksums.txt` against the exact identity, checks the
+  SHA-256 (always the download with `TAILSUITE_COSIGN=pinned`), verifies `checksums.txt` against the exact identity, checks the
   archive's SHA-256, installs `tailsuite` to `$TAILSUITE_INSTALL_DIR`
   (default `$HOME/.local/bin`), and checks `tailsuite version` prints the
   tag and both embedded agents.

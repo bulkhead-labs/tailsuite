@@ -32,18 +32,34 @@ export const andList = (xs) => (xs.length < 2 ? xs.join("") : xs.slice(0, -1).jo
 export const orList = (xs) => (xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " or " + xs[xs.length - 1]);
 export const stop = (s) => String(s || "").replace(/\.$/, "");
 export const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
+export const lowFirst = (s) => (s ? s[0].toLowerCase() + s.slice(1) : "");
 
 // protocols is what a test asserts: its own list, or TCP.
 export function protocols(t) {
   return t.protocols && t.protocols.length > 0 ? t.protocols : ["tcp"];
 }
 
+// isPing says whether a test is a ping, which has no port and is never one
+// of two protocols.
+export const isPing = (t) => protocols(t).includes("icmp");
+
+// verb is what the test's source does to its destination.
+export const verb = (t) => (isPing(t) ? "ping" : "connect to");
+
+// verbs is verb for every row of one map line: a line can hold both pings
+// and connections, and then it says both.
+export function verbs(rows, deny) {
+  const vs = unique((rows || []).map((r) => r.verb)).sort();
+  return vs.length > 0 ? vs.join(deny ? " or " : " and ") : "connect to";
+}
+
 // onWords is the port a test is about: "TCP 5432", or
-// "port 80 (TCP and UDP)". A policy test whose selector is "*" or a
-// range has no single port to probe (port 0), so say that instead of
-// printing "port 0".
+// "port 80 (TCP and UDP)", and "" for a ping. A policy test whose selector
+// is "*" or a range has no single port to probe (port 0), so say that
+// instead of printing "port 0".
 export function onWords(t) {
   const ps = protocols(t);
+  if (isPing(t)) return "";
   if (!t.port) {
     return ps.length === 1
       ? `a ${up(ps[0])} port that can't be probed`
@@ -52,9 +68,21 @@ export function onWords(t) {
   return ps.length === 1 ? `${up(ps[0])} ${t.port}` : `port ${t.port} (${ps.map(up).join(" and ")})`;
 }
 
+// chipPort is onWords for a line on the map, where space is short. A bare
+// number is TCP, or TCP and UDP.
+export function chipPort(t) {
+  if (isPing(t)) return "ping";
+  if (!t.port) return "no port";
+  return protocols(t).join() === "udp" ? `UDP ${t.port}` : String(t.port);
+}
+
 // otherThan is the protocol of a bare port that `except` leaves: no
 // protocol means TCP and UDP.
 const otherThan = (except) => ["tcp", "udp"].filter((x) => !except.includes(x)).map(up).join(" and ");
+
+// isPingPort says whether a policy port, as the view spells it, is ICMP's,
+// which has no ports: a ping covers it.
+export const isPingPort = (p) => p.startsWith("icmp:");
 
 // portLabel says a policy port in words, as the view spells it: "tcp:80" is
 // TCP 80, a bare port is TCP and UDP on it, "*" every port. A bare port one
@@ -63,6 +91,7 @@ export function portLabel(o) {
   const p = o.port;
   if (p === "app") return "an app capability";
   if (p === "*") return "every port";
+  if (p === "icmp:*") return "ICMP";
   const i = p.indexOf(":");
   if (i < 0) return o.except ? `${otherThan(o.except)} ${p}` : `port ${p} (TCP and UDP)`;
   const port = p.slice(i + 1);
@@ -73,6 +102,7 @@ export function portLabel(o) {
 export function shortPort(o) {
   const p = o.port;
   if (p === "*") return "all";
+  if (isPingPort(p)) return "ping";
   const i = p.indexOf(":");
   if (i < 0) return o.except ? `${otherThan(o.except)} ${p}` : p;
   return up(p.slice(0, i)) + " " + (p.slice(i + 1) === "*" ? "all" : p.slice(i + 1));
@@ -122,10 +152,15 @@ export function probed(from, to, run) {
 
 // untested is a policy path's ports nothing proved, as {port, except}: a
 // result on one port and protocol proves nothing about the others. A
-// bare port is TCP and UDP, so proving one leaves the other.
+// bare port is TCP and UDP, so proving one leaves the other. ICMP has no
+// ports, so one ping covers all of it, and it's listed once.
 export function untested(ports, seen) {
   const out = [];
   for (const p of ports) {
+    if (isPingPort(p)) {
+      if (![...seen].some(isPingPort) && !out.some((o) => isPingPort(o.port))) out.push({ port: p });
+      continue;
+    }
     const i = p.indexOf(":");
     const n = i < 0 ? p : p.slice(i + 1);
     if (!/^\d+$/.test(n)) { out.push({ port: p }); continue; }
@@ -148,6 +183,12 @@ export function sideSelector(row) {
   return (to ? t.to : t.from) || (to ? row.to : row.from) || "";
 }
 
+// halfWords names what a half is about: "UDP 5432", or "a ping".
+function halfWords(row) {
+  const h = row.half || {};
+  return h.protocol === "icmp" ? "a ping" : `${up(h.protocol)} ${row.port}`;
+}
+
 // refusalList is the pair's distinct refusal reasons, each with the
 // policy rule its pointer names. Two entries for one rule and capability
 // are one reason; two different rules or capabilities both show.
@@ -157,9 +198,14 @@ function refusalList(row) {
   return [];
 }
 
+// PING_RULE is why a ping gets through a policy that never mentions one. The
+// sentence ends with who to whom.
+export const PING_RULE = "Tailscale lets a ping through when any rule opens anything from";
+
 // CAUSE says, for each cause code, the group's headline, why it stopped
 // the row, and what would prove it. A code with no entry falls back to the
-// runner's free text in the model.
+// runner's free text in the model. A row with `cell` set is a path of the
+// matrix (matrix.mjs), which has no test to speak of.
 export const CAUSE = {
   waiting: {
     title: () => "Not run yet",
@@ -227,10 +273,22 @@ export const CAUSE = {
     text: () => "Its source and destination are the same device, whose traffic to itself never meets a filter.",
     prove: () => "Name two different devices, or an identity that resolves to another one.",
   },
+  // Either the whole test has no listener, or one protocol of a policy's
+  // test does: then the row has a half.
   "no-listener": {
-    title: () => "Nothing listens on that port in the lab",
-    text: () => "lab.yaml declares no listener on the port, so a blocked probe couldn't tell a deny from a dead service.",
-    prove: () => "Add the listener to the target device in lab.yaml.",
+    title: (row) => (row.half ? `Nothing listens on ${row.to}'s ${halfWords(row)} in the lab` : "Nothing listens on that port in the lab"),
+    text: (row) => {
+      if (!row.half) return "lab.yaml declares no listener on the port, so a blocked probe couldn't tell a deny from a dead service.";
+      const proto = up(row.half.protocol);
+      const covers = row.cell ? "" : `The test covers ${andList(protocols(row.test).map(up))}. `;
+      return `${covers}lab.yaml declares no ${proto} listener on that port, so ${proto} wasn't probed: silence couldn't tell a deny from a dead service.`;
+    },
+    prove: (row) => {
+      if (!row.half) return "Add the listener to the target device in lab.yaml.";
+      const other = protocols(row.test).find((p) => p !== row.half.protocol);
+      return `Add { ${row.half.protocol}: ${row.port} } to devices.${row.to}.listen in lab.yaml`
+        + (other ? `, or give the policy's test "proto": "${other}" if only ${up(other)} matters.` : ".");
+    },
   },
   tofu: {
     title: () => "This project can't be stood in for",
@@ -306,33 +364,20 @@ export const CAUSE = {
     prove: () => "Waits on #59, the SSH probe.",
   },
   "no-probe": {
-    title: (row) => `tailsuite can't probe ${up(row.half ? row.half.protocol : "that")} yet`,
-    text: (row) => {
-      const h = row.half || {}, proto = up(h.protocol);
-      const ps = protocols(row.test).map(up);
-      const halfs = (row.pair && row.pair.halves) || [];
-      const seen = halfs.find((x) => x !== h && x.saw && x.saw !== "unknown");
-      let on = "";
-      if (seen) {
-        const c = seen.control && seen.control.alive
-          ? ` (${row.to} was up: it answered ${seen.control.from === row.to ? "itself" : seen.control.from})` : "";
-        on = ` On ${up(seen.protocol)}, ${row.from} was ${seen.saw === "blocked" ? "blocked" : "let through"}${c}.`;
-      }
-      return `The test covers ${andList(ps)}.${on} ${proto} couldn't be probed, so the test isn't proven.`;
-    },
-    prove: (row) => {
-      const h = row.half || {};
-      return `Waits on #${h.issue || 56}, the ${up(h.protocol || "that")} probe.`;
-    },
+    title: (row) => `tailsuite has no ${up(row.half.protocol)} probe`,
+    text: (row) => (row.cell
+      ? `tailsuite sends TCP, UDP and pings, so ${up(row.half.protocol)} wasn't probed.`
+      : `The test covers ${andList(protocols(row.test).map(up))}. tailsuite sends TCP, UDP and pings, so ${up(row.half.protocol)} wasn't probed and the test isn't proven.`),
+    prove: (row) => (row.half.issue ? `Waits on #${row.half.issue}, the ${up(row.half.protocol)} probe.` : ""),
   },
   "probe-error": {
     title: () => "The probe couldn't run",
-    text: () => "The probe failed before the target could answer, so the traffic proves nothing.",
+    text: () => "The probe failed in a way that's neither an answer nor a block, so it proves nothing.",
     prove: () => "Run the tests again; if it keeps failing, the lab's nodes need a look.",
   },
   "other-peer": {
     title: () => "Something else answered",
-    text: () => "A different device answered than the one that was probed, so the result can't be trusted.",
+    text: () => "An answer came back that couldn't be shown to be from the device that was probed, so the result can't be trusted.",
     prove: () => "Check the lab's addresses and listeners, then run the tests again.",
   },
   silent: {
@@ -341,13 +386,14 @@ export const CAUSE = {
     prove: () => "Check the listener the target serves, then run the tests again.",
   },
   "target-refused": {
-    title: () => "The target refused the connection",
-    text: () => "Nothing listened on that port, even though lab.yaml declares a listener there, so a block can't be told from a dead service.",
+    title: (row) => (row.half.protocol === "udp" ? "Port unreachable came back" : "The target refused the connection"),
+    text: (row) => `Nothing listened on that port, even though lab.yaml declares a ${row.half.protocol === "udp" ? "UDP " : ""}listener there, so a block can't be told from a dead service.`,
     prove: () => "Check the listener starts on that device, then run the tests again.",
   },
   "filter-may-admit": {
     title: () => "The target's filter may admit the source",
-    text: () => "The probe was blocked, but the target's compiled filter has a rule that might let the source in, so the block may be the lab's fault rather than the policy's.",
+    text: (row) => `The ${row.half.protocol === "icmp" ? "ping" : "probe"} was blocked, but the target's compiled filter has a rule that might let the source in, so the block may be the lab's fault rather than the policy's.`
+      + (row.half.protocol === "icmp" ? ` ${PING_RULE} the source to the target.` : ""),
     prove: () => "Run the tests again, after the lab's peers have settled.",
   },
   "filter-unreadable": {
@@ -357,7 +403,9 @@ export const CAUSE = {
   },
   "control-dead": {
     title: () => "The target couldn't be shown alive",
-    text: () => "The probe was blocked, but the positive control didn't show the target up on that port, so a dead service can't be ruled out.",
-    prove: () => "Check the target's listener, then run the tests again.",
+    text: (row) => (row.half.protocol === "icmp"
+      ? "The ping was blocked, but the target didn't answer the positive control's ping either, so a device that answers none can't be ruled out."
+      : `The probe was blocked, but the positive control didn't show the target up on that ${row.half.protocol === "udp" ? "UDP " : ""}port, so a dead service can't be ruled out.`),
+    prove: (row) => `Check ${row.half.protocol === "icmp" ? "that the target answers pings" : "the target's listener"}, then run the tests again.`,
   },
 };

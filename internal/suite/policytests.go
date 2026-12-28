@@ -2,6 +2,7 @@ package suite
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,6 +16,7 @@ import (
 //     test, with its to, port and expect;
 //   - srcPostureAttrs becomes when;
 //   - an omitted proto means TCP and UDP, as Tailscale reads it;
+//   - icmp is a ping, whose port is ignored;
 //   - in sshTests, each dst and each login under accept, check or deny
 //     becomes one SSH test, with accept read as allow.
 func PolicyTests(f *policy.File) []Test {
@@ -46,6 +48,9 @@ func PolicyTests(f *policy.File) []Test {
 		add := func(field string, entries []string, expect string) {
 			for j, e := range entries {
 				to, port := splitHostPort(e)
+				if slices.Equal(protos, []string{"icmp"}) {
+					port = 0
+				}
 				base := fmt.Sprintf("/tests/%d/%s/%d", i, field, j)
 				out = append(out, Test{
 					Name:      fmt.Sprintf("policy tests[%d]: %s → %s", i, src, e),
@@ -94,11 +99,13 @@ func PolicyTests(f *policy.File) []Test {
 }
 
 // protocols is what a policy test's proto asserts. Omitted, Tailscale
-// checks "for either TCP or UDP access".
+// checks "for either TCP or UDP access". A ping is never implied.
 func protocols(proto string) []string {
 	switch p := strings.ToLower(proto); p {
 	case "":
 		return []string{"tcp", "udp"}
+	case "1":
+		return []string{"icmp"}
 	case "6":
 		return []string{"tcp"}
 	case "17":

@@ -88,7 +88,7 @@ const syntheticPolicy = `// Synthetic: the startup lab with a user lowered to a 
 	"tagOwners": {"tag:prod": ["autogroup:admin"], "tag:db": ["autogroup:admin"]},
 	"grants": [
 		{"src": ["group:eng"], "dst": ["tag:prod"], "ip": ["tcp:80"]},
-		{"src": ["tag:prod"], "dst": ["tag:db"], "ip": ["tcp:5432"]},
+		{"src": ["tag:prod"], "dst": ["tag:db"], "ip": ["tcp:5432", "udp:5432"]},
 	],
 }`
 
@@ -159,7 +159,8 @@ func TestTailscaleEngineEndToEnd(t *testing.T) {
 	if tl.marker == 0 {
 		t.Error("no readiness marker recorded")
 	}
-	// Listen and prove real traffic: allow, positive control, deny.
+	// Listen and prove real traffic: allow, positive control, deny. Each port
+	// is open over TCP and UDP alike, so only the policy tells them apart.
 	session := func(name string) *control.Session {
 		s, err := control.Start(ctx, sb, nodes[name].Sandbox)
 		if err != nil {
@@ -171,14 +172,14 @@ func TestTailscaleEngineEndToEnd(t *testing.T) {
 	setListeners := func(name string, ports ...int) {
 		var want []agent.Listener
 		for _, p := range ports {
-			want = append(want, agent.Listener{Proto: "tcp", Port: p})
+			want = append(want, agent.Listener{Proto: "tcp", Port: p}, agent.Listener{Proto: "udp", Port: p})
 		}
 		if _, _, err := session(name).SetListeners(ctx, want); err != nil {
 			t.Fatal(err)
 		}
 	}
-	probe := func(from, to string, port int) agent.ProbeResult {
-		r, err := session(from).Probe(ctx, agent.ProbeSpec{Proto: "tcp", Host: nodes[to].IPv4.String(), Port: port, Timeout: agent.Duration(3 * time.Second)})
+	probe := func(proto, from, to string, port int) agent.ProbeResult {
+		r, err := session(from).Probe(ctx, agent.ProbeSpec{Proto: proto, Host: nodes[to].IPv4.String(), Port: port, Via: engine.TailnetInterface, Timeout: agent.Duration(3 * time.Second)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -186,14 +187,38 @@ func TestTailscaleEngineEndToEnd(t *testing.T) {
 	}
 	setListeners("server", 80, 5432)
 	setListeners("db", 5432)
-	if r := probe("laptop", "server", 80); r.Outcome != agent.Success || r.Peer != "server" {
+	if r := probe("tcp", "laptop", "server", 80); r.Outcome != agent.Success || r.Peer != "server" {
 		t.Errorf("laptop → server:80 = %+v", r)
 	}
-	if r := probe("server", "db", 5432); r.Outcome != agent.Success || r.Peer != "db" {
+	if r := probe("tcp", "server", "db", 5432); r.Outcome != agent.Success || r.Peer != "db" {
 		t.Errorf("server → db:5432 = %+v", r)
 	}
-	if r := probe("laptop", "server", 5432); r.Outcome != agent.Timeout || r.Connected {
+	if r := probe("tcp", "laptop", "server", 5432); r.Outcome != agent.Timeout || r.Connected {
 		t.Errorf("laptop → server:5432 (deny) = %+v", r)
+	}
+	// UDP and pings (0049). server:80 is open to laptop over TCP only, which
+	// is enough for a ping, one way.
+	if r := probe("udp", "server", "db", 5432); r.Outcome != agent.Success || r.Peer != "db" {
+		t.Errorf("server → db:5432/udp = %+v", r)
+	}
+	if r := probe("udp", "laptop", "server", 80); r.Outcome != agent.Timeout || r.Sent != 3 {
+		t.Errorf("laptop → server:80/udp (deny) = %+v, want silence after three", r)
+	}
+	if r := probe("udp", "server", "server", 80); r.Outcome != agent.Success || r.Peer != "server" {
+		t.Errorf("positive control, server asks itself on 80/udp = %+v", r)
+	}
+	if r := probe("icmp", "laptop", "server", 0); r.Outcome != agent.Success {
+		t.Errorf("laptop pings server = %+v, want an answer", r)
+	}
+	if r := probe("icmp", "server", "laptop", 0); r.Outcome != agent.Timeout || r.Sent != 3 {
+		t.Errorf("server pings laptop (deny) = %+v, want silence after three", r)
+	}
+	// No rule joins laptop and db, so they aren't peers: nothing is sent,
+	// though the lab's network does have a way out.
+	for proto, port := range map[string]int{"tcp": 5432, "udp": 5432, "icmp": 0} {
+		if r := probe(proto, "laptop", "db", port); r.Outcome != agent.Error || !r.NoRoute || r.Sent != 0 {
+			t.Errorf("laptop → db over %s = %+v, want no route, and nothing sent", proto, r)
+		}
 	}
 }
 

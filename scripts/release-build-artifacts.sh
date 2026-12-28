@@ -1,8 +1,9 @@
 #!/bin/sh
 # After GoReleaser has built, checksummed, SBOM'd, signed and attested the
-# release blobs: render the install script, formula and provenance, sign
-# them, build and push the multi-arch image, and sign and attest the image
-# and generated files (decision 0045).
+# release blobs: render the install script, the workflow file users copy
+# (0052), the formula and the provenance, sign them, build and push the
+# multi-arch image, and sign and attest the image and generated files
+# (decision 0045).
 set -eu
 PATH="$PATH:/usr/local/bin:/usr/bin:/bin"
 
@@ -29,6 +30,7 @@ fi
 helper=.tmp/tailsuite-release
 
 "$helper" install-script --version "$tag" --template scripts/install.sh.in --out dist/install.sh
+"$helper" user-workflow --version "$tag" --commit "$commit" --template action/tailsuite-pr.yml.in --out dist/tailsuite-pr.yml
 "$helper" formula --version "$tag" --checksums dist/checksums.txt --out dist/Formula/tailsuite.rb
 "$helper" provenance --version "$tag" --checksums dist/checksums.txt --commit "$commit" --run-id "$run_id" --out dist/provenance.json
 
@@ -38,6 +40,7 @@ sign_blob() {
 }
 
 sign_blob dist/install.sh
+sign_blob dist/tailsuite-pr.yml
 sign_blob dist/provenance.json
 
 # The release runner's default docker builder is single-platform; a

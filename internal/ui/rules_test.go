@@ -23,7 +23,8 @@ type ruleCase struct {
 	Reads []string `json:"-"`
 	// Allows are the rules for a path from laptop, such as "server:80/tcp".
 	// "acl 1?" might allow it; "acl 1 if" does on a condition. For every
-	// other path the page says that no rule does.
+	// other path the page says that no rule does. "server:0/icmp" is a ping,
+	// which any rule that opens anything on the server lets through (0049).
 	Allows map[string]string `json:"allows"`
 	// Only are the lines of "In the policy, with no test": what it says, the
 	// rules it names and the map's chip.
@@ -59,9 +60,10 @@ const (
 	onDB      = "laptop can connect to db on "
 )
 
-// everywhere is every path the page test asks of one device.
+// everywhere is every port the page test asks of one device, over some
+// protocols, and a ping, all allowed by one rule.
 func everywhere(to, rule string, protocols ...string) map[string]string {
-	out := map[string]string{}
+	out := map[string]string{to + ":0/icmp": rule}
 	for _, port := range []string{"22", "80", "443", "5432"} {
 		for _, p := range protocols {
 			out[to+":"+port+"/"+p] = rule
@@ -84,7 +86,7 @@ func ruleCases() []ruleCase {
 		{
 			Name: "grant with a bare port", Policy: grants(grantIP(`["80"]`)),
 			Reads:  []string{"laptop>server grant 1 tcp+udp 80-80"},
-			Allows: map[string]string{"server:80/tcp": "grant 1", "server:80/udp": "grant 1"},
+			Allows: map[string]string{"server:80/tcp": "grant 1", "server:80/udp": "grant 1", "server:0/icmp": "grant 1"},
 			Only:   []string{onServer + "port 80 (TCP and UDP) · grant 1 · 80"},
 			Says:   []string{fromAlice + "tag:prod on port 80 (TCP and UDP)."},
 		},
@@ -93,7 +95,7 @@ func ruleCases() []ruleCase {
 			Reads: []string{"laptop>server grant 1 tcp+udp 80-443"},
 			Allows: map[string]string{
 				"server:80/tcp": "grant 1", "server:80/udp": "grant 1",
-				"server:443/tcp": "grant 1", "server:443/udp": "grant 1",
+				"server:443/tcp": "grant 1", "server:443/udp": "grant 1", "server:0/icmp": "grant 1",
 			},
 			Only: []string{onServer + "port 80-443 (TCP and UDP) · grant 1 · 80-443"},
 			Says: []string{fromAlice + "tag:prod on port 80-443 (TCP and UDP)."},
@@ -103,7 +105,7 @@ func ruleCases() []ruleCase {
 			Reads: []string{
 				"laptop>server grant 1 tcp 80-80", "laptop>server grant 1 udp 443-443", "laptop>server grant 1 tcp 5000-6000",
 			},
-			Allows: map[string]string{"server:80/tcp": "grant 1", "server:443/udp": "grant 1", "server:5432/tcp": "grant 1"},
+			Allows: map[string]string{"server:80/tcp": "grant 1", "server:443/udp": "grant 1", "server:5432/tcp": "grant 1", "server:0/icmp": "grant 1"},
 			Only: []string{
 				onServer + "TCP 5000-6000 · grant 1 · TCP 5000-6000", onServer + "TCP 80 · grant 1 · TCP 80",
 				onServer + "UDP 443 · grant 1 · UDP 443",
@@ -123,7 +125,7 @@ func ruleCases() []ruleCase {
 				"laptop>server grant 1 tcp 80-80", "laptop>server grant 1 udp 443-443",
 				"laptop>server grant 1 sctp 22-22", "laptop>server grant 1 253 80-80",
 			},
-			Allows: map[string]string{"server:80/tcp": "grant 1", "server:443/udp": "grant 1", "server:22/sctp": "grant 1"},
+			Allows: map[string]string{"server:80/tcp": "grant 1", "server:443/udp": "grant 1", "server:22/sctp": "grant 1", "server:0/icmp": "grant 1"},
 			Only: []string{
 				onServer + "253 80 · grant 1 · 253 80", onServer + "SCTP 22 · grant 1 · SCTP 22",
 				onServer + "TCP 80 · grant 1 · TCP 80", onServer + "UDP 443 · grant 1 · UDP 443",
@@ -134,8 +136,8 @@ func ruleCases() []ruleCase {
 			Name: "grant for SCTP and ICMP", Policy: grants(grantIP(`["sctp:80", "icmp:*"]`)),
 			Reads:  []string{"laptop>server grant 1 sctp 80-80", "laptop>server grant 1 icmp 0-65535"},
 			Allows: map[string]string{"server:80/sctp": "grant 1", "server:0/icmp": "grant 1"},
-			Only:   []string{onServer + "ICMP every port · grant 1 · ICMP all", onServer + "SCTP 80 · grant 1 · SCTP 80"},
-			Says:   []string{fromAlice + "tag:prod on SCTP 80, ICMP every port."},
+			Only:   []string{"laptop can ping server · grant 1 · ping", onServer + "SCTP 80 · grant 1 · SCTP 80"},
+			Says:   []string{fromAlice + "tag:prod on SCTP 80, ICMP."},
 		},
 		{
 			Name: "grant with an uppercase protocol", Policy: grants(grantIP(`["udp:443", "TCP:80"]`)),
@@ -159,7 +161,7 @@ func ruleCases() []ruleCase {
 			Name:   "grant with a condition",
 			Policy: `{"postures": {"posture:up": ["node:os == 'linux'"]}, ` + grants(`{"src": ["alice@example.com"], "dst": ["tag:prod"], "ip": ["tcp:80"], "srcPosture": ["posture:up"]}`)[1:],
 			Reads:  []string{"laptop>server grant 1 tcp 80-80 condition"},
-			Allows: map[string]string{"server:80/tcp": "grant 1 if"},
+			Allows: map[string]string{"server:80/tcp": "grant 1 if", "server:0/icmp": "grant 1 if"},
 			Only:   []string{"laptop may be able to connect to server on TCP 80 · grant 1 · TCP 80"},
 			Says:   []string{fromAlice + "tag:prod on TCP 80, if its srcPosture condition is met."},
 		},
@@ -167,7 +169,7 @@ func ruleCases() []ruleCase {
 			Name:   "grant with a condition beside one without",
 			Policy: grants(`{"src": ["alice@example.com"], "dst": ["tag:prod"], "ip": ["tcp:80"], "via": ["tag:db"]}`, grantIP(`["80"]`)),
 			Reads:  []string{"laptop>server grant 1 tcp 80-80 condition", "laptop>server grant 2 tcp+udp 80-80"},
-			Allows: map[string]string{"server:80/tcp": "grant 2", "server:80/udp": "grant 2"},
+			Allows: map[string]string{"server:80/tcp": "grant 2", "server:80/udp": "grant 2", "server:0/icmp": "grant 2"},
 			Only: []string{
 				onServer + "port 80 (TCP and UDP) · grant 2 · 80", onServer + "TCP 80 · grant 1, grant 2 · TCP 80",
 			},
@@ -179,7 +181,7 @@ func ruleCases() []ruleCase {
 			Name:   "grant to an IP set",
 			Policy: `{"ipsets": {"ipset:x": ["add 192.0.2.0/24"]}, ` + grants(`{"src": ["alice@example.com"], "dst": ["ipset:x"], "ip": ["tcp:80"]}`)[1:],
 			Reads:  []string{"laptop>db grant 1 tcp 80-80 names", "laptop>server grant 1 tcp 80-80 names"},
-			Allows: map[string]string{"server:80/tcp": "grant 1?", "db:80/tcp": "grant 1?"},
+			Allows: map[string]string{"server:80/tcp": "grant 1?", "db:80/tcp": "grant 1?", "server:0/icmp": "grant 1?", "db:0/icmp": "grant 1?"},
 			Says:   []string{fromAlice + "ipset:x on TCP 80."},
 		},
 		{
@@ -203,7 +205,7 @@ func ruleCases() []ruleCase {
 			Policy: `{"grants": [` + grantIP(`["tcp:443"]`) + `], "acls": [` +
 				aclTo("udp", `["tag:prod:*"]`) + `]}`,
 			Reads:  []string{"laptop>server grant 1 tcp 443-443", "laptop>server acl 1 udp 0-65535"},
-			Allows: merge(everywhere("server", "acl 1", "udp"), map[string]string{"server:443/tcp": "grant 1"}),
+			Allows: merge(everywhere("server", "acl 1", "udp"), map[string]string{"server:443/tcp": "grant 1", "server:0/icmp": "grant 1, acl 1"}),
 			Only:   []string{onServer + "TCP 443 · grant 1 · TCP 443", onServer + "UDP every port · acl 1 · UDP all"},
 			Says:   []string{fromAlice + "tag:prod on TCP 443.", fromAlice + "tag:prod:* over UDP."},
 		},
@@ -217,11 +219,11 @@ func ruleCases() []ruleCase {
 				"laptop>server grant 2 tcp+udp 0-65535", "laptop>server acl 1 icmp 0-65535",
 			},
 			Allows: merge(everywhere("server", "grant 2", "tcp", "udp"), map[string]string{
-				"server:5432/sctp": "grant 1", "server:0/icmp": "acl 1", "db:0/icmp": "acl 1",
+				"server:5432/sctp": "grant 1", "server:0/icmp": "grant 1, grant 2, acl 1", "db:0/icmp": "acl 1",
 			}),
 			Only: []string{
-				onDB + "ICMP every port · acl 1 · ICMP all",
-				onServer + "every port · grant 2 · all", onServer + "ICMP every port · acl 1 · ICMP all",
+				"laptop can ping db · acl 1 · ping",
+				onServer + "every port · grant 2 · all", "laptop can ping server · grant 1, grant 2, acl 1 · ping",
 				onServer + "SCTP 5432 · grant 1 · SCTP 5432",
 			},
 			Says: []string{
@@ -234,6 +236,7 @@ func ruleCases() []ruleCase {
 			Reads: []string{"laptop>server acl 1 tcp+udp 80-80", "laptop>server acl 1 tcp+udp 443-443"},
 			Allows: map[string]string{
 				"server:80/tcp": "acl 1", "server:80/udp": "acl 1", "server:443/tcp": "acl 1", "server:443/udp": "acl 1",
+				"server:0/icmp": "acl 1",
 			},
 			Only: []string{onServer + "port 443 (TCP and UDP) · acl 1 · 443", onServer + "port 80 (TCP and UDP) · acl 1 · 80"},
 			Says: []string{fromAlice + "tag:prod:80,443."},
@@ -241,7 +244,7 @@ func ruleCases() []ruleCase {
 		{
 			Name: "tcp acl with a list and a range", Policy: acls(aclTo("tcp", `["tag:db:22,5000-6000"]`)),
 			Reads:  []string{"laptop>db acl 1 tcp 22-22", "laptop>db acl 1 tcp 5000-6000"},
-			Allows: map[string]string{"db:22/tcp": "acl 1", "db:5432/tcp": "acl 1"},
+			Allows: map[string]string{"db:22/tcp": "acl 1", "db:5432/tcp": "acl 1", "db:0/icmp": "acl 1"},
 			Only:   []string{onDB + "TCP 22 · acl 1 · TCP 22", onDB + "TCP 5000-6000 · acl 1 · TCP 5000-6000"},
 			Says:   []string{fromAlice + "tag:db:22,5000-6000 over TCP."},
 		},
@@ -249,14 +252,40 @@ func ruleCases() []ruleCase {
 			// An ACL's ports are each destination's own.
 			Name: "acl with a port for each destination", Policy: acls(aclTo("6", `["tag:prod:80", "tag:db:5432"]`)),
 			Reads:  []string{"laptop>db acl 1 tcp 5432-5432", "laptop>server acl 1 tcp 80-80"},
-			Allows: map[string]string{"server:80/tcp": "acl 1", "db:5432/tcp": "acl 1"},
+			Allows: map[string]string{"server:80/tcp": "acl 1", "db:5432/tcp": "acl 1", "server:0/icmp": "acl 1", "db:0/icmp": "acl 1"},
 			Only:   []string{onDB + "TCP 5432 · acl 1 · TCP 5432", onServer + "TCP 80 · acl 1 · TCP 80"},
 			Says:   []string{fromAlice + "tag:prod:80, tag:db:5432 over TCP."},
 		},
 		{
+			// Both protocols can get through a deny now, by different rules.
+			Name: "a rule for each protocol of one port", Policy: grants(grantIP(`["tcp:80"]`), grantIP(`["udp:80"]`), grantIP(`["udp:443"]`)),
+			Reads: []string{
+				"laptop>server grant 1 tcp 80-80", "laptop>server grant 2 udp 80-80", "laptop>server grant 3 udp 443-443",
+			},
+			Allows: map[string]string{
+				"server:80/tcp": "grant 1", "server:80/udp": "grant 2", "server:443/udp": "grant 3",
+				"server:0/icmp": "grant 1, grant 2, grant 3",
+			},
+			Only: []string{
+				onServer + "TCP 80 · grant 1 · TCP 80", onServer + "UDP 443 · grant 3 · UDP 443", onServer + "UDP 80 · grant 2 · UDP 80",
+			},
+			Says: []string{
+				fromAlice + "tag:prod on TCP 80.", fromAlice + "tag:prod on UDP 80.", fromAlice + "tag:prod on UDP 443.",
+			},
+		},
+		{
+			// ICMP has no ports: a list of them is one ping.
+			Name: "icmp acl with ports, on a condition", Policy: `{"postures": {"posture:up": ["node:os == 'linux'"]}, "acls": [` +
+				`{"action": "accept", "proto": "1", "src": ["alice@example.com"], "dst": ["tag:db:80,443"], "srcPosture": ["posture:up"]}]}`,
+			Reads:  []string{"laptop>db acl 1 icmp 80-80 condition", "laptop>db acl 1 icmp 443-443 condition"},
+			Allows: map[string]string{"db:0/icmp": "acl 1 if"},
+			Only:   []string{"laptop may be able to ping db · acl 1 · ping"},
+			Says:   []string{fromAlice + "tag:db:80,443 over ICMP, if its srcPosture condition is met."},
+		},
+		{
 			Name: "udp acl by number", Policy: acls(aclTo("17", `["tag:db:5432"]`)),
 			Reads:  []string{"laptop>db acl 1 udp 5432-5432"},
-			Allows: map[string]string{"db:5432/udp": "acl 1"},
+			Allows: map[string]string{"db:5432/udp": "acl 1", "db:0/icmp": "acl 1"},
 			Only:   []string{onDB + "UDP 5432 · acl 1 · UDP 5432"},
 			Says:   []string{fromAlice + "tag:db:5432 over UDP."},
 		},
@@ -264,7 +293,7 @@ func ruleCases() []ruleCase {
 			// Round 2: its closed TCP cell said "on other ports".
 			Name: "sctp acl by number", Policy: acls(aclTo("132", `["tag:db:5432"]`)),
 			Reads:  []string{"laptop>db acl 1 sctp 5432-5432"},
-			Allows: map[string]string{"db:5432/sctp": "acl 1"},
+			Allows: map[string]string{"db:5432/sctp": "acl 1", "db:0/icmp": "acl 1"},
 			Only:   []string{onDB + "SCTP 5432 · acl 1 · SCTP 5432"},
 			Says:   []string{fromAlice + "tag:db:5432 over SCTP."},
 		},
@@ -278,7 +307,7 @@ func ruleCases() []ruleCase {
 		{
 			Name: "acl with an unknown protocol beside one that reads", Policy: acls(aclTo("quic", `["tag:prod:443"]`), aclTo("tcp", `["tag:prod:443"]`)),
 			Reads:  []string{"laptop>server acl 1 any 0-65535 unread", "laptop>server acl 2 tcp 443-443"},
-			Allows: merge(anyPath("server", "acl 1?"), map[string]string{"server:443/tcp": "acl 2"}),
+			Allows: merge(anyPath("server", "acl 1?"), map[string]string{"server:443/tcp": "acl 2", "server:0/icmp": "acl 2"}),
 			Only:   []string{onServer + "TCP 443 · acl 2 · TCP 443"},
 			Says: []string{
 				`From alice@example.com to tag:prod:443: tailsuite can't read its proto "quic", so it can't say what this allows.`,
@@ -296,9 +325,7 @@ func ruleCases() []ruleCase {
 
 // anyPath is every path the page test asks of one device, ICMP and SCTP too.
 func anyPath(to, rule string) map[string]string {
-	out := everywhere(to, rule, "tcp", "udp", "sctp")
-	out[to+":0/icmp"] = rule
-	return out
+	return everywhere(to, rule, "tcp", "udp", "sctp")
 }
 
 func merge(ms ...map[string]string) map[string]string {

@@ -11,6 +11,8 @@ can also run it after a crash" doesn't hold on the Tailscale engine until
 [0025](0025-headscale-engine.md): on headscale, role autogroups are
 lowered from M1, and pinned IPv4 addresses are refused until #67.
 Amended by [0048](0048-matrix-run.md): IP sets are M4 (#144), not M2.
+Amended by [0053](0053-the-baseline-pack.md): what the policy says of Funnel
+is read from the file, the same way on both engines.
 Amended by [0043](0043-tailscale-engine-and-cleanup.md): the Tailscale
 engine is built for M1 with the rows below; a crashed run's leaked
 tailnet is deleted by the scheduled cleanup job instead of `down`, and
@@ -176,7 +178,7 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 | SSH logins tied to the source's login (`localpart:*@<domain>`) | refused; headscale's support isn't verified | refused: a tagged device has no login (#21) |
 | SSH check | native from M3: the demand is proven, completing it is UNKNOWN | refused: "an SSH access rule from a tagged device cannot be in check mode" |
 | SSH session recording | refused | native from M3, with a recorder node |
-| Funnel (`nodeAttrs`) | refused | native as configuration, from the config checks of #32 (M2); traffic from the internet is UNKNOWN |
+| Funnel (`nodeAttrs`) (**amended by 0053**) | refused in the copy of the policy; the baseline check reads the entry from the user's file | the same; #57 settles `nodeAttrs` in API-only tailnets; traffic from the internet is UNKNOWN |
 | `attrConfig` | refused | native from M4; not permitted in the test organization's API-only tailnets until #57 (research 0006, 0043) |
 | Services (`svc:`) | refused | refused until a milestone adds them |
 | Pinned IPv4 addresses | native (allocation, #5) | native (`POST /device/{id}/ip`) |

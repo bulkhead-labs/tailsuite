@@ -5,6 +5,8 @@ couldn't be proven affect CI (asked under #17). The maintainer settled the
 product questions on 2026-10-25. The implementation details are this
 record's. Refines the `profiles` sketch in
 [0014](0014-tailnet-model-and-project-layout.md)'s `lab.yaml`.
+[0053](0053-the-baseline-pack.md) (2026-12-27) settles this record's last
+part of the decision, the baseline pack, and adds `findings:` to profiles.
 
 ## Context
 
@@ -231,15 +233,13 @@ profiles:
 ### The baseline pack is #32's proof
 
 #16 asked for the baseline pack to be written in this format as its proof.
-That moves to #32 (M2), where the pack is built. It will probably need:
+That moved to #32 (M2), where the pack is built. **Settled in
+[0053](0053-the-baseline-pack.md):**
 
-- port lists;
-- `*` as a destination;
-- a check kind with no traffic, for things like "Funnel enabled" and
-  "key expiry disabled";
-- findings that report without failing.
-
-#32 settles them, in a new record if they change this format.
+- port lists and `*` as a destination, and a check with no traffic
+  (`policy:`), which only the pack may use for now, `*` apart;
+- findings that report without failing: `findings: report | fail`, on the
+  profile.
 
 ## Why
 

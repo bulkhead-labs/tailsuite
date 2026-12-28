@@ -14,7 +14,10 @@ Status: **accepted** (2026-12-27). Built in #138. Amends:
   are M4, not M2.
 
 Amended by [0051](0051-the-diff.md) (2026-12-27): the cells are probed in
-two waves, and `tailsuite diff` runs the matrix with no tests.
+two waves, and `tailsuite diff` runs the matrix with no tests. Amended by
+[0053](0053-the-baseline-pack.md) (2026-12-27): after the matrix, the
+baseline pack probes ports nobody declared, with the same judge and outside
+the matrix.
 
 Adds to [0015](0015-test-file-labels-profiles.md) (what a narrowed run
 leaves out, and that a cell never changes the exit code),

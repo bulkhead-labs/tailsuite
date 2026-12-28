@@ -54,6 +54,7 @@ table in the same PR.
 | [0045](0045-release-pipeline.md) | The release pipeline: GoReleaser, a helper, install script, formula, container, signatures and verification | Accepted 2026-12-22; amends 0005, 0013, 0018, 0027 and 0032; amended by 0047 |
 | [0046](0046-journey-suite-and-ci-triggers.md) | The user-journey suite, its CI triggers, sanitized fixtures, quarantine and the bare-grants compiled-filter check | Accepted 2026-12-22; amends 0043 and 0044; builds on 0001, 0008, 0013, 0018, 0021, 0045; updated 2026-12-27 (the `wide-open` and diff steps) |
 | [0047](0047-github-app-tap-token.md) | The tap token from a GitHub App, its private key in `release`; GHCR stays a classic PAT | Accepted 2026-12-23; revised 2026-12-25; amends 0013 and 0045 |
-| [0048](0048-matrix-run.md) | The matrix run: every device pair on every declared port, and what open and closed mean | Accepted 2026-12-27; amends 0016, 0025, 0026, 0030 and 0043; amended by 0051 |
-| [0050](0050-the-headline.md) | The headline: open paths counted from the matrix, admin ports, and whether the policy is allow-all | Accepted 2026-12-27; amends 0036 |
+| [0048](0048-matrix-run.md) | The matrix run: every device pair on every declared port, and what open and closed mean | Accepted 2026-12-27; amends 0016, 0025, 0026, 0030 and 0043; amended by 0051 and 0053 |
+| [0050](0050-the-headline.md) | The headline: open paths counted from the matrix, admin ports, and whether the policy is allow-all | Accepted 2026-12-27; amends 0036; amended by 0053 |
 | [0051](0051-the-diff.md) | The diff: which paths a change opens or closes, from two proven matrices | Accepted 2026-12-27; amends 0030 and 0048 |
+| [0053](0053-the-baseline-pack.md) | The baseline pack: admin ports, wildcard sources and Funnel, checked on every run, with stand-in listeners | Accepted 2026-12-27; amends 0016, 0048 and 0050; settles what 0015 left open |

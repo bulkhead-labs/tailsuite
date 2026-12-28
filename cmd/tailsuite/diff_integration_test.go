@@ -52,6 +52,10 @@ func realDiff(ctx context.Context, t *testing.T, dir string, errOut *syncBuf, si
 			t.Errorf("%s's lab, run %s, is still there: %v, %v", r[1], r[2], alive, err)
 		}
 	}
+	// Only test runs the baseline pack, and only it opens stand-ins (0053).
+	if said := strings.ToLower(out.String() + errOut.String()); strings.Contains(said, "baseline") {
+		t.Errorf("diff speaks of the baseline checks:\n%s", said)
+	}
 	return code, out.String()
 }
 

@@ -1,0 +1,232 @@
+# 0053: The baseline pack: admin ports, wildcard sources and Funnel
+
+Status: **accepted** (2026-12-27). Built in #32. Settles what
+[0015](0015-test-file-labels-profiles.md) left to it: what the test format
+needed for the pack. Amends:
+
+- [0016](0016-engine-interface-capabilities.md): what the policy file says of
+  Funnel is checked the same way on both engines;
+- [0048](0048-matrix-run.md) and [0050](0050-the-headline.md): paths to ports
+  nobody declared are probed too, after the matrix, and stay out of it and out
+  of the headline.
+
+## Context
+
+- **A user's tests check what they thought of.** Nobody writes a test for the
+  SSH port they forgot. The matrix checks more, but only the ports `lab.yaml`
+  declares.
+- **A check nobody asked for must not break anyone's CI.** It also has to be
+  worth reading, so it can't call a path the user wants open a mistake.
+- **"Clean" is the dangerous word here.** A dead listener, a rule the engine
+  left out or a file that didn't parse would each look like a clean policy.
+  [0001](0001-truth-over-mocks.md) allows no result the lab didn't prove.
+- **Whether Funnel is on isn't in the project's files.** The policy says who
+  may turn it on. Turning it on happens on the device ([1]).
+
+## Decision
+
+After the matrix's closing checks, `tailsuite test` runs three checks of its
+own. They're written in `internal/suite/baseline.yaml`, embedded in the
+binary, and read by the parser that reads `tests/*.yaml`.
+
+| Check | Asks | Proof |
+|---|---|---|
+| `baseline: admin ports` | Which device reaches which, on TCP 22, 2375, 3389, 5432, 6379, 9200 and 10250 | Traffic, on every ordered pair of devices |
+| `baseline: wildcard sources` | Does a rule whose source is `*` or `autogroup:danger-all` really let every device in? | The file names the rules, and traffic proves them |
+| `baseline: Funnel` | Does a `nodeAttrs` entry allow Funnel? | The policy file alone |
+
+### What a check says
+
+| Result | Means |
+|---|---|
+| `finding` | Traffic got through where the check says it shouldn't. For Funnel, the file says so |
+| `REFUSED` | No finding, and at least one path or rule the engine can't judge |
+| `UNKNOWN` | No finding, nothing refused, and something not proven. Also a lab with no path to check |
+| `clean` | Admin ports: every path is proven closed, or is open and expected. The other two: the file has no such entry, which says nothing about traffic |
+
+- **They win in that order**, and a finding also counts the paths that weren't
+  proven. It's `clean`, not PASS, so nobody counts it as a test.
+- **The matrix's judge judges these paths too.** `closed` asks for all it asks
+  for in 0048: a block, the target's filter read, a positive control alive in
+  this run, and an exact copy of the policy. There's no second judge.
+- **`proof` is `traffic` or `config`.** Whatever rests on the file alone says
+  so, in the JSON, the text and the page.
+- **A policy file with an unknown key, a key written twice or a `null`
+  section** makes the two checks of the file UNKNOWN, never clean.
+- **A `tofu/` that isn't tailsuite's module alone** makes all three REFUSED,
+  because the file may not be what gets applied.
+
+### Admin ports
+
+**A path one of the project's tests expects isn't a finding.** If a test in
+`tests/`, or the policy's own `accept`, says a source gets through to a
+destination on that TCP port, the path is listed as expected by that test. It
+still has to show open. A test the profile skips counts, because it still says
+what's intended. One with a `when:` doesn't, because it speaks for some of the
+devices only. Without this, a team whose web tier uses Postgres could never
+turn `findings: fail` on.
+
+### Wildcard sources
+
+- **The rules** are those in `grants` or `acls` that accept, with `*` or
+  `autogroup:danger-all` among their sources, the older `users` and `ports`
+  included.
+- **The paths**: for each lab device the rule certainly leads to, one TCP port
+  it opens, probed from every other device. It's the lowest declared port, else
+  the lowest admin port, on a stand-in.
+- **A finding** needs every other device through to at least one of them. It
+  names the rule by its number.
+- **Allow-all is the widest case, not a fourth check.** When 0050's reading of
+  the file says `found` for that rule, and the run proved no path closed, the
+  finding says "This policy is allow-all".
+- **Not proven**: a destination that can't be resolved, a posture, a rule that
+  opens no port the lab can listen on. The reason says which.
+
+### Funnel
+
+The finding says what the file allows, and what nobody has shown:
+
+> The policy lets devices turn on Funnel, which publishes a service to the
+> internet (nodeAttrs entry 1). Read from the policy file: no traffic was sent,
+> and tailsuite can't tell whether any device has it on.
+
+Both engines still leave that entry out of the copy they apply (0016), so
+every path from or to a device it targets is REFUSED in the other two checks.
+
+### Stand-ins
+
+Where `lab.yaml` declares no listener on a port, tailsuite listens there
+itself. 0050 set three rules, and they're kept:
+
+1. **Never in the loaded `lab.yaml`.** A stand-in exists only in the pack's own
+   paths.
+2. **Its own JSON key, `baseline`.** Nothing of the pack enters `tests`,
+   `summary`, `matrix` or `headline`, and `tailsuite diff` never runs it.
+3. **Opened only after the matrix's closing checks.**
+
+And:
+
+- **Each listens on its own node's tailnet IPv4 only.** No Docker port is
+  published, and nothing leaves the lab.
+- **They close when the phase ends**, even if the run is stopped. If tailsuite
+  is killed, they stay until the next run declares its listeners, or `down`.
+- **One that won't open makes its paths UNKNOWN** (`no-stand-in`), for example
+  because something on the device already answers on the port.
+- **No sentence says the service runs there.** 6379 is "Redis" because that's
+  its usual service, and the text says so, and that tailsuite listened itself.
+
+### What it does to a run
+
+- **Findings don't fail a run** unless the profile says so, in one new key:
+
+  ```yaml
+  profiles:
+    pr: { engine: headscale, findings: fail }   # report is the default
+  ```
+
+  | | `findings: report` | `findings: fail` |
+  |---|---|---|
+  | A finding | no change | exit 1 |
+  | REFUSED or UNKNOWN, under strict | no change | an exit 0 becomes 2 |
+  | REFUSED or UNKNOWN otherwise | no change | no change |
+
+- **The pack never counts as a proven test** (0015). A project with no tests
+  still exits 2. The one exception is a run narrowed to checks of the pack and
+  none of the project's tests: it exits 0 when at least one ended `finding` or
+  `clean`, else 2, and findings still follow the profile.
+- **It's chosen by label, with no new flag.** Each check has `source:baseline`
+  and a label of its own: `baseline-admin-ports`, `baseline-wildcard-sources`,
+  `baseline-funnel`. `--skip source:baseline` turns the pack off,
+  `--skip baseline-funnel` turns off one check, and `--only source:baseline`
+  runs the pack alone. A profile's `skip:` and `only:` do the same.
+- **A run narrowed to other tests leaves it out**, and says so, as it does the
+  matrix.
+- **It stops at five minutes**, or at the run's own deadline. What's left is
+  UNKNOWN (`out-of-time`).
+- **JUnit has a second suite, `tailsuite baseline`.** A finding is a
+  `<failure>` only under `findings: fail`, else `<skipped>` with its sentence.
+
+### What the test format gained
+
+| 0015 expected | Settled as |
+|---|---|
+| Port lists | `port:` takes a number or a list. Every pair on every port is a path |
+| `*` as a destination | Every device, as `from: "*"` already is. A device is never paired with itself |
+| A check with no traffic | `policy: no-wildcard-source` or `policy: no-funnel`, with no `from`, `to`, `port` or `expect` |
+| Findings that don't fail | `findings: report \| fail`, on the profile. A test has no severity |
+
+**Port lists and `policy:` are for the pack only, for now.** In `tests/*.yaml`
+they're a load error that says so: a user's test has one port in the JSON and
+on the page. A user's test can't take the name of a check either.
+
+## Evidence
+
+Everything ran on 2026-12-27, on headscale 0.29.6. **None of it has run on
+real Tailscale.** The code is the same on both engines, unit tests plan both
+templates with both engines' copies of the policy, and the nightly journey
+checks both templates there from the first night after the merge.
+
+| Policy | Admin ports | Wildcard sources | Funnel |
+|---|---|---|---|
+| `wide-open` | finding: 84 of 84 open, 1 expected | finding, allow-all | clean |
+| `startup` | REFUSED: 1 open and expected, 62 closed, 21 REFUSED, all from `bobs-laptop`, whose rule names an IP set | clean | clean |
+| `startup` without that rule | clean: 1 open and expected, 83 closed, each with a live control | clean | clean |
+| `*` to `tag:db` on 5432, on `wide-open`'s devices | finding | finding, not allow-all | clean |
+| That with Funnel allowed for the web tier | finding, with the web tier's 42 paths REFUSED | REFUSED | finding |
+
+- **`TestBaselineAloneProvesEveryPath`** runs the pack alone on a fresh lab:
+  84 of 84 paths proven, so the first contacts that #155 is about didn't cost it any.
+- **`TestBaselineClean`** then changes one node's listeners under the run, and
+  resets a stand-in's port on another. Their paths are UNKNOWN, never closed.
+- **After a run, `up`'s nodes have exactly the declared listeners**
+  (`TestInitUpTestDown`).
+- **Whole runs, lab start and teardown included**: about 7 s for `wide-open`
+  and 20 s for `startup`, on a lab of their own.
+- **Tailscale's docs** say that Funnel needs "a funnel node attribute in your
+  tailnet policy file", and to "use the tailscale funnel command to enable
+  Funnel" ([1], last validated 2026-01-20, read 2026-12-27).
+- **Ten faults planted**, one at a time in a copy of the code, were each caught
+  by the unit tests:
+
+  | Fault | Caught by |
+  |---|---|
+  | Closed without a live control | `TestCellState` |
+  | A block past a left-out rule read as closed | `TestBaselineOnTheTemplates`, `TestClosedNeedsAllFour`, `TestCellState` and five more |
+  | UNKNOWN counted as clean | `TestBaselineDeadStandInIsUnknown`, `TestBaselineNeverGuesses`, `TestBaselineResultOrder`, `TestBaselineTakenBack` |
+  | Stand-ins opened before the matrix's closing checks | `TestBaselineRunOrder`, `TestBaselineNeverGuesses` |
+  | A stand-in added to `lab.yaml`, and so to the matrix | `TestBaselineAdminPortPaths`, `TestBaselineRunOrder` and seven more |
+  | A finding changes the exit code under `report` | `TestBaselineExit`, `TestBaselineChangesNothingElse`, `TestBaselineRunOrder` |
+  | One source getting through called every device | `TestBaselineWildcard` |
+  | Funnel's clean result without `config` | `TestBaselineFunnel`, `TestBaselineJSON`, `TestBaselineOnTheTemplates`, `TestWriteTextBaseline` |
+  | An expected path dropped from the JSON | `TestBaselineOnTheTemplates`, `TestWriteTextBaseline` |
+  | An expected path dropped from the text | `TestWriteTextBaseline` |
+
+## Alternatives
+
+- **Judge the rules on paper.** It needs no lab, and it's what 0001 rules out.
+- **Declared ports only.** Then the port nobody thought of is never checked,
+  which is the point of the pack.
+- **An extra device that belongs to nobody**, to prove a clean wildcard result
+  with traffic. It would add a node to every lab, and still prove nothing of
+  a rule for another tag.
+- **A severity on each test.** The user's tests are assertions. One that may
+  fail without failing isn't one.
+- **Count findings as FAIL.** Every new user's first run would fail on a policy
+  Tailscale gave them.
+- **List every open path as a finding, expected or not.** The user would have
+  to choose between their own test and `findings: fail`.
+
+## Given up
+
+- **A clean wildcard result speaks of the file only.** Several rules can add up
+  to every device, as can an address range that covers them all, and neither
+  is a candidate. The admin ports check and the matrix show what's open.
+- **Whether Funnel is on isn't visible.**
+- **A rule that opens only UDP is UNKNOWN**: this version has no UDP probe.
+- **Every run is some seconds longer.** Twenty devices make 2,660 paths.
+- **Two runs at once on `up`'s lab can turn each other's results UNKNOWN**,
+  because opening a stand-in changes a node's listeners under the other run.
+  Never false.
+- **The page doesn't list the paths.** The JSON does.
+
+[1]: https://tailscale.com/docs/features/tailscale-funnel

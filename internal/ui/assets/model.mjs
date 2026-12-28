@@ -156,14 +156,21 @@ function testRules(view, from, to, t) {
   return rulesOf(view, opensOf(view, from, to, t).filter((o) => !o.unsure || o.unsure === "condition").map((o) => o.rule));
 }
 
+// ruleNotes are what to say of a rule's entries that aren't simply some of
+// the lab's devices, each with its label.
+export const ruleNotes = (r) => [
+  ...(r.missing || []).map((m) => ["Not in this lab:", m]),
+  ...(r.unclear || []).map((m) => ["Can't tell:", m]),
+];
+
 // undrawnRules are the policy rules the map cannot draw a path for, or
-// whose entry has a Missing note (such as an IP set naming no device).
+// one of whose entries has a note (ruleNotes), such as an IP set.
 export function undrawnRules(view) {
   const drawn = new Set();
   for (const p of view.paths || []) {
     for (const id of p.rules || []) drawn.add(id);
   }
-  return (view.rules || []).filter((r) => !drawn.has(r.id) || (r.missing && r.missing.length > 0));
+  return (view.rules || []).filter((r) => !drawn.has(r.id) || ruleNotes(r).length > 0);
 }
 
 function whereFor(t, view) {

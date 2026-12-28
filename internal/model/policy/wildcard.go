@@ -115,10 +115,11 @@ func (f *File) MayAccept(i int) bool {
 }
 
 // RuleHasNull says whether the grant or ACL at a pointer such as /grants/0
-// has a null where its action, source, destination, protocol or ports belong.
-// What it opens then can't be told, and to whom.
+// has a null where its action, source, destination, protocol, ports or app
+// capabilities belong. What it opens then can't be told, and to whom. A null
+// inside a capability is the app's own to read.
 func (f *File) RuleHasNull(at string) bool {
-	return f.hasNull(at, "action", "src", "users", "dst", "ports", "proto", "ip")
+	return f.hasNull(at, "action", "src", "users", "dst", "ports", "proto", "ip", "app")
 }
 
 // FunnelEntries lists the nodeAttrs entries that let a device turn on

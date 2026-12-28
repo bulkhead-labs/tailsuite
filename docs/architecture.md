@@ -402,7 +402,15 @@ panel, a test's row, a failed deny, the map and "In the policy, with no test".
   the wildcard check.
 - **The same goes for** a rule with a condition (`srcPosture`,
   `defaultSrcPosture`, `via`), which is still drawn and says "if its … condition
-  is met", and for a name that could be one of the devices, such as an IP set.
+  is met", and for a source or destination that could be one of the devices.
+- **"No rule" needs every source and destination to be read exactly**, device by
+  device (`Resolver.Naming` in `internal/suite`). Only a closed list of forms is:
+  tags, plain logins, groups of them, the autogroups the lab builds, and IPv4
+  addresses against a pinned device. Anything else, such as an IP set, a
+  service, `user:*@example.com`, or a range that could hold a device with no
+  pinned address, may name the device
+  ([0054](decisions/0054-the-matrix-on-the-page.md)). The rule's note says "Can't
+  tell: which lab devices … names".
 
 ### The headline
 

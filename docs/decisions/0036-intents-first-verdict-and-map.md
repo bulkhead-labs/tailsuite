@@ -64,8 +64,9 @@ The design rounds on #93, against the synthetic startup template:
 - **The policy's rules are listed in plain words** (restoring 0035's
   rule list under the verdict-first layout): each accept rule's comment
   and `ruleSays` sentence, with a "Not in this lab" note for each entry
-  the map can't draw, such as an IP set naming no device. A rule with no
-  drawable path or with a Missing entry also appears in "In the policy,
+  that names no lab device, or "Can't tell" for one that might, such as an
+  IP set ([0054](0054-the-matrix-on-the-page.md)). A rule with no
+  drawable path or with such a note also appears in "In the policy,
   with no test"; picking a rule lights its lines and filters the piles,
   and a line or row names the rules behind it.
 - **Each row names its test, what the test selects when that's wider

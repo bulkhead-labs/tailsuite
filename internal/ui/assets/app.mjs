@@ -7,7 +7,7 @@ import { h, render } from "./vendor/preact.mjs";
 import { useEffect, useMemo, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
 import { ruleRef, ruleSays, MEANING } from "./words.mjs";
-import { rows as buildRows, groups as buildGroups, counts as countRows, policyOnly, undrawnRules, rulesFor, STATE_WORD, mergeJob, pickProfile, runPhase, runAnnounce } from "./model.mjs";
+import { rows as buildRows, groups as buildGroups, counts as countRows, policyOnly, undrawnRules, ruleNotes, rulesFor, STATE_WORD, mergeJob, pickProfile, runPhase, runAnnounce } from "./model.mjs";
 import { LabMap, matches, matchesPolicy, matchesRule, picked } from "./map.mjs";
 import { Matrix } from "./matrix.mjs";
 
@@ -298,8 +298,8 @@ function RuleList({ rules, sel, onPick }) {
         ${r.comment && html`<q class="rule-c">${r.comment}</q>`}
         <span class="rule-s">${ruleSays(r)}</span>
       </button>
-      ${(r.missing || []).length > 0 && html`<ul class="rule-missing">
-        ${r.missing.map((m) => html`<li key=${m}><b>Not in this lab:</b> ${m}</li>`)}
+      ${ruleNotes(r).length > 0 && html`<ul class="rule-missing">
+        ${ruleNotes(r).map(([label, m]) => html`<li key=${m}><b>${label}</b> ${m}</li>`)}
       </ul>`}
     </li>`;
   })}</ul>`;
@@ -496,7 +496,7 @@ function App() {
             ${undrawn.length > 0 && html`<ul class="A-bare A-undrawn">${undrawn.map((r) => html`<li key=${"undrawn:" + r.id}>
               <${Mark} v="notest" small />
               <span><code class="nm">${r.id}</code> ${ruleSays(r)}
-                ${(r.missing || []).map((m) => html`<span class="rule-missing-i"><b>Not in this lab:</b> ${m}</span>`)}
+                ${ruleNotes(r).map(([label, m]) => html`<span class="rule-missing-i"><b>${label}</b> ${m}</span>`)}
               </span></li>`)}</ul>`}
           </section>`}
           ${sel && list.length === 0 && bare.length === 0 && undrawn.length === 0 && html`<p class="A-none">No test or rule names this.</p>`}

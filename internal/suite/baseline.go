@@ -63,6 +63,10 @@ type BaselineRule struct {
 	// Targets are the devices it certainly opens a port on, each with the
 	// paths to it from every other device.
 	Targets []BaselineTarget
+	// LeftOut is why the engine's copy of the policy leaves the rule out, or
+	// "". The lab then never holds it, so no traffic can speak for it, and it
+	// has no targets: another rule may open the same paths.
+	LeftOut string
 	// Cause and Reason say what of the rule no path stands for: ports, null,
 	// no-device or no-listener. They're empty when every destination has a
 	// target.
@@ -248,6 +252,9 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 	case policy.CauseNull:
 		// Its source may not be every device, so no traffic could settle it.
 		problem(r.Cause, "it has a null where a value belongs")
+		return out
+	}
+	if out.LeftOut = b.pl.whyLeftOut(r.Rule); out.LeftOut != "" {
 		return out
 	}
 	open := map[string][]policy.Opening{} // by device

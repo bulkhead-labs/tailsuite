@@ -20,6 +20,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/agent/control"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
@@ -233,6 +234,11 @@ func TestBaselineWildcard(t *testing.T) {
 		return func(from, to string, port int) bool { return to == "db" && port == 5432 && from != but }
 	}
 	const noWildcard = "No grant or accepting acl has * or autogroup:danger-all as a source. One can still cover every device another way, such as by an address range, and so can several together."
+	leftOut := func(rules string) func(string) string {
+		return func(policy string) string {
+			return strings.Replace(grant(rules)(policy), `"groups"`, `"ipsets": {"ipset:office": ["add 192.0.2.0/24"]}, "postures": {"posture:mac": ["node:os == 'macos'"]}, "groups"`, 1)
+		}
+	}
 	oneRule := grant(`{"src": ["*"], "dst": ["tag:db"], "ip": ["tcp:5432"]}`)
 	for name, c := range map[string]struct {
 		edit     func(string) string
@@ -263,14 +269,35 @@ func TestBaselineWildcard(t *testing.T) {
 		"a posture": {func(s string) string {
 			return strings.Replace(grant(`{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": ["posture:mac"]}`)(s), `"groups"`, `"postures": {"posture:mac": ["node:os == 'macos'"]}, "groups"`, 1)
 		}, nothing, BaselineRefused, "engine", false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
+		// The lab never holds a rule that names an IP set. Another rule opens
+		// the same path, and that proves nothing of the first.
+		"left out, with a posture": {leftOut(`{"src": ["*"], "dst": ["ipset:office", "tag:db"], "ip": ["5432"], "srcPosture": ["posture:mac"]}, {"src": ["100.64.0.0/10"], "dst": ["tag:db"], "ip": ["5432"]}`),
+			toDB(""), BaselineRefused, "engine", false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
+		"left out, and allow-all in the file": {leftOut(`{"src": ["*"], "dst": ["*", "ipset:office"], "ip": ["*"]}, {"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}`),
+			everything, BaselineRefused, "engine", false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
+		"left out, beside one that isn't": {leftOut(`{"src": ["*"], "dst": ["ipset:office", "tag:db"], "ip": ["5432"]}, {"src": ["*"], "dst": ["tag:db"], "ip": ["5432"]}`),
+			toDB(""), Finding, "", false, "Grant 2 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: db on 5432. " +
+				"Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
 	} {
-		run := newPackRun(t, loadTemplate(t, "wide-open", c.edit), headscale.Name, suite.Options{}, c.open)
+		p := loadTemplate(t, "wide-open", c.edit)
+		run := newPackRun(t, p, headscale.Name, suite.Options{}, c.open)
 		got := checkOf(t, run.run(t), "wildcard-sources")
 		if got.Result != c.result || got.Cause != c.cause || got.AllowAll != c.allowAll || got.Title != c.title {
 			t.Errorf("%s: %s %q %v (%s)", name, got.Result, got.Cause, got.AllowAll, got.Title)
 		}
-		// Only a rule with a path to try says anything of traffic.
-		tried := slices.ContainsFunc(got.Rules, func(r BaselineRule) bool { return len(r.Paths) > 0 })
+		if strings.HasPrefix(name, "left out") {
+			if r := got.Rules[0]; r.Result != BaselineRefused || len(r.Paths) > 0 || !strings.Contains(r.Reason, "leaves out /grants/0 (") || !strings.Contains(r.Reason, "ipset:office") {
+				t.Errorf("%s: %+v", name, r)
+			}
+			other := newPackRun(t, p, tailscale.Name, suite.Options{}, c.open)
+			if got := checkOf(t, other.run(t), "wildcard-sources"); got.Result != c.result || got.Title != c.title {
+				t.Errorf("%s, on Tailscale's copy: %s (%s)", name, got.Result, got.Title)
+			}
+		}
+		// Only a rule with a path that was tried says anything of traffic.
+		tried := slices.ContainsFunc(got.Rules, func(r BaselineRule) bool {
+			return slices.ContainsFunc(r.Paths, func(p BaselinePath) bool { return p.Outcome != nil })
+		})
 		if tried != (got.Proof == ProofTraffic) {
 			t.Errorf("%s: proof %s, with paths tried: %v", name, got.Proof, tried)
 		}
@@ -554,6 +581,26 @@ func TestBaselineNeverGuesses(t *testing.T) {
 				t.Errorf("%s: %s is left listening on %+v", name, node, sets[len(sets)-1])
 			}
 		}
+	}
+}
+
+// An agent that doesn't answer when the stand-ins open, and does later, isn't
+// put down to another process. What it serves is still UNKNOWN.
+func TestBaselineAgentAnswersLate(t *testing.T) {
+	r := newPackRun(t, loadTemplate(t, "wide-open", nil), headscale.Name, suite.Options{}, everything)
+	r.cfg.matrixChecks = 500 * time.Millisecond
+	r.cfg.afterMatrix = func() { r.lab.muteListeners("db") }
+	r.cfg.BaselineStarts = func(int, time.Duration) { r.lab.muteListeners("") }
+	admin := checkOf(t, r.run(t), "admin-ports")
+	if p := pathOf(t, admin, "laptop>db:5432"); p.State != CellUnknown || p.Cause != "moved" ||
+		!strings.Contains(p.Reason, "db's agent didn't answer when tailsuite opened its own listeners there") {
+		t.Errorf("a declared port: %s %q (%s)", p.State, p.Cause, p.Reason)
+	}
+	if p := pathOf(t, admin, "laptop>db:6379"); p.State != CellUnknown || p.Cause != "no-stand-in" {
+		t.Errorf("a stand-in: %s %q (%s)", p.State, p.Cause, p.Reason)
+	}
+	if p := pathOf(t, admin, "laptop>server:6379"); p.State != CellOpen {
+		t.Errorf("another node: %s %q (%s)", p.State, p.Cause, p.Reason)
 	}
 }
 

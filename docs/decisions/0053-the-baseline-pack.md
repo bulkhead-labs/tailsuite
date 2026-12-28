@@ -51,7 +51,7 @@ binary, and read by the parser that reads `tests/*.yaml`.
   this run, and an exact copy of the policy. There's no second judge.
 - **`proof` is `traffic` or `config`.** Whatever rests on the file alone says
   so, in the JSON, the text and the page. That includes a wildcard rule with no
-  path to try.
+  path worth a probe.
 - **A policy file with an unknown key, a key written twice or a `null`
   section** makes the two checks of the file UNKNOWN, never clean.
 - **A `tofu/` that isn't tailsuite's module alone** makes all three REFUSED,
@@ -77,6 +77,9 @@ turn `findings: fail` on.
   the lowest admin port, on a stand-in.
 - **A finding** needs every other device through to at least one of them. It
   names the rule by its number.
+- **A rule the engine left out of its copy is REFUSED**, for example one that
+  names an IP set. The lab never held it, so whatever got through, another rule
+  let in. It's never probed or named in a finding.
 - **Allow-all is the widest case, not a fourth check.** When 0050's reading of
   the file says `found` for that rule, and the run proved no path closed, the
   finding says "This policy is allow-all".
@@ -181,6 +184,7 @@ checks both templates there from the first night after the merge.
 | `*` to `tag:db` on 5432, on `wide-open`'s devices | finding | finding, not allow-all | clean |
 | That with Funnel allowed for the web tier | finding, with the web tier's 42 paths REFUSED | REFUSED | finding |
 | `100.64.0.0/10` to `*` on every port, on `wide-open`'s devices | finding | clean, and says a rule can still cover every device | clean |
+| That beside a `*` rule that names an IP set, to `tag:db` on 5432 | finding | REFUSED: the lab never held the `*` rule | clean |
 
 - **`TestBaselineAloneProvesEveryPath`** runs the pack alone on a fresh lab:
   84 of 84 paths proven, so the first contacts that #155 is about didn't cost it any.

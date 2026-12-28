@@ -715,6 +715,11 @@ func wideOpenPolicyForms(t *testing.T, dir string, open map[string]runner.CellSt
 			"4 devices. None of the 3 paths to an admin port (Postgres, 5432) could be proven open or closed.",
 			"Can't tell whether this policy is allow-all: grant 1 covers every device and port, but only for devices that meet its srcPosture.",
 		}, runner.BaselineRefused, runner.Clean, runner.PathSummary{Refused: 84}},
+		// The lab never holds the first rule: the second opens every path.
+		{"a rule left out, beside one that opens its paths", `"ipsets": {"ipset:office": ["add 192.0.2.0/24"]}, "postures": {"posture:mac": ["node:os == 'macos'"]},
+	"grants": [{"src": ["*"], "dst": ["ipset:office", "tag:db"], "ip": ["5432"], "srcPosture": ["posture:mac"]}, {"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}],`, 2, runner.Summary{Refused: 2}, runner.CellOpen, [3]string{
+			wideOpenLines[0], wideOpenLines[1], startupLines[2],
+		}, runner.BaselineRefused, runner.Clean, runner.PathSummary{Open: 81, Expected: 1, Refused: 3}},
 	} {
 		edit(t, pol, func(string) string { return strings.Replace(string(shipped), grants, c.policy, 1) })
 		r := test(c.what, c.exit, c.sum)

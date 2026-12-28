@@ -415,11 +415,11 @@ func (b *Baseline) judgeWildcards(c *BaselineCheck, p suite.BaselineCheck) {
 		c.Title = "No grant or accepting acl has " + wildcardSource + ". One can still cover every device another way, such as by an address range, and so can several together."
 		return
 	}
-	// With no path to try, the file is all that was read.
+	// With no path worth a probe, the file is all that was read.
 	c.Proof = ProofConfig
 	for _, r := range p.Rules {
 		rule := b.judgeRule(r)
-		if len(rule.Paths) > 0 {
+		if slices.ContainsFunc(rule.Paths, func(p BaselinePath) bool { return p.probed() }) {
 			c.Proof = ProofTraffic
 		}
 		c.Rules = append(c.Rules, rule)
@@ -450,7 +450,8 @@ func (b *Baseline) closed() bool {
 }
 
 // judgeRule judges one rule. It's a finding when, for at least one device it
-// opens a port on, every other device got through.
+// opens a port on, every other device got through. A rule the lab never held
+// is REFUSED, whatever got through: that was another rule's doing.
 func (b *Baseline) judgeRule(r suite.BaselineRule) BaselineRule {
 	out := BaselineRule{Rule: r.Rule}
 	for _, t := range r.Targets {
@@ -464,6 +465,9 @@ func (b *Baseline) judgeRule(r suite.BaselineRule) BaselineRule {
 		return slices.ContainsFunc(out.Paths, func(p BaselinePath) bool { return p.State == s })
 	}
 	switch {
+	case r.LeftOut != "":
+		out.Result, out.Cause = BaselineRefused, "engine"
+		out.Reason = "the lab never held this rule, so no traffic there can prove it: " + r.LeftOut
 	case len(out.reached) > 0:
 		out.Result = Finding
 	case has(CellRefused):

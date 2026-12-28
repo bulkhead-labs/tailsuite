@@ -444,6 +444,8 @@ Baseline checks (findings don't fail this run):
 - **`REFUSED` and `UNKNOWN`** mean what they do in the matrix, and win over
   `clean`. A finding wins over both.
 - **A path is judged as a cell of the matrix is**, by the same code.
+- **A `*` rule the engine leaves out of its copy is REFUSED**, never a finding:
+  the lab didn't hold it, so what got through came by another rule.
 - **Where `lab.yaml` declares no listener, tailsuite listens itself**, on that
   device's tailnet address, from after the matrix's closing checks until the
   phase ends. These **stand-ins** never enter the loaded `lab.yaml`, the

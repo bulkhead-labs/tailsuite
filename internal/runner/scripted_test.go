@@ -33,8 +33,11 @@ type scripted struct {
 	filter func(node string) (*engine.Filter, error)
 	// hang are paths whose probe never answers.
 	hang []string
+	// unopened are the listeners a node can't open: "db:6379".
+	unopened []string
 
 	mu   sync.Mutex
+	sets map[string][][]agent.Listener // each set a node was asked for
 	log  []string
 	gens map[string]uint64
 	mute map[string]bool
@@ -153,7 +156,19 @@ func (s *scripted) Exec(ctx context.Context, node sandbox.Node, spec sandbox.Exe
 		case agent.OpSetListeners, agent.OpListeners:
 			s.note("%s %s", req.Op, node.Name)
 			s.mu.Lock()
-			resp.Listeners, resp.Generation = req.Want, s.gens[node.Name]
+			if req.Op == agent.OpSetListeners {
+				s.setLocked(node.Name, req.Want)
+			}
+			resp.Generation = s.gens[node.Name]
+			if sets := s.sets[node.Name]; len(sets) > 0 {
+				for _, l := range sets[len(sets)-1] {
+					if slices.Contains(s.unopened, fmt.Sprintf("%s:%d", node.Name, l.Port)) {
+						resp.Error = "listen: address already in use"
+						continue
+					}
+					resp.Listeners = append(resp.Listeners, l)
+				}
+			}
 			mute := s.mute[node.Name]
 			s.mu.Unlock()
 			if mute {
@@ -188,6 +203,25 @@ func (s *scripted) nameOf(host string) string {
 		}
 	}
 	return host
+}
+
+// setLocked notes what a node was asked to listen on. The generation moves
+// when that changes, as an agent's does.
+func (s *scripted) setLocked(node string, want []agent.Listener) {
+	if s.sets == nil {
+		s.sets = map[string][][]agent.Listener{}
+	}
+	if s.gens == nil {
+		s.gens = map[string]uint64{}
+	}
+	var last []agent.Listener
+	if n := len(s.sets[node]); n > 0 {
+		last = s.sets[node][n-1]
+	}
+	if !slices.Equal(last, want) {
+		s.gens[node]++
+	}
+	s.sets[node] = append(s.sets[node], want)
 }
 
 // moveListeners is another process declaring a different set on a node.

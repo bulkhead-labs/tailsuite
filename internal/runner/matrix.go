@@ -163,7 +163,8 @@ func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progre
 
 	r.probeCells(ctx, m.Cells, limit, late, prog)
 	if replaced := r.vouch(ctx, m.Cells, "the matrix", "cells"); replaced != nil {
-		takeBack(m.Cells, "unproved", notUnderThisPolicy(replaced))
+		r.replaced = notUnderThisPolicy(replaced)
+		takeBack(m.Cells, "unproved", r.replaced)
 	}
 	return m
 }

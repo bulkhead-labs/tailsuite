@@ -52,8 +52,8 @@ type Config struct {
 	Parallel int
 	// Progress, if set, is told (0, total) once the listeners are declared
 	// and after each pair completes, never with a result: the tests' pairs,
-	// then the matrix's cells, as one total. It is for the page's count
-	// while a run is on.
+	// then the matrix's cells and the baseline pack's paths, as one total. It
+	// is for the page's count while a run is on.
 	Progress func(done, total int)
 	// Matrix is what to check after the tests: every device pair on every
 	// declared port (0048). Nil checks nothing, and leaves Run.Matrix nil.
@@ -62,15 +62,22 @@ type Config struct {
 	// they get at most, just before the first is probed. It isn't called
 	// when none will be.
 	MatrixStarts func(cells int, limit time.Duration)
+	// Baseline is tailsuite's own checks, run after the matrix (0053). Nil
+	// runs none, and leaves Run.Baseline nil.
+	Baseline *suite.Baseline
+	// BaselineStarts is MatrixStarts for the pack's paths.
+	BaselineStarts func(paths int, limit time.Duration)
 	// Holds, if set, says whether the lab still holds this run's policy. A
 	// lab other processes can reach sets it (0030). It's asked after the
-	// tests, and again after the matrix.
+	// tests, again after the matrix, and before and after the baseline pack.
 	Holds func(context.Context) error
 
 	// afterDeclare, for tests, runs once the listeners are declared, and
-	// afterTests once the tests' results are settled, before the matrix.
+	// afterTests once the tests' results are settled, before the matrix, and
+	// afterMatrix once the matrix's are, before the baseline pack.
 	afterDeclare func()
 	afterTests   func()
+	afterMatrix  func()
 	// matrixParallel, matrixTimeout and matrixChecks, for tests, replace the
 	// matrix's limits.
 	matrixParallel int
@@ -99,12 +106,19 @@ type Run struct {
 	// Headline sums up Matrix and how the policy reads (0050). It's nil
 	// without a matrix, and in a run saved before it existed.
 	Headline *Headline `json:"headline,omitempty"`
-	// Exit is the exit code (0015): 0 fine, 1 a FAIL, 2 no test proven or
-	// unproven results under strict.
+	// Baseline is what tailsuite's own checks found (0053). It never counts
+	// in Summary, and in Exit only when Fails says so, or when it's all that
+	// ran. It's nil in a run saved before it existed.
+	Baseline *Baseline `json:"baseline,omitempty"`
+	// Exit is the exit code (0015): 0 fine, 1 a FAIL, or a baseline finding
+	// in a profile that fails on them; 2 no test proven, or unproven results
+	// under strict.
 	Exit int `json:"exit"`
 
 	// allowAll is how the policy reads, before what traffic says of it.
 	allowAll policy.AllowAll
+	// packOnly says the run was narrowed to the baseline pack.
+	packOnly bool
 }
 
 // Summary counts the tests by result. Positive controls aren't tests, and
@@ -199,10 +213,14 @@ type runner struct {
 	controls map[string]*Control // by "to:port:probe"
 	filters  map[string]engine.Filter
 	busy     map[string]*sync.Mutex // see turn
+	// replaced is why the matrix's checks found the lab no longer holds this
+	// run's policy, or "".
+	replaced string
 }
 
-// Execute runs the planned tests, then the matrix, which can't change the
-// tests' results, the summary or the exit code. A lab that can't be driven
+// Execute runs the planned tests, then the matrix, then the baseline pack.
+// Neither can change the tests' results or the summary, and only the pack can
+// change the exit code, when the options say so. A lab that can't be driven
 // (a session that won't open, listeners that can't be declared) is an
 // error: exit 3.
 func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, error) {
@@ -255,6 +273,9 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	total := len(jobs)
 	if cfg.Matrix != nil {
 		total += len(cfg.Matrix.Cells)
+	}
+	if cfg.Baseline != nil {
+		total += len(cfg.Baseline.Paths)
 	}
 	prog.start(total)
 	sem := make(chan struct{}, cfg.Parallel)
@@ -311,7 +332,8 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 		}
 	}
 	run.Tests = results
-	run.Exit = exitCode(run.Summary, run.Strict)
+	run.packOnly = onlyThePack(cfg.Options, planned, cfg.Baseline)
+	run.settleExit()
 
 	// Another process may have applied its own policy while the tests
 	// probed: then no result here was read under this run's policy.
@@ -329,12 +351,28 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 		run.Matrix = r.matrix(ctx, cfg.Matrix, prog, unproved)
 	}
 	run.allowAll = cfg.Project.Tailnet.Policy.AllowAll()
+	if cfg.afterMatrix != nil {
+		cfg.afterMatrix()
+	}
+	if cfg.Baseline != nil {
+		if unproved == "" {
+			unproved = r.replaced
+		}
+		run.Baseline = r.baseline(ctx, cfg.Baseline, run.allowAll, prog, unproved)
+	}
 	run.sumUp()
 	return run, nil
 }
 
-// sumUp writes the headline from the matrix and the tests as they are now.
-func (run *Run) sumUp() { run.Headline = NewHeadline(run.Matrix, run.allowAll, run.Summary.Fail > 0) }
+// sumUp writes the headline from the matrix and the tests as they are now,
+// judges the baseline pack from its paths, and settles the exit code.
+func (run *Run) sumUp() {
+	run.Headline = NewHeadline(run.Matrix, run.allowAll, run.Summary.Fail > 0)
+	if run.Baseline != nil {
+		run.Baseline.judge(run.Matrix)
+	}
+	run.settleExit()
+}
 
 // progress reports how many of a run's pairs are done, monotonically, to
 // the page's count. Callbacks are serialised so they never go backwards.
@@ -386,10 +424,10 @@ func resultFor(pt suite.Planned) TestResult {
 }
 
 // RefuseAll is a run in which nothing could be proven at all: every test
-// the options select, and every cell of the matrix, is REFUSED, with the
-// reason, and no lab is touched. It's for a project the lab can't stand in
+// the options select, every cell of the matrix and every check of the
+// baseline pack is REFUSED, with the reason, and no lab is touched. It's for a project the lab can't stand in
 // for, such as one whose tofu/ applies more than tailsuite's module (0014).
-func RefuseAll(engine, version string, o suite.Options, planned []suite.Planned, matrix *suite.Matrix, reason string) *Run {
+func RefuseAll(engine, version string, o suite.Options, planned []suite.Planned, matrix *suite.Matrix, pack *suite.Baseline, reason string) *Run {
 	run := &Run{Engine: engine, Version: version, Profile: o.Profile, Strict: o.Strict}
 	for _, pt := range planned {
 		tr := resultFor(pt)
@@ -401,6 +439,10 @@ func RefuseAll(engine, version string, o suite.Options, planned []suite.Planned,
 	if matrix != nil {
 		run.Matrix = refuseMatrix(matrix, reason)
 	}
+	if pack != nil {
+		run.Baseline = refuseBaseline(pack, o, reason)
+	}
+	run.packOnly = onlyThePack(o, planned, pack)
 	run.allowAll = policy.AllowAll{State: policy.AllowAllUnclear, Cause: causeTofu}
 	run.Unprove(reason) // counts the summary, sets the exit and sums up; nothing is PASS or FAIL
 	return run
@@ -408,8 +450,8 @@ func RefuseAll(engine, version string, o suite.Options, planned []suite.Planned,
 
 // Unprove turns every PASS and FAIL into UNKNOWN, with the reason, and
 // recomputes the summary and the exit code. A matrix's open and closed
-// cells are taken back too, and the headline is written again, so it can't
-// outlive the cells it counted. It's for a run whose results the lab can no
+// cells and the baseline pack's paths are taken back too, and the headline is
+// written again, so it can't outlive the cells it counted. It's for a run whose results the lab can no
 // longer vouch for, such as one whose policy changed under it (0001).
 func (run *Run) Unprove(reason string) {
 	run.Summary = Summary{}
@@ -436,9 +478,11 @@ func (run *Run) Unprove(reason string) {
 			run.Summary.Refused++
 		}
 	}
-	run.Exit = exitCode(run.Summary, run.Strict)
 	if run.Matrix != nil {
 		run.Matrix.unprove(reason)
+	}
+	if run.Baseline != nil {
+		run.Baseline.unprove(reason)
 	}
 	run.sumUp()
 }
@@ -457,10 +501,7 @@ func (r *runner) declare(ctx context.Context) error {
 			return fmt.Errorf("runner: %w", err)
 		}
 		r.sessions[name] = s
-		want := []agent.Listener{}
-		for _, l := range r.cfg.Project.Lab.Devices[name].Listen {
-			want = append(want, agent.Listener{Proto: l.Proto, Port: l.Port})
-		}
+		want := r.declared(name)
 		got, gen, err := s.SetListeners(ctx, want)
 		if err != nil {
 			return fmt.Errorf("runner: declaring %s's listeners: %w", name, err)
@@ -473,6 +514,15 @@ func (r *runner) declare(ctx context.Context) error {
 		r.gens[name] = gen
 	}
 	return nil
+}
+
+// declared are a node's listeners as lab.yaml has them.
+func (r *runner) declared(name string) []agent.Listener {
+	want := []agent.Listener{}
+	for _, l := range r.cfg.Project.Lab.Devices[name].Listen {
+		want = append(want, agent.Listener{Proto: l.Proto, Port: l.Port})
+	}
+	return want
 }
 
 // moved reads each node's generation again, on the session that declared

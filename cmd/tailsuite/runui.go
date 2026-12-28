@@ -17,7 +17,7 @@ import (
 // (decision 0038). It requires the state to name this up's run and that
 // run to be alive; it never starts a lab, never runs on one of its own
 // and never removes the state.
-func runOnHeld(ctx context.Context, dir, runID string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned, progress func(done, total int)) (*runner.Run, error) {
+func runOnHeld(ctx context.Context, dir, runID string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned, pack *suite.Baseline, progress func(done, total int)) (*runner.Run, error) {
 	st, ok, err := readState(dir)
 	if err != nil {
 		return nil, err
@@ -43,6 +43,7 @@ func runOnHeld(ctx context.Context, dir, runID string, p *project.Project, o sui
 		Options:  o,
 		Progress: progress,
 		Matrix:   suite.BuildMatrix(p, e.Capabilities(), low, o),
+		Baseline: pack,
 	}
 	return onUpsLab(ctx, dir, st, engine.PlanEveryDevice(p.Tailnet), low, planned, cfg)
 }
@@ -89,8 +90,8 @@ func pageRunner(dir, runID, labEngine string, logf func(string, ...any)) ui.RunF
 			label += fmt.Sprintf(", test %q", req.Test)
 		}
 		logf("Starting a page run: %s.\n", label)
-		on := func(ctx context.Context, dir string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned) (*runner.Run, error) {
-			return runOnHeld(ctx, dir, runID, p, o, low, planned, progress)
+		on := func(ctx context.Context, dir string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned, pack *suite.Baseline) (*runner.Run, error) {
+			return runOnHeld(ctx, dir, runID, p, o, low, planned, pack, progress)
 		}
 		res, r, err := runFromPage(ctx, dir, suite.Options{Profile: req.Profile, Test: req.Test}, labEngine, on)
 		if err != nil {

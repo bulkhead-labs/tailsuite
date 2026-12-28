@@ -28,7 +28,7 @@ func TestRunOnHeldRefusesMissingOrOtherState(t *testing.T) {
 		t.Fatal(err)
 	}
 	// No state: gone, without touching Docker or leaving state behind.
-	_, err = runOnHeld(context.Background(), dir, "0123abcd", p, o, engine.Lowering{}, nil, nil)
+	_, err = runOnHeld(context.Background(), dir, "0123abcd", p, o, engine.Lowering{}, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "the lab this page shows (run 0123abcd) is gone") {
 		t.Errorf("no state: %v", err)
 	}
@@ -40,7 +40,7 @@ func TestRunOnHeldRefusesMissingOrOtherState(t *testing.T) {
 	if err := writeState(dir, labState{Run: "fedc4321", Dir: abs, Engine: "headscale"}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = runOnHeld(context.Background(), dir, "0123abcd", p, o, engine.Lowering{}, nil, nil)
+	_, err = runOnHeld(context.Background(), dir, "0123abcd", p, o, engine.Lowering{}, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "the lab this page shows (run 0123abcd) is gone") {
 		t.Errorf("other state: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestRunFromPageRefusedTofuSavesAllRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	called := false
-	on := func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned) (*runner.Run, error) {
+	on := func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned, *suite.Baseline) (*runner.Run, error) {
 		called = true
 		return nil, nil
 	}
@@ -128,7 +128,7 @@ func TestRunFromPageBrokenSuiteLeavesResultsAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	called := false
-	on := func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned) (*runner.Run, error) {
+	on := func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned, *suite.Baseline) (*runner.Run, error) {
 		called = true
 		return nil, nil
 	}
@@ -154,7 +154,7 @@ func TestRunFromPageUnknownProfileAndTestFailAsRuns(t *testing.T) {
 	if err := os.WriteFile(results, sentinel, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	on := func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned) (*runner.Run, error) {
+	on := func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned, *suite.Baseline) (*runner.Run, error) {
 		t.Error("an unknown profile or test reached the lab")
 		return nil, nil
 	}
@@ -188,7 +188,7 @@ func TestRunFromPageCancelledBeforeSaveDropsResults(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	res, r, err := runFromPage(ctx, dir, suite.Options{}, "headscale", func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned) (*runner.Run, error) {
+	res, r, err := runFromPage(ctx, dir, suite.Options{}, "headscale", func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned, *suite.Baseline) (*runner.Run, error) {
 		t.Error("a cancelled run reached the lab")
 		return nil, nil
 	})
@@ -208,7 +208,7 @@ func TestRunFromPageSaveFailureFailsTheRun(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, stateDir), []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	on := func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned) (*runner.Run, error) {
+	on := func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned, *suite.Baseline) (*runner.Run, error) {
 		return &runner.Run{Engine: "headscale", Exit: 0}, nil
 	}
 	res, r, err := runFromPage(context.Background(), dir, suite.Options{}, "headscale", on)
@@ -266,7 +266,7 @@ func TestRunFromPageRebuildsViewFromEditedPolicy(t *testing.T) {
 	if err := os.WriteFile(pol, []byte(strings.Replace(string(b), grant, "", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	on := func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned) (*runner.Run, error) {
+	on := func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned, *suite.Baseline) (*runner.Run, error) {
 		return &runner.Run{Engine: "headscale", Exit: 0}, nil
 	}
 	res, _, err := runFromPage(context.Background(), dir, suite.Options{}, "headscale", on)
@@ -497,7 +497,7 @@ func TestPageRunDefaultProfileWithNoDefaultInLab(t *testing.T) {
 	gotProfile := make(chan string, 1)
 	run := func(ctx context.Context, req ui.RunRequest, progress func(int, int)) (*ui.RunResult, error) {
 		res, _, err := runFromPage(ctx, dir, suite.Options{Profile: req.Profile, Test: req.Test}, "headscale",
-			func(_ context.Context, _ string, _ *project.Project, o suite.Options, _ engine.Lowering, _ []suite.Planned) (*runner.Run, error) {
+			func(_ context.Context, _ string, _ *project.Project, o suite.Options, _ engine.Lowering, _ []suite.Planned, _ *suite.Baseline) (*runner.Run, error) {
 				gotProfile <- o.Profile
 				return &runner.Run{Engine: "headscale", Profile: o.Profile, Exit: 0}, nil
 			})
@@ -624,7 +624,7 @@ func TestRunFromPageUsesHeldLabsEngine(t *testing.T) {
 		{"nightly", "headscale"},
 	} {
 		var got suite.Options
-		on := func(_ context.Context, _ string, _ *project.Project, o suite.Options, _ engine.Lowering, _ []suite.Planned) (*runner.Run, error) {
+		on := func(_ context.Context, _ string, _ *project.Project, o suite.Options, _ engine.Lowering, _ []suite.Planned, _ *suite.Baseline) (*runner.Run, error) {
 			got = o
 			return &runner.Run{Engine: o.Engine, Profile: o.Profile, Exit: 0}, nil
 		}

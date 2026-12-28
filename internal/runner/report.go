@@ -20,9 +20,9 @@ func WriteJSON(w io.Writer, r *Run) error {
 
 // WriteText writes the run for a person: every test with its result, then
 // the unproven ones listed apart, so they're never read as passes (0015),
-// then what reaches what, with the unproven paths apart too (0048). The
-// headline goes first, or after the tests when one failed or no path was
-// counted (0050).
+// then what reaches what, with the unproven paths apart too (0048), then the
+// baseline checks (0053). The headline goes first, or after the tests when
+// one failed or no path was counted (0050).
 func WriteText(w io.Writer, r *Run) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "tailsuite test: %s, profile %s", r.Version, r.Profile)
@@ -62,20 +62,32 @@ func WriteText(w io.Writer, r *Run) error {
 	}
 	if r.Matrix != nil {
 		writeMatrix(&b, r.Matrix)
-		if len(r.Warnings) > 0 || r.Exit == 1 || r.Exit == 2 {
-			b.WriteString("\n")
-		}
+	}
+	if r.Baseline != nil {
+		writeBaseline(&b, r.Baseline)
+	}
+	if (r.Matrix != nil || r.Baseline != nil) && (len(r.Warnings) > 0 || r.Exit == 1 || r.Exit == 2) {
+		b.WriteString("\n")
 	}
 	for _, warn := range r.Warnings {
 		fmt.Fprintf(&b, "warning: %s\n", warn)
 	}
 	switch r.Exit {
 	case 1:
-		b.WriteString("FAIL\n")
-	case 2:
-		if s.Pass+s.Fail == 0 {
-			b.WriteString("no test was proven\n")
+		if s.Fail > 0 {
+			b.WriteString("FAIL\n")
 		} else {
+			b.WriteString("FAIL: baseline findings, and this profile fails on them\n")
+		}
+	case 2:
+		switch {
+		case r.packOnly && r.Baseline.Summary.Findings+r.Baseline.Summary.Clean == 0:
+			b.WriteString("no baseline check was proven\n")
+		case !r.packOnly && s.Pass+s.Fail == 0 && r.Baseline != nil && r.Baseline.Summary.Findings+r.Baseline.Summary.Clean > 0:
+			b.WriteString("no test was proven (the baseline checks aren't tests of yours, so they don't count)\n")
+		case !r.packOnly && s.Pass+s.Fail == 0:
+			b.WriteString("no test was proven\n")
+		default:
 			b.WriteString("unproven results under strict\n")
 		}
 	}
@@ -149,17 +161,28 @@ func writeMatrix(b *strings.Builder, m *Matrix) {
 		fmt.Fprintf(b, "  %-*s  %s\n", width, t, strings.Join(parts, "; "))
 	}
 
-	// The unproven paths, together when they share a reason.
+	var unproven []CellResult
+	for _, c := range m.Cells {
+		if c.State != CellOpen && c.State != CellClosed {
+			unproven = append(unproven, c)
+		}
+	}
+	if len(unproven) > 0 {
+		b.WriteString("\nPaths not proven in this lab (never open, never closed):\n")
+		writeUnproven(b, "  ", unproven)
+	}
+}
+
+// writeUnproven writes paths that weren't proven, together when they share a
+// reason.
+func writeUnproven(b *strings.Builder, indent string, cells []CellResult) {
 	type why struct {
 		state  CellState
 		reason string
 	}
 	var whys []why
 	paths := map[why]map[string][]string{} // by source, its targets
-	for _, c := range m.Cells {
-		if c.State == CellOpen || c.State == CellClosed {
-			continue
-		}
+	for _, c := range cells {
 		w := why{c.State, c.Reason}
 		if paths[w] == nil {
 			whys = append(whys, w)
@@ -167,19 +190,15 @@ func writeMatrix(b *strings.Builder, m *Matrix) {
 		}
 		paths[w][c.From] = append(paths[w][c.From], c.target())
 	}
-	if len(whys) == 0 {
-		return
-	}
-	b.WriteString("\nPaths not proven in this lab (never open, never closed):\n")
 	for _, w := range whys {
 		sources := slices.Sorted(maps.Keys(paths[w]))
 		for _, from := range sources[:min(len(sources), maxNames)] {
-			fmt.Fprintf(b, "  %-7s %s → %s\n", w.state, from, listed(paths[w][from]))
+			fmt.Fprintf(b, "%s%-7s %s → %s\n", indent, w.state, from, listed(paths[w][from]))
 		}
 		if more := len(sources) - maxNames; more > 0 {
-			fmt.Fprintf(b, "          and from %d more\n", more)
+			fmt.Fprintf(b, "%s        and from %d more\n", indent, more)
 		}
-		fmt.Fprintf(b, "          %s\n", w.reason)
+		fmt.Fprintf(b, "%s        %s\n", indent, w.reason)
 	}
 }
 
@@ -213,7 +232,7 @@ type junitMessage struct {
 // WriteJUnit writes the run as JUnit XML (0015). FAIL is a <failure>.
 // UNKNOWN and REFUSED are skipped, with the reason; under strict they're
 // an <error>, so they stay distinct from a FAIL. A test the selection left
-// out is skipped too.
+// out is skipped too. The baseline checks are a suite of their own (0053).
 func WriteJUnit(w io.Writer, r *Run) error {
 	s := junitSuite{Name: "tailsuite " + r.Profile + " on " + r.Engine}
 	for _, t := range r.Tests {
@@ -236,12 +255,16 @@ func WriteJUnit(w io.Writer, r *Run) error {
 		s.Cases = append(s.Cases, c)
 		s.Tests++
 	}
+	suites := junitSuites{Suites: []junitSuite{s}}
+	if r.Baseline != nil {
+		suites.Suites = append(suites.Suites, junitBaseline(r))
+	}
 	if _, err := io.WriteString(w, xml.Header); err != nil {
 		return err
 	}
 	enc := xml.NewEncoder(w)
 	enc.Indent("", "  ")
-	if err := enc.Encode(junitSuites{Suites: []junitSuite{s}}); err != nil {
+	if err := enc.Encode(suites); err != nil {
 		return err
 	}
 	_, err := io.WriteString(w, "\n")

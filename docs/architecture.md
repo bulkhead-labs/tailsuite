@@ -376,8 +376,9 @@ What a run says first, on `startup`
 - **They lead when a path was counted and no test failed.** Otherwise the
   tests' result goes first, and these lines follow its tally.
 - **`runner.NewHeadline` writes every sentence**, from the finished matrix,
-  the reading and whether a test failed. The terminal, the JSON and the page
-  print the same strings. It runs again when a run's results are taken back.
+  the reading and whether a test failed. The terminal, the JSON, the page and
+  the Action's job page print the same strings. It runs again when a run's
+  results are taken back.
 
 In the JSON it's the run's `headline`:
 

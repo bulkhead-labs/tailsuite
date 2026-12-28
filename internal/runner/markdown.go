@@ -63,8 +63,10 @@ func WriteMarkdown(w io.Writer, r *Run) error {
 	unproven := s.Unknown + s.Refused
 	title := ""
 	switch {
-	case r.Exit == 1:
+	case r.Exit == 1 && s.Fail > 0:
 		title = fmt.Sprintf("%d %s failed", s.Fail, plural(s.Fail, "test", "tests"))
+	case r.Exit == 1:
+		title = "the run failed"
 	case r.Exit == 2 && s.Pass+s.Fail == 0:
 		title = "no test was proven"
 	case r.Exit == 2:

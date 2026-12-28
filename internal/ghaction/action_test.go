@@ -111,7 +111,7 @@ func TestActionRunsTestThenDiff(t *testing.T) {
 // Test's exit is the job's, and the diff is on the page all the same.
 func TestActionFailsOnAFailedTest(t *testing.T) {
 	pr := normalPR(t)
-	for code, says := range map[int]string{1: "A test failed.", 2: "The run proved too little to pass.", 3: "tailsuite couldn't run the tests", 137: "tailsuite couldn't run the tests"} {
+	for code, says := range map[int]string{1: "The run failed.", 2: "The run proved too little to pass.", 3: "tailsuite couldn't run the tests", 137: "tailsuite couldn't run the tests"} {
 		f := newFake(t)
 		f.answer("test", code, "tests ran\n", "TEST PAGE\n")
 		r := newJob(t, clean(t, pr), f.install()).run()

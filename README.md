@@ -144,7 +144,8 @@ it.
 
 - **A failed test fails the job.** A path that opens doesn't, by itself. If the
   comparison couldn't run, the job fails too.
-- **Only the devices and the `listen:` ports in `lab.yaml` are checked.**
+- **The comparison covers only the devices and the `listen:` ports in
+  `lab.yaml`**, over TCP and UDP. It doesn't say who can ping what.
 - **A green check helps you review. It doesn't stop the author.** A pull
   request can change the workflow, your tests and `lab.yaml` along with the
   policy. Read changes to `.github/` and to the project's folder as code, for

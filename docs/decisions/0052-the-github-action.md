@@ -195,6 +195,11 @@ All from 2026-12-27, on synthetic projects.
   v0.2.0. The `published` job runs the whole Action on that release, with
   nothing replaced, and the synthetic pull request is repeated with the
   released `tailsuite-pr.yml` before M2 closes.
+- **The comparison doesn't say who can ping what**, and sees a UDP path only
+  where `lab.yaml` declares the port over UDP ([0051](0051-the-diff.md)).
+- **The Action's own lab tests send no UDP and no ping.** Their projects are
+  the `startup` template, which has neither. What `test` and `diff` do with
+  them is proven in [0049](0049-udp-and-icmp-probes.md) and 0051.
 - **Not yet run from a fork.** Nothing in it depends on where the branch lives,
   but only a real one proves that.
 - **A pull request that repairs a base tailsuite can't load stays red**, on the

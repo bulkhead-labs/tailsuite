@@ -85,7 +85,7 @@ func checkPage(t testing.TB, page string) string {
 
 var (
 	fixedHead = regexp.MustCompile(`^## tailsuite: (?:` +
-		`(?:\d+ tests? failed|no test was proven|unproven results under strict|the run couldn't finish|the tests passed|no test failed, and \d+ (?:wasn't|weren't) proven)` +
+		`(?:\d+ tests? failed|the run failed|no test was proven|unproven results under strict|the run couldn't finish|the tests passed|no test failed, and \d+ (?:wasn't|weren't) proven)` +
 		`\n\nTests: \d+ passed, \d+ failed, \d+ unknown, \d+ refused, \d+ skipped\.\n(?:Paths: \d+ open, \d+ closed, \d+ unknown, \d+ refused\.\n)?` +
 		`|(?:what this change opens or closes|this change opens \d+ paths?)\n(?:\nCompared with commit [0-9a-f]{12}\.\n)?)$`)
 	fixedFoot = regexp.MustCompile("^(?:\n\\*\\*This page is cut: \\d+ more lines? (?:is|are) in the job's log\\.\\*\\*\n)?" +
@@ -116,6 +116,7 @@ func TestMarkdownTest(t *testing.T) {
 		"no test failed, and 1 wasn't proven":  {0, Summary{Pass: 2, Unknown: 1}},
 		"no test failed, and 2 weren't proven": {0, Summary{Pass: 2, Unknown: 1, Refused: 1}},
 		"2 tests failed":                       {1, Summary{Pass: 2, Fail: 2}},
+		"the run failed":                       {1, Summary{Pass: 2}},
 		"no test was proven":                   {2, Summary{Refused: 3}},
 		"unproven results under strict":        {2, Summary{Pass: 1, Refused: 3}},
 		"the run couldn't finish":              {3, Summary{Pass: 2}},

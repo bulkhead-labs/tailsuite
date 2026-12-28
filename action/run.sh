@@ -166,7 +166,7 @@ case "${1:-}" in
     [ -s "$home/test.md" ] || fail "tailsuite left no results, so nothing is proven. This step's log may say why."
     cat -- "$home/test.md" >> "$GITHUB_STEP_SUMMARY"
     case "$code" in
-      1) echo "::error title=tailsuite::A test failed. The job's summary says which." ;;
+      1) echo "::error title=tailsuite::The run failed. The job's summary says why." ;;
       2) echo "::error title=tailsuite::The run proved too little to pass. The job's summary says why." ;;
     esac
     exit "$code"

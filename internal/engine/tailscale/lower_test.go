@@ -392,3 +392,48 @@ func FuzzLower(f *testing.F) {
 		}
 	})
 }
+
+// A nodeAttrs entry that doesn't say whose devices it's for could be about
+// any of them. An empty list is about none.
+func TestLowerNodeAttrsWithNoTarget(t *testing.T) {
+	l := lower(t, `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}], "nodeAttrs": [
+		{"attr": ["funnel"]}, {"target": null, "attr": ["x"]}, {"target": [], "attr": ["x"]}, {"target": ["tag:prod"], "attr": ["x"]}]}`)
+	ch := changes(l)
+	for at, want := range map[string][]string{"/nodeAttrs/0": {"*"}, "/nodeAttrs/1": {"*"}, "/nodeAttrs/2": {}, "/nodeAttrs/3": {"tag:prod"}} {
+		if c, ok := ch[at]; !ok || !slices.Equal(c.Targets, want) {
+			t.Errorf("%s: %+v, want the targets %v", at, c, want)
+		}
+	}
+}
+
+// A login that isn't written as the docs write one could be anybody, so its
+// tag is never recorded as that user's. In a group it refuses the run.
+func TestLowerNeverCallsAnOddLoginExact(t *testing.T) {
+	odd := []string{"user:*@example.com", "*@example.com", "user:alice@example.com", "localpart:*@example.com", "alice@", " alice@example.com", "[alice@example.com]"}
+	reason := func(l engine.Lowering, was string) string {
+		i := slices.IndexFunc(l.Rewrites, func(r engine.Rewrite) bool { return r.Was == was })
+		if i < 0 {
+			t.Fatalf("no rewrite of %q in %+v", was, l.Rewrites)
+		}
+		return l.Rewrites[i].Reason
+	}
+	for _, id := range odd {
+		l := lower(t, `{"grants": [{"src": ["`+id+`", "bob@example.com"], "dst": ["*"], "ip": ["*"]}]}`)
+		if l.Refused() {
+			t.Fatalf("%q in a rule refuses the run: %+v", id, l.Refusals)
+		}
+		if why := reason(l, id); !strings.Contains(why, "nobody can say whose devices it names") {
+			t.Errorf("%q: %s", id, why)
+		}
+		if why := reason(l, "bob@example.com"); !strings.Contains(why, "every user becomes one tag") {
+			t.Errorf("a plain login: %s", why)
+		}
+		l = lower(t, `{"groups": {"group:eng": ["bob@example.com", "`+id+`"]}, "grants": [{"src": ["group:eng"], "dst": ["*"], "ip": ["*"]}]}`)
+		if !l.Refused() || l.Refusals[0].Pointer != "/groups/group:eng" || !strings.Contains(l.Refusals[0].Reason, id) {
+			t.Errorf("%q in a group: %+v", id, l.Refusals)
+		}
+	}
+	if l := lower(t, `{"groups": {"group:eng": ["bob@example.com", "alice@github"]}, "grants": [{"src": ["group:eng"], "dst": ["*"], "ip": ["*"]}]}`); l.Refused() {
+		t.Errorf("a group of plain logins: %+v", l.Refusals)
+	}
+}

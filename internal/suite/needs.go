@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
@@ -42,7 +43,15 @@ type Refusal struct {
 	// "leaves out" or "can't reproduce", or "" when the engine refuses
 	// the capability outright.
 	Change string `json:"change,omitempty"`
+	// Reason is set with UnclearName: which name can't be read, why, and
+	// what to write instead. The rule is its subject, when there's one.
+	Reason string `json:"reason,omitempty"`
 }
+
+// UnclearName is the capability a pair is REFUSED for when a name could be
+// one of its devices and tailsuite can't tell (decision 0056). No engine
+// supports it, so it's in no engine's table.
+const UnclearName engine.Capability = "unclear-name"
 
 var (
 	tailnetV4 = netip.MustParsePrefix("100.64.0.0/10")
@@ -52,6 +61,7 @@ var (
 // Planner computes needs against one engine's capabilities and lowering.
 type Planner struct {
 	t    model.Tailnet
+	r    *Resolver
 	caps engine.Capabilities
 	low  engine.Lowering
 	// leftOut are the rules the engine's copy leaves out whole, by their
@@ -63,7 +73,7 @@ type Planner struct {
 
 // NewPlanner computes needs for an engine.
 func NewPlanner(t model.Tailnet, caps engine.Capabilities, low engine.Lowering) *Planner {
-	pl := &Planner{t: t, caps: caps, low: low}
+	pl := &Planner{t: t, r: NewResolver(t), caps: caps, low: low}
 	pl.findLeftOut()
 	return pl
 }
@@ -105,8 +115,9 @@ func (pl *Planner) filePointer(canonical string) string {
 
 // Needs computes what a pair of a test needs. It always over-approximates
 // (0016): every rule that could match the pair's source and destination
-// counts, ignoring ports and conditions, and a selector it can't resolve
-// matches every device.
+// counts, ignoring ports and conditions. A rule that may name one of them,
+// when tailsuite can't tell, refuses the pair: the lab may read the name
+// another way than Tailscale does (0056).
 func (pl *Planner) Needs(t Test, p Pair) Needs {
 	type reason struct{ why, rule string }
 	need := map[engine.Capability]reason{}
@@ -138,15 +149,30 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 	}
 
 	// Every rule that could match the pair.
+	type unread struct {
+		rule rule
+		why  []string
+	}
+	var unclear []unread
 	if pl.t.Policy != nil {
 		pol := &pl.t.Policy.Policy
 		rules := pl.rules(pol, t.SSH != "")
 		for _, r := range rules {
-			if !pl.couldMatch(r.src, p.From) || !pl.couldMatch(r.dst, p.To) {
+			src, dst := pl.side(r.src, AsSource, p.From), pl.side(r.dst, AsDestination, p.To)
+			if src.Naming == NamesNot || dst.Naming == NamesNot {
 				continue
 			}
 			for c, why := range pl.ruleNeeds(r) {
 				add(c, why, r.pointer())
+			}
+			u := unread{rule: r}
+			for _, s := range []reading{src, dst} {
+				if s.Naming == MayName {
+					u.why = append(u.why, s.why)
+				}
+			}
+			if len(u.why) > 0 {
+				unclear = append(unclear, u)
 			}
 		}
 	}
@@ -163,8 +189,10 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 	}
 	// The engine's copy of the policy: every change that could touch the
 	// pair refuses it, whatever the capability's row says.
+	var touched []string
 	for _, c := range pl.low.Changes {
 		if pl.changeTouches(c, p) {
+			touched = append(touched, c.Pointer)
 			if c.Kind != engine.Removed || !pl.leftOutAt[c.Pointer] {
 				n.OpenProvable = false
 			}
@@ -172,7 +200,32 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 			n.Refusals = append(n.Refusals, Refusal{Engine: pl.low.Engine, Capability: c.Capability, Rule: c.Pointer, Change: verb(c.Kind)})
 		}
 	}
+	// A rule that may name the pair refuses it too. One of the engine's
+	// changes in that rule says more, so then it's the only reason.
+	for _, u := range unclear {
+		at := pl.filePointer(u.rule.pointer())
+		if slices.ContainsFunc(touched, func(c string) bool { return c == at || strings.HasPrefix(c, at+"/") }) {
+			continue
+		}
+		for _, why := range u.why {
+			pl.refuseUnclear(&n, u.rule.pointer(), why)
+		}
+	}
 	return n
+}
+
+// refuseUnclear refuses a pair for a name that can't be told: in the rule at
+// a pointer, or in the test itself when that's "".
+func (pl *Planner) refuseUnclear(n *Needs, rule, why string) {
+	if !pl.leftOut[rule] {
+		n.OpenProvable = false
+	}
+	said := why
+	if rule != "" {
+		said = "rule " + rule + " " + why
+	}
+	n.Refused = append(n.Refused, said)
+	n.Refusals = append(n.Refusals, Refusal{Engine: pl.low.Engine, Capability: UnclearName, Rule: rule, Reason: why})
 }
 
 // changed says what the engine's copy of the policy does to a rule, and why.
@@ -200,29 +253,52 @@ func verb(k engine.ChangeKind) string {
 type rule struct {
 	section string
 	index   int
-	src     []string
-	dst     []string
+	src     entries
+	dst     entries
 	via     []string
 	posture bool
 	app     bool
 }
 
+// entries are what one side of a rule names. missing is set, to the field's
+// name, when the rule doesn't have it, or has a null there: nobody says what
+// that means. An empty list is nobody.
+type entries struct {
+	names   []string
+	missing string
+}
+
+// entries reads a rule's field, and an ACL's older spelling of it.
+func (pl *Planner) entries(at, field string, list []string, older string, more []string) entries {
+	e := entries{names: slices.Concat(list, more)}
+	f := pl.t.Policy
+	if list == nil && more == nil || f.IsNull(at+"/"+field) || older != "" && f.IsNull(at+"/"+older) {
+		e.missing = field
+	}
+	return e
+}
+
 func (pl *Planner) rules(p *policy.Policy, ssh bool) []rule {
 	var out []rule
 	for i, a := range p.ACLs {
-		src := append(slices.Clone(a.Src), a.Users...)
-		var dst []string
-		for _, d := range append(slices.Clone(a.Dst), a.Ports...) {
-			dst = append(dst, stripPort(d))
+		r := rule{section: "acls", index: i, posture: len(a.SrcPosture) > 0}
+		r.src = pl.entries(r.pointer(), "src", a.Src, "users", a.Users)
+		r.dst = pl.entries(r.pointer(), "dst", a.Dst, "ports", a.Ports)
+		for j, d := range r.dst.names {
+			r.dst.names[j], _ = policy.CutPorts(d)
 		}
-		out = append(out, rule{section: "acls", index: i, src: src, dst: dst, posture: len(a.SrcPosture) > 0})
+		out = append(out, r)
 	}
 	for i, g := range p.Grants {
-		out = append(out, rule{section: "grants", index: i, src: g.Src, dst: g.Dst, via: g.Via, posture: len(g.SrcPosture) > 0, app: len(g.App) > 0})
+		r := rule{section: "grants", index: i, via: g.Via, posture: len(g.SrcPosture) > 0, app: len(g.App) > 0}
+		r.src, r.dst = pl.entries(r.pointer(), "src", g.Src, "", nil), pl.entries(r.pointer(), "dst", g.Dst, "", nil)
+		out = append(out, r)
 	}
 	if ssh {
 		for i, s := range p.SSH {
-			out = append(out, rule{section: "ssh", index: i, src: s.Src, dst: s.Dst, posture: len(s.SrcPosture) > 0})
+			r := rule{section: "ssh", index: i, posture: len(s.SrcPosture) > 0}
+			r.src, r.dst = pl.entries(r.pointer(), "src", s.Src, "", nil), pl.entries(r.pointer(), "dst", s.Dst, "", nil)
+			out = append(out, r)
 		}
 	}
 	return out
@@ -238,7 +314,7 @@ func (pl *Planner) ruleNeeds(r rule) map[engine.Capability]string {
 	if r.section == "ssh" {
 		out[engine.SSH] = "SSH rule " + where
 	}
-	for _, e := range append(append(slices.Clone(r.src), r.dst...), r.via...) {
+	for _, e := range slices.Concat(r.src.names, r.dst.names, r.via) {
 		if c, ok := pl.entryNeed(e); ok {
 			out[c] = fmt.Sprintf("rule %s names %s", where, e)
 		}
@@ -313,97 +389,37 @@ func (pl *Planner) addressNeed(a string) (engine.Capability, bool) {
 	return engine.Routing, true
 }
 
-// couldMatch says whether a list of selectors could match a device. It
-// over-approximates: what it can't resolve matches.
-func (pl *Planner) couldMatch(entries []string, device string) bool {
+// side reads one side of a rule against a device: named when any entry names
+// it, and not named only when every entry surely doesn't. In between, why is
+// what the rule does that can't be told, for the first such entry.
+func (pl *Planner) side(e entries, side Side, device string) reading {
 	d, ok := pl.t.Device(device)
 	if !ok {
-		return true
+		return cantTell("could name %s, which isn't a device in lab.yaml", device)
 	}
-	tagged := len(d.Tags) > 0
-	var groups map[string][]string
-	if pl.t.Policy != nil {
-		groups = pl.t.Policy.Policy.Groups
+	out := surely(false)
+	if e.missing != "" {
+		who := map[Side]string{AsSource: "who it's for", AsDestination: "what it's to"}[side]
+		out = cantTell("has no %s, or a null one, and Tailscale's docs give that no meaning. Say %s, or remove the rule", e.missing, who)
 	}
-	for _, e := range entries {
-		switch policy.KindOf(e, pl.hosts()) {
-		case policy.Wildcard:
-			return true
-		case policy.User:
-			if !tagged && d.User == e {
-				return true
-			}
-		case policy.Group:
-			members, ok := groups[e]
-			if !ok || (!tagged && slices.Contains(members, d.User)) {
-				return true
-			}
-		case policy.Tag:
-			if slices.Contains(d.Tags, e) {
-				return true
-			}
-		case policy.Autogroup:
-			switch {
-			case e == "autogroup:member" || e == "autogroup:self":
-				if !tagged {
-					return true
-				}
-			case e == "autogroup:tagged":
-				if tagged {
-					return true
-				}
-			case e == "autogroup:internet":
-				// The internet holds no lab device.
-			case roleOf[e] != "":
-				if !tagged && pl.mayHoldRole(d.User, roleOf[e]) {
-					return true
-				}
-			default:
-				return true
-			}
-		case policy.Host:
-			if pl.addressCouldBe(pl.hosts()[e]) {
-				return true
-			}
-		case policy.Address:
-			if pl.addressCouldBe(e) {
-				return true
-			}
-		default:
-			return true // IP sets, and anything unknown
+	as := map[Side]string{AsSource: "a source", AsDestination: "a destination"}[side]
+	for _, id := range e.names {
+		switch in := pl.r.names(id, side, d); {
+		case in.Naming == Names:
+			return in
+		case in.Naming == MayName && out.Naming == NamesNot:
+			out = cantTell("%s", whether(fmt.Sprintf("names %s as %s", quoteOdd(id), as), device, in.why))
 		}
 	}
-	return false
+	return out
 }
 
-// mayHoldRole says whether a user could hold a role: they do in lab.yaml,
-// or lab.yaml doesn't list their roles.
-func (pl *Planner) mayHoldRole(login, role string) bool {
-	for _, u := range pl.t.Users {
-		if u.Login == login {
-			return len(u.Roles) == 0 || slices.Contains(u.Roles, role)
-		}
+// quoteOdd puts quotes around a name that a sentence would hide the end of.
+func quoteOdd(id string) string {
+	if id == "" || strings.ContainsFunc(id, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return strconv.Quote(id)
 	}
-	return true
-}
-
-// addressCouldBe: a lab device's address is somewhere in the tailnet's
-// range, and the engine decides where, so any address there could be it.
-func (pl *Planner) addressCouldBe(a string) bool {
-	p, ok := asPrefix(a)
-	if !ok {
-		lo, hi, isRange := strings.Cut(a, "-")
-		if !isRange {
-			return true
-		}
-		l, err1 := netip.ParseAddr(lo)
-		h, err2 := netip.ParseAddr(hi)
-		if err1 != nil || err2 != nil {
-			return true
-		}
-		return rangeOverlaps(l, h, tailnetV4) || rangeOverlaps(l, h, tailnetV6)
-	}
-	return p.Overlaps(tailnetV4) || p.Overlaps(tailnetV6)
+	return id
 }
 
 // rangeOverlaps says whether the addresses lo to hi meet a prefix.
@@ -429,28 +445,21 @@ func lastAddr(p netip.Prefix) netip.Addr {
 	return out
 }
 
+// changeTouches says whether a change could touch a pair. What can't be told
+// could.
 func (pl *Planner) changeTouches(c engine.Change, p Pair) bool {
+	could := func(names []string, side Side, device string) bool {
+		return pl.side(entries{names: names}, side, device).Naming != NamesNot
+	}
 	if len(c.Targets) > 0 {
-		return slices.Contains(c.Targets, "*") || pl.couldMatch(c.Targets, p.From) || pl.couldMatch(c.Targets, p.To)
+		// A target is neither a source nor a destination: a form that's only
+		// read on one side can't be told.
+		return slices.ContainsFunc([]string{p.From, p.To}, func(d string) bool {
+			return could(c.Targets, AsSource, d) || could(c.Targets, AsDestination, d)
+		})
 	}
 	if len(c.Src) == 0 && len(c.Dst) == 0 {
 		return false
 	}
-	return pl.couldMatch(c.Src, p.From) && pl.couldMatch(c.Dst, p.To)
-}
-
-// stripPort drops a host:port entry's port.
-func stripPort(v string) string {
-	if strings.HasPrefix(v, "[") {
-		if end := strings.Index(v, "]"); end > 0 {
-			return v[1:end]
-		}
-	}
-	if _, err := netip.ParseAddr(v); err == nil {
-		return v
-	}
-	if i := strings.LastIndex(v, ":"); i >= 0 {
-		return v[:i]
-	}
-	return v
+	return could(c.Src, AsSource, p.From) && could(c.Dst, AsDestination, p.To)
 }

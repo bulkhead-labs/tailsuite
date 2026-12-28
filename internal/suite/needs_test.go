@@ -1,11 +1,15 @@
 package suite
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
+	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 )
 
@@ -66,7 +70,7 @@ func TestNeedsOpenProvable(t *testing.T) {
 			sets + `"grants": [` + allowAll + `, {"src": ["autogroup:member"], "dst": ["ipset:office"], "ip": ["*"]}]`, leftOut, runGone,
 		},
 		"a tailnet IPv4 address": {
-			`"grants": [{"src": ["alice@example.com"], "dst": ["100.64.0.9"], "ip": ["tcp:80"]}]`, other, exact,
+			`"grants": [{"src": ["alice@example.com"], "dst": ["100.64.0.9"], "ip": ["tcp:80"]}]`, other, other, // server has no ip:, so it could be it
 		},
 		"a tailnet IPv6 address": {
 			`"grants": [{"src": ["alice@example.com"], "dst": ["fd7a:115c:a1e0::9"], "ip": ["tcp:80"]}]`, other, other,
@@ -126,5 +130,260 @@ func TestNeedsOpenProvable(t *testing.T) {
 	low := engine.Lowering{Engine: "headscale", Changes: []engine.Change{{Pointer: "/grants/2", Kind: "new-kind", Src: []string{"*"}, Dst: []string{"*"}}}}
 	if n := NewPlanner(p.Tailnet, caps, low).Needs(Test{Port: 80}, Pair{From: "laptop", To: "server"}); len(n.Refused) != 1 || n.OpenProvable {
 		t.Errorf("a change of an unknown kind: %+v", n)
+	}
+}
+
+// onEngine lowers a policy with an engine's real lowering, and reads what a
+// pair needs there. refused says the lowering refused the whole run.
+func onEngine(t *testing.T, name string, tailnet model.Tailnet, src string, pair Pair) (n Needs, refused bool) {
+	t.Helper()
+	f, err := policy.Parse([]byte(src))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, src)
+	}
+	tailnet.Policy = f
+	lower, caps := headscale.Lower, headscale.New(headscale.Config{}).Capabilities()
+	if name == tailscale.Name {
+		lower, caps = tailscale.Lower, tailscale.New(tailscale.Config{}).Capabilities()
+	}
+	low, err := lower(tailnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewPlanner(tailnet, caps, low).Needs(Test{Port: 80}, pair), low.Refused()
+}
+
+var bothEngines = []string{headscale.Name, tailscale.Name}
+
+// nameLab is laptop, alice's, who is the owner; bobs-laptop; and two servers.
+// Nothing is pinned but server.
+func nameLab() model.Tailnet {
+	return model.Tailnet{
+		Users: []model.User{
+			{Login: "alice@example.com", Roles: []string{"owner"}}, {Login: "bob@example.com", Roles: []string{"member"}},
+		},
+		Devices: []model.Device{
+			{Name: "bobs-laptop", User: "bob@example.com"},
+			{Name: "db", Tags: []string{"tag:db"}},
+			{Name: "laptop", User: "alice@example.com"},
+			{Name: "server", Tags: []string{"tag:prod"}, IPv4: "100.64.0.10"},
+		},
+	}
+}
+
+// A name in a rule that tailsuite can't tell is never "no device": each pair
+// it could touch is REFUSED, and says which name and what to write instead
+// (#187, 0056). The same rule spelled plainly, and the same rule for somebody
+// else, leave the pair able to be proven.
+func TestARuleNameTailsuiteCantReadIsRefused(t *testing.T) {
+	const (
+		unclear = "unclear" // refused for the name alone
+		routes  = "routes"  // and for routing, which an address outside the tailnet needs
+		change  = "change"  // refused by the engine's own change in the rule
+		leftOut = "left out"
+		run     = "run" // the whole run is refused
+	)
+	const sections = `"tagOwners": {"tag:prod": [], "tag:db": []},
+		"hosts": {"web": "100.64.0.20", "db": "100.64.0.9", "100.64.0.21": "192.0.2.1", "six": "fd7a:115c:a1e0::9"},
+		"groups": {"group:plain": ["alice@example.com"], "group:other": ["bob@example.com"]%s}, `
+	const notALogin = "it isn't a login as Tailscale's docs write one"
+	for _, c := range []struct {
+		id, groups           string
+		why                  string
+		headscale, tailscale string
+	}{
+		// The issue's four rows.
+		{id: "user:*@example.com", why: "Tailscale reads it as the tailnet's members in that domain"},
+		{id: "group:eng", groups: `"group:eng": ["user:*@example.com"]`, why: `group:eng has the member "user:*@example.com": Tailscale reads it`, tailscale: run},
+		{id: "Alice@example.com", why: "it differs only in case from alice@example.com"},
+		{id: "autogroup:admin", why: "autogroup:admin includes the owner", headscale: leftOut, tailscale: run},
+		// Logins.
+		{id: "*@example.com", why: notALogin},
+		{id: "user:alice@example.com", why: notALogin},
+		{id: "localpart:*@example.com", why: notALogin},
+		{id: "alice@", why: notALogin},
+		{id: " alice@example.com", why: notALogin},
+		{id: "[alice@example.com]", why: notALogin},
+		// Groups.
+		{id: "group:eng", groups: `"group:eng": ["Alice@example.com"]`, why: `group:eng has the member "Alice@example.com": it differs only in case`},
+		{id: "group:eng", groups: `"group:eng": ["bob@example.com", null]`, why: `group:eng has the member "": the entry is empty or null`, tailscale: run},
+		{id: "group:none", why: "the policy doesn't define it", tailscale: run},
+		{id: "group:a@b", groups: `"group:a@b": ["bob@example.com"]`, why: "its name has an @ in it"},
+		// Addresses. headscale's own reason comes first for IPv4.
+		{id: "100.64.0.0/24", why: "lab.yaml gives laptop no ip:", headscale: change},
+		{id: "100.64.0.30", why: "lab.yaml gives laptop no ip:", headscale: change},
+		{id: "web", why: `the policy's hosts say it's "100.64.0.20". Lab.yaml gives laptop no ip:`, headscale: change},
+		{id: "db", why: "the policy's hosts and lab.yaml both have db", headscale: change},
+		{id: "100.64.0.21", why: "the policy's hosts define a host with that name", headscale: routes, tailscale: routes},
+		{id: "100.64.0.10/10", why: "its address isn't the first of its range"},
+		{id: "100.64.0.1-100.64.0.9", why: "Tailscale's docs take a first-last range only in an IP set", headscale: change},
+		{id: "fd7a:115c:a1e0::/48", why: "the lab's probes are IPv4"},
+		{id: "::/0", why: "the lab's probes are IPv4"},
+		{id: "::ffff:100.64.0.30", why: "the lab's probes are IPv4", headscale: routes, tailscale: routes},
+		{id: "fd7a:115c:a1e0::9", headscale: change, tailscale: change},
+		{id: "six", headscale: change, tailscale: change},
+	} {
+		if c.headscale == "" {
+			c.headscale = unclear
+		}
+		if c.tailscale == "" {
+			c.tailscale = unclear
+		}
+		groups := ""
+		if c.groups != "" {
+			groups = ", " + c.groups
+		}
+		for _, side := range []struct {
+			name, rule, as string
+			pair           Pair
+		}{
+			{"source", `{"src": [%q], "dst": ["tag:prod"], "ip": ["tcp:80"]}`, "a source", Pair{From: "laptop", To: "server"}},
+			{"destination", `{"src": ["tag:prod"], "dst": [%q], "ip": ["tcp:80"]}`, "a destination", Pair{From: "server", To: "laptop"}},
+		} {
+			// The second rule keeps something in the copy when the first is
+			// left out; it's between two devices the pair isn't.
+			src := func(id, groups string) string {
+				return "{" + fmt.Sprintf(sections, groups) + `"grants": [` + fmt.Sprintf(side.rule, id) + `, {"src": ["tag:db"], "dst": ["tag:db"], "ip": ["tcp:9"]}]}`
+			}
+			for _, e := range bothEngines {
+				t.Run(strings.TrimSpace(c.id)+c.groups+" as a "+side.name+" on "+e, func(t *testing.T) {
+					want := c.headscale
+					if e == tailscale.Name {
+						want = c.tailscale
+					}
+					n, refused := onEngine(t, e, nameLab(), src(c.id, groups), side.pair)
+					if refused != (want == run) {
+						t.Fatalf("the run is refused: %v, want %s", refused, want)
+					}
+					if want == routes {
+						if len(n.Refusals) != 2 || n.Refusals[0].Capability != engine.Routing {
+							t.Fatalf("refused %q, want routing and the name", n.Refused)
+						}
+						n.Refused, n.Refusals, want = n.Refused[1:], n.Refusals[1:], unclear
+					}
+					if len(n.Refused) != 1 && want != run && want != leftOut || len(n.Refusals) != len(n.Refused) || len(n.Refused) == 0 {
+						t.Fatalf("refused %q %+v, want one reason", n.Refused, n.Refusals)
+					}
+					if n.OpenProvable != (want == leftOut) {
+						t.Errorf("OpenProvable is %v: %q", n.OpenProvable, n.Refused)
+					}
+					why, r := n.Refused[0], n.Refusals[0]
+					switch want {
+					case unclear:
+						if r.Capability != UnclearName || r.Rule != "/grants/0" || r.Change != "" || why != "rule /grants/0 "+r.Reason ||
+							!strings.Contains(why, " names ") || !strings.Contains(why, strings.TrimSpace(c.id)) ||
+							!strings.Contains(why, " as "+side.as+", and tailsuite can't tell whether that's laptop: "+c.why) {
+							t.Errorf("the reason is %q (%+v)", why, r)
+						}
+					case change, leftOut:
+						if slices.ContainsFunc(n.Refusals, func(r Refusal) bool { return r.Capability == UnclearName }) || !strings.Contains(why, "'s copy of the policy ") {
+							t.Errorf("want only the engine's reason: %q", n.Refused)
+						}
+						if want == leftOut && !strings.Contains(why, c.why) {
+							t.Errorf("the reason is %q", why)
+						}
+					}
+					// The controls, on the same pair.
+					for _, plain := range []string{"alice@example.com", "bob@example.com", "group:plain", "group:other"} {
+						if n, refused := onEngine(t, e, nameLab(), src(plain, ""), side.pair); refused || len(n.Refused) != 0 || !n.OpenProvable {
+							t.Errorf("the same rule for %s: run refused %v, %q", plain, refused, n.Refused)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// The forms that only one side, one device or one section can have.
+func TestAnUnreadRuleIsRefusedWhereItCouldMatch(t *testing.T) {
+	toServer, toLaptop, toBob := Pair{From: "laptop", To: "server"}, Pair{From: "server", To: "laptop"}, Pair{From: "laptop", To: "bobs-laptop"}
+	const kept = `{"src": ["tag:db"], "dst": ["tag:db"], "ip": ["tcp:9"]}`
+	for name, c := range map[string]struct {
+		policy string
+		pair   Pair
+		why    string // "" is a pair that isn't refused
+	}{
+		"a tag in another case":              {policy: `"grants": [{"src": ["tag:db"], "dst": ["tag:Prod"], "ip": ["*"]}]`, pair: Pair{From: "db", To: "server"}, why: "it differs only in case from tag:prod"},
+		"the same, for another device":       {policy: `"grants": [{"src": ["tag:db"], "dst": ["tag:Prod"], "ip": ["*"]}]`, pair: Pair{From: "db", To: "laptop"}},
+		"a tag with a star":                  {policy: `"grants": [{"src": ["tag:*"], "dst": ["tag:prod"], "ip": ["*"]}]`, pair: toServer, why: "it isn't a form tailsuite can read"},
+		"a tag with a space":                 {policy: `"grants": [{"src": ["alice@example.com"], "dst": ["tag:prod "], "ip": ["*"]}]`, pair: toServer, why: `names "tag:prod " as a destination`},
+		"brackets in an ACL":                 {policy: `"acls": [{"action": "accept", "src": ["tag:prod"], "dst": ["[Alice@example.com]:80"]}]`, pair: toLaptop, why: "names [Alice@example.com] as a destination"},
+		"a login in an ACL's users":          {policy: `"acls": [{"action": "accept", "users": ["user:*@example.com"], "ports": ["tag:prod:80"]}]`, pair: toServer, why: "rule /acls/0 names user:*@example.com as a source"},
+		"an ACL with no source":              {policy: `"acls": [{"action": "accept", "dst": ["tag:prod:80"]}, {"action": "accept", "src": ["tag:db"], "dst": ["tag:db:9"]}]`, pair: toServer, why: "rule /acls/0 has no src, or a null one"},
+		"a grant with no source":             {policy: `"grants": [{"dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: "rule /grants/0 has no src, or a null one"},
+		"a grant with a null source":         {policy: `"grants": [{"src": null, "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: "Say who it's for, or remove the rule"},
+		"a grant with a null destination":    {policy: `"grants": [{"src": ["alice@example.com"], "dst": null, "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: "has no dst, or a null one"},
+		"the same, for another source":       {policy: `"grants": [{"src": ["bob@example.com"], "dst": null, "ip": ["*"]}, ` + kept + `]`, pair: toServer},
+		"a grant from nobody":                {policy: `"grants": [{"src": [], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer},
+		"a null in a list":                   {policy: `"grants": [{"src": [null], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: `names "" as a source`},
+		"a plain name beside an odd one":     {policy: `"grants": [{"src": ["user:*@example.com", "alice@example.com"], "dst": ["tag:prod"], "ip": ["*"]}]`, pair: toServer},
+		"the internet as a source":           {policy: `"grants": [{"src": ["autogroup:internet"], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: "names autogroup:internet as a source"},
+		"a name nothing defines":             {policy: `"grants": [{"src": ["alice@example.com"], "dst": ["svc:web"], "ip": ["*"]}]`, pair: toServer, why: "names svc:web as a destination"},
+		"both sides":                         {policy: `"grants": [{"src": ["*@example.com"], "dst": ["user:*@example.com"], "ip": ["*"]}]`, pair: toBob, why: "names user:*@example.com as a destination"},
+		"a node attribute on an odd login":   {policy: `"grants": [` + kept + `], "nodeAttrs": [{"target": ["user:*@example.com"], "attr": ["x"]}]`, pair: toServer, why: "leaves out /nodeAttrs/0"},
+		"a node attribute with no target":    {policy: `"grants": [` + kept + `], "nodeAttrs": [{"attr": ["x"]}]`, pair: toServer, why: "leaves out /nodeAttrs/0"},
+		"a node attribute with a null":       {policy: `"grants": [` + kept + `], "nodeAttrs": [{"target": null, "attr": ["x"]}]`, pair: toServer, why: "leaves out /nodeAttrs/0"},
+		"a node attribute on another device": {policy: `"grants": [` + kept + `], "nodeAttrs": [{"target": ["bob@example.com"], "attr": ["x"]}]`, pair: toServer},
+		"a node attribute on nobody":         {policy: `"grants": [` + kept + `], "nodeAttrs": [{"target": [], "attr": ["x"]}]`, pair: toServer},
+	} {
+		for _, e := range bothEngines {
+			t.Run(name+" on "+e, func(t *testing.T) {
+				n, refused := onEngine(t, e, nameLab(), `{"tagOwners": {"tag:prod": [], "tag:db": []}, `+c.policy+"}", c.pair)
+				if refused {
+					t.Fatal("the run is refused")
+				}
+				if all := strings.Join(n.Refused, "; "); (all == "") != (c.why == "") || !strings.Contains(all, c.why) || n.OpenProvable != (c.why == "") {
+					t.Errorf("refused for %q (open provable: %v), want %q", all, n.OpenProvable, c.why)
+				}
+			})
+		}
+	}
+
+	// A role, for a user whose roles lab.yaml doesn't list. headscale leaves
+	// the rule out and Tailscale's lowering refuses the run, so the planner is
+	// asked alone.
+	lab := nameLab()
+	lab.Users[0].Roles = nil
+	f, err := policy.Parse([]byte(`{"grants": [{"src": ["autogroup:auditor"], "dst": ["tag:prod"], "ip": ["*"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lab.Policy = f
+	pl := NewPlanner(lab, headscale.New(headscale.Config{}).Capabilities(), engine.Lowering{Engine: headscale.Name})
+	if n := pl.Needs(Test{Port: 80}, toServer); len(n.Refused) != 1 || !strings.Contains(n.Refused[0], "lab.yaml lists no roles for alice@example.com") {
+		t.Errorf("a role nobody listed: %q", n.Refused)
+	}
+	if n := pl.Needs(Test{Port: 80}, Pair{From: "bobs-laptop", To: "server"}); len(n.Refused) != 0 {
+		t.Errorf("a role bob doesn't have: %q", n.Refused)
+	}
+}
+
+// A range in a rule covers every device it surely holds, pinned or not, and
+// any other it could hold is REFUSED. Only server is pinned.
+func TestARangeCoversEveryDeviceItHolds(t *testing.T) {
+	const from = "laptop"
+	for id, want := range map[string]map[string]bool{ // refused, by destination
+		"100.64.0.0/10": {"server": false, "db": false},
+		"100.64.0.0/24": {"server": false, "db": true},
+		"100.65.0.0/16": {"server": false, "db": true},
+		"100.64.0.10":   {"server": false, "db": false},
+		"192.0.2.0/24":  {"server": false, "db": false},
+		"::/0":          {"server": true, "db": true},
+		"fd7a::/16":     {"server": true, "db": true},
+	} {
+		for to, refused := range want {
+			for _, e := range bothEngines {
+				refused := refused
+				if e == headscale.Name && strings.HasPrefix(id, "100.") && id != "100.64.0.0/10" {
+					refused = true // it can't give a device its address (#67)
+				}
+				src := `{"tagOwners": {"tag:prod": [], "tag:db": []}, "grants": [{"src": ["alice@example.com"], "dst": ["` + id + `"], "ip": ["tcp:80"]}]}`
+				n, run := onEngine(t, e, nameLab(), src, Pair{From: from, To: to})
+				if run || (len(n.Refused) > 0) != refused {
+					t.Errorf("%s to %s on %s: refused %q, want %v", id, to, e, n.Refused, refused)
+				}
+			}
+		}
 	}
 }

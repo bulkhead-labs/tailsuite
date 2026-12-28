@@ -518,3 +518,16 @@ func FuzzLower(f *testing.F) {
 		}
 	})
 }
+
+// A nodeAttrs entry that doesn't say whose devices it's for could be about
+// any of them. An empty list is about none.
+func TestLowerNodeAttrsWithNoTarget(t *testing.T) {
+	l := lower(t, `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}], "nodeAttrs": [
+		{"attr": ["funnel"]}, {"target": null, "attr": ["x"]}, {"target": [], "attr": ["x"]}, {"target": ["tag:prod"], "attr": ["x"]}]}`)
+	ch := changes(l)
+	for at, want := range map[string][]string{"/nodeAttrs/0": {"*"}, "/nodeAttrs/1": {"*"}, "/nodeAttrs/2": {}, "/nodeAttrs/3": {"tag:prod"}} {
+		if c, ok := ch[at]; !ok || !slices.Equal(c.Targets, want) {
+			t.Errorf("%s: %+v, want the targets %v", at, c, want)
+		}
+	}
+}

@@ -220,6 +220,16 @@ func KindOf(v string, hosts map[string]string) Kind {
 	return Other
 }
 
+// plainLogin is a login as Tailscale's docs write one: alice@example.com,
+// alice@github or alice@passkey.
+var plainLogin = regexp.MustCompile(`^[A-Za-z0-9._%+'&=~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$`)
+
+// PlainLogin says whether a name is one person's login, written in full. It's
+// a list of what a login may be, not of what it may not: another name with an
+// @ in it, such as user:*@example.com or alice@, is a User to KindOf, and
+// could be anybody (decision 0056).
+func PlainLogin(v string) bool { return plainLogin.MatchString(v) }
+
 func isAddress(v string) bool {
 	if _, err := netip.ParseAddr(v); err == nil {
 		return true

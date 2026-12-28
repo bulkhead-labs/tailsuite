@@ -314,6 +314,37 @@ def cause_checks(page, template, base):
         check(page.locator(".mx-panel .mx-rules-label").count() == 0, "not tested lists rules: %r" % txt)
         page.locator('button[data-cell="%s"]' % key).click()
 
+    # A name that can't be told is tailsuite's to explain, not the engine's to
+    # support: the cell shows the refusal's own sentence.
+    says = ("names user:*@example.com as a source, and tailsuite can't tell whether that's laptop: "
+            "Tailscale reads it as the tailnet's members in that domain, and lab.yaml doesn't say who they are. "
+            "Name the people, or a group of them")
+    unclear = {"engine": "headscale", "capability": "unclear-name", "rule": "/grants/0", "reason": says}
+    ipset = {"engine": "headscale", "capability": "ip-sets", "rule": "/grants/2", "change": "leaves out"}
+    in_test = {"engine": "headscale", "capability": "unclear-name",
+               "reason": "the test's to is net, and tailsuite can't tell whether that's db"}
+    for refusals, want, never in (
+        ([unclear], ["tailsuite can't tell who a name means", "Grant 1 (", says + ".", "Change the name as it says"],
+         ["needs an engine", "This lab runs on"]),
+        ([in_test], ["The test's to is net, and tailsuite can't tell whether that's db."], ["needs an engine", "This lab runs on"]),
+        ([ipset, unclear], ["can't copy grant 3", "an IP set", says + ".", "This needs an engine that takes an IP set.",
+                            "Change the name as it says"], []),
+    ):
+        run = copy.deepcopy(base)
+        c = cell_in_run(run, "laptop>server:80/tcp")
+        c.update(state="REFUSED", cause="engine", reason="synthetic", refusals=refusals)
+        show(page, template, run)
+        cell = page.locator('[data-cell="laptop>server:80/tcp"]')
+        check(cell.get_attribute("data-state") == "untested", "an unclear name looks tested")
+        cell.click()
+        expect(page.locator(".mx-panel-in")).to_be_visible()
+        txt = page.locator(".mx-panel").inner_text()
+        for t in want:
+            check(t in txt, "%s unclear name: panel missing %r: %r" % (template, t, txt))
+        for t in never + ["unclear-name", "undefined"]:
+            check(t not in txt, "%s unclear name: panel says %r: %r" % (template, t, txt))
+        cell.click()
+
     target = "laptop>server:80/tcp"
     for cause, titles in CAUSE_TITLES.items():
         run = copy.deepcopy(base)

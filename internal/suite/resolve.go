@@ -128,7 +128,8 @@ func (r *Resolver) Resolve(id string) (Match, error) {
 		}
 		m = pick(func(d model.Device) bool {
 			a, err := netip.ParseAddr(d.IPv4)
-			return err == nil && p.Contains(a)
+			// A range that covers the tailnet's holds every device, pinned or not.
+			return err == nil && p.Contains(a) || p.Bits() <= tailnetV4.Bits() && p.Overlaps(tailnetV4)
 		})
 	}
 	if len(m.Devices) == 0 {

@@ -681,49 +681,55 @@ func wideOpenPolicyForms(t *testing.T, dir string, open map[string]runner.CellSt
 	],`
 	pass := runner.Summary{Pass: 2}
 	open81 := runner.PathSummary{Open: 81, Expected: 1, Unknown: 3}
+	fromServerRefused := every(runner.CellOpen)
+	fromServerRefused["server>db:5432"] = runner.CellRefused
 	for _, c := range []struct {
 		what, policy string
 		exit         int
 		sum          runner.Summary
-		cells        runner.CellState
+		cells        map[string]runner.CellState
 		want         [3]string
 		wildcard     runner.BaselineResult
 		funnel       runner.BaselineResult
 		admin        runner.PathSummary // db:6379 has a listener that isn't tailsuite's
 	}{
-		{"the rule as an ACL", `"acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}],`, 0, pass, runner.CellOpen, [3]string{
+		{"the rule as an ACL", `"acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}],`, 0, pass, every(runner.CellOpen), [3]string{
 			wideOpenLines[0], wideOpenLines[1], "This policy is allow-all: acl 1 lets every device reach every other on every port.",
 		}, runner.Finding, runner.Clean, open81},
-		{"no section", ``, 0, pass, runner.CellOpen, [3]string{
+		{"no section", ``, 0, pass, every(runner.CellOpen), [3]string{
 			wideOpenLines[0], wideOpenLines[1], "This policy is allow-all: with no acls or grants section, Tailscale lets every device reach every other on every port.",
 		}, runner.Finding, runner.Clean, open81},
-		{"an empty section", `"grants": [],`, 1, runner.Summary{Fail: 2}, runner.CellClosed, [3]string{
+		{"an empty section", `"grants": [],`, 1, runner.Summary{Fail: 2}, every(runner.CellClosed), [3]string{
 			"None of the 9 paths checked is open.", "4 devices. None of the 3 paths to an admin port (Postgres, 5432) is open.", startupLines[2],
 		}, runner.Clean, runner.Clean, runner.PathSummary{Closed: 81, Unknown: 3}},
-		{"TCP only", `"grants": [{"src": ["*"], "dst": ["*"], "ip": ["tcp:*"]}],`, 0, pass, runner.CellOpen, [3]string{
+		{"TCP only", `"grants": [{"src": ["*"], "dst": ["*"], "ip": ["tcp:*"]}],`, 0, pass, every(runner.CellOpen), [3]string{
 			wideOpenLines[0], wideOpenLines[1], startupLines[2],
 		}, runner.Finding, runner.Clean, open81},
-		{"an address range that holds every device", `"grants": [{"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}],`, 0, pass, runner.CellOpen, [3]string{
+		{"an address range that holds every device", `"grants": [{"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}],`, 0, pass, every(runner.CellOpen), [3]string{
 			wideOpenLines[0], wideOpenLines[1], startupLines[2],
 		}, runner.Clean, runner.Clean, open81},
-		{"a null destination", `"grants": [{"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}, {"src": ["tag:prod"], "dst": null, "ip": ["5432"]}],`, 0, pass, runner.CellOpen, [3]string{
-			wideOpenLines[0], wideOpenLines[1], startupLines[2],
-		}, runner.BaselineUnknown, runner.Clean, open81},
+		// Nobody says what the second rule opens, so nothing from server, its one
+		// source, can be proven: one of its paths is the matrix's (0056).
+		{"a null destination", `"grants": [{"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}, {"src": ["tag:prod"], "dst": null, "ip": ["5432"]}],`, 2, runner.Summary{Pass: 1, Refused: 1}, fromServerRefused, [3]string{
+			"8 of 9 paths are open, and 1 couldn't be proven.",
+			"4 devices. 2 of the open paths reach an admin port (Postgres, 5432). 1 more path to an admin port couldn't be proven.",
+			startupLines[2],
+		}, runner.BaselineUnknown, runner.Clean, runner.PathSummary{Open: 61, Unknown: 2, Refused: 21}},
 		{"a posture", `"postures": {"posture:mac": ["node:os == 'macos'"]},
-	"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": ["posture:mac"]}],`, 2, runner.Summary{Refused: 2}, runner.CellRefused, [3]string{
+	"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": ["posture:mac"]}],`, 2, runner.Summary{Refused: 2}, every(runner.CellRefused), [3]string{
 			"None of the 9 paths could be proven open or closed.",
 			"4 devices. None of the 3 paths to an admin port (Postgres, 5432) could be proven open or closed.",
 			"Can't tell whether this policy is allow-all: grant 1 covers every device and port, but only for devices that meet its srcPosture.",
 		}, runner.BaselineRefused, runner.Clean, runner.PathSummary{Refused: 84}},
 		// The lab never holds the first rule: the second opens every path.
 		{"a rule left out, beside one that opens its paths", `"ipsets": {"ipset:office": ["add 192.0.2.0/24"]}, "postures": {"posture:mac": ["node:os == 'macos'"]},
-	"grants": [{"src": ["*"], "dst": ["ipset:office", "tag:db"], "ip": ["5432"], "srcPosture": ["posture:mac"]}, {"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}],`, 2, runner.Summary{Refused: 2}, runner.CellOpen, [3]string{
+	"grants": [{"src": ["*"], "dst": ["ipset:office", "tag:db"], "ip": ["5432"], "srcPosture": ["posture:mac"]}, {"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}],`, 2, runner.Summary{Refused: 2}, every(runner.CellOpen), [3]string{
 			wideOpenLines[0], wideOpenLines[1], startupLines[2],
 		}, runner.BaselineRefused, runner.Clean, runner.PathSummary{Open: 81, Expected: 1, Refused: 3}},
 	} {
 		edit(t, pol, func(string) string { return strings.Replace(string(shipped), grants, c.policy, 1) })
 		r := test(c.what, c.exit, c.sum)
-		checkTemplateMatrix(t, c.what, r, every(c.cells))
+		checkTemplateMatrix(t, c.what, r, c.cells)
 		checkHeadline(t, c.what, r, c.want, c.exit != 1)
 		admin := runner.BaselineUnknown
 		switch {

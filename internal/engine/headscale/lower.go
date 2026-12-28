@@ -573,12 +573,16 @@ func (l *lowerer) sections() {
 	}
 	if l.has("/nodeAttrs") {
 		for i, a := range l.p.NodeAttrs {
+			targets := a.Target
+			if targets == nil {
+				targets = []string{"*"} // missing or null: nobody says whose devices it's for
+			}
 			c := engine.NodeAttrs
 			if slices.Contains(a.Attr, "funnel") {
 				c = engine.Funnel
 			}
 			l.out.Changes = append(l.out.Changes, engine.Change{Pointer: l.ptr("/nodeAttrs/" + strconv.Itoa(i)), Kind: engine.Removed, Capability: c,
-				Reason: "node attributes aren't built yet on headscale", Targets: a.Target})
+				Reason: "node attributes aren't built yet on headscale", Targets: targets})
 		}
 		l.remove("/nodeAttrs", "node attributes aren't built yet on headscale")
 	}

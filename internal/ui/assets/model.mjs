@@ -278,7 +278,7 @@ function causeKey(row, code) {
       ? row.refusals
       : [{ refusal: r, rule: row.rule }];
     const reasons = unique(es.map((e) =>
-      `${(e.refusal.rule || "").toLowerCase()}:${e.refusal.capability || ""}`)).sort();
+      `${(e.refusal.rule || "").toLowerCase()}:${e.refusal.capability || ""}:${e.refusal.reason || ""}`)).sort();
     return `engine:${r.engine || ""}:${reasons.join("|")}`;
   }
   if (code === "no-listener" && row.half) return `no-listener:${row.to}:${row.half.protocol}:${row.port}`;
@@ -334,7 +334,7 @@ export function refusalOf(pair, view) {
   const seen = new Set();
   const refusals = [];
   for (const r of pair.refusals || []) {
-    const k = (r.rule || "").toLowerCase() + " " + (r.capability || "");
+    const k = (r.rule || "").toLowerCase() + " " + (r.capability || "") + " " + (r.reason || "");
     if (seen.has(k)) continue;
     seen.add(k);
     refusals.push({ refusal: r, rule: r.rule ? ruleAt(view, r.rule) || null : null });

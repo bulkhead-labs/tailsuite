@@ -43,10 +43,12 @@ Usage:
                                                     Ctrl-C (or down, if detached)
                                                     tears it down
   tailsuite test [--profile <name>] [--engine <name>] [--only <label>]
-                 [--skip <label>] [--run <regex>] [--strict] [--json] [--junit <file>]
+                 [--skip <label>] [--run <regex>] [--strict] [--json]
+                 [--junit <file>] [--markdown <file>]
                                                     run the suite, then every device
                                                     against every declared port
   tailsuite diff --base <git ref> [--profile <name>] [--engine <name>] [--json]
+                 [--markdown <file>]
                                                     which paths to declared ports this
                                                     version opens or closes, compared
                                                     with a commit: each is checked on a

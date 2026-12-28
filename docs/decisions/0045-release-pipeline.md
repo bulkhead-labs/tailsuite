@@ -1,6 +1,9 @@
 # 0045: The release pipeline: GoReleaser, a release helper, the install script, the Homebrew formula, the container and verification
 
-Status: **accepted** (2026-12-22). Implements #2. Amends
+Status: **accepted** (2026-12-22). Implements #2. Amended by
+[0052](0052-the-github-action.md): a 38th and a 39th asset (the workflow file
+users copy, and its signature), a preflight check of `action/version`, and
+`TAILSUITE_COSIGN=pinned` in the install script. Amends
 [0005](0005-go-single-binary-nix.md) ("goreleaser builds Homebrew, an install
 script, a container"), [0013](0013-ci-trust-model.md) (the release job's
 steps and its two credentials), [0018](0018-go-toolchain-flake-ci.md) (the

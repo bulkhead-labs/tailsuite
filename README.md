@@ -22,7 +22,9 @@ the lockdown works on every pull request, and deploys it through OpenTofu.
 > starts with how many of those paths are open
 > ([0050](docs/decisions/0050-the-headline.md)), `diff` says which of them a
 > change opens or closes ([0051](docs/decisions/0051-the-diff.md)), and
-> `init` has the `wide-open` template. The user-journey suite and its CI
+> `init` has the `wide-open` template. A GitHub Action
+> ([0052](docs/decisions/0052-the-github-action.md)) is built and waits for
+> v0.2.0, the release it installs. The user-journey suite and its CI
 > tiers are built
 > ([0046](docs/decisions/0046-journey-suite-and-ci-triggers.md)); its
 > import and deploy steps remain explicitly unproven stubs until those
@@ -112,7 +114,8 @@ pushed to the tap. Nothing here looks up "latest".
 - **Verification:** every signed release file has a cosign
   `.sigstore.json` signature bundle: `checksums.txt`, the four archives and
   their SBOMs, `install.sh`, `provenance.json`, `digests.txt`,
-  `image.sbom.json` and `image.provenance.json`. Attestations are bound to
+  `image.sbom.json` and `image.provenance.json`, and from v0.2.0
+  `tailsuite-pr.yml`. Attestations are bound to
   each archive (SLSA provenance and CycloneDX), `checksums.txt` (SLSA
   provenance), and the container image by digest (SLSA provenance and
   CycloneDX). The Homebrew formula is rendered and pushed to the tap
@@ -127,6 +130,38 @@ pushed to the tap. Nothing here looks up "latest".
 
 More in the [architecture](docs/architecture.md) and the
 [decisions](docs/decisions/README.md).
+
+## In your CI
+
+**Not usable yet: it needs v0.2.0, and the latest release is v0.1.0.** From
+v0.2.0 on, each release comes with `tailsuite-pr.yml`, a workflow file to copy
+into `.github/workflows/`. Then each pull request gets a job page with your
+tests' results, the headline, and the paths the change opens or closes. It
+needs `contents: read` and no secrets, and the lab runs on headscale. It's made
+to work on pull requests from forks too, but **it hasn't been run from a fork
+yet**, and GitHub can hold a new contributor's run until a maintainer approves
+it.
+
+- **A failed test fails the job.** A path that opens doesn't, by itself. If the
+  comparison couldn't run, the job fails too.
+- **The comparison covers only the devices and the `listen:` ports in
+  `lab.yaml`**, over TCP and UDP. It doesn't say who can ping what.
+- **A green check helps you review. It doesn't stop the author.** A pull
+  request can change the workflow, your tests and `lab.yaml` along with the
+  policy. Read changes to `.github/` and to the project's folder as code, for
+  example with CODEOWNERS. An organization ruleset can require a workflow that
+  lives in another repository, where your plan has that.
+- **`project` names a real folder**, never a symlink or a submodule. The
+  Action refuses those, because a pull request could use one to choose what
+  it's compared with.
+- **When the job passes, the page names the base commit it's about**, also when
+  that commit has no project to compare with. If the pull request is pointed
+  at another branch, or the base moves on, it needs a new run.
+- **Use GitHub's own runners.** Never run a fork's pull request on one of
+  yours.
+- **The file names the release's commit**, and that commit names the one signed
+  release it installs, which it verifies first. To upgrade, copy the next
+  release's file.
 
 ## Testing
 
@@ -146,6 +181,10 @@ The tiers are in [the plan](docs/plan.md#test-and-release-tiers) and
   tofu` into a fresh project with `runner.Compare`, a scripted change that
   must FAIL the deny test, `diff` on that change, and teardown. Pending
   import/plan/deploy steps report `SKIPPED` and "not proven" until their issues land.
+- **GitHub Action (headscale, no credentials):**
+  `nix develop .#default --command sh scripts/journey.sh --action` runs the
+  Action's own steps on synthetic pull requests, with the snapshot binary in
+  place of the release it would install.
 - **Real Tailscale (nightly / branch-run):**
   `scripts/journey.sh --engine tailscale --record-fixtures` and
   `go test -count=1 -tags tailscale ./internal/engine/tailscale -run

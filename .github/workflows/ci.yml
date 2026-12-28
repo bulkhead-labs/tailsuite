@@ -46,9 +46,14 @@ jobs:
       - name: Docs links
         run: nix develop .#ci --command lychee --config lychee.toml .
       - name: Workflows
-        run: nix develop .#ci --command sh -c 'actionlint && zizmor --offline .github/workflows'
-      - name: Release scripts
-        run: nix develop .#ci --command shellcheck scripts/*.sh scripts/install.sh.in
+        run: nix develop .#ci --command sh -c 'actionlint && zizmor --offline .github/workflows action'
+      - name: The workflow file users copy
+        run: |
+          nix develop .#ci --command go run ./cmd/tailsuite-release user-workflow --version v0.0.0 --commit "$GITHUB_SHA" \
+            --template action/tailsuite-pr.yml.in --out .tmp/tailsuite-pr.yml
+          nix develop .#ci --command sh -c 'actionlint .tmp/tailsuite-pr.yml && zizmor --offline .tmp/tailsuite-pr.yml'
+      - name: Release and Action scripts
+        run: nix develop .#ci --command shellcheck scripts/*.sh scripts/install.sh.in action/*.sh
       - name: flake.nix is formatted
         run: nix develop .#ci --command nixfmt --check flake.nix
       - name: nix build

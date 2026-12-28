@@ -45,8 +45,9 @@ and the DCO sign-off check run on every push to a pull request
 ([0018](decisions/0018-go-toolchain-flake-ci.md),
 [0040](decisions/0040-dco-check-in-ci.md)). On ready PRs, pushes to ready
 PRs and manual dispatch, `.github/workflows/journey.yml` runs integration
-on headscale, the built-artifact user journey and the Playwright UI smoke
-tier with no secrets; `.github/workflows/tailscale.yml` runs the real
+on headscale, the built-artifact user journey, the Playwright UI smoke
+tier and the GitHub Action's own steps
+([0052](decisions/0052-the-github-action.md)) with no secrets; `.github/workflows/tailscale.yml` runs the real
 Tailscale journey/fixture recording and compiled-filter check nightly on
 `main`, and for a branch only in `branch-run` with the maintainer's
 approval each run (the branch job also runs the full `tailscale`-tagged
@@ -78,7 +79,7 @@ reviewer agent still check the run on the head commit
    tier: `high`, or `xhigh` for critical paths
    ([0028](decisions/0028-review-tiers.md)).
 4. **Fix the findings, then mark it ready.** The integration,
-   user-journey and UI smoke tiers run and must pass.
+   user-journey, UI smoke and GitHub Action tiers run and must pass.
    When the last PR of a group is ready, the **`review-artifact` skill**
    builds one review page for a group of PRs that deliver one piece
    together, once all are ready: the scope against the issues, what it
@@ -170,7 +171,7 @@ without the maintainer; merges follow 0013 and its amendment
     workflows first.
 - **PR tiers run on headscale**, with no secrets: `.github/workflows/journey.yml`
   runs integration, the user journey from the GoReleaser snapshot
-  artifact, and the UI smoke test on ready PRs and dispatch
+  artifact, the UI smoke test and the GitHub Action on ready PRs and dispatch
   ([0046](decisions/0046-journey-suite-and-ci-triggers.md)).
 - **Real Tailscale tiers run only in `.github/workflows/tailscale.yml` and
   `.github/workflows/cleanup.yml`:** nightly on `main` in `nightly`, and on
@@ -189,6 +190,10 @@ without the maintainer; merges follow 0013 and its amendment
 - **Every tag is the maintainer's.** Releases are immutable once
   published, and signatures are verified against the exact release-workflow
   identity.
+- **Before asking for a tag, set `action/version` to it**, in a PR on `main`
+  ([0052](decisions/0052-the-github-action.md)). The Action at the tag's commit
+  installs that release, and `release-preflight.sh` refuses any other tag
+  before anything is published.
 - **A release is one approved job that publishes last**
   ([0045](decisions/0045-release-pipeline.md)): on a `v*` tag, `release.yml`
   (serialized workflow-wide by its `release` concurrency group) enters the

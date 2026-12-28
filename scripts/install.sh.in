@@ -36,6 +36,11 @@ case "$uname_m" in
   *) fail "unsupported architecture: ${uname_m:-unknown} (supported: x86_64, arm64)" ;;
 esac
 
+case "${TAILSUITE_COSIGN:-}" in
+  ""|pinned) ;;
+  *) fail "TAILSUITE_COSIGN must be pinned or unset" ;;
+esac
+
 command -v curl >/dev/null 2>&1 || fail "curl is required"
 command -v tar >/dev/null 2>&1 || fail "tar is required"
 
@@ -57,8 +62,10 @@ fetch() {
   curl -fsSL --proto '=https' --tlsv1.2 --retry 2 -o "$2" "$1" || fail "download failed: $1"
 }
 
+# Any cosign on PATH does, unless TAILSUITE_COSIGN=pinned: then only the
+# pinned download is trusted (decision 0052).
 cosign_bin=cosign
-if ! command -v cosign >/dev/null 2>&1; then
+if [ "${TAILSUITE_COSIGN:-}" = pinned ] || ! command -v cosign >/dev/null 2>&1; then
   case "${os}/${arch}" in
     linux/amd64) want_cosign=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 ;;
     linux/arm64) want_cosign=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;;

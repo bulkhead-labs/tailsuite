@@ -437,18 +437,18 @@ func TestReportExitCodes(t *testing.T) {
 	for _, exit := range []int{0, 1, 2} {
 		r := &runner.Run{Engine: "headscale", Exit: exit}
 		var out, errOut bytes.Buffer
-		if got := report(r, t.TempDir(), false, "", &out, &errOut); got != exit {
+		if got := report(r, t.TempDir(), false, "", "", &out, &errOut); got != exit {
 			t.Errorf("report of a run with exit %d = %d", exit, got)
 		}
 	}
 	dir := t.TempDir()
 	r := &runner.Run{Engine: "headscale", Exit: 0, Summary: runner.Summary{Pass: 1}}
 	var errOut bytes.Buffer
-	if got := report(r, dir, false, "", brokenWriter{}, &errOut); got != exitCouldNotRun {
+	if got := report(r, dir, false, "", "", brokenWriter{}, &errOut); got != exitCouldNotRun {
 		t.Errorf("report to a broken stdout = %d, want %d", got, exitCouldNotRun)
 	}
 	var out bytes.Buffer
-	if got := report(r, dir, true, filepath.Join(dir, "no", "such", "dir", "junit.xml"), &out, &errOut); got != exitCouldNotRun {
+	if got := report(r, dir, true, filepath.Join(dir, "no", "such", "dir", "junit.xml"), "", &out, &errOut); got != exitCouldNotRun {
 		t.Errorf("report with an unwritable --junit = %d, want %d", got, exitCouldNotRun)
 	}
 	var back runner.Run
@@ -457,7 +457,7 @@ func TestReportExitCodes(t *testing.T) {
 	}
 	r.Exit, r.Warnings = 0, nil
 	junit := filepath.Join(dir, "junit.xml")
-	if got := report(r, dir, false, junit, &out, &errOut); got != 0 {
+	if got := report(r, dir, false, junit, "", &out, &errOut); got != 0 {
 		t.Errorf("report with --junit = %d", got)
 	}
 	if b, err := os.ReadFile(junit); err != nil || !bytes.Contains(b, []byte("<testsuites")) {
@@ -465,6 +465,17 @@ func TestReportExitCodes(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, stateDir, "results.json")); err != nil || !json.Valid(b) {
 		t.Errorf("results.json: %v", err)
+	}
+	if got := report(r, dir, false, "", filepath.Join(dir, "no", "such", "dir", "page.md"), &out, &errOut); got != exitCouldNotRun {
+		t.Errorf("report with an unwritable --markdown = %d, want %d", got, exitCouldNotRun)
+	}
+	r.Exit, r.Warnings = 0, nil
+	page := filepath.Join(dir, "page.md")
+	if got := report(r, dir, false, "", page, &out, &errOut); got != 0 {
+		t.Errorf("report with --markdown = %d", got)
+	}
+	if b, err := os.ReadFile(page); err != nil || !bytes.HasPrefix(b, []byte("## tailsuite: the tests passed\n")) {
+		t.Errorf("--markdown wrote %q, %v", b, err)
 	}
 }
 

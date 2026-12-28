@@ -10,6 +10,8 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
 0043's nightly compiled-filter check. Updated 2026-12-27 (#139): the
 journey also runs the `wide-open` template. Updated 2026-12-27 (#140): the
 blast-radius diff is a required step, so 9 are implemented and 4 pending.
+Amended by [0052](0052-the-github-action.md): a fourth job, and
+`scripts/journey.sh --action`.
 
 ## Context
 

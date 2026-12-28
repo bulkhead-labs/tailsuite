@@ -37,6 +37,7 @@ func cmdTest(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&f.Strict, "strict", false, "fail on UNKNOWN and REFUSED results too")
 	asJSON := fs.Bool("json", false, "print the results as JSON")
 	junit := fs.String("junit", "", "also write JUnit XML to this file")
+	markdown := fs.String("markdown", "", "also write the results as Markdown to this file, for a CI job's page")
 	if ok, code := parse(fs, args, 0); !ok {
 		return code
 	}
@@ -48,7 +49,7 @@ func cmdTest(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
-	return report(sr.Run, *dir, *asJSON, *junit, stdout, stderr)
+	return report(sr.Run, *dir, *asJSON, *junit, *markdown, stdout, stderr)
 }
 
 // suiteRun is one run of the project's suite: the project and planned
@@ -180,7 +181,7 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 		r, err = onOwnLab(ctx, abs, projectID(abs), plan, low, planned, cfg, starting, stderr)
 		if err == nil {
 			for _, w := range r.Warnings {
-				_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", w)
+				_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", runner.OneLine(w))
 			}
 		}
 	}
@@ -329,20 +330,22 @@ func onOwnLab(ctx context.Context, abs, project string, plan engine.LabPlan, low
 
 // report writes the run, and returns its exit code. A result that can't
 // be written is exit 3: nobody saw it.
-func report(r *runner.Run, dir string, asJSON bool, junit string, stdout, stderr io.Writer) int {
-	// JUnit first: if it can't be written the exit is 3, and the results
+func report(r *runner.Run, dir string, asJSON bool, junit, markdown string, stdout, stderr io.Writer) int {
+	// The files first: if one can't be written the exit is 3, and the results
 	// printed below say so.
-	var junitErr error
-	if junit != "" {
-		var b bytes.Buffer
-		junitErr = runner.WriteJUnit(&b, r)
-		if junitErr == nil {
-			junitErr = os.WriteFile(junit, b.Bytes(), 0o644) //nolint:gosec // G306: a report for CI to read
+	var fileErrs error
+	for _, f := range []struct {
+		flag, path string
+		write      func(io.Writer, *runner.Run) error
+	}{{"--junit", junit, runner.WriteJUnit}, {"--markdown", markdown, runner.WriteMarkdown}} {
+		if f.path == "" {
+			continue
 		}
-		if junitErr != nil {
-			junitErr = fmt.Errorf("--junit: %w", junitErr)
+		if err := writeReport(f.path, func(w io.Writer) error { return f.write(w, r) }); err != nil {
+			err = fmt.Errorf("%s: %w", f.flag, err)
+			fileErrs = errors.Join(fileErrs, err)
 			r.Exit = exitCouldNotRun
-			r.Warnings = append(r.Warnings, junitErr.Error())
+			r.Warnings = append(r.Warnings, err.Error())
 		}
 	}
 	write := runner.WriteText
@@ -354,10 +357,19 @@ func report(r *runner.Run, dir string, asJSON bool, junit string, stdout, stderr
 	if _, err := saveResults(dir, r); err != nil {
 		_, _ = fmt.Fprintf(stderr, "tailsuite: warning: couldn't save the results in %s: %v\n", stateDir, err)
 	}
-	if err := errors.Join(junitErr, writeErr); err != nil {
+	if err := errors.Join(fileErrs, writeErr); err != nil {
 		return fail(stderr, err)
 	}
 	return r.Exit
+}
+
+// writeReport writes a report to a file, once it's whole.
+func writeReport(path string, write func(io.Writer) error) error {
+	var b bytes.Buffer
+	if err := write(&b); err != nil {
+		return err
+	}
+	return os.WriteFile(path, b.Bytes(), 0o644) //nolint:gosec // G306: a report for CI to read
 }
 
 // saveResults writes the last run's JSON for the UI (#11), through a temp

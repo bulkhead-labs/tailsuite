@@ -21,7 +21,8 @@ Amended by:
   and `tailsuite diff` runs the matrix with no tests;
 - [0053](0053-the-baseline-pack.md) (2026-12-27): after the matrix, the
   baseline pack probes ports nobody declared, with the same judge and outside
-  the matrix.
+  the matrix. Under `findings: fail` it can change the exit code; a cell still
+  can't.
 
 Adds to [0015](0015-test-file-labels-profiles.md) (what a narrowed run
 leaves out, and that a cell never changes the exit code),
@@ -98,7 +99,8 @@ itself, not at something inside it.
 ### A run
 
 1. The tests run, and their results, the summary and the exit code are
-   settled, as before.
+   settled, as before. Only the baseline pack, after the matrix, can still
+   change the exit code (0053).
 2. On `up`'s lab, `StillHolds` is asked. If another process replaced the
    policy, the tests' results are taken back as before, and no cell is
    probed.

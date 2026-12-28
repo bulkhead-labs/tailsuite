@@ -65,15 +65,16 @@ Usage:
 
 up, test, diff, down and export tofu work on the project in the current folder,
 or the one --dir names. test uses the lab up holds, or starts one for the
-run. --run and --only leave the check of every device against every
-declared port out, and --skip source:baseline the baseline checks. diff needs
-git, and never fetches.
+run. --run and --only leave out the check of every device against every
+declared port, and each baseline check they don't pick. --skip source:baseline
+leaves out all the baseline checks. diff needs git, and never fetches.
 
 Exit codes: 0 fine, 1 a test failed, 2 no test proven (or unproven results
-under --strict), 3 tailsuite couldn't run. A path to a declared port never
-changes the code, open or closed. The baseline checks change it only when the
-profile says findings: fail, or when they're all the run picked. diff exits 0
-whatever changed.
+under --strict), 3 tailsuite couldn't run. The check of every device against
+every declared port never changes the code. The baseline checks change it only
+when they're all the run picked, or when the profile says findings: fail. Then
+a finding exits 1, also when it's an open path to a declared port, and an
+unproven check exits 2 under --strict. diff exits 0 whatever changed.
 
 The plan: https://github.com/bulkhead-labs/tailsuite/blob/main/docs/plan.md
 `

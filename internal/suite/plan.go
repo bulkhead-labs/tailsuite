@@ -289,7 +289,7 @@ type Options struct {
 	// Test selects one test by exact name, alone; the page's "Run this test".
 	// There is no CLI flag for it. It ignores only, skip and run so a
 	// profile's skip can't turn a one-test run into a run of nothing; the
-	// profile still sets the engine and strictness.
+	// profile still sets the engine, strictness and whether findings fail.
 	Test     string
 	Strict   bool
 	Unproven string // report or fail
@@ -300,7 +300,8 @@ type Options struct {
 
 // Resolve applies a profile from lab.yaml under flags. With no profile
 // named, or one named default that lab.yaml doesn't define, the implicit
-// default applies: headscale, every test, and unproven: report.
+// default applies: headscale, every test, unproven: report and findings:
+// report.
 func Resolve(lab project.Lab, flags Options) (Options, error) {
 	name := flags.Profile
 	if name == "" {

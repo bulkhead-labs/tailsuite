@@ -191,6 +191,11 @@ func TestMarkdownBaseline(t *testing.T) {
 			t.Errorf("the text lacks %q:\n%s", want, in)
 		}
 	}
+	// Five different counts, so none can stand in another's place.
+	run.Baseline.Summary = BaselineSummary{Findings: 1, Clean: 2, Unknown: 3, Refused: 4, Skipped: 5}
+	if page, want := runPage(t, run), "\nBaseline checks: 1 finding, 2 clean, 3 unknown, 4 refused, 5 skipped.\n"; !strings.Contains(page, want) {
+		t.Errorf("the page lacks %q:\n%s", want, page)
+	}
 	// A run without the pack says nothing of it.
 	run.Baseline = nil
 	if page := runPage(t, run); strings.Contains(strings.ToLower(page[:strings.Index(page, "<pre>")]), "baseline") {

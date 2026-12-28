@@ -4,11 +4,16 @@ Status: **accepted** (2026-12-27). Built in #32. Settles what
 [0015](0015-test-file-labels-profiles.md) left to it: what the test format
 needed for the pack. Amends:
 
+- [0015](0015-test-file-labels-profiles.md) and
+  [0026](0026-test-runner.md): profiles have `findings:`, and the pack can
+  change the exit code under it, or when it's all a run picked;
 - [0016](0016-engine-interface-capabilities.md): what the policy file says of
   Funnel is checked the same way on both engines;
 - [0048](0048-matrix-run.md) and [0050](0050-the-headline.md): paths to ports
   nobody declared are probed too, after the matrix, and stay out of it and out
   of the headline;
+- [0051](0051-the-diff.md): a failed test is no longer all that fails a pull
+  request;
 - [0052](0052-the-github-action.md): the Action's page counts the checks, and
   its title says when findings failed the job.
 
@@ -280,7 +285,7 @@ first night after the merge.
   UNKNOWN. One that opens only ICMP always is.
 - **An admin port over UDP isn't checked.** RDP can use UDP 3389 too. The
   matrix has that path when `lab.yaml` declares it.
-- **Every run is some seconds longer.** Twenty devices make 2,660 paths.
+- **Every full run is some seconds longer.** Twenty devices make 2,660 paths.
 - **Two runs at once on `up`'s lab can turn each other's results UNKNOWN**,
   because opening a stand-in changes a node's listeners under the other run.
   Never false.

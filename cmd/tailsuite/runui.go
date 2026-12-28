@@ -54,9 +54,9 @@ func runOnHeld(ctx context.Context, dir, runID string, p *project.Project, o sui
 // the server can associate the view with it exactly (#99).
 func runFromPage(ctx context.Context, dir string, flags suite.Options, labEngine string, on labFunc) (*ui.RunResult, *runner.Run, error) {
 	// The page runs on the lab up holds, whose engine is fixed. The
-	// profile selects tests and strictness; the lab's engine wins, as
-	// --engine does on the CLI, so an up started with --engine never
-	// mismatches the page's profile.
+	// profile selects tests, strictness and whether findings fail; the
+	// lab's engine wins, as --engine does on the CLI, so an up started with
+	// --engine never mismatches the page's profile.
 	if labEngine != "" {
 		flags.Engine = labEngine
 	}

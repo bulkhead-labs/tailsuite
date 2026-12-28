@@ -4,7 +4,9 @@ Status: **accepted** (2026-10-26); amended by
 [0048](0048-matrix-run.md): a run also checks every pair on every declared
 port, and there a path can be proven open past a rule the engine's copy
 leaves out; and by [0049](0049-udp-and-icmp-probes.md): UDP and ICMP are read
-too, each protocol with its own filter check and control. Built in #8. Implements
+too, each protocol with its own filter check and control; and by
+[0053](0053-the-baseline-pack.md): the baseline checks can change the exit code.
+Built in #8. Implements
 [0015](0015-test-file-labels-profiles.md) (the test file, labels,
 profiles, results and exit codes) and the needs computation of
 [0016](0016-engine-interface-capabilities.md), on the node agent
@@ -159,7 +161,8 @@ The needs become `needs:` labels.
   `<error>` under strict; a test the selection left out is skipped.
 - **Exit codes** (0015): 1 for a FAIL; 2 when nothing was proven, or
   anything is unproven under strict; 0 otherwise. 3 is a suite that can't
-  load, or a lab the runner can't drive.
+  load, or a lab the runner can't drive. The baseline checks change it only
+  under `findings: fail`, or in a run narrowed to them alone (0053).
 
 ## Why
 

@@ -6,9 +6,10 @@ product questions on 2026-10-25. The implementation details are this
 record's. Refines the `profiles` sketch in
 [0014](0014-tailnet-model-and-project-layout.md)'s `lab.yaml`. Amended by
 [0049](0049-udp-and-icmp-probes.md): `probe: udp` and `probe: icmp`, and how
-the two halves of a policy test are proven.
-[0053](0053-the-baseline-pack.md) (2026-12-27) settles this record's last
-part of the decision, the baseline pack, and adds `findings:` to profiles.
+the two halves of a policy test are proven. Amended by
+[0053](0053-the-baseline-pack.md) (2026-12-27), which settles this record's last
+part of the decision, the baseline pack, adds `findings:` to profiles, and says
+when the pack changes the exit code.
 
 ## Context
 
@@ -191,7 +192,8 @@ profiles:
   ssh:     { engine: headscale, only: [ssh] }
 ```
 
-- **A profile sets** `engine`, `only`, `skip` and `unproven`.
+- **A profile sets** `engine`, `only`, `skip` and `unproven`, and `findings`
+  (0053).
 - **Choosing one:** `tailsuite test --profile pr`.
 - **Flags override the profile for one run:** `--engine`, `--only`,
   `--skip`, `--run` and `--strict`.
@@ -228,6 +230,8 @@ profiles:
   - 3: tailsuite couldn't run, for example an invalid test file, an
     `--only` or `--run` that matches nothing, or a lab that didn't start
     or didn't become ready (0016).
+  - These are about tests. The baseline checks change 0, 1 and 2 only under
+    `findings: fail`, or in a run narrowed to them alone (0053).
 - **Warnings:**
   - a test that no profile ever runs;
   - a test that every profile's engine refuses, so nothing ever proves it.

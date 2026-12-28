@@ -946,7 +946,7 @@ with sync_playwright() as p:
     check(len(run_posts) == 1, "a reload mid-run sent another POST: %s" % run_posts)
     expect(page.locator(".A-older")).to_have_text("From the run before this one")
     write_ctl("1.release", "ok")
-    expect(page.locator(".A-head h1")).to_have_text("Nothing failed.", timeout=10000)
+    expect(page.locator(".A-head h1")).to_have_text("No intent failed.", timeout=10000)
     expect(page.locator(".A-run .run-btn")).to_have_text("Run the tests", timeout=10000)
     expect(page.locator(".A-older")).to_have_count(0)
     expect(page.locator(".A-warnings")).to_contain_text('skip "slwo" matches no test')
@@ -971,7 +971,7 @@ with sync_playwright() as p:
     expect(page.locator(".run-failed")).to_contain_text("the suite can't load (synthetic)", timeout=10000)
     expect(page.locator(".A-run .run-btn")).to_have_text("Run the tests", timeout=10000)
     expect(page.locator(".A-older")).to_contain_text("From the run before this one")
-    expect(page.locator(".A-head h1")).to_have_text("Nothing failed.", timeout=5000)
+    expect(page.locator(".A-head h1")).to_have_text("No intent failed.", timeout=5000)
     expect(page.locator(".A-sec-baseline")).to_have_count(0)  # an older run has none
     expect(page.locator('.row[data-test="%s"]' % B)).to_contain_text("The block held.")
     check(len(run_posts) == 2 and json.loads(run_posts[1]["body"]).get("after") == 1,

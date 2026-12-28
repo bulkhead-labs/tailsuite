@@ -85,12 +85,12 @@ Then narrow the policy and watch paths close.
   can't prove. It starts with the count, any open path to an admin port such
   as SSH or Postgres, and whether the policy is allow-all. A path it couldn't
   prove is never counted as closed.
-- **The ports you forgot.** Every run also tries seven TCP admin ports, such as
-  SSH, Docker and Redis, between every pair of devices, even where `lab.yaml`
-  declares nothing. It flags a rule with `*` as its source that really lets
-  every device in, and a policy that allows Funnel. A path your tests expect
-  isn't flagged, and findings fail a run only if its profile says
-  `findings: fail`.
+- **The ports you forgot.** Unless you pick only some tests, a run also tries
+  seven TCP admin ports, such as SSH, Docker and Redis, between every pair of
+  devices, even where `lab.yaml` declares nothing. It flags a rule with `*` as
+  its source that really lets every device in, and a policy that allows Funnel.
+  A path your tests expect isn't flagged, and findings fail a run only if its
+  profile says `findings: fail`.
 - **OpenTofu owns the config; tailsuite owns the machines.** The module that
   configures the lab is the one that configures production. On headscale,
   for now, tailsuite applies the module's values itself.
@@ -152,10 +152,12 @@ work on pull requests from forks too, but **it hasn't been run from a fork
 yet**, and GitHub can hold a new contributor's run until a maintainer approves
 it.
 
-- **A failed test fails the job.** A path that opens doesn't, by itself. If the
-  comparison couldn't run, the job fails too.
-- **What tailsuite's own checks find doesn't fail the job**, unless the default
-  profile in `lab.yaml` says `findings: fail`.
+- **A failed test fails the job.** If the comparison couldn't run, the job fails
+  too.
+- **A path that opens doesn't fail the job**, unless a test of yours says it
+  shouldn't, or one of tailsuite's own checks finds it and the default profile
+  in `lab.yaml` says `findings: fail`. Without that line, nothing those checks
+  find fails the job.
 - **The comparison covers only the devices and the `listen:` ports in
   `lab.yaml`**, over TCP and UDP. It doesn't say who can ping what.
 - **A green check helps you review. It doesn't stop the author.** A pull

@@ -94,8 +94,10 @@ and adds tailsuite's marker.
   always goes first. Go decides, and saves it as `leads`.
 - **It's written last, and again if the results are taken back**, so it can't
   outlive the cells it counted.
-- **Exit codes and JUnit don't change.** An open path isn't a failure. On the
-  page it has no color, because color there means a verdict (0036).
+- **Exit codes and JUnit don't change.** An open path the headline counts isn't
+  a failure. The baseline checks can find the same path, and fail the run under
+  `findings: fail` (0053). On the page it has no color, because color there means
+  a verdict (0036).
 
 ### Rules for the baseline pack (#32)
 

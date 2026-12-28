@@ -202,10 +202,14 @@ before the stream sends the results ([0039](decisions/0039-view-refresh-on-resul
 
 **In CI** ([0015](decisions/0015-test-file-labels-profiles.md)), a FAIL
 always fails the run. UNKNOWN and REFUSED are listed separately, with where
-they can be proven. They fail the run only under `unproven: fail` or
-`--strict`, which nightly runs and release gates use. A cell of the
-matrix never fails a run, not even there. A finding of the
-[baseline checks](#baseline-checks) fails one only under `findings: fail`.
+they can be proven. They fail the run under `unproven: fail` or `--strict`,
+which nightly runs and release gates use, or when no test was proven. A cell
+of the matrix never fails a run, not even there. A finding of the
+[baseline checks](#baseline-checks) fails one only under `findings: fail`,
+also when it's an open path to a port `lab.yaml` declares. A baseline check
+that's UNKNOWN or REFUSED fails one only when it's strict and has
+`findings: fail`, or when it was narrowed to the baseline checks and none was
+proven.
 
 ### What a probe proves
 
@@ -294,9 +298,9 @@ pair is, with the listener's own protocol, and ends in one of four states:
   nothing. When the copy might allow more than the policy, as when a
   posture condition is taken off a rule that stays, the cell is REFUSED
   without a probe.
-- **It can't touch the tests.** It runs after their results, the summary
-  and the exit code are settled, and has no error of its own: whatever
-  goes wrong makes cells UNKNOWN.
+- **It can't touch the tests.** It runs after their results and the summary
+  are settled, never changes the exit code, and has no error of its own:
+  whatever goes wrong makes cells UNKNOWN.
 - **One cell for each pair of devices is probed first**, and then the rest,
   so that two devices never bring up the tunnel between them from both ends
   at once (0051, #155).

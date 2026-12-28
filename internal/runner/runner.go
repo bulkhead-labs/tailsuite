@@ -111,8 +111,9 @@ type Run struct {
 	// ran. It's nil in a run saved before it existed.
 	Baseline *Baseline `json:"baseline,omitempty"`
 	// Exit is the exit code (0015): 0 fine, 1 a FAIL, or a baseline finding
-	// in a profile that fails on them; 2 no test proven, or unproven results
-	// under strict.
+	// in a profile that fails on them; 2 no test proven (no check, in a run
+	// of the baseline pack alone), or unproven results under strict, where
+	// the pack's count only when Fails says so.
 	Exit int `json:"exit"`
 
 	// allowAll is how the policy reads, before what traffic says of it.
@@ -987,8 +988,9 @@ func combine(pairs []PairResult) (Result, string) {
 	return Pass, ""
 }
 
-// exitCode is 0015's: 1 for a FAIL; 2 when nothing was proven, or when
-// anything is unproven under strict; else 0.
+// exitCode is 0015's, from the tests alone: 1 for a FAIL; 2 when none was
+// proven, or when any is unproven under strict; else 0. settleExit adds the
+// baseline pack.
 func exitCode(s Summary, strict bool) int {
 	switch {
 	case s.Fail > 0:

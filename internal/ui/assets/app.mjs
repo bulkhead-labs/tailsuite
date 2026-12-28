@@ -135,7 +135,7 @@ function Headline({ c, canRun }) {
   const top = c.failed
     ? html`<h1 class="is-failed">${n(c.failed, "intent", "intents")} failed.</h1>`
     : c.untested
-      ? html`<h1>Nothing failed.</h1>`
+      ? html`<h1>No intent failed.</h1>`
       : html`<h1 class="is-held">All ${c.total} intents held.</h1>`;
   return html`<div class="A-head">${top}${rest && html`<p>${rest}.</p>`}</div>`;
 }

@@ -50,7 +50,8 @@ func diffWith(ctx context.Context, args []string, stdout, stderr io.Writer, on d
 	if *asJSON {
 		write = runner.WriteDiffJSON
 	}
-	// What changed never fails the run: only a test does that (0051).
+	// What changed never fails this command (0051). Tests, and baseline
+	// findings if the profile says so, fail tailsuite test.
 	if err := write(stdout, d); err != nil {
 		return fail(stderr, err)
 	}

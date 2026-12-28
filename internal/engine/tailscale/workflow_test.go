@@ -52,7 +52,7 @@ func TestTailscaleWorkflowRequiresCredentials(t *testing.T) {
 	}{
 		{name: "nightly-journey", requiredRuns: []string{"scripts/journey.sh"}},
 		{name: "nightly-bare-grants", requiredRuns: []string{"TestBareGrantsCompiledFilter", "-run TestPortForms"}},
-		{name: "branch-run", requiredRuns: []string{"scripts/journey.sh", "TestBareGrantsCompiledFilter", "-command go test -count=1 -tags tailscale ./internal/engine/tailscale -v"}},
+		{name: "branch-run", requiredRuns: []string{"scripts/journey.sh", "TestBareGrantsCompiledFilter", "-command go test -count=1 -tags tailscale ./internal/engine/tailscale -v -timeout 20m"}},
 	}
 
 	for _, jobCase := range jobs {
@@ -195,7 +195,7 @@ func TestTailscaleBranchRunRunsEngineIntegrationSuite(t *testing.T) {
 	if !ok {
 		t.Fatal("workflow has no branch-run job")
 	}
-	const wantRun = "nix develop .#default --command go test -count=1 -tags tailscale ./internal/engine/tailscale -v"
+	const wantRun = "nix develop .#default --command go test -count=1 -tags tailscale ./internal/engine/tailscale -v -timeout 20m"
 	found := false
 	for _, step := range job.Steps {
 		if step.Run != wantRun {

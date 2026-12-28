@@ -114,8 +114,8 @@ that Tailscale refuses it.
   stated something false each failed, and the true one still passed. The
   seventh was a protocol headscale doesn't know: it was reported, and the other
   forms still ran.
-- **On headscale it runs in every pull request.** On Tailscale it runs nightly
-  and in each `branch-run`.
+- **On headscale it runs on every pull request that is ready for review.** On
+  Tailscale it runs nightly and in each `branch-run`.
 
 ## Considered and rejected
 

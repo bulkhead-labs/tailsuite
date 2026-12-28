@@ -437,6 +437,27 @@ func TestBaselineAdminPortBesideUDP(t *testing.T) {
 	if p := pathOf(t, checkOf(t, run, "admin-ports"), at); p.State != CellUnknown || p.Cause != "no-stand-in" {
 		t.Errorf("a stand-in that didn't open, beside a UDP listener: %+v", p)
 	}
+
+	// Nor does the missing stand-in say anything of the UDP path beside it,
+	// which a rule for that port alone is tried on.
+	p := loadTemplate(t, "wide-open", func(s string) string {
+		return strings.Replace(s, `{"src": ["*"], "dst": ["*"], "ip": ["*"]}`, `{"src": ["*"], "dst": ["tag:db"], "ip": ["udp:6379"]}`, 1)
+	})
+	alsoListens(p, "db", project.Listen{Proto: "udp", Port: 6379})
+	r = newPackRun(t, p, headscale.Name, suite.Options{}, nothing)
+	r.overUDP("db", 6379, "")
+	r.lab.unopened = []string{"db:6379"}
+	run = r.run(t)
+	if p := pathOf(t, checkOf(t, run, "admin-ports"), at); p.Cause != "no-stand-in" {
+		t.Errorf("the TCP path: %+v", p)
+	}
+	rule := checkOf(t, run, "wildcard-sources")
+	if rule.Result != Finding {
+		t.Fatalf("the rule for UDP: %+v", rule)
+	}
+	if p := pathOf(t, BaselineCheck{Paths: rule.Rules[0].Paths}, at+"/udp"); p.State != CellOpen || p.StandIn || p.Cause != "" {
+		t.Errorf("the UDP path: %+v", p)
+	}
 }
 
 // Each kind of rule has a sentence of its own, however many there are.

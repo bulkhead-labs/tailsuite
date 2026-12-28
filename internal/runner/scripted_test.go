@@ -205,7 +205,9 @@ func (s *scripted) Exec(ctx context.Context, node sandbox.Node, spec sandbox.Exe
 			if sets := s.sets[node.Name]; len(sets) > 0 {
 				for _, l := range sets[len(sets)-1] {
 					if l.Proto != agent.ProtoUDP && slices.Contains(s.unopened, fmt.Sprintf("%s:%d", node.Name, l.Port)) {
-						resp.Error = "listen: address already in use"
+						if req.Op == agent.OpSetListeners { // as the agent does, which only lists after that
+							resp.Error = "listen: address already in use"
+						}
 						continue
 					}
 					resp.Listeners = append(resp.Listeners, l)

@@ -26,6 +26,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/agentbin"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
+	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/runner"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox/docker"
@@ -62,6 +63,7 @@ func TestInitUpTestDown(t *testing.T) {
 	}
 	checkTemplateMatrix(t, "test's own lab", own, startupCells)
 	checkHeadline(t, "test's own lab", own, startupLines, true)
+	checkBaseline(t, "test's own lab", own, startupBaseline, runner.PathSummary{Open: 1, Expected: 1, Closed: 62, Refused: 21})
 	if _, ok, _ := readState(dir); ok {
 		t.Error("test's own lab left a lab state")
 	}
@@ -94,9 +96,12 @@ func TestInitUpTestDown(t *testing.T) {
 	}
 	checkTemplateMatrix(t, "up's lab", onUp, startupCells)
 	checkHeadline(t, "up's lab", onUp, startupLines, true)
+	checkBaseline(t, "up's lab", onUp, startupBaseline, runner.PathSummary{Open: 1, Expected: 1, Closed: 62, Refused: 21})
+	onlyDeclared(t, st, dir)
 
 	// From here db also answers on a port lab.yaml doesn't declare. No run
-	// counts it (0050).
+	// counts it (0050). tailsuite can't listen there itself, so what the
+	// baseline pack would have asked of it isn't proven (0053).
 	if openUndeclared(t, st, "db", 6379, "laptop") {
 		t.Error("startup lets laptop reach db:6379")
 	}
@@ -104,7 +109,9 @@ func TestInitUpTestDown(t *testing.T) {
 	if code != 2 {
 		t.Errorf("test --strict with unproven results: exit %d, want 2", code)
 	}
-	checkHeadline(t, "in the terminal", checkText(t, "in the terminal", dir, out), startupLines, true)
+	inText := checkText(t, "in the terminal", dir, out)
+	checkHeadline(t, "in the terminal", inText, startupLines, true)
+	checkBaseline(t, "in the terminal", inText, startupBaseline, runner.PathSummary{Open: 1, Expected: 1, Closed: 60, Unknown: 2, Refused: 21})
 
 	// Page runs (decision 0038): the full suite gives the same summary on
 	// the same lab, never a second lab, and a second POST while busy is a
@@ -139,7 +146,8 @@ func TestInitUpTestDown(t *testing.T) {
 	}
 	checkTemplateMatrix(t, "the page's run", page, startupCells)
 	checkHeadline(t, "the page's run", page, startupLines, true)
-	if diff := runner.Compare(&onUp, &page); diff != nil {
+	inText.Strict, inText.Exit = page.Strict, page.Exit // the page has no --strict
+	if diff := runner.Compare(&inText, &page); diff != nil {
 		t.Errorf("the page's run and the terminal's differ:\n%s", strings.Join(diff, "\n"))
 	}
 
@@ -156,6 +164,9 @@ func TestInitUpTestDown(t *testing.T) {
 	oneRun := savedResults(t, dir)
 	if m := oneRun.Matrix; m == nil || len(m.Cells) != 0 || m.Summary != nil || m.SkippedBy == nil || m.SkippedBy.Flag != "test" || m.SkippedBy.Value != one {
 		t.Errorf("a one-test run's matrix isn't left out by the test flag: %+v", m)
+	}
+	if b := oneRun.Baseline; b == nil || b.Summary != (runner.BaselineSummary{Skipped: 3}) || b.Checks[0].SkippedBy == nil || b.Checks[0].SkippedBy.Flag != "test" {
+		t.Errorf("a one-test run's baseline isn't left out by the test flag: %+v", b)
 	}
 	checkHeadline(t, "a one-test run", oneRun, [3]string{"Open paths weren't checked in this run (test " + one + ").", "", startupLines[2]}, false)
 	for _, tr := range oneRun.Tests {
@@ -359,6 +370,12 @@ var (
 	}
 )
 
+// What the baseline pack says of each template (0053).
+var (
+	startupBaseline  = [3]runner.BaselineResult{runner.BaselineRefused, runner.Clean, runner.Clean}
+	wideOpenBaseline = [3]runner.BaselineResult{runner.Finding, runner.Finding, runner.Clean}
+)
+
 // checkHeadline checks a run's three lines, and whether they lead.
 func checkHeadline(t *testing.T, what string, r runner.Run, want [3]string, leads bool) {
 	t.Helper()
@@ -369,6 +386,33 @@ func checkHeadline(t *testing.T, what string, r runner.Run, want [3]string, lead
 	}
 	if got := [3]string{h.Title, h.Detail, h.Policy}; got != want || h.Leads != leads {
 		t.Errorf("%s: leads %v, want %v:\n%s\nwant:\n%s", what, h.Leads, leads, strings.Join(got[:], "\n"), strings.Join(want[:], "\n"))
+	}
+}
+
+// checkBaseline checks what the baseline pack says of a template: its three
+// results, admin ports, wildcard sources and Funnel, and its paths to an
+// admin port. The lab has to have proven each: the destination answered on an
+// open one, and a live control stands behind a closed one.
+func checkBaseline(t *testing.T, what string, r runner.Run, want [3]runner.BaselineResult, paths runner.PathSummary) {
+	t.Helper()
+	if r.Baseline == nil || len(r.Baseline.Checks) != 3 {
+		t.Errorf("%s: the baseline is %+v", what, r.Baseline)
+		return
+	}
+	c := r.Baseline.Checks
+	if got := [3]runner.BaselineResult{c[0].Result, c[1].Result, c[2].Result}; got != want {
+		t.Errorf("%s: the baseline says %v, want %v: %s %s %s", what, got, want, c[0].Title, c[1].Title, c[2].Title)
+	}
+	if c[0].Summary == nil || *c[0].Summary != paths {
+		t.Errorf("%s: paths to an admin port: %+v, want %+v", what, c[0].Summary, paths)
+	}
+	for _, p := range c[0].Paths {
+		if p.State == runner.CellOpen && (p.Outcome == nil || p.Outcome.Peer != p.To) || p.State == runner.CellClosed && (p.Control == nil || !p.Control.Alive) {
+			t.Errorf("%s: %s to %s:%d is %s: outcome %+v, control %+v", what, p.From, p.To, p.Port, p.State, p.Outcome, p.Control)
+		}
+	}
+	if wild := c[1]; wild.AllowAll != strings.HasPrefix(r.Headline.Policy, "This policy is allow-all") {
+		t.Errorf("%s: allow-all is %v in the baseline, and the headline says: %s", what, wild.AllowAll, r.Headline.Policy)
 	}
 }
 
@@ -471,10 +515,14 @@ func TestWideOpenTemplate(t *testing.T) {
 	shipped := test("as shipped", 0, runner.Summary{Pass: 2})
 	checkTemplateMatrix(t, "as shipped", shipped, open)
 	checkHeadline(t, "as shipped", shipped, wideOpenLines, true)
+	checkBaseline(t, "as shipped", shipped, wideOpenBaseline, runner.PathSummary{Open: 84, Expected: 1})
+	onlyDeclared(t, st, dir)
+	baselineOptions(t, dir)
 
 	// db answers on a port lab.yaml doesn't declare, and laptop reaches it.
 	// It's still nine paths, and the same three lines (0050), in the
-	// terminal and from the page.
+	// terminal and from the page. The baseline pack can't listen there, so it
+	// says nothing of that port (0053).
 	if !openUndeclared(t, st, "db", 6379, "laptop") {
 		t.Error("allow-all doesn't let laptop reach db:6379, so this shows nothing about counting it")
 	}
@@ -485,6 +533,7 @@ func TestWideOpenTemplate(t *testing.T) {
 	inText := checkText(t, "with an undeclared listener", dir, out)
 	checkTemplateMatrix(t, "with an undeclared listener", inText, open)
 	checkHeadline(t, "with an undeclared listener", inText, wideOpenLines, true)
+	checkBaseline(t, "with an undeclared listener", inText, wideOpenBaseline, runner.PathSummary{Open: 81, Expected: 1, Unknown: 3})
 	base, sess := uiAuth(t, upOut.String())
 	if code, body := uiCall(t, http.MethodPost, base, sess, "/api/run", `{"after":0}`); code != http.StatusAccepted {
 		t.Fatalf("page run: %d %s", code, body)
@@ -492,10 +541,12 @@ func TestWideOpenTemplate(t *testing.T) {
 	waitUIRunStatus(t, base, sess, "done")
 	page := savedResults(t, dir)
 	page.Strict = shipped.Strict // the page has no --strict
-	for what, r := range map[string]runner.Run{"text": inText, "the page": page} {
-		if diff := runner.Compare(&shipped, &r); diff != nil {
-			t.Errorf("--json and %s differ:\n%s", what, strings.Join(diff, "\n"))
-		}
+	if diff := runner.Compare(&inText, &page); diff != nil {
+		t.Errorf("the terminal and the page differ:\n%s", strings.Join(diff, "\n"))
+	}
+	shipped.Baseline, inText.Baseline = nil, nil // which the listener does change
+	if diff := runner.Compare(&shipped, &inText); diff != nil {
+		t.Errorf("--json and text differ:\n%s", strings.Join(diff, "\n"))
 	}
 
 	wideOpenPolicyForms(t, dir, open, test)
@@ -537,6 +588,7 @@ func TestWideOpenTemplate(t *testing.T) {
 		"laptop>db:5432": runner.CellClosed, "bobs-laptop>db:5432": runner.CellClosed, "db>server:80": runner.CellClosed,
 		"laptop>server:9000": runner.CellClosed, "bobs-laptop>server:9000": runner.CellClosed, "db>server:9000": runner.CellClosed,
 	})
+	checkBaseline(t, "narrowed", narrowed, [3]runner.BaselineResult{runner.BaselineUnknown, runner.Clean, runner.Clean}, runner.PathSummary{Open: 1, Expected: 1, Closed: 80, Unknown: 3})
 	checkHeadline(t, "narrowed", narrowed, [3]string{
 		"3 of the 9 paths checked are open.",
 		"4 devices. 1 of the open paths reaches an admin port (Postgres, 5432).",
@@ -551,6 +603,58 @@ func TestWideOpenTemplate(t *testing.T) {
 	}
 	if alive, err := runAlive(context.Background(), st.Run); alive || err != nil {
 		t.Errorf("run %s after up stopped: alive %v, %v", st.Run, alive, err)
+	}
+}
+
+// baselineOptions runs the pack alone, and in a profile that fails on its
+// findings, on the lab that's up.
+func baselineOptions(t *testing.T, dir string) {
+	t.Helper()
+	code, out, errOut := runCmd(t, "test", "--dir", dir, "--json", "--strict", "--only", "source:baseline")
+	if alone := results(t, out); code != 0 || alone.Baseline.Summary != (runner.BaselineSummary{Findings: 2, Clean: 1}) || alone.Summary != (runner.Summary{Skipped: 2}) || alone.Matrix.SkippedBy == nil {
+		t.Errorf("the pack alone: exit %d, %+v, tests %+v\n%s", code, alone.Baseline.Summary, alone.Summary, errOut)
+	}
+	lab := filepath.Join(dir, "lab.yaml")
+	edit(t, lab, func(s string) string {
+		return strings.Replace(s, "  pr: { engine: headscale,", "  pr: { findings: fail, engine: headscale,", 1)
+	})
+	code, out, _ = runCmd(t, "test", "--dir", dir, "--profile", "pr")
+	if r := checkText(t, "findings fail", dir, out); code != 1 || r.Exit != 1 || !r.Baseline.Fails || r.Summary.Fail != 0 || !strings.HasSuffix(out, "FAIL: baseline findings, and this profile fails on them\n") {
+		t.Errorf("findings fail: exit %d\n%s", code, out)
+	}
+	if code, out, _ = runCmd(t, "test", "--dir", dir, "--profile", "pr", "--skip", "source:baseline"); code != 0 || !strings.Contains(out, "Baseline checks weren't run (skip source:baseline).") {
+		t.Errorf("findings fail, and the pack left out: exit %d\n%s", code, out)
+	}
+}
+
+// onlyDeclared checks that every node of up's lab listens on what lab.yaml
+// declares and nothing else of tailsuite's: no stand-in outlives its run.
+func onlyDeclared(t *testing.T, st labState, dir string) {
+	t.Helper()
+	p, err := project.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	sb, lab := attach(t, st)
+	for _, n := range lab.Nodes() {
+		s, err := control.Start(ctx, sb, n.Sandbox)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := s.Listeners(ctx)
+		_ = s.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []agent.Listener{}
+		for _, l := range p.Lab.Devices[n.Name].Listen {
+			want = append(want, agent.Listener{Proto: l.Proto, Port: l.Port})
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s listens on %+v after the run, want %+v", n.Name, got, want)
+		}
 	}
 }
 
@@ -576,36 +680,70 @@ func wideOpenPolicyForms(t *testing.T, dir string, open map[string]runner.CellSt
 		{"src": ["*"], "dst": ["*"], "ip": ["*"]},
 	],`
 	pass := runner.Summary{Pass: 2}
+	open81 := runner.PathSummary{Open: 81, Expected: 1, Unknown: 3}
 	for _, c := range []struct {
 		what, policy string
 		exit         int
 		sum          runner.Summary
 		cells        runner.CellState
 		want         [3]string
+		wildcard     runner.BaselineResult
+		funnel       runner.BaselineResult
+		admin        runner.PathSummary // db:6379 has a listener that isn't tailsuite's
 	}{
 		{"the rule as an ACL", `"acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}],`, 0, pass, runner.CellOpen, [3]string{
 			wideOpenLines[0], wideOpenLines[1], "This policy is allow-all: acl 1 lets every device reach every other on every port.",
-		}},
+		}, runner.Finding, runner.Clean, open81},
 		{"no section", ``, 0, pass, runner.CellOpen, [3]string{
 			wideOpenLines[0], wideOpenLines[1], "This policy is allow-all: with no acls or grants section, Tailscale lets every device reach every other on every port.",
-		}},
+		}, runner.Finding, runner.Clean, open81},
 		{"an empty section", `"grants": [],`, 1, runner.Summary{Fail: 2}, runner.CellClosed, [3]string{
 			"None of the 9 paths checked is open.", "4 devices. None of the 3 paths to an admin port (Postgres, 5432) is open.", startupLines[2],
-		}},
+		}, runner.Clean, runner.Clean, runner.PathSummary{Closed: 81, Unknown: 3}},
 		{"TCP only", `"grants": [{"src": ["*"], "dst": ["*"], "ip": ["tcp:*"]}],`, 0, pass, runner.CellOpen, [3]string{
 			wideOpenLines[0], wideOpenLines[1], startupLines[2],
-		}},
+		}, runner.Finding, runner.Clean, open81},
 		{"a posture", `"postures": {"posture:mac": ["node:os == 'macos'"]},
 	"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": ["posture:mac"]}],`, 2, runner.Summary{Refused: 2}, runner.CellRefused, [3]string{
 			"None of the 9 paths could be proven open or closed.",
 			"4 devices. None of the 3 paths to an admin port (Postgres, 5432) could be proven open or closed.",
 			"Can't tell whether this policy is allow-all: grant 1 covers every device and port, but only for devices that meet its srcPosture.",
-		}},
+		}, runner.BaselineRefused, runner.Clean, runner.PathSummary{Refused: 84}},
 	} {
 		edit(t, pol, func(string) string { return strings.Replace(string(shipped), grants, c.policy, 1) })
 		r := test(c.what, c.exit, c.sum)
 		checkTemplateMatrix(t, c.what, r, every(c.cells))
 		checkHeadline(t, c.what, r, c.want, c.exit != 1)
+		admin := runner.BaselineUnknown
+		switch {
+		case c.admin.Open > c.admin.Expected:
+			admin = runner.Finding
+		case c.admin.Refused > 0:
+			admin = runner.BaselineRefused
+		}
+		checkBaseline(t, c.what, r, [3]runner.BaselineResult{admin, c.wildcard, c.funnel}, c.admin)
+	}
+
+	// Every device to one port of one device: a wildcard finding, and not
+	// allow-all. With Funnel allowed on the web tier, the file says so, and
+	// both engines leave the entry out, so none of server's 42 paths can be
+	// judged: two are left to the port on db that something else answers.
+	edit(t, pol, func(string) string {
+		return strings.Replace(string(shipped), grants, `"nodeAttrs": [{"target": ["tag:prod"], "attr": ["funnel"]}],
+	"grants": [{"src": ["*"], "dst": ["tag:db"], "ip": ["tcp:5432"]}, {"src": ["group:eng"], "dst": ["tag:prod"], "ip": ["tcp:80"]}],`, 1)
+	})
+	funnel := test("Funnel on the web tier", 2, runner.Summary{Refused: 2})
+	checkBaseline(t, "Funnel on the web tier", funnel, [3]runner.BaselineResult{runner.Finding, runner.BaselineRefused, runner.Finding}, runner.PathSummary{Open: 2, Closed: 38, Unknown: 2, Refused: 42})
+	if c := funnel.Baseline.Checks[2]; c.Proof != runner.ProofConfig || !slices.Equal(c.Entries, []string{"/nodeAttrs/0"}) {
+		t.Errorf("Funnel: %+v", c)
+	}
+	edit(t, pol, func(s string) string {
+		return strings.Replace(s, `"nodeAttrs": [{"target": ["tag:prod"], "attr": ["funnel"]}],`, "", 1)
+	})
+	narrow := test("every device to the database", 0, pass)
+	checkBaseline(t, "every device to the database", narrow, [3]runner.BaselineResult{runner.Finding, runner.Finding, runner.Clean}, runner.PathSummary{Open: 3, Expected: 1, Closed: 78, Unknown: 3})
+	if c := narrow.Baseline.Checks[1]; c.Title != "The source of grant 1 is every device (*), and in the lab every other device got through where it leads: db on 5432." {
+		t.Errorf("every device to the database: %s", c.Title)
 	}
 	if err := os.WriteFile(pol, shipped, 0o600); err != nil {
 		t.Fatal(err)

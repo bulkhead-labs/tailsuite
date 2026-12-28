@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/agent/control"
@@ -521,5 +522,138 @@ func TestMatrixReplacedPolicyProvesNothing(t *testing.T) {
 	}
 	if r := test(t, run, "laptops can't reach the database"); r.Result != Pass || run.Exit != 0 {
 		t.Errorf("a test that was done before: %+v, exit %d", r, run.Exit)
+	}
+}
+
+// pack is the baseline pack, planned for the fixture's project (0053).
+func (f *fixture) pack(t *testing.T, planned []suite.Planned) *suite.Baseline {
+	t.Helper()
+	low, err := headscale.Lower(f.project.Tailnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack, _, err := suite.SelectAll(planned, suite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return suite.BuildBaseline(f.project, headscale.New(headscale.Config{}).Capabilities(), low, planned, pack)
+}
+
+// listeners are what a node's agent has open.
+func listeners(t *testing.T, f *fixture, name string, set ...agent.Listener) []agent.Listener {
+	t.Helper()
+	s, err := control.Start(context.Background(), f.sb, node(t, f, name).Sandbox)
+	if err != nil {
+		t.Error(err)
+		return nil
+	}
+	defer func() { _ = s.Close() }()
+	if set != nil {
+		if _, _, err := s.SetListeners(context.Background(), set); err != nil {
+			t.Error(err)
+		}
+	}
+	open, _, err := s.Listeners(context.Background())
+	if err != nil {
+		t.Error(err)
+	}
+	return open
+}
+
+// With no test or matrix before it to bring the tunnels up, the pack still
+// proves every path of an allow-all policy open on a lab that has just
+// started (#155).
+func TestBaselineAloneProvesEveryPath(t *testing.T) {
+	f := startLabFor(t, loadTemplate(t, "wide-open", nil))
+	cfg := f.config()
+	cfg.Baseline = f.pack(t, f.planned())
+	run, err := Execute(context.Background(), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, wild := checkOf(t, run, "admin-ports"), checkOf(t, run, "wildcard-sources")
+	for _, p := range admin.Paths {
+		if p.State != CellOpen || p.Outcome == nil || p.Outcome.Peer != p.To {
+			t.Errorf("%s to %s:%d is %s (%s %s), and the policy allows all", p.From, p.To, p.Port, p.State, p.Cause, p.Reason)
+		}
+	}
+	if admin.Result != Finding || *admin.Summary != (PathSummary{Open: 84, Expected: 1}) || wild.Result != Finding || !wild.AllowAll {
+		t.Errorf("%s %+v; %s, allow-all %v", admin.Result, *admin.Summary, wild.Result, wild.AllowAll)
+	}
+}
+
+// Three runs of the pack on one lab whose policy opens one admin port, to a
+// device that needs it: as it is, then with listeners another process
+// changes, then with a stand-in that's dead.
+func TestBaselineClean(t *testing.T) {
+	f := startLabFor(t, loadTemplate(t, "startup", withoutIPSet))
+	run := func(during func()) *Run {
+		t.Helper()
+		planned := f.planned()
+		cfg := f.config()
+		cfg.Baseline = f.pack(t, planned)
+		cfg.BaselineStarts = func(int, time.Duration) { during() }
+		run, err := Execute(context.Background(), cfg, planned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := listeners(t, f, "db"); !slices.Equal(got, []agent.Listener{{Proto: "tcp", Port: 5432}}) {
+			t.Errorf("db listens on %+v after the run", got)
+		}
+		return run
+	}
+
+	c := checkOf(t, run(func() {
+		// Each stand-in is on the tailnet address, and no other.
+		addr, standIns := node(t, f, "db").IPv4.String(), 0
+		for _, l := range listeners(t, f, "db") {
+			if l.Port != 5432 {
+				standIns++
+				if l.Addr != addr {
+					t.Errorf("a stand-in at %+v, want on %s", l, addr)
+				}
+			}
+		}
+		if standIns != 6 {
+			t.Errorf("db has %d stand-ins, want 6", standIns)
+		}
+	}), "admin-ports")
+	if c.Result != Clean || *c.Summary != (PathSummary{Open: 1, Expected: 1, Closed: 83}) {
+		t.Errorf("%s %+v: %s", c.Result, *c.Summary, c.Reason)
+	}
+	for _, p := range c.Paths {
+		if p.State == CellClosed && (p.Control == nil || !p.Control.Alive) {
+			t.Errorf("%s to %s:%d is closed with no live control: %+v", p.From, p.To, p.Port, p.Control)
+		}
+	}
+
+	// Another process's listeners, once the pack has opened its own.
+	c = checkOf(t, run(func() { listeners(t, f, "db", []agent.Listener{{Proto: "tcp", Port: 5432}}...) }), "admin-ports")
+	for _, p := range c.Paths {
+		if p.To == "db" && (p.State != CellUnknown || p.Cause != "moved") || p.To != "db" && p.State != CellClosed {
+			t.Errorf("changed listeners: %s to %s:%d is %s %q", p.From, p.To, p.Port, p.State, p.Cause)
+		}
+	}
+	if c.Result != BaselineUnknown {
+		t.Errorf("changed listeners: %s", c.Result)
+	}
+
+	// db resets every connection to 6379, its own included.
+	var out strings.Builder
+	code, err := f.sb.Exec(context.Background(), node(t, f, "db").Sandbox, sandbox.ExecSpec{
+		Cmd:    []string{"iptables", "-I", "INPUT", "-p", "tcp", "--dport", "6379", "-j", "REJECT", "--reject-with", "tcp-reset"},
+		Stdout: &out, Stderr: &out,
+	})
+	if err != nil || code != 0 {
+		t.Fatalf("iptables: %d %v %s", code, err, out.String())
+	}
+	c = checkOf(t, run(func() {}), "admin-ports")
+	for _, p := range c.Paths {
+		if dead := p.To == "db" && p.Port == 6379; dead && (p.State != CellUnknown || p.Cause != "control-dead") || !dead && p.State == CellUnknown {
+			t.Errorf("a dead stand-in: %s to %s:%d is %s %q", p.From, p.To, p.Port, p.State, p.Cause)
+		}
+	}
+	if c.Result != BaselineUnknown {
+		t.Errorf("a dead stand-in: %s", c.Result)
 	}
 }

@@ -328,7 +328,7 @@ func TestBaselineRunOrder(t *testing.T) {
 	opened := at("set_listeners", over)
 	probed := at("probe", over)
 	checked := at("holds 4", 0)
-	if !(at("holds 2", 0) < over && at("holds 3", 0) < opened && opened < probed && probed < checked && checked < at("set_listeners", checked)) {
+	if at("holds 2", 0) >= over || at("holds 3", 0) >= opened || opened >= probed || probed >= checked || checked >= at("set_listeners", checked) {
 		t.Errorf("order: %v", r.lab.log[over:])
 	}
 	for _, node := range r.lab.nodes {

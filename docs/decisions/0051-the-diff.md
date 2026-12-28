@@ -233,7 +233,8 @@ unless it says otherwise.
   engine: a rule that names an IP set may touch them.
 - **It takes two lab starts**, one after the other.
 - **A base with no tailsuite project can't be compared with.** That's the pull
-  request that first adds tailsuite, and the Action (#143) has to allow for it.
+  request that first adds tailsuite, and the Action allows for it
+  ([0052](0052-the-github-action.md)).
 - **A shallow clone can't tell** whether the branch lacks commits, so there's
   no warning in one.
 - **On real Tailscale, only the journey's `diff` has run**, where one TCP path

@@ -34,7 +34,7 @@ const (
 	// probe timeout, so the tests' 8 would make a large lab slow.
 	defaultMatrixParallel = 64
 	// defaultMatrixTimeout bounds the cells. A caller's own deadline can
-	// leave them less: see matrixTime.
+	// leave them less: see phaseTime.
 	defaultMatrixTimeout = 5 * time.Minute
 	// defaultMatrixChecks bounds the checks after the cells, which ask every
 	// node twice. An agent that never answers would hold the run for good.
@@ -109,14 +109,14 @@ func newMatrix(planned *suite.Matrix) *Matrix {
 	return m
 }
 
-// matrixTime is how long the cells may take, and what to say of those that
-// don't make it. A caller whose own deadline passes drops the whole run, the
-// tests' results with it, so the cells must end early enough for their
-// checks and for saving the run. With too little left there's no time for
-// any cell: zero or less.
-func (r *runner) matrixTime(ctx context.Context) (limit time.Duration, late string) {
+// phaseTime is how long a phase's paths may take, and what to say of those
+// that don't make it. what names the phase: "the matrix". A caller whose own
+// deadline passes drops the whole run, the tests' results with it, so the
+// paths must end early enough for their checks and for saving the run. With
+// too little left there's no time for any path: zero or less.
+func (r *runner) phaseTime(ctx context.Context, what string) (limit time.Duration, late string) {
 	limit = r.cfg.matrixTimeout
-	late = "the matrix ran out of time (" + limit.String() + " for all of it)"
+	late = what + " ran out of time (" + limit.String() + " for all of it)"
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return limit, late
@@ -124,9 +124,9 @@ func (r *runner) matrixTime(ctx context.Context) (limit time.Duration, late stri
 	left := time.Until(deadline) - r.cfg.matrixChecks - matrixSave
 	switch {
 	case left <= 0:
-		return 0, "the run's own time limit left no time for the matrix"
+		return 0, "the run's own time limit left no time for " + what
 	case left < limit:
-		return left, "the matrix ran out of time (the run's own time limit left " + left.Round(100*time.Millisecond).String() + " for all of it)"
+		return left, what + " ran out of time (the run's own time limit left " + left.Round(100*time.Millisecond).String() + " for all of it)"
 	}
 	return limit, late
 }
@@ -142,7 +142,7 @@ func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progre
 		return m
 	}
 	defer m.count()
-	limit, late := r.matrixTime(ctx)
+	limit, late := r.phaseTime(ctx, "the matrix")
 	cause, why := "unproved", unproved
 	if why == "" && limit <= 0 {
 		cause, why = "out-of-time", late
@@ -161,16 +161,26 @@ func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progre
 		r.cfg.MatrixStarts(len(m.Cells), limit)
 	}
 
+	r.probeCells(ctx, m.Cells, limit, late, prog)
+	if replaced := r.vouch(ctx, m.Cells, "the matrix", "cells"); replaced != nil {
+		takeBack(m.Cells, "unproved", notUnderThisPolicy(replaced))
+	}
+	return m
+}
+
+// probeCells probes every cell, in waves, within limit. A cell it doesn't
+// get to is out of time, for the reason in late.
+func (r *runner) probeCells(ctx context.Context, all []CellResult, limit time.Duration, late string, prog *progress) {
 	cells, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	for _, wave := range waves(m.Cells) {
+	for _, wave := range waves(all) {
 		sem := make(chan struct{}, r.cfg.matrixParallel)
 		var wg sync.WaitGroup
 		for _, i := range wave {
 			sem <- struct{}{}
 			wg.Go(func() {
 				defer func() { <-sem }()
-				if c := &m.Cells[i]; cells.Err() == nil {
+				if c := &all[i]; cells.Err() == nil {
 					r.cell(cells, c, late)
 				} else {
 					c.notProven("out-of-time", late)
@@ -180,23 +190,26 @@ func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progre
 		}
 		wg.Wait()
 	}
+}
 
-	// As for the tests (0020, 0030): listeners that changed, or a policy
-	// another process replaced, take back what was read off them. Checks
-	// that don't finish vouch for nothing.
+// vouch checks the lab once a phase's cells are probed, as for the tests
+// (0020, 0030): listeners that changed take back what was read off them. It
+// returns why the policy isn't this run's any more, for the caller to take
+// back the rest. Checks that don't finish vouch for nothing. what and cells
+// are the phase's names, in a reason.
+func (r *runner) vouch(ctx context.Context, all []CellResult, what, cells string) (replaced error) {
 	checks, cancel := context.WithTimeout(ctx, r.cfg.matrixChecks)
 	defer cancel()
 	moved := r.moved(checks)
-	var replaced error
 	if r.cfg.Holds != nil {
 		replaced = r.cfg.Holds(checks)
 	}
 	if checks.Err() != nil {
-		m.takeBack("out-of-time", "the checks after the matrix didn't finish in "+r.cfg.matrixChecks.String()+", so its cells can't be vouched for")
-		return m
+		takeBack(all, "out-of-time", "the checks after "+what+" didn't finish in "+r.cfg.matrixChecks.String()+", so its "+cells+" can't be vouched for")
+		return nil
 	}
-	for i := range m.Cells {
-		c := &m.Cells[i]
+	for i := range all {
+		c := &all[i]
 		why, ok := moved[c.To]
 		if !ok && c.Control != nil {
 			why, ok = moved[c.Control.From]
@@ -205,10 +218,7 @@ func (r *runner) matrix(ctx context.Context, planned *suite.Matrix, prog *progre
 			c.notProven("moved", why)
 		}
 	}
-	if replaced != nil {
-		m.unprove(notUnderThisPolicy(replaced))
-	}
-	return m
+	return replaced
 }
 
 // waves is the order the cells are probed in, by index: one cell for each
@@ -312,17 +322,19 @@ func (c *CellResult) notProven(cause, reason string) {
 
 // unprove takes back every open and closed cell: they weren't read under
 // this run's policy, for the reason given.
-func (m *Matrix) unprove(reason string) { m.takeBack("unproved", reason) }
+func (m *Matrix) unprove(reason string) {
+	takeBack(m.Cells, "unproved", reason)
+	m.count()
+}
 
 // takeBack makes every open and closed cell not proven, for the cause and
 // the reason. An UNKNOWN cell keeps its own.
-func (m *Matrix) takeBack(cause, reason string) {
-	for i := range m.Cells {
-		if c := &m.Cells[i]; c.State == CellOpen || c.State == CellClosed {
+func takeBack(cells []CellResult, cause, reason string) {
+	for i := range cells {
+		if c := &cells[i]; c.State == CellOpen || c.State == CellClosed {
 			c.notProven(cause, reason)
 		}
 	}
-	m.count()
 }
 
 // count sums the cells, unless the matrix was skipped.
@@ -330,8 +342,14 @@ func (m *Matrix) count() {
 	if m.Skipped != "" {
 		return
 	}
+	s := sumCells(m.Cells)
+	m.Summary = &s
+}
+
+// sumCells counts cells by state.
+func sumCells(cells []CellResult) MatrixSummary {
 	s := MatrixSummary{}
-	for _, c := range m.Cells {
+	for _, c := range cells {
 		switch c.State {
 		case CellOpen:
 			s.Open++
@@ -343,7 +361,7 @@ func (m *Matrix) count() {
 			s.Unknown++
 		}
 	}
-	m.Summary = &s
+	return s
 }
 
 // refuseMatrix is the matrix of a run no lab can stand in for: every cell

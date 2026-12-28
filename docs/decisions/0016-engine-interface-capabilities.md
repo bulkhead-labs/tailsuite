@@ -10,6 +10,8 @@ can also run it after a crash" doesn't hold on the Tailscale engine until
 #6 settles how lost throwaway tailnets are deleted. Amended by
 [0025](0025-headscale-engine.md): on headscale, role autogroups are
 lowered from M1, and pinned IPv4 addresses are refused until #67.
+Amended by [0056](0056-names-in-rules.md): a rule that may name a pair's
+devices, when tailsuite can't tell, refuses the pair.
 Amended by [0048](0048-matrix-run.md): IP sets are M4 (#144), not M2.
 Amended by [0053](0053-the-baseline-pack.md): what the policy says of Funnel
 is read from the file, the same way on both engines.

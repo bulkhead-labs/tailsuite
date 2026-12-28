@@ -18,6 +18,10 @@ needed for the pack. Amends:
 - [0052](0052-the-github-action.md): the Action's page counts the checks, and
   its title says when findings failed the job.
 
+Amended by [0056](0056-names-in-rules.md): a `*` rule to an address range is
+tried on every device the range holds, and one it only may hold keeps the rule
+from being clean.
+
 ## Context
 
 - **A user's tests check what they thought of.** Nobody writes a test for the

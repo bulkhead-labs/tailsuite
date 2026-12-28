@@ -129,7 +129,7 @@ where they apply. Update it in the same pull request as any change to it.
 |---|---|---|---|
 | **Sources** | `Source → TailnetModel` | The project's files; Tailscale API (read-only); OpenTofu plan JSON; later Pulumi and headscale. `tailsuite export tofu` turns the project's declared model back into `tofu/tailsuite.tf` and `tofu/tailnet.auto.tfvars` (tags only in M1) ([0044](decisions/0044-tofu-export-and-roundtrip.md)) | [0014](decisions/0014-tailnet-model-and-project-layout.md) |
 | **Tailnet model** | Plain data | **Built** (`internal/model`, `internal/project`). Our own types, in Tailscale's terms, independent of the source. The policy is the user's file as read, plus a read-only typed copy that lists every key it doesn't understand. Devices are keyed by MagicDNS name, and users by login, with their roles; DNS and settings follow. Each record says whether it was observed, declared or inferred. Only inputs are stored; effective state is computed | [0014](decisions/0014-tailnet-model-and-project-layout.md), [0022](decisions/0022-reading-a-project.md) |
-| **Planner** | `TailnetModel + LabConfig → LabPlan` | Pure and deterministic. It chooses one representative node per equivalence class, the networks and the listeners. It computes each test's needs, and calls the chosen engine's `Lower`, which returns a patch on the user's file that records every rewrite | [0014](decisions/0014-tailnet-model-and-project-layout.md), [0016](decisions/0016-engine-interface-capabilities.md), [#22](https://github.com/bulkhead-labs/tailsuite/issues/22) |
+| **Planner** | `TailnetModel + LabConfig → LabPlan` | Pure and deterministic. It chooses one representative node per equivalence class, the networks and the listeners. It computes each test's needs, and calls the chosen engine's `Lower`, which returns a patch on the user's file that records every rewrite. Who a name in a rule or a test means is read in one place (`Resolver.names` in `internal/suite`), from a closed list of forms; a pair a name only may mean is REFUSED ([0056](decisions/0056-names-in-rules.md)) | [0014](decisions/0014-tailnet-model-and-project-layout.md), [0016](decisions/0016-engine-interface-capabilities.md), [0056](decisions/0056-names-in-rules.md), [#22](https://github.com/bulkhead-labs/tailsuite/issues/22) |
 | **Engines** | `Capabilities()`, `Lower(model)`, `Start(plan)`; the lab: `CompiledFilter(node)`, `Teardown()`. Both engines also have `Attach`, which reopens a lab another process started; headscale's has `Apply` and both have `StillHolds`, which checks no other process replaced the policy since ([0030](decisions/0030-the-cli.md), [0043](decisions/0043-tailscale-engine-and-cleanup.md)) | **Built:** headscale 0.29.6 (`internal/engine/headscale`): its own internal network, TLS from the run's own CA, its embedded DERP server, the policy set through its CLI with no restart. Its copy of the policy leaves out what headscale can't take, and records each change; role autogroups are lowered to lab.yaml's roles; pinned addresses aren't honoured there yet (#67). **Built:** the Tailscale throwaway-tailnet engine (`internal/engine/tailscale`, 0043): one API-only tailnet named `tailsuite-<runID>` per run, created and always deleted by the engine (leaks from a killed process are cleaned up by the nightly `tailsuite-cleanup` job, 6 h default minimum age configurable by `TS_CLEANUP_MIN_AGE`, strict prefix, and explicit required protection of the original tailnet by ID/name; age is not a lab-lifetime bound); users lowered to one tag each with every rewrite recorded; the 0021 validate gate; tagged ephemeral keys on stdin, kernel-TUN nodes under the node agent with `--no-logs-no-support`, `CheckKernelTUN` on every node, pinned IPv4 by API, tags verified per node; policy applied through OpenTofu from tailsuite's run directory; 60 s readiness wait; `tailscale`-tagged integration tests skip without the test organization's credentials. Later: NetBird. Each declares every capability as native, lowered (by a rewrite that's exact for every test it touches) or refused. Lowering is pure, and every test an inexact rewrite would touch is REFUSED. `Start` returns once every node's filter holds the apply's readiness marker, each node knows its own DERP region, and every peer its filters call for is online with one | [0002](decisions/0002-two-engines.md), [0016](decisions/0016-engine-interface-capabilities.md), [0021](decisions/0021-empty-grants-and-the-marker-on-tailscale.md), [0025](decisions/0025-headscale-engine.md), [0043](decisions/0043-tailscale-engine-and-cleanup.md) |
 | **Sandbox** | `CreateNetwork`, `StartNode`, `Exec`, `Teardown`; `sandbox.Run` tears down however a run ends. Docker's `Attach` and `Nodes` reopen a running run | **Built:** Docker, through the official client (Podman through the same API). It follows the current Docker context as the `docker` CLI does (`DOCKER_HOST`, `DOCKER_CONTEXT`, `currentContext`, then the default socket); TLS and `ssh://` contexts are refused with an error naming the context, and a failed connection names the host and context tried. Every resource is named and labelled with its run's ID, so teardown works after a crash. Lab networks are internal unless an engine needs the internet: no route out, and on Docker 28+ (API 1.48+) no address on the host either, using isolated gateway mode; older Docker engines and Podman still let nodes reach the host through the network's gateway, and `up` and `test` warn where a lab starts (#54, [0042](decisions/0042-sandbox-isolated-gateway.md)). Docker Engines whose internal networks leak DNS (CVE-2024-29018) are refused; Podman isn't checked. Tailnet nodes get a kernel TUN device. Userspace mode is refused before start, and `CheckKernelTUN` catches it on a running node; both engines call it on every tailnet node. Later: a VM driver (Lima) and real macOS or Windows nodes for verify runs | [0003](decisions/0003-docker-one-container-per-node.md), [0009](decisions/0009-os-mimicry.md), [0019](decisions/0019-docker-sandbox.md), [0042](decisions/0042-sandbox-isolated-gateway.md) |
 | **Node agent** | Each tailsuite process opens its own sessions through the sandbox's exec channel (newline-delimited JSON), never over a network, so never the tailnet. `set_listeners` declares a node's whole set of listeners | **Built:** `tailsuite-agent`, a small stdlib-only binary and each node's entrypoint, running the node's own command under it. It owns the node's listeners, so they outlive sessions, and `up` and `test` share them. TCP, HTTP and UDP listeners name their node; TCP, HTTP, UDP and ICMP probes have four outcomes that are never merged: success, refused, timeout (what a filter drop looks like), error. A UDP answer carries the probe's own random value, and every UDP probe has a source port the node never used before. A ping uses Linux's unprivileged ping sockets, and the target's kernel answers it. A probe names the interface it has to go through (`tailscale0`), and isn't sent when the node's route leads anywhere else | [0019](decisions/0019-docker-sandbox.md), [0020](decisions/0020-node-agent.md), [0049](decisions/0049-udp-and-icmp-probes.md) |
@@ -150,7 +150,10 @@ Every test ends in one of four results:
 - **REFUSED**: not run, because the engine can't do something the test
   depends on: copy a rule of the policy, such as posture or an IP set on
   headscale, or a feature the test itself uses, such as an SSH check; a
-  result could be wrong.
+  result could be wrong. Also when a name in a rule or in the test could be one
+  of the two devices and tailsuite can't tell, such as `user:*@example.com`
+  ([0056](decisions/0056-names-in-rules.md)). The reason says which name, why,
+  and what to write instead.
 
 UNKNOWN and REFUSED are never shown as a pass or a deny. A test that a
 profile or flag leaves out is counted as skipped, never dropped silently.
@@ -348,11 +351,12 @@ What a reader of it can rely on:
 - **`state` is the only verdict.** On an UNKNOWN or REFUSED cell,
   `outcome` is what the probe saw and decides nothing.
 - **`cause`** is on UNKNOWN and REFUSED cells only: `engine` (the copy of
-  the policy), `tofu` (the project's `tofu/` applies more than
+  the policy, or a name that can't be told), `tofu` (the project's `tofu/` applies more than
   tailsuite's module), `moved` (listeners changed during the run),
   `unproved` (the policy was replaced during the run), `out-of-time`, or
   a probe's own cause, as on a test's half. `reason` is the same in
-  words, for people. `refusals` comes with the cause `engine`, and
+  words, for people. `refusals` comes with the cause `engine` (one with the
+  capability `unclear-name` has its own `reason`), and
   `control` with `closed` and `control-dead`.
 - **`cells` is always a list.** A matrix that was left out is
   `{"cells": [], "skipped": "--run web", "skippedBy": {"flag": "run", "value": "web"}}`
@@ -404,13 +408,14 @@ panel, a test's row, a failed deny, the map and "In the policy, with no test".
   `defaultSrcPosture`, `via`), which is still drawn and says "if its … condition
   is met", and for a source or destination that could be one of the devices.
 - **"No rule" needs every source and destination to be read exactly**, device by
-  device (`Resolver.Naming` in `internal/suite`). Only a closed list of forms is:
-  tags, plain logins, groups of them, the autogroups the lab builds, and IPv4
-  addresses against a pinned device. Anything else, such as an IP set, a
-  service, `user:*@example.com`, or a range that could hold a device with no
-  pinned address, may name the device
-  ([0054](decisions/0054-the-matrix-on-the-page.md)). The rule's note says "Can't
-  tell: which lab devices … names".
+  device (`Resolver.Naming` in `internal/suite`). Only a closed list of forms is
+  ([0056](decisions/0056-names-in-rules.md)), and the same list decides the
+  results: tags, plain logins, groups of them, the autogroups the lab builds,
+  IPv4 addresses against a pinned device, and an IPv4 range that covers the
+  tailnet's, which names every device. Anything else, such as an IP set, a
+  service, `user:*@example.com`, or a shorter range that could hold a device with
+  no pinned address, may name the device: "not tested" in the table, and "Can't
+  tell: which lab devices … names" in the rule's note.
 
 ### The headline
 
@@ -603,6 +608,9 @@ Baseline checks (findings don't fail this run):
   device's tailnet address, from after the matrix's closing checks until the
   phase ends. These **stand-ins** never enter the loaded `lab.yaml`, the
   matrix, the headline or the diff.
+- **A `*` rule is tried on every device its destination surely names**, a whole
+  range's included. One it only may name keeps the rule from being clean
+  ([0056](decisions/0056-names-in-rules.md)).
 - **Admin ports are TCP.** A UDP listener on the same number never answers for
   one, and keeps running beside the stand-in.
 - **A `*` rule that opens only UDP** is tried on a UDP port `lab.yaml` declares.

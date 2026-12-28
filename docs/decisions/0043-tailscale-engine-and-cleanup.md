@@ -5,7 +5,8 @@ amends [0016](0016-engine-interface-capabilities.md),
 [0021](0021-empty-grants-and-the-marker-on-tailscale.md),
 [0030](0030-the-cli.md), [0032](0032-the-opentofu-module.md) and
 [0038](0038-page-runs.md). Amended by [0048](0048-matrix-run.md): IP sets
-and app grants are M4 (#144). Builds on
+and app grants are M4 (#144). Amended by [0056](0056-names-in-rules.md): a
+login that isn't written in full never becomes one user's tag exactly. Builds on
 [research 0006](../research/0006-throwaway-tailnets-spike.md).
 
 ## Context

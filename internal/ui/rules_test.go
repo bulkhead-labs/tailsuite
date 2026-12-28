@@ -122,17 +122,17 @@ func ruleCases() []ruleCase {
 			Says:   []string{fromAlice + "tag:prod on TCP every port."},
 		},
 		{
-			Name: "grant with protocols by number", Policy: grants(grantIP(`["6:80", "17:443", "132:22", "253:80"]`)),
+			Name: "grant with protocols by number", Policy: grants(grantIP(`["6:80", "17:443", "132:22", "253:*"]`)),
 			Reads: []string{
 				"laptop>server grant 1 tcp 80-80", "laptop>server grant 1 udp 443-443",
-				"laptop>server grant 1 sctp 22-22", "laptop>server grant 1 253 80-80",
+				"laptop>server grant 1 sctp 22-22", "laptop>server grant 1 253 0-65535",
 			},
 			Allows: map[string]string{"server:80/tcp": "grant 1", "server:443/udp": "grant 1", "server:22/sctp": "grant 1", "server:0/icmp": "grant 1"},
 			Only: []string{
-				onServer + "253 80 · grant 1 · 253 80", onServer + "SCTP 22 · grant 1 · SCTP 22",
+				onServer + "253 every port · grant 1 · 253 all", onServer + "SCTP 22 · grant 1 · SCTP 22",
 				onServer + "TCP 80 · grant 1 · TCP 80", onServer + "UDP 443 · grant 1 · UDP 443",
 			},
-			Says: []string{fromAlice + "tag:prod on TCP 80, UDP 443, SCTP 22, 253 80."},
+			Says: []string{fromAlice + "tag:prod on TCP 80, UDP 443, SCTP 22, 253 every port."},
 		},
 		{
 			Name: "grant for SCTP and ICMP", Policy: grants(grantIP(`["sctp:80", "icmp:*"]`)),
@@ -338,13 +338,19 @@ func ruleCases() []ruleCase {
 			},
 		},
 		{
-			// ICMP has no ports: a list of them is one ping.
-			Name: "icmp acl with ports, on a condition", Policy: `{"postures": {"posture:up": ["node:os == 'linux'"]}, "acls": [` +
-				`{"action": "accept", "proto": "1", "src": ["alice@example.com"], "dst": ["tag:db:80,443"], "srcPosture": ["posture:up"]}]}`,
-			Reads:  []string{"laptop>db acl 1 icmp 80-80 condition", "laptop>db acl 1 icmp 443-443 condition"},
+			Name: "icmp acl by number, on a condition", Policy: `{"postures": {"posture:up": ["node:os == 'linux'"]}, "acls": [` +
+				`{"action": "accept", "proto": "1", "src": ["alice@example.com"], "dst": ["tag:db:*"], "srcPosture": ["posture:up"]}]}`,
+			Reads:  []string{"laptop>db acl 1 icmp 0-65535 condition"},
 			Allows: map[string]string{"db:0/icmp": "acl 1 if"},
 			Only:   []string{"laptop may be able to ping db · acl 1 · ping"},
-			Says:   []string{fromAlice + "tag:db:80,443 over ICMP, if its srcPosture condition is met."},
+			Says:   []string{fromAlice + "tag:db:* over ICMP, if its srcPosture condition is met."},
+		},
+		{
+			// Only TCP, UDP and SCTP take ports (0055).
+			Name: "icmp acl with ports", Policy: acls(aclTo("1", `["tag:prod:80,443"]`)),
+			Reads:  []string{"laptop>server acl 1 any 0-65535 unread"},
+			Allows: anyPath("server", "acl 1?"),
+			Says:   []string{`From alice@example.com to tag:prod:80,443: tailsuite can't read the port in "tag:prod:80,443", so it can't say what this allows.`},
 		},
 		{
 			Name: "udp acl by number", Policy: acls(aclTo("17", `["tag:db:5432"]`)),

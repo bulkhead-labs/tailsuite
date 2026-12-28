@@ -1,0 +1,25 @@
+# tailsuite's baseline pack (decision 0053): what a policy shouldn't leave
+# open, checked on every full run. `--skip source:baseline` leaves it out,
+# `--skip` with a check's own label leaves one out, and a profile's
+# `findings: fail` makes a finding fail the run.
+version: 1
+tests:
+  # Admin ports, from every device to every other. A path one of the
+  # project's own tests expects isn't a finding.
+  - name: "baseline: admin ports"
+    labels: [baseline-admin-ports]
+    from: "*"
+    to: "*"
+    port: [22, 2375, 3389, 5432, 6379, 9200, 10250]
+    expect: deny
+
+  # Rules whose source is every device. The file names them, and traffic
+  # shows whether every device gets through.
+  - name: "baseline: wildcard sources"
+    labels: [baseline-wildcard-sources]
+    policy: no-wildcard-source
+
+  # Who may turn on Funnel, from the policy file alone.
+  - name: "baseline: Funnel"
+    labels: [baseline-funnel]
+    policy: no-funnel

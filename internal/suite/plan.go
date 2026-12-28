@@ -185,6 +185,9 @@ type Options struct {
 	Test     string
 	Strict   bool
 	Unproven string // report or fail
+	// Findings says whether a baseline finding fails the run: report or fail
+	// (0053).
+	Findings string
 }
 
 // Resolve applies a profile from lab.yaml under flags. With no profile
@@ -199,7 +202,7 @@ func Resolve(lab project.Lab, flags Options) (Options, error) {
 	if !ok {
 		return Options{}, fmt.Errorf("no profile %q in lab.yaml", name)
 	}
-	o := Options{Profile: name, Engine: prof.Engine, Only: prof.Only, Skip: prof.Skip, Unproven: prof.Unproven}
+	o := Options{Profile: name, Engine: prof.Engine, Only: prof.Only, Skip: prof.Skip, Unproven: prof.Unproven, Findings: prof.Findings}
 	if flags.Engine != "" {
 		o.Engine = flags.Engine
 	}
@@ -216,6 +219,9 @@ func Resolve(lab project.Lab, flags Options) (Options, error) {
 	}
 	if o.Unproven == "" {
 		o.Unproven = "report"
+	}
+	if o.Findings == "" {
+		o.Findings = "report"
 	}
 	o.Strict = flags.Strict || o.Unproven == "fail"
 	return o, nil

@@ -80,6 +80,9 @@ type Profile struct {
 	Only     []string `yaml:"only"`
 	Skip     []string `yaml:"skip"`
 	Unproven string   `yaml:"unproven"`
+	// Findings says whether a baseline finding fails the run: report, the
+	// default, or fail (0053).
+	Findings string `yaml:"findings"`
 }
 
 // Values the lab accepts. Listeners are what the node agent serves (decision
@@ -90,6 +93,7 @@ var (
 	engines      = []string{"headscale", "tailscale"}
 	roles        = []string{"owner", "admin", "it-admin", "network-admin", "billing-admin", "auditor", "member"}
 	unproven     = []string{"report", "fail"}
+	findings     = []string{"report", "fail"}
 
 	dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	version  = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
@@ -179,6 +183,9 @@ func (lab Lab) check() error {
 		}
 		if p.Unproven != "" && !slices.Contains(unproven, p.Unproven) {
 			bad("profile %s: unproven %q; want report or fail", name, p.Unproven)
+		}
+		if p.Findings != "" && !slices.Contains(findings, p.Findings) {
+			bad("profile %s: findings %q; want report or fail", name, p.Findings)
 		}
 	}
 	return errors.Join(errs...)

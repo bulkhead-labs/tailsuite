@@ -3,7 +3,8 @@
 Status: **accepted** (2026-10-26); amended by
 [0048](0048-matrix-run.md): a run also checks every pair on every declared
 port, and there a path can be proven open past a rule the engine's copy
-leaves out. Built in #8. Implements
+leaves out; and by [0049](0049-udp-and-icmp-probes.md): UDP and ICMP are read
+too, each protocol with its own filter check and control. Built in #8. Implements
 [0015](0015-test-file-labels-profiles.md) (the test file, labels,
 profiles, results and exit codes) and the needs computation of
 [0016](0016-engine-interface-capabilities.md), on the node agent
@@ -89,7 +90,8 @@ The needs become `needs:` labels.
   open, or the run stops (exit 3). After the probes, a generation that
   moved, or a lost session, makes every pair to that node UNKNOWN (0020).
 - **Probes** use the pair's protocol (`tcp`, or `http` with `/`), to the
-  destination's tailnet IPv4, 3 s each, up to 8 in flight.
+  destination's tailnet IPv4, 3 s each, up to 8 in flight. **Amended by
+  0049:** or `udp`, or `icmp`, and always through the tailnet's interface.
 - **What a probe saw:**
 
   | Agent outcome | Read as |
@@ -102,13 +104,21 @@ The needs become `needs:` labels.
   | `refused` | UNKNOWN: nothing listened, though lab.yaml says something does |
   | any other `error` | UNKNOWN |
 
+  **Amended by 0049:** "no path" is read from the result's `no_route`, not
+  from its text. A UDP or ICMP probe never connects, so its `timeout` is
+  always read as blocked, and then has to pass the next two checks. A ping
+  counts as answered as the destination once the destination's own agent
+  says it holds the address.
+
 - **A block the target's filter contradicts isn't a deny.** If the
   target's compiled filter can't be read, or might admit the source on
   that port to the target's address (a source or destination it can't
   parse counts as admitting), a blocked half is UNKNOWN: a lost packet or
-  a peer not yet set up, not the policy.
+  a peer not yet set up, not the policy. **Amended by 0049:** on that port
+  over the half's protocol. For a ping, a rule for any protocol and port
+  counts.
 - **A blocked half needs its positive control** (0001), once per target
-  and port:
+  and port (**and protocol, since 0049**):
   1. from a lab node the target's compiled filter certainly admits on
      that port (no benefit of the doubt here), other than the test's
      source;
@@ -122,7 +132,8 @@ The needs become `needs:` labels.
   blocked, with its controls, and fails when a half was reached; anything
   between is UNKNOWN. In M1 a UDP half is always UNKNOWN (#56), so a
   policy `deny` with no `proto` is UNKNOWN, and its `accept` passes on
-  TCP.
+  TCP. **Amended by 0049:** the UDP half is probed when `lab.yaml` declares
+  a UDP listener on the port.
 - **A test's result** combines its pairs: any FAIL, then any REFUSED,
   then any UNKNOWN, else PASS.
 
@@ -201,7 +212,8 @@ The needs become `needs:` labels.
   the matrix can still be proven open there; a test stays REFUSED.
 - **A control from the target itself** proves the service is up, not that
   any path to it works.
-- **UDP halves are UNKNOWN** until #56.
+- **UDP halves are UNKNOWN** until #56. **Since 0049**, only those with no
+  UDP listener in `lab.yaml`.
 - **Warnings about engines** cover only the engine the run used, until a
   second engine exists (#6). For the same reason, unproven results don't
   yet name a profile and engine that could prove them, as 0015 asks; #6

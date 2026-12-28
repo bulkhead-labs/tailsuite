@@ -10,9 +10,11 @@ keyed by direction and intent and carries chips per port and verdict;
 the lock goes with zoom, pan and dragging. Amended by
 [0038](0038-page-runs.md): the view isn't built only once, and the page
 gains the Run bar and the per-test button. Amended by
-[0050](0050-the-headline.md): three lines on open paths, written in Go, go
-above the headline when no test failed. For #93, carrying #91's commits.
-The reachability matrix on the page (#142) stays open.
+[0049](0049-udp-and-icmp-probes.md): pings, and a row worded from the
+protocol that decided it. Amended by [0050](0050-the-headline.md): three
+lines on open paths, written in Go, go above the headline when no test
+failed. For #93, carrying #91's commits. The reachability matrix on the page
+(#142) stays open.
 
 ## Context
 
@@ -97,7 +99,8 @@ The design rounds on #93, against the synthetic startup template:
   adds `tofu` for `RefuseAll` and `unproved` for `Unprove`; a pair says
   its cause (`engine`, `moved`, `unproved`, `needs-ssh`, `halves`); a
   half says its cause and issue (`no-probe` with 56 for UDP or 59 for
-  SSH, `probe-error`, `other-peer`, `silent`, `target-refused`,
+  SSH (**since 0049** UDP is probed, and a half can be `no-listener`),
+  `probe-error`, `other-peer`, `silent`, `target-refused`,
   `filter-may-admit`, `filter-unreadable`, `control-dead`). The
   runner's `reason` text, text output and JUnit output stay as they
   were; the new JSON fields only add, so old runs still load and fall
@@ -172,9 +175,9 @@ The design rounds on #93, against the synthetic startup template:
   every intent sentence, the policy's rules in words with their Missing
   notes and rule selection, the verdict words and small tags, outcome
   tag explanations on hover and focus, causes and what would prove
-  them ("Waits on #56"), several refusal reasons in one group, ACL
-  ports on a failed deny, port 0, an unresolved destination ghost, line
-  and device filtering with the Showing bar in view, keyboard
+  them ("Waits on #56", **gone since 0049**), several refusal reasons in
+  one group, ACL ports on a failed deny, port 0, an unresolved
+  destination ghost, line and device filtering with the Showing bar in view, keyboard
   activation of a line and a device, row hover lighting its line, light
   and dark at 1280px and 390px, no external requests and no console
   errors. Screenshots were kept for review.

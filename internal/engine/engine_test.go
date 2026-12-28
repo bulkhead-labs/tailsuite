@@ -62,6 +62,11 @@ func TestUnreadableSourceAdmitsEverything(t *testing.T) {
 			t.Errorf("the unreadable source %q admits nothing", src)
 		}
 	}
+	for src, want := range map[string]bool{"*": false, "100.64.0.1": false, "100.64.0.0/24": false, "100.64.0.1-100.64.0.9": false, "fd7a:115c:a1e0::9": false, "cap:example.com/x": true, "a-b": true} {
+		if got := (FilterRule{SrcIPs: []string{"100.64.0.2", src}}).SrcUnreadable(); got != want {
+			t.Errorf("a rule from %q is unreadable: %v, want %v", src, got, want)
+		}
+	}
 }
 
 func markedSections(t *testing.T, src string) policy.Policy {
@@ -270,6 +275,32 @@ func TestWaitReady(t *testing.T) {
 		}, 41000, w)
 		if err != nil || polls < 4 {
 			t.Errorf("%s: %v after %d polls", name, err, polls)
+		}
+	}
+}
+
+// TCP and UDP are read apart, and a rule that names no protocol covers both.
+// The marker is a TCP rule: one for UDP isn't it.
+func TestHasPortIsByProtocol(t *testing.T) {
+	for name, tc := range map[string]struct {
+		protos   []int
+		tcp, udp bool
+	}{
+		"TCP":  {[]int{6}, true, false},
+		"UDP":  {[]int{17}, false, true},
+		"both": {[]int{6, 17}, true, true},
+		"none": {nil, true, true},
+		"ICMP": {[]int{1}, false, false},
+	} {
+		r := FilterRule{SrcIPs: []string{"192.0.2.77"}, DstPorts: []DstPort{{IP: "*", Ports: PortRange{41000, 41002}}}, IPProto: tc.protos}
+		if tcp, udp := r.HasPort(41001), r.HasUDPPort(41001); tcp != tc.tcp || udp != tc.udp {
+			t.Errorf("%s: TCP %v and UDP %v, want %v and %v", name, tcp, udp, tc.tcp, tc.udp)
+		}
+		if r.HasPort(41003) || r.HasUDPPort(41003) {
+			t.Errorf("%s: a port outside the range", name)
+		}
+		if got := (Filter{Rules: []FilterRule{r}}).HasMarker(41001); got != tc.tcp {
+			t.Errorf("%s: read as the marker: %v, want %v", name, got, tc.tcp)
 		}
 	}
 }

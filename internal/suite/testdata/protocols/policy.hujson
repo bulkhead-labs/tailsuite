@@ -1,0 +1,17 @@
+// Synthetic. The laptop reaches the DNS server over UDP only, and the DNS
+// server reaches the database.
+{
+	"tagOwners": {"tag:dns": ["autogroup:admin"], "tag:db": ["autogroup:admin"]},
+	"grants": [
+		{"src": ["alice@example.com"], "dst": ["tag:dns"], "ip": ["udp:53"]},
+		// A bare port is TCP and UDP.
+		{"src": ["tag:dns"], "dst": ["tag:db"], "ip": ["5432"]},
+	],
+	"tests": [
+		// No proto, so each is about TCP and UDP.
+		{"src": "alice@example.com", "accept": ["tag:dns:53"], "deny": ["tag:db:5432", "tag:db:9000"]},
+		{"src": "tag:dns", "proto": "udp", "accept": ["tag:db:5432"]},
+		// A ping: its port is ignored.
+		{"src": "alice@example.com", "proto": "icmp", "accept": ["tag:dns:0"], "deny": ["tag:db:0"]},
+	],
+}

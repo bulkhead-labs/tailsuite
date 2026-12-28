@@ -12,11 +12,13 @@ package control
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -109,14 +111,19 @@ func (l *lab) session(t *testing.T, n sandbox.Node) *Session {
 	return s
 }
 
-func (l *lab) sh(t *testing.T, n sandbox.Node, script string) {
+// sh runs a script in a node, and returns what it printed.
+func (l *lab) sh(t *testing.T, n sandbox.Node, script string) string {
 	t.Helper()
 	var out strings.Builder
 	code, err := l.sb.Exec(context.Background(), n, sandbox.ExecSpec{Cmd: []string{"sh", "-c", script}, Stdout: &out, Stderr: &out})
 	if err != nil || code != 0 {
 		t.Fatalf("%s in %s: code %d, %v: %s", script, n.Name, code, err, out.String())
 	}
+	return out.String()
 }
+
+// lanInterface is the lab network's interface in every node.
+const lanInterface = "eth0"
 
 func lanAddr(n sandbox.Node) string { return n.Addrs["lan"].String() }
 
@@ -131,14 +138,20 @@ func TestProbesBetweenNodes(t *testing.T) {
 		{Proto: agent.ProtoTCP, Port: 5432},
 		{Proto: agent.ProtoHTTP, Port: 80},
 		{Proto: agent.ProtoTCP, Port: 8081},
+		{Proto: agent.ProtoUDP, Port: 80},
+		{Proto: agent.ProtoUDP, Port: 8081},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	// The server drops port 8081, as a Tailscale filter drops a denied
 	// connection: silently.
-	l.sh(t, serverNode, "iptables -A INPUT -p tcp --dport 8081 -j DROP")
+	l.sh(t, serverNode, "iptables -A INPUT -p tcp --dport 8081 -j DROP && iptables -A INPUT -p udp --dport 8081 -j DROP")
 
-	host := lanAddr(serverNode)
+	// quiet drops pings, as a filter does. Its kernel would answer them.
+	quietNode := l.node(t, "quiet")
+	l.sh(t, quietNode, "iptables -A INPUT -p icmp -j DROP")
+
+	host, quiet := lanAddr(serverNode), lanAddr(quietNode)
 	cases := []struct {
 		name      string
 		spec      agent.ProbeSpec
@@ -154,6 +167,23 @@ func TestProbesBetweenNodes(t *testing.T) {
 		// TEST-NET-1: the internal network has no route to it, so no
 		// packet leaves the node.
 		{"no route", agent.ProbeSpec{Proto: agent.ProtoTCP, Host: "192.0.2.1", Port: 80, Timeout: agent.Duration(time.Second)}, agent.Error, false, ""},
+		{"udp, listening", agent.ProbeSpec{Proto: agent.ProtoUDP, Host: host, Port: 80}, agent.Success, false, "server"},
+		{"udp, nothing listening", agent.ProbeSpec{Proto: agent.ProtoUDP, Host: host, Port: 9}, agent.Refused, false, ""},
+		{"udp, dropped", agent.ProbeSpec{Proto: agent.ProtoUDP, Host: host, Port: 8081, Timeout: agent.Duration(time.Second)}, agent.Timeout, false, ""},
+		{"icmp", agent.ProbeSpec{Proto: agent.ProtoICMP, Host: host}, agent.Success, false, ""},
+		{"icmp, dropped", agent.ProbeSpec{Proto: agent.ProtoICMP, Host: quiet, Timeout: agent.Duration(time.Second)}, agent.Timeout, false, ""},
+		{"tcp, through the lab network", agent.ProbeSpec{Proto: agent.ProtoTCP, Host: host, Port: 5432, Via: lanInterface}, agent.Success, true, "server"},
+		{"http, through the lab network", agent.ProbeSpec{Proto: agent.ProtoHTTP, Host: host, Port: 80, Via: lanInterface}, agent.Success, true, "server"},
+		{"tcp, dropped, through the lab network", agent.ProbeSpec{Proto: agent.ProtoTCP, Host: host, Port: 8081, Via: lanInterface, Timeout: agent.Duration(time.Second)}, agent.Timeout, false, ""},
+		{"udp, through the lab network", agent.ProbeSpec{Proto: agent.ProtoUDP, Host: host, Port: 80, Via: lanInterface}, agent.Success, false, "server"},
+		{"udp, nothing listening, through the lab network", agent.ProbeSpec{Proto: agent.ProtoUDP, Host: host, Port: 9, Via: lanInterface}, agent.Refused, false, ""},
+		{"udp, dropped, through the lab network", agent.ProbeSpec{Proto: agent.ProtoUDP, Host: host, Port: 8081, Via: lanInterface, Timeout: agent.Duration(time.Second)}, agent.Timeout, false, ""},
+		{"udp, no route through the lab network", agent.ProbeSpec{Proto: agent.ProtoUDP, Host: "192.0.2.1", Port: 80, Via: lanInterface}, agent.Error, false, ""},
+		{"icmp, through the lab network", agent.ProbeSpec{Proto: agent.ProtoICMP, Host: host, Via: lanInterface}, agent.Success, false, ""},
+		{"icmp, dropped, through the lab network", agent.ProbeSpec{Proto: agent.ProtoICMP, Host: quiet, Via: lanInterface, Timeout: agent.Duration(time.Second)}, agent.Timeout, false, ""},
+		{"icmp, no route through the lab network", agent.ProbeSpec{Proto: agent.ProtoICMP, Host: "192.0.2.1", Via: lanInterface}, agent.Error, false, ""},
+		{"tcp, no route through the lab network", agent.ProbeSpec{Proto: agent.ProtoTCP, Host: "192.0.2.1", Port: 80, Via: lanInterface}, agent.Error, false, ""},
+		{"http, no route through the lab network", agent.ProbeSpec{Proto: agent.ProtoHTTP, Host: "192.0.2.1", Port: 80, Via: lanInterface}, agent.Error, false, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -164,10 +194,199 @@ func TestProbesBetweenNodes(t *testing.T) {
 			if res.Outcome != c.want || res.Connected != c.connected || res.Peer != c.peer {
 				t.Errorf("probe = %+v; want %s, connected %v, peer %q", res, c.want, c.connected, c.peer)
 			}
-			if c.want == agent.Success && res.Connect <= 0 {
+			if c.connected && res.Connect <= 0 {
 				t.Errorf("no connect time: %+v", res)
 			}
+			// A UDP probe that heard nothing says how often it asked, and that
+			// silence isn't a refusal.
+			if c.spec.Proto == agent.ProtoUDP && c.want == agent.Timeout && (res.Sent != 3 || res.Detail != "no reply to 3 datagrams in 1s: a timeout, not a refusal") {
+				t.Errorf("a UDP timeout reads %+v", res)
+			}
+			if c.spec.Proto == agent.ProtoICMP && c.want == agent.Timeout && (res.Sent != 3 || res.Detail != "no reply to 3 pings in 1s") {
+				t.Errorf("a ping's timeout reads %+v", res)
+			}
+			// Only the lookup of a route through an interface says NoRoute.
+			if want := c.want == agent.Error && c.spec.Via != ""; res.NoRoute != want {
+				t.Errorf("no route = %v, want %v: %+v", res.NoRoute, want, res)
+			}
 		})
+	}
+
+	// A node reaches its own address through the interface that holds it,
+	// as a target that is its own positive control does.
+	for _, spec := range []agent.ProbeSpec{
+		{Proto: agent.ProtoTCP, Host: host, Port: 5432, Via: lanInterface},
+		{Proto: agent.ProtoHTTP, Host: host, Port: 80, Via: lanInterface},
+		{Proto: agent.ProtoUDP, Host: host, Port: 80, Via: lanInterface},
+		{Proto: agent.ProtoICMP, Host: host, Via: lanInterface},
+	} {
+		if res, err := b.Probe(ctx, spec); err != nil || res.Outcome != agent.Success || (spec.Proto != agent.ProtoICMP && res.Peer != "server") {
+			t.Errorf("%s to itself: %+v, %v", spec.Proto, res, err)
+		}
+	}
+
+	// A ping that's turned away was answered, by something, so it isn't
+	// silence. It isn't refused either: a ping has no port.
+	l.sh(t, quietNode, "iptables -F INPUT && iptables -A INPUT -p icmp -j REJECT")
+	if res, err := a.Probe(ctx, agent.ProbeSpec{Proto: agent.ProtoICMP, Host: quiet, Via: lanInterface}); err != nil || res.Outcome != agent.Error || res.NoRoute || res.Sent == 0 {
+		t.Errorf("a ping turned away: %+v, %v; want an error, after sending", res, err)
+	}
+}
+
+// Pings take no capability, and neither does binding them to an interface.
+// Here the agent runs as nobody, in a node the sandbox adds none to.
+func TestPingNeedsNoAddedCapability(t *testing.T) {
+	ctx := context.Background()
+	l := newLab(t)
+	server := l.node(t, "server")
+	n, err := l.sb.StartNode(ctx, sandbox.NodeSpec{
+		Name: "plain", Role: sandbox.RoleService, Image: nodeImage, Networks: []sandbox.Network{l.lan},
+		Entrypoint: []string{"sh", "-c", "mkdir -m 700 /run/tailsuite && chown nobody /run/tailsuite && exec su -s /bin/sh nobody -c 'exec " + strings.Join(Entrypoint("plain"), " ") + "'"},
+		Files:      []sandbox.File{AgentFile(agentBinary)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := l.session(t, n)
+	caps := l.sh(t, n, `cat /proc/[0-9]*/status | awk '/^Name:/ {name = $2} /^Uid:/ {uid = $2} /^CapEff:/ && name == "tailsuite-agent" && uid == 65534 {print $2}'`)
+	if strings.TrimSpace(caps) != "0000000000000000" {
+		t.Fatalf("nobody's agent has the capabilities %q, want none", caps)
+	}
+	if res, err := s.Probe(ctx, agent.ProbeSpec{Proto: agent.ProtoICMP, Host: lanAddr(server), Via: lanInterface}); err != nil || res.Outcome != agent.Success {
+		t.Errorf("a ping without capabilities: %+v, %v; want success", res, err)
+	}
+}
+
+// tailnetProbes are probes of every protocol to one address, through
+// tailscale0.
+func tailnetProbes(host string, timeout time.Duration) []agent.ProbeSpec {
+	specs := []agent.ProbeSpec{
+		{Proto: agent.ProtoTCP, Port: 80},
+		{Proto: agent.ProtoHTTP, Port: 8080},
+		{Proto: agent.ProtoUDP, Port: 80},
+		{Proto: agent.ProtoICMP},
+	}
+	for i := range specs {
+		specs[i].Host, specs[i].Via, specs[i].Timeout = host, "tailscale0", agent.Duration(timeout)
+	}
+	return specs
+}
+
+// outsider is a lab with a way out that must never be taken: laptop's
+// default route leads to another lab node, outside, which is what the
+// probes are aimed at, would answer them, and counts what it gets. Both are
+// on an internal lab network, so nothing can go further.
+type outsider struct {
+	*lab
+	node, outside sandbox.Node
+	laptop        *Session
+	// addr is outside's address. tunnelAddr is for laptop's tailscale0:
+	// it's in the lab network's range, since the host's firewall drops
+	// anything else on that network, and the count would miss it.
+	addr, tunnelAddr string
+}
+
+func newOutsider(t *testing.T) *outsider {
+	t.Helper()
+	l := newLab(t)
+	o := &outsider{lab: l, node: l.node(t, "laptop"), outside: l.node(t, "outside")}
+	o.laptop = l.session(t, o.node)
+	o.addr = lanAddr(o.outside)
+	b := o.node.Addrs["lan"].As4()
+	b[3] = 200
+	o.tunnelAddr = netip.AddrFrom4(b).String()
+	var want []agent.Listener
+	for _, p := range tailnetProbes(o.addr, 0) {
+		if p.Proto == agent.ProtoICMP {
+			continue // its kernel answers those
+		}
+		want = append(want, agent.Listener{Proto: p.Proto, Port: p.Port})
+	}
+	if _, _, err := l.session(t, o.outside).SetListeners(context.Background(), want); err != nil {
+		t.Fatal(err)
+	}
+	l.sh(t, o.outside, "iptables -A INPUT -d "+o.addr)
+	l.sh(t, o.node, "ip route flush dev "+lanInterface+" && ip route add default via "+o.addr+" dev "+lanInterface+" onlink")
+	return o
+}
+
+// tunnel gives laptop a tailscale0, as tailscaled does, with no client
+// behind it.
+func (o *outsider) tunnel(t *testing.T) {
+	t.Helper()
+	o.sh(t, o.node, "ip tuntap add dev tailscale0 mode tun && ip link set tailscale0 up")
+}
+
+// received is how many packets reached outside.
+func (o *outsider) received(t *testing.T) string {
+	t.Helper()
+	return strings.TrimSpace(o.sh(t, o.outside, "iptables -nvxL INPUT | awk 'NR==3 {print $1}'"))
+}
+
+// A probe goes through the tailnet or isn't sent: a node's other way out
+// never carries one, even where something there would answer.
+func TestProbesStayOnTheTailnet(t *testing.T) {
+	ctx := context.Background()
+	o := newOutsider(t)
+	check := func(when string, noRoute bool, detail string) {
+		t.Helper()
+		for _, spec := range tailnetProbes(o.addr, 2*time.Second) {
+			res, err := o.laptop.Probe(ctx, spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Outcome != agent.Error || res.NoRoute != noRoute || !strings.Contains(res.Detail, detail) {
+				t.Errorf("%s, %s: %+v; want an error, no route %v, saying %q", when, spec.Proto, res, noRoute, detail)
+			}
+		}
+		if n := o.received(t); n != "0" {
+			t.Errorf("%s: %s packets left the tailnet", when, n)
+		}
+	}
+	// A node whose client isn't running wasn't cut off by the policy.
+	check("no tailscale0", false, "no such network interface")
+	o.tunnel(t)
+	check("tailscale0 without an address", false, "no address")
+	o.sh(t, o.node, "ip addr add "+o.tunnelAddr+"/32 dev tailscale0")
+	check("no route through tailscale0", true, "network is unreachable")
+	o.sh(t, o.node, "ip link set tailscale0 down")
+	check("tailscale0 down", false, "is down")
+
+	// The test can see what it says didn't happen: without a via, the same
+	// probes reach outside.
+	for _, spec := range tailnetProbes(o.addr, 2*time.Second) {
+		spec.Via = ""
+		if res, err := o.laptop.Probe(ctx, spec); err != nil || res.Outcome != agent.Success {
+			t.Errorf("%s with no via: %+v, %v; want success", spec.Proto, res, err)
+		}
+	}
+	if n := o.received(t); n == "0" {
+		t.Error("outside counted nothing from probes it answered")
+	}
+}
+
+// A route that changes once a probe has started doesn't let the rest of it
+// out: the probe's socket is bound to tailscale0.
+func TestARouteChangeNeverLetsAProbeOut(t *testing.T) {
+	ctx := context.Background()
+	o := newOutsider(t)
+	o.tunnel(t)
+	o.sh(t, o.node, "ip addr add "+o.tunnelAddr+"/32 dev tailscale0 && ip route add "+o.addr+"/32 dev tailscale0")
+	var wg sync.WaitGroup
+	for _, spec := range tailnetProbes(o.addr, 3*time.Second) {
+		wg.Go(func() {
+			res, err := o.laptop.Probe(ctx, spec)
+			if err != nil || res.Outcome != agent.Timeout {
+				t.Errorf("%s: %+v, %v; want a timeout", spec.Proto, res, err)
+			}
+		})
+	}
+	// The first packets are out; the next go a second after them.
+	time.Sleep(300 * time.Millisecond)
+	o.sh(t, o.node, "ip route del "+o.addr+"/32 dev tailscale0")
+	wg.Wait()
+	if n := o.received(t); n != "0" {
+		t.Errorf("%s packets left the tailnet after the route changed", n)
 	}
 }
 

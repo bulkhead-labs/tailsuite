@@ -117,6 +117,31 @@ func TestCompareIdenticalAndReordered(t *testing.T) {
 	}
 }
 
+// One port over TCP and over UDP is two paths. A run where they changed
+// places has the same counts, and isn't the same result.
+func TestCompareKeepsProtocolsApart(t *testing.T) {
+	run := func(tcp, udp CellState) *Run {
+		r := &Run{Matrix: &Matrix{Cells: []CellResult{
+			{From: "laptop", To: "dns", Protocol: "tcp", Port: 53, Probe: "tcp", State: tcp},
+			{From: "laptop", To: "dns", Protocol: "udp", Port: 53, Probe: "udp", State: udp},
+		}}}
+		r.Matrix.count()
+		r.sumUp()
+		return r
+	}
+	a, b := run(CellClosed, CellOpen), run(CellOpen, CellClosed)
+	if diffs := Compare(a, a); diffs != nil {
+		t.Errorf("a run and itself: %q", diffs)
+	}
+	want := []string{
+		"matrix cell (laptop -> dns:53/tcp) state: closed != open",
+		"matrix cell (laptop -> dns:53/udp) state: open != closed",
+	}
+	if diffs := Compare(a, b); !slices.Equal(diffs, want) {
+		t.Errorf("swapped: %q, want %q", diffs, want)
+	}
+}
+
 func TestCompareReportsEachStructuredChange(t *testing.T) {
 	if diffs := Compare(nil, sampleCompareRun()); len(diffs) == 0 {
 		t.Error("nil vs a run reported no difference")

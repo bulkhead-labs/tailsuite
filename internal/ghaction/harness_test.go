@@ -315,6 +315,9 @@ func git(t testing.TB, dir string, args ...string) string {
 
 func commitAll(t testing.TB, dir string) {
 	t.Helper()
+	// From an empty index: git keeps the files of a folder that has become a
+	// submodule, and the other way round.
+	git(t, dir, "read-tree", "--empty")
 	git(t, dir, "add", "-A", "-f")
 	git(t, dir, "commit", "-q", "--allow-empty", "-m", "synthetic </pre> ::add-mask::laptop")
 }
@@ -338,10 +341,20 @@ func openPR(t *testing.T, depth string, base, head func(dir string)) pullRequest
 	git(t, origin, "checkout", "-q", "-b", hostileBranch)
 	head(origin)
 	commitAll(t, origin)
-	git(t, origin, "checkout", "-q", "main")
+	// Nothing of the branch stays behind, a submodule's own .git included.
+	entries, err := os.ReadDir(origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() != ".git" {
+			remove(t, e.Name())(origin)
+		}
+	}
+	git(t, origin, "checkout", "-q", "-f", "main")
 	// main moves on after the branch, so the base isn't where it forked.
 	write(t, filepath.Join(origin, "README.md"), "Synthetic, and newer.\n")
-	commitAll(t, origin)
+	git(t, origin, "commit", "-q", "-a", "-m", "Newer")
 	pr := pullRequest{workspace: workspace, base: git(t, origin, "rev-parse", "HEAD")}
 	git(t, origin, "merge", "-q", "--no-ff", "-m", "Merge", hostileBranch)
 	pr.merge = git(t, origin, "rev-parse", "HEAD")

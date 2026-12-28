@@ -22,20 +22,32 @@ fail() {
 : "${GITHUB_STEP_SUMMARY:?}" "${GITHUB_WORKSPACE:?}" "${RUNNER_TEMP:?}"
 home="$RUNNER_TEMP/tailsuite-action"
 
-# enter_project goes to the project's real folder. PWD then holds its path.
+# enter_project goes to the folder that the project input names, and sets
+# project to its path from the top of the repository, empty for the top itself.
+# The base is read at that same path. So nothing on it may lead elsewhere: a
+# pull request can turn a folder into a symlink, and its author would then
+# choose which folder is compared.
+project=""
 enter_project() {
   case "${TAILSUITE_PROJECT:-}" in
     "") fail "The Action's project input is empty. Use . for the top of the repository." ;;
     /*) fail "The Action's project input must be a folder in the repository, not an absolute path." ;;
     *[[:cntrl:]]*) fail "The Action's project input has a character that can't be printed." ;;
   esac
+  local parts part
+  IFS=/ read -r -a parts <<< "$TAILSUITE_PROJECT"
+  project=""
+  for part in "${parts[@]}"; do
+    case "$part" in
+      "" | .) ;;
+      ..) fail "The Action's project input must be a path from the top of the repository, without .. in it." ;;
+      *) project+="${project:+/}$part" ;;
+    esac
+  done
   cd -P -- "$GITHUB_WORKSPACE" || fail "The workspace isn't there."
-  local workspace=$PWD
-  cd -P -- "$workspace/$TAILSUITE_PROJECT" 2>/dev/null || fail "There's no folder where the Action's project input says."
-  case "$PWD/" in
-    "$workspace/"*) ;;
-    *) fail "The project's folder leads out of the repository." ;;
-  esac
+  local folder=$PWD${project:+/$project}
+  cd -P -- "$folder" 2>/dev/null || fail "There's no folder where the Action's project input says."
+  [ "$PWD" = "$folder" ] || fail "The project's folder, or one above it, is a symlink, and a pull request could point it at another folder. Name the real folder in the Action's project input."
 }
 
 # refuse_state refuses a .tailsuite that the repository brought. tailsuite
@@ -50,19 +62,45 @@ refuse_state() {
 # its own isn't taken for one: whoever wrote it would choose what every commit
 # holds.
 git() {
-  GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1 \
+  GIT_LITERAL_PATHSPECS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1 \
     command git -c safe.bareRepository=explicit -c core.fsmonitor=false "$@"
+}
+
+# look sets found to what a commit has at the project's path: folder, nothing,
+# or other, for a symlink, a submodule or a file there or on the way. It
+# follows none of them.
+found=""
+look() {
+  local commit=$1 parts part path="" entry
+  found=folder
+  IFS=/ read -r -a parts <<< "$project"
+  for part in ${parts[@]+"${parts[@]}"}; do
+    path+="${path:+/}$part"
+    entry=$(git ls-tree --full-tree "$commit" -- "$path") || fail "The project's folder can't be read from git."
+    case "$entry" in
+      "") found=nothing ;;
+      "040000 tree "*) continue ;;
+      *) found=other ;;
+    esac
+    return 0
+  done
 }
 
 # read_base sets base to the commit the pull request would merge into: the
 # first parent of the merge commit that GitHub made and this job checked out.
 base=""
 read_base() {
-  local head commit line
+  local head commit line prefix
+  # git has to see the folder at the path that the input names, or the base
+  # would be read somewhere else.
+  prefix=$(git rev-parse --show-prefix) || fail "The project isn't in a git checkout. Run actions/checkout first."
+  [ "$prefix" = "${project:+$project/}" ] || fail "The project's folder is in another repository than the one at the top of the workspace. Run actions/checkout without a path, and don't name a submodule."
   head=$(git rev-parse --verify --quiet 'HEAD^{commit}') || fail "The project isn't in a git checkout. Run actions/checkout first."
   if [ -z "${GITHUB_SHA:-}" ] || [ "$head" != "$GITHUB_SHA" ]; then
     fail "The checkout isn't this pull request's merge commit. Run actions/checkout without a ref."
   fi
+  look "$head"
+  [ "$found" = folder ] || fail "The project isn't a folder of the commit checked out: it's a submodule, or a step of this job made it. So it can't be compared with the base."
   commit=$(git cat-file commit "$head") || fail "The merge commit can't be read."
   local parents=()
   while IFS= read -r line; do
@@ -76,18 +114,19 @@ read_base() {
 }
 
 # base_has_project says whether the base has either of the two files that make
-# a project. With only one, tailsuite says what's missing. Anything unclear
-# counts as having one, so that tailsuite looks.
+# a project, at the path that the input names. With only one, tailsuite says
+# what's missing. "No" is said only of real folders that lack them. A symlink,
+# a submodule or a file on the way counts as "yes", so that tailsuite looks: it
+# follows a symlink that the base has, and fails on what it can't read.
 base_has_project() {
-  local prefix files found none
-  prefix=$(git rev-parse --show-prefix) || fail "The project's folder can't be read from git."
-  case "$prefix" in *[[:cntrl:]]*) fail "The project's folder has a character in its name that can't be printed." ;; esac
-  files=$(git ls-tree --name-only "$base" -- lab.yaml policy.hujson) || fail "The base commit can't be read."
-  # Through a symlink that the base has, too.
-  found=$(printf '%s\n' "$base:${prefix}lab.yaml" "$base:${prefix}policy.hujson" | git cat-file --batch-check --follow-symlinks) \
-    || fail "The base commit can't be read."
-  none=$(printf '%s missing\n' "$base:${prefix}lab.yaml" "$base:${prefix}policy.hujson")
-  [ -n "$files" ] || [ "$found" != "$none" ]
+  look "$base"
+  case "$found" in
+    nothing) return 1 ;;
+    other) return 0 ;;
+  esac
+  local files at=${project:+$project/}
+  files=$(git ls-tree --name-only --full-tree "$base" -- "${at}lab.yaml" "${at}policy.hujson") || fail "The base commit can't be read."
+  [ -n "$files" ]
 }
 
 # tailsuite runs the release that was installed, and sets code to its exit.

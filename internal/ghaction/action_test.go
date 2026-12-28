@@ -164,38 +164,20 @@ func TestActionFailsWhenDiffCouldNotRun(t *testing.T) {
 
 func TestActionWhenTheBaseHasNoProject(t *testing.T) {
 	const note = "The base has no tailsuite project in this folder, so there's nothing to compare with."
-	link := func(target, name string) func(string) {
-		return func(dir string) {
-			if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	both := func(fs ...func(string)) func(string) {
-		return func(dir string) {
-			for _, f := range fs {
-				f(dir)
-			}
-		}
-	}
-	remove := func(name string) func(string) {
-		return func(dir string) {
-			if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
 	for name, c := range map[string]struct {
 		base, head func(string)
 		compares   bool
 	}{
-		"no folder":           {nothing, synthetic("net"), false},
-		"another folder":      {synthetic("old"), synthetic("net"), false},
-		"a folder without":    {func(dir string) { write(t, filepath.Join(dir, "net", "README"), "x") }, synthetic("net"), false},
-		"both files":          {synthetic("net"), nothing, true},
-		"one of the two":      {both(synthetic("net"), remove("net/lab.yaml")), synthetic("net"), true},
-		"a link to a project": {both(synthetic("old"), link("old", "net")), both(remove("net"), synthetic("net")), true},
-		"a file in its place": {func(dir string) { write(t, filepath.Join(dir, "net"), "x") }, both(remove("net"), synthetic("net")), true},
+		"no folder":                    {nothing, synthetic("net"), false},
+		"another folder":               {synthetic("old"), synthetic("net"), false},
+		"a folder without":             {func(dir string) { write(t, filepath.Join(dir, "net", "README"), "x") }, synthetic("net"), false},
+		"both files":                   {synthetic("net"), nothing, true},
+		"one of the two":               {inOrder(synthetic("net"), remove(t, "net/lab.yaml")), synthetic("net"), true},
+		"a link to a project":          {inOrder(synthetic("old"), link(t, "old", "net")), inOrder(remove(t, "net"), synthetic("net")), true},
+		"a link to a folder without":   {inOrder(synthetic("old"), link(t, ".", "net")), inOrder(remove(t, "net"), synthetic("net")), true},
+		"a link out of the repository": {link(t, "../..", "net"), inOrder(remove(t, "net"), synthetic("net")), true},
+		"a submodule":                  {gitlink(t, "net"), inOrder(remove(t, "net"), synthetic("net")), true},
+		"a file in its place":          {func(dir string) { write(t, filepath.Join(dir, "net"), "x") }, inOrder(remove(t, "net"), synthetic("net")), true},
 	} {
 		f := newFake(t)
 		r := newJob(t, openPR(t, "2", c.base, c.head), f.install()).run()
@@ -204,6 +186,151 @@ func TestActionWhenTheBaseHasNoProject(t *testing.T) {
 		}
 		if ran := len(f.calls()) == 2; ran != c.compares || strings.Contains(r.summary, note) == c.compares {
 			t.Errorf("%s: compared %v, want %v; the page is %q", name, ran, c.compares, r.summary)
+		}
+	}
+}
+
+// What the base has a level up counts too, when the project is deeper.
+func TestActionWhenTheBasesParentFolderIsNotOne(t *testing.T) {
+	for name, base := range map[string]func(string){
+		"a link":      inOrder(synthetic("real/net"), link(t, "real", "nets")),
+		"a submodule": gitlink(t, "nets"),
+	} {
+		f := newFake(t)
+		j := newJob(t, openPR(t, "2", base, inOrder(remove(t, "nets"), synthetic("nets/net"))), f.install())
+		j.project = "nets/net"
+		if r := j.run(); !r.passed() || len(f.calls()) != 2 || strings.Contains(r.summary, "nothing to compare with") {
+			t.Errorf("%s: %v, tailsuite was run as %q, and the page is %q", name, r.outcome, f.calls(), r.summary)
+		}
+	}
+	// A partial clone (checkout's filter) has the link's name and not where
+	// it leads. That isn't a base without a project.
+	pr, f := openPR(t, "2", inOrder(synthetic("old"), link(t, "old", "net")), inOrder(remove(t, "net"), synthetic("net"))), newFake(t)
+	id := git(t, pr.workspace, "rev-parse", pr.base+":net")
+	if err := os.Remove(filepath.Join(pr.workspace, ".git", "objects", id[:2], id[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if r := newJob(t, pr, f.install()).run(); len(f.calls()) != 2 || strings.Contains(r.summary, "nothing to compare with") {
+		t.Errorf("a partial clone: %v, tailsuite was run as %q, and the page is %q", r.outcome, f.calls(), r.summary)
+	}
+}
+
+// link, remove and gitlink change one name in a repository, and inOrder
+// makes one change of several.
+func link(t *testing.T, target, name string) func(string) {
+	return func(dir string) {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func remove(t *testing.T, name string) func(string) {
+	return func(dir string) {
+		if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func move(t *testing.T, from, to string) func(string) {
+	return func(dir string) {
+		if err := os.Rename(filepath.Join(dir, from), filepath.Join(dir, to)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// gitlink makes the folder a submodule, with a project in it.
+func gitlink(t *testing.T, name string) func(string) {
+	return func(dir string) {
+		sub := filepath.Join(dir, name)
+		synthetic(".")(sub)
+		git(t, sub, "init", "-q", "-b", "main")
+		commitAll(t, sub)
+	}
+}
+
+func inOrder(fs ...func(string)) func(string) {
+	return func(dir string) {
+		for _, f := range fs {
+			f(dir)
+		}
+	}
+}
+
+// The project input names one folder, in the pull request and in its base.
+// If the pull request could make that name lead elsewhere, its author would
+// choose what it's compared with.
+func TestActionRefusesAProjectThatLeadsElsewhere(t *testing.T) {
+	const isLink, noFolder, elsewhere = "is a symlink", "isn't a folder of the commit checked out", "is in another repository"
+	two := inOrder(synthetic("net"), synthetic("staging"))
+	for name, c := range map[string]struct {
+		base, head    func(string)
+		project, says string
+	}{
+		"moved, with a link left behind":       {synthetic("net"), inOrder(move(t, "net", "other"), link(t, "other", "net")), "net", isLink},
+		"its parent moved, with a link":        {synthetic("nets/net"), inOrder(move(t, "nets", "real"), link(t, "real", "nets")), "nets/net", isLink},
+		"a link to another of the base's":      {two, inOrder(remove(t, "net"), link(t, "staging", "net")), "net", isLink},
+		"a link through the workspace's path":  {two, inOrder(remove(t, "net"), link(t, "../work space/staging", "net")), "net", isLink},
+		"a link to the top":                    {inOrder(synthetic("."), synthetic("net")), inOrder(remove(t, "net"), link(t, ".", "net")), "net", isLink},
+		"a link that a longer spelling hides":  {two, inOrder(remove(t, "net"), link(t, "staging", "net")), "./net//./", isLink},
+		"a link the base has too":              {inOrder(synthetic("real"), link(t, "real", "net")), nothing, "net", isLink},
+		"a link the pull request leads astray": {inOrder(two, link(t, "net", "now")), inOrder(remove(t, "now"), link(t, "staging", "now")), "now", isLink},
+		"a submodule":                          {synthetic("net"), inOrder(remove(t, "net"), gitlink(t, "net")), "net", noFolder},
+	} {
+		f := newFake(t)
+		j := newJob(t, openPR(t, "2", c.base, c.head), f.install())
+		j.project = c.project
+		stopped(t, name, j.run(), f, c.says)
+	}
+
+	// The checkout can bring submodules along, and a step before this one can
+	// make a folder.
+	t.Run("a submodule that's checked out", func(t *testing.T) {
+		pr, f := openPR(t, "2", synthetic("net"), inOrder(remove(t, "net"), gitlink(t, "net"))), newFake(t)
+		gitlink(t, "net")(pr.workspace)
+		stopped(t, "submodule", newJob(t, pr, f.install()).run(), f, elsewhere)
+	})
+	t.Run("a folder that isn't in the commit", func(t *testing.T) {
+		pr, f := openPR(t, "2", synthetic("net"), move(t, "net", "other")), newFake(t)
+		synthetic("net")(pr.workspace)
+		stopped(t, "untracked", newJob(t, pr, f.install()).run(), f, noFolder)
+	})
+	t.Run("a checkout below the workspace", func(t *testing.T) {
+		pr, f := normalPR(t), newFake(t)
+		j := newJob(t, pr, f.install())
+		j.workspace = filepath.Dir(pr.workspace)
+		j.project = filepath.Base(pr.workspace) + "/net"
+		stopped(t, "below", j.run(), f, elsewhere)
+	})
+}
+
+// Every spelling of a folder is that folder, in the pull request and in the
+// base, and its name is never a pattern.
+func TestActionReadsTheFolderTheProjectNames(t *testing.T) {
+	odd := `:(top)n*t \x [a]`
+	pr := openPR(t, "2", inOrder(synthetic("nets/net"), synthetic(odd), synthetic(".")), synthetic("new"))
+	for project, c := range map[string]struct {
+		folder   string
+		compares bool
+	}{
+		"nets/net": {"nets/net", true}, "./nets/net": {"nets/net", true}, "nets/net/": {"nets/net", true}, ".//nets/./net//.": {"nets/net", true},
+		".": {".", true}, "./": {".", true}, "././/": {".", true}, odd: {odd, true},
+		"nets": {"nets", false}, "new/": {"new", false},
+	} {
+		f := newFake(t)
+		j := newJob(t, clean(t, pr), f.install())
+		j.project = project
+		r := j.run()
+		calls := f.calls()
+		dir := filepath.Join(pr.workspace, c.folder)
+		if !r.passed() || !strings.HasPrefix(calls[0], "test --dir "+dir+" --engine") {
+			t.Errorf("%q: %v, tailsuite was run as %q\n%v", project, r.outcome, calls, r.log)
+			continue
+		}
+		if ran := len(calls) == 2; ran != c.compares || ran && !strings.HasPrefix(calls[1], "diff --dir "+dir+" --base "+pr.base) || strings.Contains(r.summary, "nothing to compare with") == ran {
+			t.Errorf("%q: tailsuite was run as %q, and the page is %q", project, calls, r.summary)
 		}
 	}
 }
@@ -247,8 +374,8 @@ func TestActionRefusesProjectOutsideWorkspace(t *testing.T) {
 		}
 	})
 	for project, says := range map[string]string{
-		"away": "leads out of the repository", "up": "leads out of the repository", "home": "leads out of the repository",
-		"..": "leads out of the repository", "net/../..": "leads out of the repository",
+		"away": "is a symlink", "up": "is a symlink", "home": "is a symlink",
+		"..": "without ..", "net/../..": "without ..", "net/../net": "without ..", "missing/../net": "without ..",
 		"nowhere": "no folder where", "net/lab.yaml": "no folder where", "missing": "no folder where", "$(touch pwned)": "no folder where",
 		outside: "not an absolute path", "": "is empty", "net\n::add-mask::x": "can't be printed",
 	} {

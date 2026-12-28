@@ -257,6 +257,18 @@ func TestSymlinksInTheCommit(t *testing.T) {
 	r2.commit()
 	b, err = r2.read("other", "HEAD")
 	r2.wantCopy(b, err, copied("v2"))
+
+	// The project's own folder, a real one here and a symlink in the commit.
+	r3 := newRepo(t)
+	r3.project("real", "v3")
+	r3.link("real", "net")
+	id := r3.commit()
+	if err := os.Remove(filepath.Join(r3.dir, "net")); err != nil {
+		t.Fatal(err)
+	}
+	r3.project("net", "v4")
+	b, err = r3.read("net", id)
+	r3.wantCopy(b, err, copied("v3"))
 }
 
 // What a commit can hold that can't be compared is an error that says so,
@@ -320,6 +332,18 @@ func TestCannotRead(t *testing.T) {
 		if _, err := r.read("net", id); err != nil {
 			t.Errorf("the commit before the submodule: %v", err)
 		}
+	}
+	// A submodule for the project's folder, and for the one above it. The
+	// Action counts on an error here (0052).
+	for _, at := range []string{"nets/net", "nets"} {
+		r := newRepo(t)
+		r.project("nets/net", "v1")
+		r.git("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("ab", 20)+","+at)
+		r.git("commit", "-q", "-m", "synthetic")
+		if b, err := r.read("nets/net", "HEAD"); err == nil {
+			t.Errorf("a submodule at %s was read as %v", at, b)
+		}
+		r.noneLeft(at)
 	}
 }
 

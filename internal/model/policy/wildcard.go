@@ -48,8 +48,8 @@ func (f *File) WildcardRules() (rules []WildcardRule, cause string) {
 	}
 	// A null where a rule's source belongs may stand for every device, so the
 	// rule is a candidate, and never a clean one.
-	add := func(at string, sources []string, r WildcardRule, fields ...string) {
-		if f.hasNull(at, fields...) {
+	add := func(at string, sources []string, r WildcardRule) {
+		if f.RuleHasNull(at) {
 			r.Cause = CauseNull
 		} else if !fromEveryone(sources) {
 			return
@@ -63,52 +63,62 @@ func (f *File) WildcardRules() (rules []WildcardRule, cause string) {
 	for i, g := range f.Policy.Grants {
 		var r WildcardRule
 		for _, e := range g.IP {
-			protocol, ports, ok := strings.Cut(e, ":")
-			if !ok {
-				protocol, ports = "", e
-			} else if protocol, ok = ProtocolName(protocol); !ok || protocol == "" {
-				r.Cause = CausePorts
-				continue
-			}
-			p, ok := readPorts(ports)
+			p, ok := GrantPorts(e)
 			if !ok {
 				r.Cause = CausePorts
 				continue
 			}
 			for _, d := range g.Dst {
-				r.Opens = append(r.Opens, Opening{Dst: d, Protocol: protocol, First: p.first, Last: p.last})
+				r.Opens = append(r.Opens, opening(d, p))
 			}
 		}
-		add("/grants/"+strconv.Itoa(i), g.Src, r, "src", "dst", "ip")
+		add("/grants/"+strconv.Itoa(i), g.Src, r)
 	}
 	for i, a := range f.Policy.ACLs {
-		at := "/acls/" + strconv.Itoa(i)
-		if a.Action != "accept" && !f.IsNull(at+"/action") {
+		if !f.MayAccept(i) {
 			continue
 		}
 		var r WildcardRule
-		protocol, known := ProtocolName(a.Proto)
-		if !known {
-			r.Cause = CausePorts
-		}
 		for _, d := range slices.Concat(a.Dst, a.Ports) {
-			j := strings.LastIndexByte(d, ':')
-			if j < 0 {
-				r.Cause = CausePorts
-				continue
-			}
-			for ports := range strings.SplitSeq(d[j+1:], ",") {
-				p, ok := readPorts(ports)
+			host, ports := CutPorts(d)
+			// One at a time, so that a port that can't be read doesn't hide
+			// what the others open: traffic can still show it.
+			for one := range strings.SplitSeq(ports, ",") {
+				ps, ok := ACLPorts(a.Proto, one)
 				if !ok {
 					r.Cause = CausePorts
-				} else if known {
-					r.Opens = append(r.Opens, Opening{Dst: strings.Trim(d[:j], "[]"), Protocol: protocol, First: p.first, Last: p.last})
+				}
+				for _, p := range ps {
+					r.Opens = append(r.Opens, opening(host, p))
 				}
 			}
 		}
-		add(at, slices.Concat(a.Src, a.Users), r, "action", "src", "users", "dst", "ports", "proto")
+		add("/acls/"+strconv.Itoa(i), slices.Concat(a.Src, a.Users), r)
 	}
 	return rules, ""
+}
+
+// opening is what GrantPorts or ACLPorts read, on one destination.
+func opening(dst string, p Ports) Opening {
+	o := Opening{Dst: dst, First: p.First, Last: p.Last}
+	if len(p.Protocols) == 1 {
+		o.Protocol = p.Protocols[0]
+	}
+	return o
+}
+
+// MayAccept says whether the ACL at an index accepts, or has a null where
+// that would be said, so nobody can tell.
+func (f *File) MayAccept(i int) bool {
+	at := "/acls/" + strconv.Itoa(i)
+	return f.Policy.ACLs[i].Action == "accept" || f.IsNull(at) || f.IsNull(at+"/action")
+}
+
+// RuleHasNull says whether the grant or ACL at a pointer such as /grants/0
+// has a null where its action, source, destination, protocol or ports belong.
+// What it opens then can't be told, and to whom.
+func (f *File) RuleHasNull(at string) bool {
+	return f.hasNull(at, "action", "src", "users", "dst", "ports", "proto", "ip")
 }
 
 // FunnelEntries lists the nodeAttrs entries that let a device turn on

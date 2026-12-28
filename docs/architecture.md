@@ -381,7 +381,8 @@ be tested here".
 
 **Which rules allow a path is read in Go, once.** `policy.GrantPorts` and
 `policy.ACLPorts` read a rule's protocols and ports (names and IANA numbers,
-ranges, an ACL's comma lists) for the allow-all check and for the view, whose
+ranges, an ACL's comma lists) for the allow-all check, for the wildcard check of
+the [baseline](#baseline-checks) and for the view, whose
 `reads` say what each rule opens from one device to another. The page only
 compares numbers and names. That covers everywhere it names a rule: a cell's
 panel, a test's row, a failed deny, the map and "In the policy, with no test".
@@ -394,7 +395,11 @@ panel, a test's row, a failed deny, the map and "In the policy, with no test".
 - **A rule tailsuite can't read** (`"proto": "TCP"`, say: the names are
   lowercase) draws nothing. Its own words say what can't be read, and a path it
   might allow says "tailsuite can't say whether these allow it", never "No
-  rule".
+  rule". A `null` in a rule makes it one of these, as it makes the wildcard
+  check UNKNOWN. Where the `null` stands for a source or a destination, that
+  could be any device.
+- **`autogroup:danger-all` as a source is every device**, as in the headline and
+  the wildcard check.
 - **The same goes for** a rule with a condition (`srcPosture`,
   `defaultSrcPosture`, `via`), which is still drawn and says "if its … condition
   is met", and for a name that could be one of the devices, such as an IP set.

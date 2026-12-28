@@ -489,6 +489,58 @@ def evaluate_checks(page):
           "REFUSED test note matched across protocols: %r" % pr)
 
 
+# baseline is the pack's section (0053), as a run on the lab has it: its paths
+# go to ports lab.yaml doesn't declare, and disagree with nothing in the matrix.
+def baseline(fails=False):
+    path = {"from": "laptop", "to": "server", "protocol": "tcp", "probe": "tcp"}
+    return {
+        "fails": fails,
+        "checks": [
+            {"name": "baseline: admin ports", "check": "admin-ports", "labels": ["baseline-admin-ports", "source:baseline"],
+             "result": "finding", "proof": "traffic", "title": "Synthetic finding on admin ports.",
+             "summary": {"open": 1, "expected": 0, "closed": 1, "unknown": 0, "refused": 0},
+             "paths": [dict(path, port=22, state="open", service="SSH", standIn=True),
+                       dict(path, port=6379, state="closed", service="Redis", standIn=True)]},
+            {"name": "baseline: wildcard sources", "check": "wildcard-sources",
+             "labels": ["baseline-wildcard-sources", "source:baseline"],
+             "result": "clean", "proof": "config", "title": "Synthetic clean result."},
+        ],
+        "summary": {"findings": 1, "clean": 1, "unknown": 0, "refused": 0, "skipped": 0},
+    }
+
+
+# The baseline checks beside the matrix: they change no cell and no column,
+# and the matrix stays where 0054 puts it.
+def baseline_checks(page, template, base, expected):
+    def sections():
+        return page.evaluate("""() => [...document.querySelectorAll('main > .A-sec')].map((e) =>
+            ['A-sec-failed', 'mx-sec', 'A-sec-untested', 'A-sec-held', 'A-sec-baseline'].find((c) => e.classList.contains(c)))
+            .filter(Boolean)""")
+
+    for fails in (False, True):
+        run = dict(copy.deepcopy(base), baseline=baseline(fails), exit=1 if fails else 0)
+        show(page, template, run)
+        expect(page.locator(".A-sec-baseline")).to_contain_text("Synthetic finding on admin ports.")
+        check_table(page, template, expected, "with baseline checks")
+        got = sections()
+        check(got[0] == "mx-sec" and got[-1] == "A-sec-baseline",
+              "%s: sections with a finding (fails: %s): %r" % (template, fails, got))
+    if template == "startup":
+        show(page, template, dict(read_run(template, "failed"), baseline=baseline(True)))
+        got = sections()
+        check(got == ["A-sec-failed", "mx-sec", "A-sec-untested", "A-sec-held", "A-sec-baseline"],
+              "sections with a failed test and a finding: %r" % got)
+        # A run of the pack alone proved paths, but none of the matrix's.
+        run = dict(copy.deepcopy(base), baseline=baseline())
+        run["matrix"] = {"cells": [], "skipped": "only source:baseline",
+                         "skippedBy": {"flag": "only", "value": "source:baseline"}}
+        show(page, template, run)
+        check(page.locator(".mx-table").count() == 0, "a run of the baseline checks alone has a table")
+        check("Not checked in this run (only source:baseline)." in page.locator(".mx-sec").inner_text(),
+              "baseline checks alone: %r" % page.locator(".mx-sec").inner_text())
+    show(page, template, base)
+
+
 def color_checks(page, template):
     bad = page.evaluate("""() => {
       const css = (v) => { const e = document.createElement('i'); e.style.color = `var(${v})`;
@@ -748,6 +800,7 @@ with sync_playwright() as p:
             check("Rules that allow it:" in txt and "grant 1" in txt, "wide-open rules: %r" % txt)
             page.locator('button[data-cell="laptop>server:80/tcp"]').click()
 
+        baseline_checks(page, template, base, expected)
         color_checks(page, template)
         if template == "startup":
             # Keyboard checks start from a known place: reload with base run.

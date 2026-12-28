@@ -24,7 +24,8 @@ doesn't change. The page's view gains `reads`, below.
 ### Which rules allow a path
 
 - **Go reads the rules, once** (`policy.GrantPorts`, `policy.ACLPorts`), for
-  the allow-all check ([0050](0050-the-headline.md)) and for the page. The
+  the allow-all check ([0050](0050-the-headline.md)), the baseline's wildcard
+  check ([0053](0053-the-baseline-pack.md)) and the page. The
   view's `reads` say, for each pair of devices, which rules open which
   protocols and ports. The page compares numbers and names, and parses no
   rule. Two readings, one in Go and one in the page, had already disagreed on
@@ -46,6 +47,13 @@ doesn't change. The page's view gains `reads`, below.
   whether these allow it", and never "No rule". A rule with a condition
   (`srcPosture`, `defaultSrcPosture`, `via`) and one that names something that
   could be either device, such as an IP set, get the same words.
+- **The page and the wildcard check agree on what can't be read.** A `null` in a
+  rule leaves it unread, and a `null` source or destination could be any
+  device. An ACL whose action is `null` is listed, since it may accept. The
+  check still tries the ports it can read beside one it can't, because traffic
+  can prove those; the page has only the file, so it says it can't tell.
+- **`autogroup:danger-all` as a source is every device**, as 0050 and 0053 read
+  it.
 - **"In the policy, with no test" names a rule only when it opens the whole
   port or range listed**, where any overlap used to do. ICMP has no ports, so
   a rule for it reads "laptop can ping server", once, and a test that pings
@@ -115,7 +123,9 @@ picking it again closes it.
 ### Where it goes, and what it doesn't do
 
 - **After Failed and before "Couldn't be tested here"**: a failed test still
-  leads, and the table never moves. With no failure it comes first.
+  leads, and the table never moves. With no failure it comes first, also when a
+  baseline finding fails the run. The baseline checks stay below Held (0053),
+  and their paths, on ports nobody declared, never enter the table.
 - **Two separate selections**: picking a cell doesn't filter the tests or
   the map, and picking on the map doesn't filter the table.
 - **Tab moves through the cells**; there are no arrow keys.
@@ -136,6 +146,8 @@ picking it again closes it.
   every place the page names a rule, over 26 paths a policy, pings included. The page ignoring
   protocols, an unsure rule counted as allowing, and only the first port of a
   list being read were each planted, and caught.
+- **`TestTheBaselineAndTheViewReadAlike`** gives the same policies a `*` source,
+  and compares what the wildcard check and the view read.
 - **The six faults planted** were each caught by that test: REFUSED shown as
   closed; a missing cell shown as closed; an unknown state shown as open; the
   last table kept after a one-test run; the older label dropped; two protocols

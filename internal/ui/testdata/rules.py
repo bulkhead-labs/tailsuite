@@ -86,10 +86,11 @@ def check_case(c, got):
     same("policy with no test, after pings", got["onlyAfterPings"],
          [x.split(" · ")[0] for x in only if " ping " not in x])
     for line in got["lines"]:
-        to = line.split()[-1]
+        source, to = line.split()[0], line.split()[-1]
+        mine = [o for o in only if o.startswith(source + " ")]
         verbs = [v for v, says in (("connect to", ("connect to %s " % to, "capability on %s " % to)),
-                                   ("ping", ("ping %s " % to,))) if any(x in o for o in only for x in says)]
-        same("map line", line, "laptop should %s %s" % (" and ".join(verbs), to))
+                                   ("ping", ("ping %s " % to,))) if any(x in o for o in mine for x in says)]
+        same("map line", line, "%s should %s %s" % (source, " and ".join(verbs), to))
     same("rule words", got["says"], c["says"])
     for rule, ref in zip(c["view"]["rules"], got["refs"]):
         check(("condition is met" in ref) == bool(rule.get("condition")),

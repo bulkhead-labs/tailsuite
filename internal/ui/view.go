@@ -162,11 +162,12 @@ func NewView(p *project.Project) View {
 		if !ok {
 			file = ptr
 		}
-		rule := &Rule{ID: id, Pointer: ptr, Comment: f.Comment(file), Src: src, Dst: dst}
+		rule := &Rule{ID: id, Pointer: ptr, Comment: f.Comment(file), Src: append([]string{}, src...), Dst: append([]string{}, dst...)}
 		cause := f.Condition(ptr)
 		rule.Condition = conditionField[cause]
-		if cause != "" && rule.Condition == "" {
+		if cause != "" && rule.Condition == "" || f.RuleHasNull(ptr) {
 			rule.Unread = "a null in it"
+			rule.Src, rule.Dst = nullsNamed(src), nullsNamed(dst)
 		}
 		for _, u := range f.Unknown {
 			if key, ok := strings.CutPrefix(u.Pointer, file+"/"); ok {
@@ -179,6 +180,9 @@ func NewView(p *project.Project) View {
 	resolve := func(rule *Rule, id string) (suite.Match, bool) {
 		m, err := r.Resolve(id)
 		if err != nil || len(m.Devices) == 0 {
+			if id == "" {
+				return suite.Match{}, false // a null, which the rule's Unread says
+			}
 			if why := id + " names no lab device"; !slices.Contains(rule.Missing, why) {
 				rule.Missing = append(rule.Missing, why)
 			}
@@ -229,7 +233,7 @@ func NewView(p *project.Project) View {
 		}
 		to, toOK := resolve(rule, dst)
 		for _, s := range srcs {
-			from, fromOK := resolve(rule, s)
+			from, fromOK := resolve(rule, source(s))
 			if fromOK && toOK {
 				for _, pr := range r.Pairs(from, to) {
 					open(rule, pr, ports, unsure)
@@ -259,13 +263,16 @@ func NewView(p *project.Project) View {
 		}
 	}
 	for i, g := range f.Policy.Grants {
-		rule := newRule(fmt.Sprintf("grant %d", i+1), fmt.Sprintf("/grants/%d", i), g.Src, g.Dst)
+		at := fmt.Sprintf("/grants/%d", i)
+		srcs := orNull(f, g.Src, at, at+"/src")
+		dsts := orNull(f, g.Dst, at, at+"/dst")
+		rule := newRule(fmt.Sprintf("grant %d", i+1), at, srcs, dsts)
 		var ports []policy.Ports
 		var specs []string
 		for _, e := range g.IP {
 			ps, ok := policy.GrantPorts(e)
 			if !ok {
-				rule.Unread = strconv.Quote(e)
+				rule.Unread = cmp.Or(rule.Unread, strconv.Quote(e))
 				break
 			}
 			ports, specs = append(ports, ps), append(specs, ps.Spec)
@@ -277,18 +284,19 @@ func NewView(p *project.Project) View {
 		if rule.Unread != "" {
 			rule.Ports = g.IP
 		}
-		for _, d := range g.Dst {
-			add(rule, g.Src, d, ports, specs)
+		for _, d := range dsts {
+			add(rule, srcs, d, ports, specs)
 		}
 		v.Rules = append(v.Rules, *rule)
 	}
 	for i, a := range f.Policy.ACLs {
-		if a.Action != "accept" {
+		if !f.MayAccept(i) {
 			continue
 		}
-		srcs := append(slices.Clone(a.Src), a.Users...)
-		dsts := append(slices.Clone(a.Dst), a.Ports...)
-		rule := newRule(fmt.Sprintf("acl %d", i+1), fmt.Sprintf("/acls/%d", i), srcs, dsts)
+		at := fmt.Sprintf("/acls/%d", i)
+		srcs := orNull(f, slices.Concat(a.Src, a.Users), at, at+"/src", at+"/users")
+		dsts := orNull(f, slices.Concat(a.Dst, a.Ports), at, at+"/dst", at+"/ports")
+		rule := newRule(fmt.Sprintf("acl %d", i+1), at, srcs, dsts)
 		rule.Proto = a.Proto
 		if name, ok := policy.ProtocolName(a.Proto); ok {
 			rule.Proto = name
@@ -333,4 +341,34 @@ func NewView(p *project.Project) View {
 		return strings.Compare(a.To, b.To)
 	})
 	return v
+}
+
+// source is a rule's source as the resolver has it: autogroup:danger-all is
+// every device, as it is for the headline and the baseline checks (0053).
+func source(id string) string {
+	if policy.EverySource(id) {
+		return "*"
+	}
+	return id
+}
+
+// orNull is a rule's sources or destinations, with one more when a place
+// they're written is null: "", as a null in a list already reads. Nobody can
+// say who that names, so it could be any device.
+func orNull(f *policy.File, names []string, at ...string) []string {
+	if slices.ContainsFunc(at, f.IsNull) {
+		return append(slices.Clone(names), "")
+	}
+	return names
+}
+
+// nullsNamed is a list with its nulls as the file spells them.
+func nullsNamed(names []string) []string {
+	out := append([]string{}, names...)
+	for i, n := range out {
+		if n == "" {
+			out[i] = "null"
+		}
+	}
+	return out
 }

@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
+	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
 // ruleCase is one policy, and everything the page may say of its rules.
@@ -191,6 +193,68 @@ func ruleCases() []ruleCase {
 			Allows: anyPath("server", "grant 1?"),
 			Says:   []string{`From alice@example.com to tag:prod: tailsuite can't read its key "onlyOn", so it can't say what this allows.`},
 		},
+		{
+			// The baseline and the headline read it as every device (0053).
+			Name:   "grant from autogroup:danger-all",
+			Policy: grants(`{"src": ["autogroup:danger-all"], "dst": ["tag:prod"], "ip": ["tcp:80"]}`),
+			Reads:  []string{"db>server grant 1 tcp 80-80", "laptop>server grant 1 tcp 80-80"},
+			Allows: map[string]string{"server:80/tcp": "grant 1", "server:0/icmp": "grant 1"},
+			Only:   []string{"db can connect to server on TCP 80 · grant 1 · TCP 80", onServer + "TCP 80 · grant 1 · TCP 80"},
+			Says:   []string{"autogroup:danger-all can reach tag:prod on TCP 80."},
+		},
+		// A null: the baseline can't say what the rule opens, so neither can
+		// the page (0053).
+		{
+			Name:   "grant with a null source",
+			Policy: grants(`{"src": null, "dst": ["tag:prod"], "ip": ["tcp:80"]}`),
+			Reads:  []string{"db>server grant 1 any 0-65535 unread", "laptop>server grant 1 any 0-65535 unread"},
+			Allows: anyPath("server", "grant 1?"),
+			Says:   []string{"From null to tag:prod: tailsuite can't read a null in it, so it can't say what this allows."},
+		},
+		{
+			Name:   "grant with a null beside a source",
+			Policy: grants(`{"src": ["tag:db", null], "dst": ["tag:prod"], "ip": ["tcp:80"]}`),
+			Reads:  []string{"db>server grant 1 any 0-65535 unread", "laptop>server grant 1 any 0-65535 unread"},
+			Allows: anyPath("server", "grant 1?"),
+			Says:   []string{"From tag:db, null to tag:prod: tailsuite can't read a null in it, so it can't say what this allows."},
+		},
+		{
+			Name:   "grant with a null destination",
+			Policy: grants(`{"src": ["alice@example.com"], "dst": null, "ip": ["tcp:80"]}`),
+			Reads:  []string{"laptop>db grant 1 any 0-65535 unread", "laptop>server grant 1 any 0-65535 unread"},
+			Allows: merge(anyPath("server", "grant 1?"), anyPath("db", "grant 1?")),
+			Says:   []string{"From alice@example.com to null: tailsuite can't read a null in it, so it can't say what this allows."},
+		},
+		{
+			Name: "grant with null ports", Policy: grants(grantIP(`null`)),
+			Reads:  []string{"laptop>server grant 1 any 0-65535 unread"},
+			Allows: anyPath("server", "grant 1?"),
+			Says:   []string{"From alice@example.com to tag:prod: tailsuite can't read a null in it, so it can't say what this allows."},
+		},
+		{
+			Name: "a null for a grant", Policy: grants("null"),
+			Reads: []string{
+				"db>laptop grant 1 any 0-65535 unread", "db>server grant 1 any 0-65535 unread",
+				"laptop>db grant 1 any 0-65535 unread", "laptop>server grant 1 any 0-65535 unread",
+				"server>db grant 1 any 0-65535 unread", "server>laptop grant 1 any 0-65535 unread",
+			},
+			Allows: merge(anyPath("server", "grant 1?"), anyPath("db", "grant 1?")),
+			Says:   []string{"From null to null: tailsuite can't read a null in it, so it can't say what this allows."},
+		},
+		{
+			Name:   "acl with a null action",
+			Policy: acls(`{"action": null, "src": ["alice@example.com"], "dst": ["tag:prod:80"]}`),
+			Reads:  []string{"laptop>server acl 1 any 0-65535 unread"},
+			Allows: anyPath("server", "acl 1?"),
+			Says:   []string{"From alice@example.com to tag:prod:80: tailsuite can't read a null in it, so it can't say what this allows."},
+		},
+		{
+			Name:   "acl with a null protocol",
+			Policy: acls(`{"action": "accept", "proto": null, "src": ["alice@example.com"], "dst": ["tag:prod:80"]}`),
+			Reads:  []string{"laptop>server acl 1 any 0-65535 unread"},
+			Allows: anyPath("server", "acl 1?"),
+			Says:   []string{"From alice@example.com to tag:prod:80: tailsuite can't read a null in it, so it can't say what this allows."},
+		},
 		// ACLs.
 		{
 			Name: "acl *:*", Policy: acls(aclTo("", `["*:*"]`)),
@@ -341,6 +405,11 @@ func merge(ms ...map[string]string) map[string]string {
 // view loads the case's policy as a project and draws it.
 func (c ruleCase) view(t *testing.T) View {
 	t.Helper()
+	return NewView(c.project(t))
+}
+
+func (c ruleCase) project(t *testing.T) *project.Project {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "tofu"), 0o700); err != nil {
 		t.Fatal(err)
@@ -367,7 +436,7 @@ devices:
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewView(p)
+	return p
 }
 
 // The view says what each rule opens, as the planner reads it, so the page
@@ -390,5 +459,81 @@ func TestTheViewReadsRules(t *testing.T) {
 				t.Errorf("reads:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(c.Reads, "\n"))
 			}
 		})
+	}
+}
+
+// The baseline's wildcard check (0053) and the page read one rule the same
+// way: each case, from every device instead of the laptop's user, opens the
+// same protocols and ports on the same devices, or can't be read by either.
+func TestTheBaselineAndTheViewReadAlike(t *testing.T) {
+	compared := 0
+	for _, c := range ruleCases() {
+		c.Policy = strings.ReplaceAll(c.Policy, "alice@example.com", "*")
+		t.Run(c.Name, func(t *testing.T) {
+			p := c.project(t)
+			rules, cause := p.Tailnet.Policy.WildcardRules()
+			if cause != "" {
+				return // the whole file can't be vouched for, so no rule is read
+			}
+			v, r := NewView(p), suite.NewResolver(p.Tailnet)
+			for _, w := range rules {
+				i := slices.IndexFunc(v.Rules, func(x Rule) bool { return x.Pointer == w.Rule })
+				if i < 0 {
+					t.Fatalf("the baseline reads %s, and the page doesn't list it", w.Rule)
+				}
+				rule := v.Rules[i]
+				if (w.Cause != "") != (rule.Unread != "") {
+					t.Errorf("%s: the baseline's cause is %q, and the page can't read %q", w.Rule, w.Cause, rule.Unread)
+				}
+				if w.Cause != "" {
+					continue
+				}
+				var want, got []string
+				for _, o := range w.Opens {
+					m, err := r.Resolve(o.Dst)
+					if err != nil {
+						continue
+					}
+					protocols := o.Protocol
+					if protocols == "" {
+						protocols = "tcp+udp"
+					}
+					for _, d := range m.Devices {
+						if d != "laptop" {
+							want = append(want, fmt.Sprintf("%s %s %d-%d", d, protocols, o.First, o.Last))
+						}
+					}
+				}
+				for _, read := range v.Reads {
+					for _, o := range read.Opens {
+						if read.From == "laptop" && o.Rule == rule.ID && o.Unsure != UnsureNames {
+							got = append(got, fmt.Sprintf("%s %s %d-%d", read.To, strings.Join(o.Protocols, "+"), o.First, o.Last))
+						}
+					}
+				}
+				slices.Sort(want)
+				slices.Sort(got)
+				if !slices.Equal(got, want) {
+					t.Errorf("%s: the page reads %q, the baseline %q", w.Rule, got, want)
+				}
+				compared += len(want)
+			}
+		})
+	}
+	if compared == 0 {
+		t.Error("nothing was compared")
+	}
+}
+
+// An IPv6 destination loses its brackets for both: it's an address, which a
+// lab device could have, and never a name nobody knows.
+func TestCutPortsOnThePage(t *testing.T) {
+	c := ruleCase{Policy: acls(aclTo("tcp", `["[2001:db8::1]:443"]`))}
+	v := c.view(t)
+	if len(v.Reads) != 0 {
+		t.Errorf("an address outside the tailnet could be a device: %+v", v.Reads)
+	}
+	if host, ports := policy.CutPorts("[*]:*"); host != "[*]" || ports != "*" {
+		t.Errorf("[*]:* was read as %s and %s", host, ports)
 	}
 }

@@ -121,9 +121,10 @@ func (f *File) AllowAll() AllowAll {
 
 // fromEveryone says whether a rule's sources include every device.
 // autogroup:danger-all does: "all devices, even those outside your tailnet".
-func fromEveryone(src []string) bool {
-	return slices.Contains(src, "*") || slices.Contains(src, "autogroup:danger-all")
-}
+func fromEveryone(src []string) bool { return slices.ContainsFunc(src, EverySource) }
+
+// EverySource says whether one entry of a rule's sources is every device.
+func EverySource(src string) bool { return src == "*" || src == "autogroup:danger-all" }
 
 // condition is what limits a rule that would otherwise open everything, as a
 // cause, or "". An empty srcPosture turns defaultSrcPosture off, and an empty

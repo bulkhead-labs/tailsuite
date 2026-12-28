@@ -86,7 +86,7 @@ every event but `pull_request`, so `pull_request_target` never gives it more.
 | `test` exits 1, 2 or 3 | fails ([0015](0015-test-file-labels-profiles.md)) |
 | `diff` exits 0, whatever opened | passes |
 | `diff` exits 3 | **fails**. "Couldn't compare" must never look like "nothing opened" ([0001](0001-truth-over-mocks.md)) |
-| The base has neither `lab.yaml` nor `policy.hujson` in that folder | passes, and the page says there's nothing to compare with |
+| The base has neither `lab.yaml` nor `policy.hujson` in that folder | passes, and the page says there's nothing to compare with, and names the base commit |
 
 - **The diff runs after a failed test too.** A change that opens a path often
   fails a deny test, and that's when it matters.
@@ -112,10 +112,12 @@ that the pull request's own files lead to:
 - **A pull request that replaces the base's symlink with a folder is still
   compared**, with what the base's symlink leads to.
 
-**The page is about the base commit that it names.** GitHub doesn't run the
-workflow again when the base branch moves on, or when the author points the
-pull request at another base branch. After either, a green check is about the
-old base. Run it again with a new push before you rely on it.
+**The page is about the base commit that it names.** Every job that passes has
+one on its page, also when that commit has no project to compare with. A
+comparison that couldn't run names none, and fails the job. GitHub doesn't run
+the workflow again when the base branch moves on, or when the author points
+the pull request at another base branch. After either, a green check is about
+the old base. Run it again with a new push before you rely on it.
 
 ### The workflow file users copy
 
@@ -171,8 +173,8 @@ All from 2026-12-27, on synthetic projects.
   fix: the independent review of #163 moved a project and left a link, and saw
   "nothing to compare with" on a passing job. A base with a submodule in that
   place had the same false sentence. Each case in the table is a test on a
-  synthetic merge commit, and those for the symlinks and the submodules failed
-  on the scripts as they were.
+  synthetic merge commit. Those for a symlink or a submodule in the pull
+  request, and for a submodule in the base, failed on the scripts as they were.
 
 ## Alternatives
 

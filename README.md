@@ -148,8 +148,9 @@ it.
 - **`project` names a real folder**, never a symlink or a submodule. The
   Action refuses those, because a pull request could use one to choose what
   it's compared with.
-- **The page names the base commit it compared with.** If the pull request is
-  pointed at another branch, or the base moves on, it needs a new run.
+- **When the job passes, the page names the base commit it's about**, also when
+  that commit has no project to compare with. If the pull request is pointed
+  at another branch, or the base moves on, it needs a new run.
 - **Use GitHub's own runners.** Never run a fork's pull request on one of
   yours.
 - **The file names the release's commit**, and that commit names the one signed

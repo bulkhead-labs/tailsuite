@@ -5,7 +5,7 @@
 # never reaches the shell, the runner's commands or the job's page as anything
 # but text: tailsuite's output is printed with the runner's commands stopped,
 # and the page is what tailsuite escaped (--markdown). Every message here is
-# fixed words.
+# fixed words, and on one page the base's commit ID, once it's known to be hex.
 #
 # Usage: run.sh check | test | diff
 set -euo pipefail
@@ -176,7 +176,7 @@ case "${1:-}" in
     read_base
     if ! base_has_project; then
       page "## tailsuite: nothing to compare with" "" \
-        "The base has no tailsuite project in this folder, so there's nothing to compare with. The results above cover this version." ""
+        "The base, commit ${base:0:12}, has no tailsuite project in this folder, so there's nothing to compare with. The results above cover this version." ""
       exit 0
     fi
     rm -f -- "$home/diff.md"

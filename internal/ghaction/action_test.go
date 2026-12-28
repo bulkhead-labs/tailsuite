@@ -163,7 +163,6 @@ func TestActionFailsWhenDiffCouldNotRun(t *testing.T) {
 }
 
 func TestActionWhenTheBaseHasNoProject(t *testing.T) {
-	const note = "The base has no tailsuite project in this folder, so there's nothing to compare with."
 	for name, c := range map[string]struct {
 		base, head func(string)
 		compares   bool
@@ -179,12 +178,14 @@ func TestActionWhenTheBaseHasNoProject(t *testing.T) {
 		"a submodule":                  {gitlink(t, "net"), inOrder(remove(t, "net"), synthetic("net")), true},
 		"a file in its place":          {func(dir string) { write(t, filepath.Join(dir, "net"), "x") }, inOrder(remove(t, "net"), synthetic("net")), true},
 	} {
-		f := newFake(t)
-		r := newJob(t, openPR(t, "2", c.base, c.head), f.install()).run()
+		pr, f := openPR(t, "2", c.base, c.head), newFake(t)
+		// A green check is only about this commit, so the page names it.
+		note := "\nThe base, commit " + pr.base[:12] + ", has no tailsuite project in this folder, so there's nothing to compare with."
+		r := newJob(t, pr, f.install()).run()
 		if !r.passed() || !strings.HasPrefix(r.summary, "TEST PAGE\n") {
 			t.Errorf("%s: %v, page %q\n%v", name, r.outcome, r.summary, r.log)
 		}
-		if ran := len(f.calls()) == 2; ran != c.compares || strings.Contains(r.summary, note) == c.compares {
+		if ran := len(f.calls()) == 2; ran != c.compares || strings.Contains(r.summary, note) == c.compares || strings.Contains(r.summary, "nothing to compare with") == c.compares {
 			t.Errorf("%s: compared %v, want %v; the page is %q", name, ran, c.compares, r.summary)
 		}
 	}

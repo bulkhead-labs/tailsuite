@@ -515,6 +515,12 @@ func TestLowerRefusesUnreadablePorts(t *testing.T) {
 	// In the file's own spelling, and in a rule that's left out anyway.
 	refused(`{"ACLs": [{"Action": "accept", "Src": ["*"], "Dst": ["*:*", "*:0-90"]}]}`, "/ACLs/0/Dst/1")
 	refused(`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}, {"src": ["*"], "dst": ["ipset:a"], "ip": ["80,443"]}], "ipsets": {"ipset:a": ["add 192.0.2.0/24"]}}`, "/grants/1/ip/0")
+	// An ACL with no destination opens nothing, and has no port to read.
+	for _, acl := range []string{`{"action": "accept", "src": ["*"]}`, `{"action": "accept", "src": ["*"], "dst": []}`, `null`} {
+		if l := lower(t, `{"acls": [`+acl+`]}`); l.Refused() {
+			t.Errorf("%s: refused: %+v", acl, l.Refusals)
+		}
+	}
 }
 
 func FuzzLower(f *testing.F) {

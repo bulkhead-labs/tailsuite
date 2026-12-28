@@ -4,7 +4,8 @@ Status: **accepted** (2026-12-28). Built in #141. Amends
 [0016](0016-engine-interface-capabilities.md) (the row for grants, ACLs and
 ports), [0025](0025-headscale-engine.md) and
 [0043](0043-tailscale-engine-and-cleanup.md) (what refuses a run),
-[0050](0050-the-headline.md) (a grant of `0-65535` is unclear) and
+[0046](0046-journey-suite-and-ci-triggers.md) (what the nightly and branch jobs
+run), [0050](0050-the-headline.md) (a grant of `0-65535` is unclear) and
 [0054](0054-the-matrix-on-the-page.md) (what the one reader takes).
 
 ## Context
@@ -82,7 +83,7 @@ Tailscale's service does with a form.
 ## What refuses a run
 
 headscale's answers are from `headscale policy check`, 0.29.6, 2026-12-28.
-`TestPortForms` logs Tailscale's answers to the same rules when it runs there.
+`TestPortFormsRefused` logs Tailscale's answers to the same rules when it runs.
 
 | Written | headscale takes | headscale rejects |
 |---|---|---|
@@ -93,7 +94,11 @@ headscale's answers are from `headscale policy check`, 0.29.6, 2026-12-28.
 | Ports on a protocol that takes none | Grants: `icmp:80`, `gre:80`, `47:80`, `16:1-65535` | ACLs: `icmp` with `host:80`, `gre` with `host:1-65535` |
 | An ACL's `proto` | `""`, `TCP`, `06`, `fc`, `ipv6-icmp` | `0`, `256`, `*`, `quic`, `null` |
 | An ACL's ports | `0-90`, `0-65535`, `80--90`, `+80`, `080` | `0`, `80-`, `-80`, `90-80`, `65536`, `80,`, `,80`, `"80, 443"`, `*,80`, `80,*`, `http`, none |
-| Nothing there | An ACL with `"dst": null` | A grant with neither `ip` nor `app`; `"ip": []`, `"app": {}` or `"ip": null`; a `null` in `ip` or `dst` |
+| Nothing there | An ACL with `"dst": null` | A grant with neither `ip` nor `app`: `"ip": []` or `"app": {}` alone; `"ip": null`; a `null` in a grant's `ip` or an ACL's `dst` |
+
+**Three rules with nothing in them aren't refused**: an ACL with no `dst`, one
+with `"dst": []`, and an ACL that is itself `null`. headscale takes all three.
+Such a rule opens nothing, and has no port or protocol to read.
 
 **Some of these Tailscale may well take**: its parser lowercases a protocol, so
 `TCP:80` is one. A refusal says only that the docs give no such form, never
@@ -110,6 +115,19 @@ that Tailscale refuses it.
 - **Each closed port has two positive controls**, over the same protocol: the
   control node reaches it, and the target reaches its own listener. A closed
   ping is the one from the target back to each source, which no rule allows.
+- **One odd answer costs one case.** A form that the control plane rejects, or
+  that opens nothing, is reported, and its traffic left out. What a round can't
+  settle (a policy that isn't saved or never arrives, a tunnel that never comes
+  up, a lost result, a positive control that isn't answered) is tried once more,
+  alone, after every round, and **fails if it isn't settled then**. Each step
+  gets at most its share of the time left. Unit tests check this on a fake
+  engine that answers oddly.
+- **Traffic is judged only while the target's filter holds the round's own
+  marker**, before the probes and after them. If the wait for the lab to be ready
+  runs out, a case can still pass: the target and its source must both hold the
+  policy, and every probe and control must do as it should.
+- **The refused rules are asked about on a tailnet of their own on Tailscale**
+  (`TestPortFormsRefused`), and before the cases on headscale.
 - **The table can fail.** With seven of its entries changed, the five that
   stated something false each failed, and the true one still passed. The
   seventh was a protocol headscale doesn't know: it was reported, and the other

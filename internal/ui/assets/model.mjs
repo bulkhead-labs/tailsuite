@@ -3,7 +3,7 @@
 // the same thing. Verdicts are held, failed or untested (UNKNOWN, REFUSED,
 // skipped, waiting); nothing unproven ever becomes held (0001).
 import {
-  CAUSE, MEANING, protocols, onWords, up, unique, andList, stop, capFirst,
+  CAUSE, MEANING, protocols, protoName, onWords, up, unique, andList, stop, capFirst,
   ruleAt, portLabel, untested, sideSelector,
 } from "./words.mjs";
 
@@ -115,12 +115,12 @@ export function rulePorts(r) {
 function portCovers(p, t) {
   if (p === "*") return true;
   if (p === "app") return false;
-  const ps = protocols(t).map((x) => x.toLowerCase());
+  const ps = protocols(t).map(protoName).filter(Boolean);
   const i = p.indexOf(":");
   let spec = p;
   if (i >= 0) {
-    const proto = p.slice(0, i).toLowerCase();
-    if (!ps.includes(proto)) return false;
+    const proto = protoName(p.slice(0, i));
+    if (!proto || !ps.includes(proto)) return false;
     spec = p.slice(i + 1);
   }
   if (spec === "*") return true;
@@ -132,51 +132,78 @@ function portCovers(p, t) {
   return /^\d+$/.test(spec) && spec === String(t.port);
 }
 
-// ruleCoversTest says whether one of a rule's ports covers a test's port
-// and protocols.
+// ruleCoversTest says whether a rule covers a test's port and protocols:
+// an ACL's proto (none means TCP and UDP both, as Tailscale reads it), and
+// a grant port's own protocol prefix. A protocol the planner can't read
+// covers nothing the page can vouch for.
 export function ruleCoversTest(r, t) {
+  const rp = protoName(r.proto);
+  if (rp === null) return false;
+  const ps = protocols(t).map(protoName).filter(Boolean);
+  if (rp) {
+    if (!ps.includes(rp)) return false;
+  } else if (!ps.some((p) => p === "tcp" || p === "udp")) {
+    return false;
+  }
   return rulePorts(r).some((p) => portCovers(p, t));
 }
 
-// portSpecsOverlap says whether two port specs ("80", "8000-9000", "*")
-// share a port.
-function portSpecsOverlap(a, b) {
-  if (a === "*" || b === "*") return true;
+// portSpecCovers says whether port spec a ("80", "8000-9000", "*") covers
+// every port of spec b.
+function portSpecCovers(a, b) {
+  if (a === "*") return true;
+  if (b === "*") return false;
   const ra = /^(\d+)-(\d+)$/.exec(a);
   const rb = /^(\d+)-(\d+)$/.exec(b);
-  if (!ra && !rb) return a === b;
   const alo = ra ? Number(ra[1]) : Number(a), ahi = ra ? Number(ra[2]) : Number(a);
   const blo = rb ? Number(rb[1]) : Number(b), bhi = rb ? Number(rb[2]) : Number(b);
-  return alo <= bhi && blo <= ahi;
+  if (!Number.isFinite(alo) || !Number.isFinite(blo)) return a === b;
+  return alo <= blo && ahi >= bhi;
 }
 
 // specCoversPolicy says whether one port spec of a rule covers a
-// policy-only port entry ({port, except}): the port range overlaps and
-// the protocol covers what remains of the policy port.
-function specCoversPolicy(spec, pp) {
+// policy-only port entry ({port, except}): the port range covers the
+// policy port and the protocol covers what remains of it. rproto is the
+// rule's own protocol (an ACL's), already read by protoName.
+function specCoversPolicy(spec, pp, rproto) {
   const p = pp.port;
   if (spec === "app" || p === "app") return spec === p;
-  if (spec === "*" || p === "*") return true;
+  if (spec === "*") return true;
+  if (p === "*") return false;
   let rp = "", rs = spec;
   const ri = spec.indexOf(":");
-  if (ri >= 0) { rp = spec.slice(0, ri).toLowerCase(); rs = spec.slice(ri + 1); }
+  if (ri >= 0) {
+    const n = protoName(spec.slice(0, ri));
+    if (n === null) return false;
+    if (n) rp = n;
+    rs = spec.slice(ri + 1);
+  }
+  if (!rp) rp = rproto;
   let pp0 = "", ps = p;
   const pi = p.indexOf(":");
-  if (pi >= 0) { pp0 = p.slice(0, pi).toLowerCase(); ps = p.slice(pi + 1); }
+  if (pi >= 0) {
+    const n = protoName(p.slice(0, pi));
+    if (n === null) return false;
+    pp0 = n;
+    ps = p.slice(pi + 1);
+  }
   if (rp && pp0 && rp !== pp0) return false;
   if (!pp0) {
     if (pp.except) {
-      if (rp && pp.except.includes(rp)) return false;
+      const ex = pp.except.map(protoName).filter(Boolean);
+      if (rp && ex.includes(rp)) return false;
     } else if (rp) {
       return false;
     }
   }
-  return portSpecsOverlap(rs, ps);
+  return portSpecCovers(rs, ps);
 }
 
 // ruleCoversPolicyPort says whether a rule covers a policy-only port.
 function ruleCoversPolicyPort(r, pp) {
-  return rulePorts(r).some((spec) => specCoversPolicy(spec, pp));
+  const rp = protoName(r.proto);
+  if (rp === null) return false;
+  return rulePorts(r).some((spec) => specCoversPolicy(spec, pp, rp));
 }
 
 // allowedBy is the rules that let from reach to on what t asserts.
@@ -506,7 +533,10 @@ export function policyOnly(view, list) {
     const seen = new Set();
     for (const r of list) {
       if (r.loose || r.from !== path.from || r.to !== path.to) continue;
-      for (const proto of protocols(r.test)) seen.add(proto.toLowerCase() + ":" + r.test.port);
+      for (const proto of protocols(r.test)) {
+        const p = protoName(proto);
+        if (p) seen.add(p + ":" + r.test.port);
+      }
     }
     for (const p of untested(path.ports || [], seen)) {
       const rules = (path.rules || [])

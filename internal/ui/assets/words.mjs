@@ -32,6 +32,26 @@ export const andList = (xs) => (xs.length < 2 ? xs.join("") : xs.slice(0, -1).jo
 export const stop = (s) => String(s || "").replace(/\.$/, "");
 export const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 
+// The protocols the planner knows by name (internal/model/policy).
+const NAMED_PROTOCOLS = new Set(["tcp", "udp", "icmp", "igmp", "ipv4", "ip-in-ip", "egp", "igp", "gre", "esp", "ah", "sctp"]);
+
+// protoName reads a protocol as the planner does: "tcp", "udp", another
+// name it knows, or its IANA number 1 to 255; "" when none is given;
+// null when it isn't one the planner can read, so the page can't claim it.
+export function protoName(p) {
+  if (p === undefined || p === null) return "";
+  const s = String(p).trim().toLowerCase();
+  if (!s) return "";
+  if (s === "6") return "tcp";
+  if (s === "17") return "udp";
+  if (NAMED_PROTOCOLS.has(s)) return s;
+  if (/^\d+$/.test(s)) {
+    const n = Number(s);
+    if (n >= 1 && n <= 255) return s;
+  }
+  return null;
+}
+
 // protocols is what a test asserts: its own list, or TCP.
 export function protocols(t) {
   return t.protocols && t.protocols.length > 0 ? t.protocols : ["tcp"];
@@ -59,8 +79,9 @@ export function portLabel(o) {
   if (p === "app") return "an app capability";
   if (p === "*") return "every port";
   const i = p.indexOf(":");
-  if (i < 0) return o.except ? `protocols other than ${o.except.map((x) => x.toUpperCase()).join(" and ")} on ${p}` : "any protocol on " + p;
-  const proto = p.slice(0, i).toUpperCase(), port = p.slice(i + 1);
+  if (i < 0) return o.except ? `protocols other than ${o.except.map((x) => up(protoName(x) || x)).join(" and ")} on ${p}` : "any protocol on " + p;
+  const raw = p.slice(0, i), port = p.slice(i + 1);
+  const proto = up(protoName(raw) || raw);
   return proto + " " + (port === "*" ? "every port" : port);
 }
 
@@ -70,15 +91,18 @@ export function shortPort(o) {
   if (p === "*") return "all";
   const i = p.indexOf(":");
   if (i < 0) return p === "app" ? p : (o.except ? "other " : "any ") + p;
-  return p.slice(0, i).toUpperCase() + " " + (p.slice(i + 1) === "*" ? "all" : p.slice(i + 1));
+  const raw = p.slice(0, i);
+  return up(protoName(raw) || raw) + " " + (p.slice(i + 1) === "*" ? "all" : p.slice(i + 1));
 }
 
 const list = (xs, all) => xs.map((x) => (x === "*" ? all : x)).join(", ");
 
-// ruleSays is a rule in a sentence: who may reach what, on which ports.
+// ruleSays is a rule in a sentence: who may reach what, on which ports,
+// over an ACL's protocol when it names one.
 export function ruleSays(r) {
   const on = r.ports && r.ports.length ? " on " + r.ports.map((p) => portLabel({ port: p })).join(", ") : "";
-  return `${list(r.src, "anyone")} can reach ${list(r.dst, "anything")}${on}.`;
+  const over = r.proto ? " over " + up(protoName(r.proto) || r.proto) : "";
+  return `${list(r.src, "anyone")} can reach ${list(r.dst, "anything")}${over}${on}.`;
 }
 
 // ruleRef names a rule in a sentence: its author's words, or what it says.
@@ -101,7 +125,10 @@ export function probed(from, to, run) {
   for (const t of (run && run.tests) || []) {
     if (t.skipped) continue;
     if (!(t.pairs || []).some((p) => p.from === from && p.to === to && (p.result === "PASS" || p.result === "FAIL"))) continue;
-    for (const proto of protocols(t)) seen.add(proto + ":" + t.port);
+    for (const proto of protocols(t)) {
+      const p = protoName(proto);
+      if (p) seen.add(p + ":" + t.port);
+    }
   }
   return seen;
 }
@@ -116,7 +143,8 @@ export function untested(ports, seen) {
     const n = i < 0 ? p : p.slice(i + 1);
     if (!/^\d+$/.test(n)) { out.push({ port: p }); continue; }
     if (i >= 0) {
-      if (!seen.has(p.slice(0, i).toLowerCase() + ":" + n)) out.push({ port: p });
+      const proto = protoName(p.slice(0, i)) || p.slice(0, i).toLowerCase();
+      if (!seen.has(proto + ":" + n)) out.push({ port: p });
       continue;
     }
     const done = ["tcp", "udp"].filter((x) => seen.has(x + ":" + n));
@@ -257,7 +285,7 @@ export const CAUSE = {
           const how = x.change === "can't reproduce" ? `can only copy ${ruleRef(rule)} approximately` : `can't copy ${ruleRef(rule)}`;
           return `This lab runs on ${r.engine}, which ${how}, because it uses ${CAPABILITY[x.capability] || x.capability}. That rule could change what ${row.from} can reach on ${row.to}, so the lab's answer might not match your real tailnet.`;
         }
-        return `This lab runs on ${r.engine}, which ${p.s}, which this needs.`;
+        return `This lab runs on ${r.engine}. It ${p.s}, which this needs.`;
       }
       const rulesCount = phrases.filter((p) => p.rule).length;
       const saying = phrases.map((p, i) => (i === 0 ? p.s : `it also ${p.s}`)).join("; ");

@@ -3,6 +3,8 @@ package ui
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -112,6 +114,54 @@ func TestWithSuitePlansTestsOrRecordsProblems(t *testing.T) {
 	got = v.WithSuite(nil, errors.New("could not lower"))
 	if len(got.Problems) != 1 || got.Problems[0] != "could not lower" {
 		t.Errorf("plain problem = %v", got.Problems)
+	}
+}
+
+// An ACL's protocol is carried into its view rule and its path ports,
+// read as the planner reads it: none means TCP and UDP both, "6" is TCP,
+// and an unreadable value is kept as written so the page claims nothing.
+func TestTheViewCarriesAnACLsProtocol(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("policy.hujson", `{
+		"acls": [
+			{"action": "accept", "proto": "udp", "src": ["laptop"], "dst": ["db:5432"]},
+			{"action": "accept", "src": ["laptop"], "dst": ["db:22"]},
+			{"action": "accept", "proto": "6", "src": ["db"], "dst": ["laptop:80"]},
+			{"action": "accept", "proto": "quic", "src": ["db"], "dst": ["laptop:443"]}
+		]
+	}`)
+	write("lab.yaml", `version: 1
+devices:
+  laptop: { user: alice@example.com }
+  db: { user: bob@example.com }
+`)
+	p, err := project.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := NewView(p)
+	if len(v.Rules) != 4 {
+		t.Fatalf("rules = %+v, want the policy's four ACLs", v.Rules)
+	}
+	for i, want := range []string{"udp", "", "6", "quic"} {
+		if got := v.Rules[i].Proto; got != want {
+			t.Errorf("%s proto = %q, want %q", v.Rules[i].ID, got, want)
+		}
+	}
+	want := []Path{
+		{From: "db", To: "laptop", Ports: []string{"quic:443", "tcp:80"}, Rules: []string{"acl 3", "acl 4"}},
+		{From: "laptop", To: "db", Ports: []string{"22", "udp:5432"}, Rules: []string{"acl 1", "acl 2"}},
+	}
+	if !slices.EqualFunc(v.Paths, want, func(a, b Path) bool {
+		return a.From == b.From && a.To == b.To && slices.Equal(a.Ports, b.Ports) && slices.Equal(a.Rules, b.Rules)
+	}) {
+		t.Errorf("paths = %+v, want %+v", v.Paths, want)
 	}
 }
 

@@ -7,8 +7,8 @@
 import { h } from "./vendor/preact.mjs";
 import { useEffect, useRef } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
-import { rulesFor, whyFor, refusalOf } from "./model.mjs";
-import { up, ruleSays } from "./words.mjs";
+import { rulesFor, whyFor, refusalOf, ruleCoversTest } from "./model.mjs";
+import { up, ruleSays, protocols, protoName } from "./words.mjs";
 
 const html = htm.bind(h);
 
@@ -188,8 +188,13 @@ export function cellSays(view, cell, rows) {
     rules = covering.length
       ? { label: "Rules that allow it:", rules: covering }
       : { label: "No rule on the page explains it.", rules: [] };
-    refusedTest = (rows || []).some((r) =>
-      r && r.from === from && r.to === to && Number(r.port) === port && r.causeCode === "engine");
+    const cellProto = protoName(protocol) || protocol;
+    refusedTest = (rows || []).some((r) => {
+      if (!r || r.from !== from || r.to !== to || Number(r.port) !== port || r.causeCode !== "engine") return false;
+      const rps = (Array.isArray(r.protocols) && r.protocols.length ? r.protocols : protocols(r.test || {}))
+        .map(protoName).filter(Boolean);
+      return rps.includes(cellProto);
+    });
   } else if (state === "closed") {
     const ctl = cell.control && cell.control.alive ? cell.control : null;
     let s = `${from} couldn't reach ${to} on ${up(protocol)} ${port}. ${to}'s filter lets nothing from ${from} in on that port`;
@@ -206,7 +211,14 @@ export function cellSays(view, cell, rows) {
     } else {
       rules = { label: "No rule on the page allows it.", rules: [] };
       const other = rulesFor(view, from, to).filter((r) => !covering.some((c) => c.id === r.id));
-      if (other.length) otherRules = { label: `Rules for ${from} and ${to} on other ports:`, rules: other };
+      if (other.length) {
+        const onPort = (r) => ruleCoversTest(r, { port, protocols: ["tcp"] }) ||
+          ruleCoversTest(r, { port, protocols: ["udp"] });
+        const same = other.filter(onPort).length;
+        const where = same === 0 ? "on other ports:"
+          : same === other.length ? "on other protocols:" : "on other ports or protocols:";
+        otherRules = { label: `Rules for ${from} and ${to} ${where}`, rules: other };
+      }
     }
   } else {
     why = causeOfCell(cell, view);

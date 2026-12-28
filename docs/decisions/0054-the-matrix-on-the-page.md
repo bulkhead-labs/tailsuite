@@ -18,8 +18,11 @@ section. Points [0050](0050-the-headline.md) at it. Reads [0048](0048-matrix-run
 
 The page has one new section, **What can reach what**: a table with a row for
 each device and a column for each port `lab.yaml` declares. It is drawn from
-the run's `matrix`, already sent in the `results` event; no Go, API or JSON
-change.
+the run's `matrix`, already sent in the `results` event; the run's JSON and
+the API don't change. The view's rule gains an ACL's `proto` (as written), and
+an ACL's path ports carry its protocol like a grant's, so the page matches
+rules and test rows to a path by port **and** protocol; a protocol the
+planner can't read (`internal/model/policy`) matches nothing the page claims.
 
 ### Cells and the section
 
@@ -58,17 +61,20 @@ picking it again closes it.
   target itself).
 - **Not tested**: the lab can't say whether the path is open or closed, then
   the cause's title, text and what would prove it.
-- **The rules** for the pair and port come under the traffic. "Not tested"
-  never says "No rule allows it": that would read as closed.
+- **The rules** for the pair, port and protocol come under the traffic,
+  worded with an ACL's protocol too. "Not tested" never says "No rule allows
+  it": that would read as closed.
 - **Technical detail**, collapsed, is the cell's raw `state`, `reason`,
   `outcome` and `control`; the page parses none of it.
-- **An open cell whose own test is REFUSED** says a test needs an exact copy
-  of the policy, and an open path needs only the traffic that got through
-  (0048).
-- **The panel is always in the page** with the table, `aria-live="polite"`.
-  Picking a cell scrolls the panel into view and leaves the focus on the cell.
-  A picked cell stays picked across new results by its key, and the panel
-  closes if the key is gone.
+- **An open cell whose own test is REFUSED** (same devices, port and
+  protocol) says a test needs an exact copy of the policy, and an open path
+  needs only the traffic that got through (0048). A test of another protocol
+  isn't that test.
+- **The panel is always in the page** with the table, `aria-live="polite"`,
+  rendered plainly while empty (no border or padding), never `display: none`.
+  Picking a cell scrolls the panel into view and leaves the focus on the
+  cell. A picked cell stays picked across new results by its key, and the
+  panel closes if the key is gone.
 - **The table scrolls in its own box**, with the device column sticky and a
   matching `scroll-padding-left`, so a focused cell is never hidden behind it.
   The page itself never scrolls sideways. Column names are the terminal's
@@ -88,7 +94,10 @@ picking it again closes it.
 - **`TestMatrixOnThePage`** reads both templates in a browser: the 12
   positions on `startup` (3 open, 4 closed, 2 not tested, 3 same device) and
   the 9 open on `wide-open`, every no-table state, each cause, picking a cell,
-  keyboard and phone width in light and dark, and TCP and UDP on one port.
+  keyboard and phone width in light and dark, TCP and UDP on one port, rules
+  and REFUSED-test notes matched by protocol, and no console error on either
+  template's two pages. `TestTheViewCarriesAnACLsProtocol` pins the ACL's
+  `proto` and decoded path ports in the view.
 - **The six faults planted** were each caught by that test: REFUSED shown as
   closed; a missing cell shown as closed; an unknown state shown as open; the
   last table kept after a one-test run; the older label dropped; two protocols

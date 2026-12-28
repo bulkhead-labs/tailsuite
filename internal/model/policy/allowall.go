@@ -251,6 +251,12 @@ func readPorts(s string) (portRange, bool) {
 	return portRange{int(first), int(last)}, true
 }
 
+// ProtocolName is a rule's protocol as the planner reads it: tcp, udp,
+// another protocol Tailscale's docs name, or "" when the rule gives none.
+// A protocol can also be its IANA number, 1 to 255, returned as written;
+// ok is false when it isn't one the planner can read.
+func ProtocolName(p string) (string, bool) { return protocolName(p) }
+
 // protocolName is tcp, udp, another protocol Tailscale's docs name, or ""
 // when the rule gives none. A protocol can also be its IANA number, 1 to 255.
 func protocolName(p string) (string, bool) {

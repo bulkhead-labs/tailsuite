@@ -303,9 +303,14 @@ event. Only the exact states `open` and `closed` show as open or closed;
 every other state, an unknown one, or a missing cell reads **not tested**,
 with its cause. Open and closed use only text colors, and each carries its
 word beside a distinct mark; a device on both sides is a dash. Picking a cell
-opens a panel with the traffic, the rules for that pair and port, the cause
-for "not tested", any note that the cell's own test is REFUSED, and collapsed
-technical detail. The section shows no table before a run, when a run left
+fills a panel that stays in the page with the table, with the traffic, the
+rules for that pair, port and protocol, the cause for "not tested", any note
+that the cell's own test (same devices, port and protocol) is REFUSED, and
+collapsed technical detail. The view's rules carry an ACL's `proto`, and a
+grant's port specs and numeric protocol values (`6` is TCP, `17` is UDP) are
+read as the planner reads them; a protocol the planner can't read matches
+nothing the page claims. A rule or test row is never matched to a path of
+another protocol. The section shows no table before a run, when a run left
 the matrix out, with no `matrix` key, or with no cells; a skipped run never
 keeps the last full table. An older result while a run is on, failed or
 stopped is labelled, as is a disconnected page. The table scrolls in its own

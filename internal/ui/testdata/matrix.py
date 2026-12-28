@@ -117,6 +117,15 @@ def cell_in_run(run, key):
     raise KeyError(key)
 
 
+def test_in_run(run, from_, port):
+    for t in run["tests"]:
+        if t.get("port") != port:
+            continue
+        if t.get("from") == from_ or any(p.get("from") == from_ for p in t.get("pairs") or []):
+            return t
+    raise KeyError((from_, port))
+
+
 def cell_states(page):
     return page.evaluate("""() => {
         const out = {};
@@ -165,6 +174,8 @@ def check_table(page, template, expected, what):
     check(page.locator(".mx-table caption").count() == 1, "%s: %s: no caption" % (template, what))
     check(page.locator('.mx-table th[scope="row"]').count() == 4, "%s: %s: row headers" % (template, what))
     check(page.locator('.mx-table th[scope="col"]').count() == 4, "%s: %s: column headers" % (template, what))
+    check(page.locator('.mx-panel[aria-live="polite"]').count() == 1,
+          "%s: %s: the live panel isn't in the page" % (template, what))
     check("Open: traffic got through. Closed: blocked, and the lab proved it was the policy. "
           "Not tested: the lab couldn't prove either. Only ports lab.yaml declares are here."
           in page.locator(".mx-key").inner_text(), "%s: %s: the key" % (template, what))
@@ -194,7 +205,7 @@ def fresh_checks(page, template):
     check(not_yet in page.locator(".mx-sec").inner_text(), "%s fresh: failed text" % template)
 
 
-def picking_checks(page):
+def picking_checks(page, template, base):
     # An open cell: the traffic, the rules, the technical detail.
     page.locator('button[data-cell="laptop>server:80/tcp"]').click()
     expect(page.locator(".mx-panel-in")).to_be_visible()
@@ -210,10 +221,21 @@ def picking_checks(page):
     page.locator(".mx-panel details.mx-tech summary").click()
     tech = json.loads(page.locator(".mx-panel details.mx-tech pre").inner_text())
     check(tech.get("state") == "open", "open technical detail: %r" % tech)
-    # Picking it again closes the panel.
+    # Picking it again closes the panel, and the live region stays in
+    # the page while empty.
     btn.click()
     check(page.locator(".mx-panel-in").count() == 0, "picking a cell again didn't close the panel")
     check(btn.get_attribute("aria-pressed") == "false", "unpicked cell aria-pressed")
+    panel = page.evaluate("""() => {
+        const p = document.querySelector('.mx-panel');
+        if (!p) return {ok: false};
+        const s = getComputedStyle(p);
+        return {ok: true, display: s.display, padding: s.paddingTop,
+                border: s.borderTopWidth, text: p.innerText.trim()};
+    }""")
+    check(panel.get("ok") and panel.get("display") != "none" and panel.get("padding") == "0px"
+          and panel.get("border") == "0px" and panel.get("text") == "",
+          "the empty live region isn't rendered plainly: %r" % panel)
 
     # Open without HTTP phrasing.
     page.locator('button[data-cell="server>db:5432/tcp"]').click()
@@ -248,13 +270,28 @@ def picking_checks(page):
     page.locator('button[data-cell="laptop>server:9000/tcp"]').click()
 
     # An open cell whose own test is REFUSED says so.
-    page.locator('button[data-cell="bobs-laptop>server:80/tcp"]').click()
+    bobs = page.locator('button[data-cell="bobs-laptop>server:80/tcp"]')
+    bobs.click()
     expect(page.locator(".mx-panel-in")).to_be_visible()
     txt = page.locator(".mx-panel").inner_text()
     check("A test of this path isn't proven: a test needs an exact copy of the policy, "
           "and an open path needs only the traffic that got through." in txt, "unproven test note: %r" % txt)
     check("Rules that allow it:" in txt and "grant 1" in txt, "unproven test note rules: %r" % txt)
-    page.locator('button[data-cell="bobs-laptop>server:80/tcp"]').click()
+    bobs.click()
+
+    # A test row of another protocol is not a test of this path: the
+    # same REFUSED row as UDP leaves no note on the TCP cell.
+    run = copy.deepcopy(base)
+    test_in_run(run, "bobs-laptop", 80)["protocols"] = ["udp"]
+    show(page, template, run)
+    bobs.click()
+    expect(page.locator(".mx-panel-in")).to_be_visible()
+    txt = page.locator(".mx-panel").inner_text()
+    check("Rules that allow it:" in txt and "grant 1" in txt, "UDP row open rules: %r" % txt)
+    check("A test of this path isn't proven" not in txt,
+          "a UDP test was matched to a TCP path: %r" % txt)
+    bobs.click()
+    show(page, template, base)
 
     # A picked cell stays picked when new results arrive, and shows the new result.
     page.locator('button[data-cell="laptop>server:80/tcp"]').click()
@@ -362,6 +399,8 @@ def cause_checks(page, template, base):
 def evaluate_checks(page):
     res = page.evaluate("""async () => {
       const m = await import('/matrix.mjs');
+      const w = await import('/words.mjs');
+      const { ruleCoversTest, rulesFor, policyOnly } = await import('/model.mjs');
       const view = {
         devices: [{name: 'a'}, {name: 'b'}],
         rules: [
@@ -375,6 +414,38 @@ def evaluate_checks(page):
         {from: 'a', to: 'b', port: 53, protocol: 'tcp', probe: 'tcp', state: 'open'},
         {from: 'a', to: 'b', port: 53, protocol: 'udp', probe: 'udp', state: 'closed'},
       ]}});
+      const pv = {
+        devices: [{name: 'a'}, {name: 'b'}],
+        rules: [
+          {id: 'grant 1', pointer: '/grants/0', src: ['*'], dst: ['*'], ports: ['tcp:80']},
+          {id: 'grant 2', pointer: '/grants/1', src: ['*'], dst: ['*'], ports: ['udp:53']},
+          {id: 'grant 3', pointer: '/grants/2', src: ['*'], dst: ['*'], ports: ['17:*']},
+          {id: 'grant 4', pointer: '/grants/3', src: ['*'], dst: ['*'], ports: ['8080']},
+          {id: 'acl 1', pointer: '/acls/0', src: ['a'], dst: ['b:53'], proto: 'udp'},
+          {id: 'acl 2', pointer: '/acls/1', src: ['a'], dst: ['b:80']},
+          {id: 'acl 3', pointer: '/acls/2', src: ['a'], dst: ['b:80'], proto: '6'},
+          {id: 'acl 4', pointer: '/acls/3', src: ['a'], dst: ['b:80'], proto: 'quic'},
+        ],
+        paths: [{from: 'a', to: 'b', ports: ['tcp:80', 'udp:53', '8080', '8081'],
+                 rules: ['grant 1', 'grant 2', 'grant 3', 'grant 4', 'acl 1', 'acl 2', 'acl 3', 'acl 4']}],
+      };
+      const ids = (port, protocol) => rulesFor(pv, 'a', 'b', {port, protocols: [protocol]}).map(r => r.id).sort();
+      const aclView = {
+        devices: [{name: 'a'}, {name: 'b'}],
+        rules: [{id: 'acl 1', pointer: '/acls/0', src: ['a'], dst: ['b:53'], proto: 'udp'}],
+        paths: [{from: 'a', to: 'b', ports: ['udp:53'], rules: ['acl 1']}],
+      };
+      const aclOpen = m.cellSays(aclView, cell({port: 53, protocol: 'tcp', state: 'open'}), []);
+      const aclClosed = m.cellSays(aclView, cell({port: 53, protocol: 'tcp', state: 'closed', control: {from: 'a', alive: true}}), []);
+      const aclUdp = m.cellSays(aclView, cell({port: 53, protocol: 'udp', state: 'open'}), []);
+      const note = (ps) => m.cellSays(view, cell({state: 'open'}),
+        [{from: 'a', to: 'b', port: 80, causeCode: 'engine', protocols: ps}]).refusedTest;
+      const po = policyOnly({
+        devices: [{name: 'a'}, {name: 'b'}],
+        rules: [{id: 'acl 1', src: ['a'], dst: ['b:5432'], proto: 'udp'}],
+        paths: [{from: 'a', to: 'b', ports: ['udp:5432'], rules: ['acl 1']}],
+      }, [{loose: false, from: 'a', to: 'b', deny: false, test: {port: 5432, protocols: ['tcp']},
+           testId: 't0', state: 'held', verdict: 'held'}]);
       return {
         open: m.cellSays(view, cell({state: 'open'}), []),
         openNoRule: m.cellSays(view, cell({state: 'open', port: 999}), []),
@@ -384,6 +455,28 @@ def evaluate_checks(page):
         untestedNone: m.cellSays(view, cell({state: 'UNKNOWN', cause: 'moved', port: 999}), []),
         tcpudp: {kind: tu.kind, cols: tu.cols.map(c => c.key),
                  rows: tu.rows.map(r => [r.name, r.cells.map(c => c.state)])},
+        proto: {
+          tcp80: ids(80, 'tcp'),
+          udp53: ids(53, 'udp'),
+          tcp53: ids(53, 'tcp'),
+          udp80: ids(80, 'udp'),
+          udp8081: ids(8081, 'udp'),
+          bare8080: ids(8080, 'tcp'),
+          aclOpenRules: aclOpen.rules,
+          aclClosedRules: aclClosed.rules,
+          aclClosedOther: aclClosed.otherRules,
+          aclUdpRules: aclUdp.rules,
+          aclSays: w.ruleSays({id: 'acl 1', src: ['a'], dst: ['b:53'], proto: 'udp'}),
+          numericPort: w.portLabel({port: '17:53'}),
+          numericRule: ruleCoversTest({id: 'g', ports: ['6:80']}, {port: 80, protocols: ['tcp']}),
+          udpRuleTcp: ruleCoversTest({id: 'g', ports: ['udp:53']}, {port: 53, protocols: ['tcp']}),
+          noProtoUdp: ruleCoversTest({id: 'acl', dst: ['b:53']}, {port: 53, protocols: ['udp']}),
+          quicTcp: ruleCoversTest({id: 'acl', dst: ['b:80'], proto: 'quic'}, {port: 80, protocols: ['tcp']}),
+          noteUdp: note(['udp']),
+          noteTcp: note(['tcp']),
+          noteBoth: note(['tcp', 'udp']),
+          po: po.map(x => [x.port.port, x.rules.map(r => r.id)]),
+        },
       };
     }""")
     check(res["open"]["rules"]["label"] == "Rules that allow it:", "evaluate open rules label")
@@ -405,6 +498,31 @@ def evaluate_checks(page):
     rows = dict(res["tcpudp"]["rows"])
     check(rows.get("a") == ["open", "closed"] and rows.get("b") == ["self", "self"],
           "evaluate tcp/udp states: %r" % rows)
+    pr = res["proto"]
+    check(pr["tcp80"] == ["acl 2", "acl 3", "grant 1"], "evaluate tcp 80 rules: %r" % pr["tcp80"])
+    check(pr["udp53"] == ["acl 1", "grant 2", "grant 3"], "evaluate udp 53 rules: %r" % pr["udp53"])
+    check(pr["tcp53"] == [], "evaluate tcp 53 rules: %r" % pr["tcp53"])
+    check(pr["udp80"] == ["acl 2", "grant 3"], "evaluate udp 80 rules: %r" % pr["udp80"])
+    check(pr["udp8081"] == ["grant 3"], "evaluate udp 8081 rules: %r" % pr["udp8081"])
+    check(pr["bare8080"] == ["grant 4"], "evaluate bare 8080 rules: %r" % pr["bare8080"])
+    check(pr["aclOpenRules"] == {"label": "No rule on the page explains it.", "rules": []},
+          "a UDP ACL was listed for a TCP path: %r" % (pr["aclOpenRules"],))
+    check(pr["aclClosedRules"]["label"] == "No rule on the page allows it."
+          and pr["aclClosedRules"]["rules"] == [],
+          "a UDP ACL was listed as allowing a closed TCP path: %r" % (pr["aclClosedRules"],))
+    check(pr["aclClosedOther"]["label"] == "Rules for a and b on other protocols:"
+          and [r["id"] for r in pr["aclClosedOther"]["rules"]] == ["acl 1"],
+          "a UDP ACL wasn't listed as another protocol: %r" % (pr["aclClosedOther"],))
+    check(pr["aclUdpRules"]["label"] == "Rules that allow it:"
+          and [r["id"] for r in pr["aclUdpRules"]["rules"]] == ["acl 1"],
+          "a UDP ACL wasn't listed for the UDP path: %r" % (pr["aclUdpRules"],))
+    check(pr["aclSays"] == "a can reach b:53 over UDP.", "ACL rule wording: %r" % pr["aclSays"])
+    check(pr["numericPort"] == "UDP 53", "numeric protocol port wording: %r" % pr["numericPort"])
+    check(pr["numericRule"] and not pr["udpRuleTcp"] and pr["noProtoUdp"] and not pr["quicTcp"],
+          "protocol coverage: %r" % pr)
+    check(not pr["noteUdp"] and pr["noteTcp"] and pr["noteBoth"],
+          "REFUSED test note matched across protocols: %r" % pr)
+    check(pr["po"] == [["udp:5432", ["acl 1"]]], "policy-only UDP port rules: %r" % pr["po"])
 
 
 def color_checks(page, template):
@@ -515,8 +633,15 @@ with sync_playwright() as p:
         # The fresh server: no run yet, first run in progress, stopped, failed.
         fctx = browser.new_context(color_scheme="light", viewport={"width": 1280, "height": 800})
         fpage = fctx.new_page()
+        forigin = urlparse(fresh_link)
+        fexternal, ferrors = [], []
+        fpage.on("request", lambda r: fexternal.append(r.url) if urlparse(r.url).netloc != forigin.netloc else None)
+        fpage.on("console", lambda m: ferrors.append(m.text) if m.type == "error" else None)
+        fpage.on("pageerror", lambda e: ferrors.append(str(e)))
         fpage.goto(fresh_link)
         fresh_checks(fpage, template)
+        check(not fexternal, "%s fresh: requests outside the UI: %s" % (template, fexternal))
+        check(not ferrors, "%s fresh: console errors: %s" % (template, ferrors))
         fctx.close()
 
         ctx = browser.new_context(color_scheme="light", viewport={"width": 1280, "height": 800})
@@ -609,7 +734,7 @@ with sync_playwright() as p:
         show(page, template, base)
 
         if template == "startup":
-            picking_checks(page)
+            picking_checks(page, template, base)
             # The picked cell stays picked across new results and shows the new one.
             changed = copy.deepcopy(base)
             cell_in_run(changed, "laptop>server:80/tcp")["state"] = "closed"
@@ -706,8 +831,7 @@ with sync_playwright() as p:
         check(page.locator(".mx-table").count() == 1, "%s: no table when disconnected" % template)
 
         check(not external, "%s: requests outside the UI: %s" % (template, external))
-        if template == "startup":
-            check(not errors, "%s: console errors: %s" % (template, errors))
+        check(not errors, "%s: console errors: %s" % (template, errors))
         ctx.close()
     browser.close()
 

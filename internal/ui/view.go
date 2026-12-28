@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
@@ -51,6 +52,9 @@ type Rule struct {
 	Dst     []string `json:"dst"`
 	// Ports are a grant's; an ACL's are in its Dst, as host:port.
 	Ports []string `json:"ports,omitempty"`
+	// Proto is an ACL's protocol, as written: empty means TCP and UDP both,
+	// "6" is TCP and "17" is UDP. A grant's protocols are in its Ports.
+	Proto string `json:"proto,omitempty"`
 	// Missing says, per entry, why the map can't draw it, such as an IP
 	// set that names no lab device.
 	Missing []string `json:"missing,omitempty"`
@@ -103,12 +107,12 @@ func NewView(p *project.Project) View {
 	}
 	r := suite.NewResolver(p.Tailnet)
 	paths := map[suite.Pair]*Path{}
-	newRule := func(id, ptr string, src, dst, ports []string) *Rule {
+	newRule := func(id, ptr string, src, dst, ports []string, proto string) *Rule {
 		file, ok := p.Tailnet.Policy.FilePointer(ptr)
 		if !ok {
 			file = ptr
 		}
-		return &Rule{ID: id, Pointer: ptr, Comment: p.Tailnet.Policy.Comment(file), Src: src, Dst: dst, Ports: ports}
+		return &Rule{ID: id, Pointer: ptr, Comment: p.Tailnet.Policy.Comment(file), Src: src, Dst: dst, Ports: ports, Proto: proto}
 	}
 	resolve := func(rule *Rule, id string) (suite.Match, bool) {
 		m, err := r.Resolve(id)
@@ -153,7 +157,7 @@ func NewView(p *project.Project) View {
 		if len(g.App) > 0 && len(ports) == 0 {
 			ports = []string{"app"}
 		}
-		rule := newRule(fmt.Sprintf("grant %d", i+1), fmt.Sprintf("/grants/%d", i), g.Src, g.Dst, ports)
+		rule := newRule(fmt.Sprintf("grant %d", i+1), fmt.Sprintf("/grants/%d", i), g.Src, g.Dst, ports, "")
 		for _, d := range g.Dst {
 			add(rule, g.Src, d, ports)
 		}
@@ -165,12 +169,21 @@ func NewView(p *project.Project) View {
 		}
 		srcs := append(slices.Clone(a.Src), a.Users...)
 		dsts := append(slices.Clone(a.Dst), a.Ports...)
-		rule := newRule(fmt.Sprintf("acl %d", i+1), fmt.Sprintf("/acls/%d", i), srcs, dsts, nil)
+		rule := newRule(fmt.Sprintf("acl %d", i+1), fmt.Sprintf("/acls/%d", i), srcs, dsts, nil, a.Proto)
+		// Path ports carry an ACL's protocol the way a grant's do: a bare
+		// port means both protocols, "udp:53" only UDP.
+		proto := a.Proto
+		if name, ok := policy.ProtocolName(a.Proto); ok {
+			proto = name
+		}
 		for _, d := range dsts {
 			host, port, ok := cutPort(d)
 			if !ok {
 				rule.Missing = append(rule.Missing, d+" has no port")
 				continue
+			}
+			if proto != "" {
+				port = proto + ":" + port
 			}
 			add(rule, srcs, host, []string{port})
 		}

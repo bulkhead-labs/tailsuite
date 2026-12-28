@@ -34,7 +34,7 @@ Records the implementation choices 0017 left open.
 - **The map before any traffic** (`ui.NewView`) is the lab's devices and
   the paths the policy's grants and accept ACLs name, resolved to lab
   devices with the test suite's resolver, each labelled unverified. An
-  entry that names no lab device (an IP set, `autogroup:internet`) isn't
+  entry that resolves to no lab device (an IP set, `autogroup:internet`) isn't
   drawn, and the page lists it. Nothing here evaluates the policy beyond
   naming the devices a rule mentions.
 - **Results replace the map path by path.** Every pair a test probed is

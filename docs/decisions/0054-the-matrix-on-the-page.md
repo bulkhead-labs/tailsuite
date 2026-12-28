@@ -71,9 +71,11 @@ doesn't change. The page's view gains `reads`, below.
   rule leaves it unread, its `app` included, and a `null` source or destination
   could be any device. A `null` inside an app capability is the app's own to
   read. A `null` `defaultSrcPosture` leaves every rule that falls back to it
-  unread, and is named as that, not as the rule's. An ACL whose action is `null` is listed, since it may accept. The
-  check still tries the ports it can read beside one it can't, because traffic
-  can prove those; the page has only the file, so it says it can't tell.
+  unread, and is named as that, not as the rule's. An ACL whose action is `null`
+  is listed, since it may accept. The check still tries the ports it can read
+  beside one it can't, because traffic can prove those; the page has only the
+  file, so it says it can't tell. The check gives no cause for a `null`
+  `defaultSrcPosture`, `srcPosture` or `via`, which the page leaves unread.
 - **`autogroup:danger-all` as a source is every device**, as 0050 and 0053 read
   it.
 - **"In the policy, with no test" names a rule only when it opens the whole

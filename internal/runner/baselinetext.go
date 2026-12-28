@@ -72,7 +72,11 @@ func wildcardTitle(rules []BaselineRule) string {
 		case r.Result == Finding:
 			var to []string
 			for _, t := range r.reached {
-				to = append(to, fmt.Sprintf("%s on %d", t.To, t.Port))
+				on := strconv.Itoa(t.Port)
+				if t.Protocol == "udp" {
+					on = "UDP " + on
+				}
+				to = append(to, t.To+" on "+on)
 			}
 			found, leads = append(found, ruleTitle(r.Rule)), append(leads, listed(to))
 		case r.Cause == policy.CauseNull:

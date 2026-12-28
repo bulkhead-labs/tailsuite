@@ -4,6 +4,9 @@ package runner
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -363,4 +366,66 @@ func TestAllowAllOpensUDP(t *testing.T) {
 	}
 	says(t, run, "All 10 paths checked are open.", "3 devices. 2 of the open paths reach an admin port (Postgres, 5432).",
 		"This policy is allow-all: grant 1 lets every device reach every other on every port.")
+}
+
+// A * rule that opens only UDP is shown by UDP traffic, and an admin port on
+// the same number is TCP's: closed, on a stand-in with a live control of its
+// own, though every device gets through over UDP. With db's UDP service dead,
+// nothing is said of the rule, whatever its TCP listener answers.
+func TestBaselineOverUDP(t *testing.T) {
+	dir := protocolsUnder(t, `"udp:6379"`)
+	policy := filepath.Join(dir, project.PolicyFile)
+	b, err := os.ReadFile(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(policy, []byte(strings.Replace(string(b), `"dst": ["*"]`, `"dst": ["tag:db"]`, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := project.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alsoListens(p, "db", project.Listen{Proto: "udp", Port: 6379})
+	f := startLabFor(t, p)
+	run := func() (admin, wild BaselineCheck) {
+		t.Helper()
+		cfg := f.config()
+		cfg.Baseline = f.pack(t, f.planned())
+		r := f.run(t, cfg, nil)
+		want := []agent.Listener{{Proto: "tcp", Port: 5432}, {Proto: "udp", Port: 5432}, {Proto: "udp", Port: 6379}, {Proto: "tcp", Port: 9000}}
+		if got := listeners(t, f, "db"); !slices.Equal(got, want) {
+			t.Errorf("db listens on %+v after the run", got)
+		}
+		return checkOf(t, r, "admin-ports"), checkOf(t, r, "wildcard-sources")
+	}
+
+	admin, wild := run()
+	if wild.Result != Finding || wild.AllowAll || !strings.HasSuffix(wild.Title, " In the lab, every other device got through to each of these: db on UDP 6379.") {
+		t.Errorf("%s: %s %s", wild.Result, wild.Title, wild.Reason)
+	}
+	for _, path := range wild.Rules[0].Paths {
+		if path.Protocol != "udp" || path.StandIn || path.State != CellOpen || path.Outcome.Peer != "db" {
+			t.Errorf("%s to %s: %+v", path.From, path.target(), path)
+		}
+	}
+	closed := func(what string, c BaselineCheck) {
+		t.Helper()
+		if c.Result != Clean || *c.Summary != (PathSummary{Closed: 3 * 2 * 7}) {
+			t.Errorf("%s: %s %+v: %s", what, c.Result, *c.Summary, c.Reason)
+		}
+		for _, from := range []string{"laptop", "dns"} {
+			if path := pathOf(t, c, from+">db:6379"); !path.StandIn || path.Control == nil || !path.Control.Alive || path.Control.Outcome.Sent != 0 {
+				t.Errorf("%s: %s to %s: %+v control %+v", what, path.From, path.target(), path, path.Control)
+			}
+		}
+	}
+	closed("UDP open", admin)
+
+	f.sh(t, "db", "iptables -I INPUT -p udp --dport 6379 -j DROP")
+	admin, wild = run()
+	if wild.Result != BaselineUnknown || wild.Cause != "filter-may-admit" {
+		t.Errorf("a dead UDP service: %s %q %s", wild.Result, wild.Cause, wild.Reason)
+	}
+	closed("a dead UDP service", admin)
 }

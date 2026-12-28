@@ -59,6 +59,11 @@ binary, and read by the parser that reads `tests/*.yaml`.
 
 ### Admin ports
 
+**These are TCP ports.** A UDP listener on the same number is another service
+([0049](0049-udp-and-icmp-probes.md)). It never answers for the TCP port, which
+gets a stand-in beside it, and a test over UDP, or of a ping, never makes the
+TCP path an expected one.
+
 **A path one of the project's tests expects isn't a finding.** If a test in
 `tests/`, or the policy's own `accept`, says a source gets through to a
 destination on that TCP port, the path is listed as expected by that test. It
@@ -72,9 +77,19 @@ turn `findings: fail` on.
 - **The rules** are those in `grants` or `acls` that accept, with `*` or
   `autogroup:danger-all` among their sources, the older `users` and `ports`
   included.
-- **The paths**: for each lab device the rule certainly leads to, one TCP port
-  it opens, probed from every other device. It's the lowest declared port, else
-  the lowest admin port, on a stand-in.
+- **The paths**: for each lab device the rule certainly leads to, one port it
+  opens, probed from every other device. It's the first of these there is:
+  1. the lowest TCP port `lab.yaml` declares;
+  2. the lowest admin port, on a stand-in;
+  3. the lowest UDP port `lab.yaml` declares.
+- **A rule that opens only UDP is judged on UDP traffic**, as 0049 reads it:
+  through only when the device answers by name, closed only with a control that
+  answered over UDP. There's no UDP stand-in, so with no declared UDP listener
+  on its ports the rule is UNKNOWN (`no-listener`), and the reason gives the
+  `listen:` entry to add.
+- **A rule that opens only ICMP is UNKNOWN** (`no-probe`), and gets no probe.
+  Tailscale lets a ping through when any rule opens anything between two
+  devices, so an answer would show nothing about this one.
 - **A finding** needs every other device through to at least one of them. It
   names the rule by its number.
 - **A rule the engine left out of its copy is REFUSED**, for example one that
@@ -171,10 +186,11 @@ on the page. A user's test can't take the name of a check either.
 
 ## Evidence
 
-Everything ran on 2026-12-27, on headscale 0.29.6. **None of it has run on
-real Tailscale.** The code is the same on both engines, unit tests plan both
-templates with both engines' copies of the policy, and the nightly journey
-checks both templates there from the first night after the merge.
+Everything ran on 2026-12-27, or on 2026-12-28 for what is about UDP, on
+headscale 0.29.6. **None of it has run on real Tailscale.** The code is the
+same on both engines, unit tests plan both templates with both engines' copies
+of the policy, and the nightly journey checks both templates there from the
+first night after the merge.
 
 | Policy | Admin ports | Wildcard sources | Funnel |
 |---|---|---|---|
@@ -190,6 +206,11 @@ checks both templates there from the first night after the merge.
   84 of 84 paths proven, so the first contacts that #155 is about didn't cost it any.
 - **`TestBaselineClean`** then changes one node's listeners under the run, and
   resets a stand-in's port on another. Their paths are UNKNOWN, never closed.
+- **`TestBaselineOverUDP`** (2026-12-28) has a `*` rule to `tag:db` on
+  `udp:6379` alone. The rule is a finding, "db on UDP 6379", while TCP 6379
+  there is closed, on a stand-in with a live control. All 42 paths to an admin
+  port are closed. With db's UDP service cut off, the rule is UNKNOWN and those
+  42 stay closed. db's UDP listeners are back after each run.
 - **After a run, `up`'s nodes have exactly the declared listeners**
   (`TestInitUpTestDown`).
 - **Whole runs, lab start and teardown included**: about 7 s for `wide-open`
@@ -212,6 +233,17 @@ checks both templates there from the first night after the merge.
   | Funnel's clean result without `config` | `TestBaselineFunnel`, `TestBaselineJSON`, `TestBaselineOnTheTemplates`, `TestWriteTextBaseline` |
   | An expected path dropped from the JSON | `TestBaselineOnTheTemplates`, `TestWriteTextBaseline` |
   | An expected path dropped from the text | `TestWriteTextBaseline` |
+
+- **Five more, once there were UDP probes** (2026-12-28), were caught the same
+  way:
+
+  | Fault | Caught by |
+  |---|---|
+  | A UDP listener taken for the TCP one on its port | `TestBaselineAdminPortBesideUDP`, `TestBaselineAdminPortPaths` and two more |
+  | A test over UDP expects the TCP path | `TestBaselineExpectedByProtocol`, `TestBaselineExpectedPaths` |
+  | A rule for UDP tried over TCP | `TestBaselineWildcardOverUDP`, `TestBaselineWildcardPaths`, `TestBaselineExpectedByProtocol` |
+  | A rule for pings tried over TCP | `TestBaselineWildcardOverUDP`, `TestBaselineWildcardPaths` |
+  | Declared UDP listeners not put back after the stand-ins | `TestBaselineAdminPortBesideUDP` |
 
 ## Alternatives
 
@@ -236,7 +268,10 @@ checks both templates there from the first night after the merge.
   None of these is a candidate, and the result says a rule can still do it. The
   admin ports check and the matrix show what's open.
 - **Whether Funnel is on isn't visible.**
-- **A rule that opens only UDP is UNKNOWN**: this version has no UDP probe.
+- **A rule that opens only UDP needs a UDP listener in `lab.yaml`**, or it's
+  UNKNOWN. One that opens only ICMP always is.
+- **An admin port over UDP isn't checked.** RDP can use UDP 3389 too. The
+  matrix has that path when `lab.yaml` declares it.
 - **Every run is some seconds longer.** Twenty devices make 2,660 paths.
 - **Two runs at once on `up`'s lab can turn each other's results UNKNOWN**,
   because opening a stand-in changes a node's listeners under the other run.

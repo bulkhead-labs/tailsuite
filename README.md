@@ -82,7 +82,7 @@ Then narrow the policy and watch paths close.
   can't prove. It starts with the count, any open path to an admin port such
   as SSH or Postgres, and whether the policy is allow-all. A path it couldn't
   prove is never counted as closed.
-- **The ports you forgot.** Every run also tries seven admin ports, such as
+- **The ports you forgot.** Every run also tries seven TCP admin ports, such as
   SSH, Docker and Redis, between every pair of devices, even where `lab.yaml`
   declares nothing. It flags a rule with `*` as its source that really lets
   every device in, and a policy that allows Funnel. A path your tests expect

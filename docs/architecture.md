@@ -513,6 +513,11 @@ Baseline checks (findings don't fail this run):
   device's tailnet address, from after the matrix's closing checks until the
   phase ends. These **stand-ins** never enter the loaded `lab.yaml`, the
   matrix, the headline or the diff.
+- **Admin ports are TCP.** A UDP listener on the same number never answers for
+  one, and keeps running beside the stand-in.
+- **A `*` rule that opens only UDP** is tried on a UDP port `lab.yaml` declares.
+  With none it's UNKNOWN, as is a rule that opens only ICMP, because any other
+  rule lets a ping through too.
 - **Each check is chosen by label**: `source:baseline` for all three, or
   `baseline-admin-ports`, `baseline-wildcard-sources` and `baseline-funnel`.
 - **`suite.BuildBaseline` plans** the checks and their paths, each path once.
@@ -550,7 +555,9 @@ In the JSON it's the run's `baseline`, here shortened:
   wording can change. A script reads `result` and `summary`.
 - **A path has a cell's fields**, and `service`, `standIn` and `expectedBy`.
 - **`cause` and `reason`** say why a check or a rule is REFUSED or UNKNOWN: a
-  cell's causes, and `no-stand-in` for a port tailsuite couldn't listen on.
+  cell's causes, `no-stand-in` for a port tailsuite couldn't listen on, and for
+  a rule with nothing to try, `no-listener`, `no-probe`, `no-device`, `ports` or
+  `null`.
   **`entries`** are the `nodeAttrs` entries that allow Funnel.
 - **A check that was left out** has `skipped` and `skippedBy`, and no `result`.
 - **A results file from before 0053 has no `baseline`.**

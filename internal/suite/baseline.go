@@ -68,16 +68,19 @@ type BaselineRule struct {
 	// has no targets: another rule may open the same paths.
 	LeftOut string
 	// Cause and Reason say what of the rule no path stands for: ports, null,
-	// no-device or no-listener. They're empty when every destination has a
+	// no-device, no-listener or no-probe. They're empty when every destination has a
 	// target.
 	Cause, Reason string
 }
 
 // BaselineTarget is a device and port a rule opens, with the paths to it.
 type BaselineTarget struct {
-	To    string
-	Port  int
-	Paths []int
+	To string
+	// Protocol is what the paths are probed over: tcp, or udp when the rule
+	// opens no TCP port the lab can listen on.
+	Protocol string
+	Port     int
+	Paths    []int
 }
 
 // BaselineTests are the pack's checks, labelled, for Select to choose from
@@ -144,9 +147,12 @@ func BuildBaseline(p *project.Project, caps engine.Capabilities, low engine.Lowe
 	return out
 }
 
+// pathKey is one path. TCP and UDP on one port are two: neither listens,
+// answers or is expected for the other.
 type pathKey struct {
 	Pair
-	port int
+	protocol string
+	port     int
 }
 
 type baselineBuilder struct {
@@ -158,20 +164,23 @@ type baselineBuilder struct {
 	expected map[pathKey]string
 }
 
-// expect notes every path the project's own tests expect open over TCP, by
-// the first test that does. It reads what a test says, not what was planned
+// expect notes every path the project's own tests expect open, by the first
+// test that does, for each protocol the test is about. A ping has no port, so
+// it expects none. It reads what a test says, not what was planned
 // for it: a policy test's port may have no listener in the lab, and a test a
 // profile skips still says what's meant. A test that pins a condition (when)
 // speaks only for devices that meet it, so it doesn't count.
 func (b *baselineBuilder) expect(tests []Planned) {
 	b.expected = map[pathKey]string{}
 	for _, t := range tests {
-		if t.Expect != Allow || t.Port == 0 || len(t.When) > 0 || !slices.Contains(t.Protocols, "tcp") {
+		if t.Expect != Allow || t.Port == 0 || len(t.When) > 0 {
 			continue
 		}
 		for _, pair := range b.pairs(t.From, t.To) {
-			if k := (pathKey{pair, t.Port}); b.expected[k] == "" {
-				b.expected[k] = t.Name
+			for _, proto := range t.Protocols {
+				if k := (pathKey{pair, proto, t.Port}); b.expected[k] == "" {
+					b.expected[k] = t.Name
+				}
 			}
 		}
 	}
@@ -187,27 +196,28 @@ func (b *baselineBuilder) pairs(from, to string) []Pair {
 	return b.r.Pairs(f, t)
 }
 
-// traffic plans every pair and port of a check, each a path.
+// traffic plans every pair and port of a check, each a path over TCP.
 func (b *baselineBuilder) traffic(t Test) []int {
 	var out []int
 	for _, pair := range b.pairs(t.From, t.To) {
 		for _, port := range t.Ports {
-			out = append(out, b.path(pair, port))
+			out = append(out, b.path(pair, "tcp", port))
 		}
 	}
 	return out
 }
 
-// path plans one path over TCP, once, to the listener lab.yaml declares on
-// the port or else to a stand-in.
-func (b *baselineBuilder) path(pair Pair, port int) int {
-	k := pathKey{pair, port}
+// path plans one path, once, to the listener lab.yaml declares on the port
+// for the protocol, or else to a stand-in. Every stand-in is TCP: portFor
+// picks a UDP port only where lab.yaml declares one.
+func (b *baselineBuilder) path(pair Pair, protocol string, port int) int {
+	k := pathKey{pair, protocol, port}
 	if i, ok := b.at[k]; ok {
 		return i
 	}
-	l, declared := b.listener(pair.To, port)
+	l, declared := b.listener(pair.To, protocol, port)
 	if !declared {
-		l = project.Listen{Proto: "tcp", Port: port}
+		l = project.Listen{Proto: protocol, Port: port}
 	}
 	path := BaselinePath{Cell: b.pl.cell(pair, l), StandIn: !declared, ExpectedBy: b.expected[k]}
 	path.Service, _ = AdminPort(path.Protocol, port)
@@ -216,10 +226,11 @@ func (b *baselineBuilder) path(pair Pair, port int) int {
 	return b.at[k]
 }
 
-// listener is what lab.yaml declares on a device's TCP port.
-func (b *baselineBuilder) listener(device string, port int) (project.Listen, bool) {
+// listener is what lab.yaml declares on a device's port for a protocol, tcp
+// or udp.
+func (b *baselineBuilder) listener(device, protocol string, port int) (project.Listen, bool) {
 	for _, l := range b.p.Lab.Devices[device].Listen {
-		if l.Port == port && l.Transport() == "tcp" {
+		if l.Port == port && l.Transport() == protocol {
 			return l, true
 		}
 	}
@@ -227,8 +238,8 @@ func (b *baselineBuilder) listener(device string, port int) (project.Listen, boo
 }
 
 // wildcards plans the check for rules with a wildcard source: for each
-// device a rule certainly opens a TCP port on, the paths to it from every
-// other device.
+// device a rule certainly opens a TCP or UDP port on, the paths to it from
+// every other device.
 func (b *baselineBuilder) wildcards(c *BaselineCheck) {
 	rules, cause := b.p.Tailnet.Policy.WildcardRules()
 	c.Unreadable = cause
@@ -258,7 +269,7 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 		return out
 	}
 	open := map[string][]policy.Opening{} // by device
-	other := map[string]policy.Opening{}  // by device: opened, but not over TCP
+	other := map[string]policy.Opening{}  // by device: opened, but over neither TCP nor UDP
 	for _, o := range r.Opens {
 		m, err := b.r.Resolve(o.Dst)
 		if err != nil || m.Self {
@@ -266,9 +277,9 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 			continue
 		}
 		for _, d := range m.Devices {
-			if o.Protocol == "" || o.Protocol == "tcp" {
+			if o.Protocol == "" || o.Protocol == "tcp" || o.Protocol == "udp" {
 				open[d] = append(open[d], o)
-			} else {
+			} else if was, ok := other[d]; !ok || ping(was.Protocol) {
 				other[d] = o
 			}
 		}
@@ -279,20 +290,19 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 	for _, d := range slices.Sorted(maps.Keys(b.p.Lab.Devices)) {
 		if len(open[d]) == 0 {
 			if o, ok := other[d]; ok {
-				problem("no-listener", "it opens no TCP port on "+d+", and tailsuite has no "+o.Protocol+" probe here")
+				problem("no-probe", notTried(d, o.Protocol))
 			}
 			continue
 		}
-		port := b.portFor(d, open[d])
+		protocol, port := b.portFor(d, open[d])
 		if port == 0 {
-			first := max(1, slices.MinFunc(open[d], func(x, y policy.Opening) int { return x.First - y.First }).First)
-			problem("no-listener", fmt.Sprintf("the lab listens on none of the ports it opens on %s; `listen: [{ tcp: %d }]` under devices.%s in lab.yaml would let tailsuite try it", d, first, d))
+			problem("no-listener", noListener(d, open[d]))
 			continue
 		}
-		t := BaselineTarget{To: d, Port: port}
+		t := BaselineTarget{To: d, Protocol: protocol, Port: port}
 		for _, from := range slices.Sorted(maps.Keys(b.p.Lab.Devices)) {
 			if from != d {
-				t.Paths = append(t.Paths, b.path(Pair{From: from, To: d}, port))
+				t.Paths = append(t.Paths, b.path(Pair{From: from, To: d}, protocol, port))
 			}
 		}
 		if len(t.Paths) == 0 {
@@ -304,27 +314,71 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 	return out
 }
 
-// portFor picks the port to probe on a device a rule opens ports on: the
-// lowest that lab.yaml declares, or else the lowest admin port, or 0.
-func (b *baselineBuilder) portFor(device string, open []policy.Opening) int {
-	var declared, admin []int
-	for _, l := range b.p.Lab.Devices[device].Listen {
-		if l.Transport() == "tcp" {
-			declared = append(declared, l.Port)
+// notTried says why a rule that opens neither TCP nor UDP on a device has no
+// path there. A ping that got through would say nothing of the rule: any
+// other rule between the two lets it in (0049).
+func notTried(device, protocol string) string {
+	if ping(protocol) {
+		return "it opens only pings on " + device + ", and a ping can't show what this rule does: Tailscale lets one through when any rule opens anything between two devices"
+	}
+	return "it opens no TCP or UDP port on " + device + ", and tailsuite has no " + protocol + " probe"
+}
+
+// ping says whether a rule's protocol is ICMP, by name or by number.
+func ping(protocol string) bool { return protocol == "icmp" || protocol == "1" }
+
+// noListener says what the lab would have to listen on for a rule to be
+// tried on a device: the lowest port it opens over TCP, or else over UDP.
+func noListener(device string, open []policy.Opening) string {
+	lowest := func(protocol string) int {
+		first := 0
+		for _, o := range open {
+			if at := max(1, o.First); opens(o, protocol) && (first == 0 || at < first) {
+				first = at
+			}
 		}
+		return first
 	}
-	for port := range adminPorts {
-		admin = append(admin, port)
+	tcp, udp := lowest("tcp"), lowest("udp")
+	kind, protocol, port := "", "tcp", tcp
+	switch {
+	case tcp == 0:
+		kind, protocol, port = "UDP ", "udp", udp
+	case udp == 0:
+		kind = "TCP "
 	}
-	for _, ports := range [][]int{declared, admin} {
-		slices.Sort(ports)
-		for _, port := range ports {
-			if slices.ContainsFunc(open, func(o policy.Opening) bool { return o.First <= port && port <= o.Last }) {
-				return port
+	return fmt.Sprintf("the lab listens on none of the %sports it opens on %s; `listen: [{ %s: %d }]` under devices.%s in lab.yaml would let tailsuite try it", kind, device, protocol, port, device)
+}
+
+// opens says whether an opening is about a protocol, tcp or udp. One that
+// names none is about both.
+func opens(o policy.Opening, protocol string) bool {
+	return o.Protocol == "" || o.Protocol == protocol
+}
+
+// portFor picks what to probe on a device a rule opens ports on: the lowest
+// TCP port that lab.yaml declares, or else the lowest admin port, on a
+// stand-in, or else the lowest UDP port that lab.yaml declares. The port is 0
+// when there's none.
+func (b *baselineBuilder) portFor(device string, open []policy.Opening) (protocol string, port int) {
+	declared := map[string][]int{}
+	for _, l := range b.p.Lab.Devices[device].Listen {
+		declared[l.Transport()] = append(declared[l.Transport()], l.Port)
+	}
+	for _, try := range []struct {
+		protocol string
+		ports    []int
+	}{{"tcp", declared["tcp"]}, {"tcp", slices.Collect(maps.Keys(adminPorts))}, {"udp", declared["udp"]}} {
+		slices.Sort(try.ports)
+		for _, port := range try.ports {
+			if slices.ContainsFunc(open, func(o policy.Opening) bool {
+				return opens(o, try.protocol) && o.First <= port && port <= o.Last
+			}) {
+				return try.protocol, port
 			}
 		}
 	}
-	return 0
+	return "", 0
 }
 
 // sorted puts the paths in the matrix's order, and moves the checks' indexes

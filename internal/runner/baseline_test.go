@@ -92,7 +92,9 @@ func checkOf(t *testing.T, run *Run, name string) BaselineCheck {
 func pathOf(t *testing.T, c BaselineCheck, p string) BaselinePath {
 	t.Helper()
 	want := path(p)
-	i := slices.IndexFunc(c.Paths, func(b BaselinePath) bool { return b.From == want.From && b.To == want.To && b.Port == want.Port })
+	i := slices.IndexFunc(c.Paths, func(b BaselinePath) bool {
+		return b.From == want.From && b.To == want.To && b.Port == want.Port && b.Protocol == want.Protocol
+	})
 	if i < 0 {
 		t.Fatalf("%s: no path %s", c.Check, p)
 	}
@@ -308,6 +310,132 @@ func TestBaselineWildcard(t *testing.T) {
 	(&Baseline{}).judgeWildcards(&c, suite.BaselineCheck{Unreadable: policy.CauseUnknownKey})
 	if c.Result != BaselineUnknown || c.Cause != policy.CauseUnknownKey || c.Title != "Can't tell whether a rule lets every device in: the policy file has a key tailsuite doesn't know." {
 		t.Errorf("a key it doesn't know: %+v", c)
+	}
+}
+
+// alsoListens adds listeners to a device of a loaded project.
+func alsoListens(p *project.Project, device string, add ...project.Listen) {
+	d := p.Lab.Devices[device]
+	d.Listen = append(slices.Clone(d.Listen), add...)
+	p.Lab.Devices[device] = d
+}
+
+// overUDP opens a UDP port of a node to every other, but one.
+func (r *packRun) overUDP(to string, port int, but string) {
+	for _, from := range r.lab.nodes {
+		if from != to && from != but {
+			r.lab.open = append(r.lab.open, fmt.Sprintf("%s>%s:%d/udp", from, to, port))
+		}
+	}
+}
+
+// A rule that opens only UDP is tried on a declared UDP listener, with a
+// control over UDP. Whatever TCP does on the same port says nothing of it, and
+// a rule that opens only pings is never tried.
+func TestBaselineWildcardOverUDP(t *testing.T) {
+	const has = "Grant 1 has * or autogroup:danger-all as a source. "
+	const not = has + "The lab didn't prove that it lets every other device in."
+	udpTo := func(node string, res agent.ProbeResult) func(string, string, agent.ProbeSpec) *agent.ProbeResult {
+		return func(_, to string, spec agent.ProbeSpec) *agent.ProbeResult {
+			if to == node && spec.Proto == "udp" {
+				return &res
+			}
+			return nil
+		}
+	}
+	for name, c := range map[string]struct {
+		ip     string
+		udp    bool   // UDP 53 on db is open, but to
+		but    string // this one
+		reply  func(string, string, agent.ProbeSpec) *agent.ProbeResult
+		result BaselineResult
+		cause  string
+		title  string
+		laptop CellState // of laptop's path, or "" for a rule with none
+	}{
+		"every device gets through": {"udp:53", true, "", nil, Finding, "", has + "In the lab, every other device got through to each of these: db on UDP 53.", CellOpen},
+		"one doesn't":               {"udp:53", true, "laptop", nil, BaselineUnknown, causeClosedPath, not, CellClosed},
+		"only TCP gets through":     {"udp:53", false, "", nil, BaselineUnknown, causeClosedPath, not, CellClosed},
+		"nothing answers over UDP": {"udp:53", false, "", udpTo("db", agent.ProbeResult{Outcome: agent.Timeout, Sent: 3, Detail: "no reply to 3 datagrams in 3s: a timeout, not a refusal"}),
+			BaselineUnknown, "control-dead", not, CellUnknown},
+		"the port is unreachable": {"udp:53", true, "", udpTo("db", agent.ProbeResult{Outcome: agent.Refused, Sent: 1}), BaselineUnknown, "target-refused", not, CellUnknown},
+		"an answer with no name":  {"udp:53", true, "", udpTo("db", agent.ProbeResult{Outcome: agent.Success, Sent: 1}), BaselineUnknown, "other-peer", not, CellUnknown},
+		"pings":                   {"icmp:*", true, "", nil, BaselineUnknown, "no-probe", not, ""},
+	} {
+		p := loadTemplate(t, "wide-open", func(s string) string {
+			return strings.Replace(s, `{"src": ["*"], "dst": ["*"], "ip": ["*"]}`, `{"src": ["*"], "dst": ["tag:db"], "ip": ["`+c.ip+`"]}`, 1)
+		})
+		alsoListens(p, "db", project.Listen{Proto: "tcp", Port: 53}, project.Listen{Proto: "udp", Port: 53})
+		r := newPackRun(t, p, headscale.Name, suite.Options{}, everything)
+		for _, from := range []string{"bobs-laptop", "laptop", "server"} {
+			r.lab.open = append(r.lab.open, from+">db:53") // TCP, whatever UDP does
+		}
+		if c.udp {
+			r.overUDP("db", 53, c.but)
+		}
+		r.lab.reply = c.reply
+		got := checkOf(t, r.run(t), "wildcard-sources")
+		if got.Result != c.result || got.Cause != c.cause || got.Title != c.title || got.AllowAll {
+			t.Errorf("%s: %s %q (%s) %s", name, got.Result, got.Cause, got.Title, got.Reason)
+		}
+		rule := got.Rules[0]
+		if c.laptop == "" {
+			if got.Proof != ProofConfig || len(rule.Paths) != 0 || !strings.Contains(rule.Reason, "a ping can't show what this rule does") {
+				t.Errorf("%s: %s %+v", name, got.Proof, rule)
+			}
+			continue
+		}
+		if got.Proof != ProofTraffic || len(rule.Paths) != 3 {
+			t.Fatalf("%s: %s, %d paths", name, got.Proof, len(rule.Paths))
+		}
+		path := pathOf(t, BaselineCheck{Paths: rule.Paths}, "laptop>db:53/udp")
+		if path.State != c.laptop || path.Probe != "udp" || path.StandIn || path.Service != "" {
+			t.Errorf("%s: %+v", name, path)
+		}
+		// The control answered over UDP: a TCP probe has no count of datagrams.
+		if path.State == CellClosed && (path.Control == nil || !path.Control.Alive || path.Control.Outcome.Sent == 0) {
+			t.Errorf("%s: closed on the control %+v", name, path.Control)
+		}
+	}
+}
+
+// An admin port is a TCP one. A UDP listener on the same number neither
+// stands in for it, answers for it, nor goes away when the stand-ins do.
+func TestBaselineAdminPortBesideUDP(t *testing.T) {
+	setup := func(open func(string, string, int) bool) *packRun {
+		p := loadTemplate(t, "wide-open", nil)
+		alsoListens(p, "db", project.Listen{Proto: "udp", Port: 6379})
+		r := newPackRun(t, p, headscale.Name, suite.Options{}, open)
+		r.overUDP("db", 6379, "")
+		return r
+	}
+	const at = "laptop>db:6379"
+
+	// UDP is open to everyone, and TCP to no one.
+	r := setup(func(_, to string, port int) bool { return to != "db" || port != 6379 })
+	run := r.run(t)
+	if p := pathOf(t, checkOf(t, run, "admin-ports"), at); p.State != CellClosed || !p.StandIn || p.Protocol != "tcp" || p.Probe != "tcp" || !p.Control.Alive || p.Control.Outcome.Sent != 0 {
+		t.Errorf("TCP closed beside an open UDP port: %+v", p)
+	}
+	if c := cellAt(t, run, at+"/udp"); c.State != CellOpen {
+		t.Errorf("the matrix's own UDP path: %+v", c)
+	}
+	declared := []agent.Listener{{Proto: "tcp", Port: 5432}, {Proto: "udp", Port: 6379}}
+	sets := r.lab.sets["db"]
+	if len(sets) != 3 || !slices.Equal(sets[0], declared) || !slices.Equal(sets[2], declared) {
+		t.Fatalf("db was asked for %+v", sets)
+	}
+	standIn := agent.Listener{Proto: "tcp", Port: 6379, Addr: r.lab.addr("db").String()}
+	if !slices.Equal(sets[1][:2], declared) || !slices.Contains(sets[1], standIn) {
+		t.Errorf("with the stand-ins, db was asked for %+v", sets[1])
+	}
+
+	// The stand-in doesn't open, and the UDP listener is no substitute.
+	r = setup(everything)
+	r.lab.unopened = []string{"db:6379"}
+	run = r.run(t)
+	if p := pathOf(t, checkOf(t, run, "admin-ports"), at); p.State != CellUnknown || p.Cause != "no-stand-in" {
+		t.Errorf("a stand-in that didn't open, beside a UDP listener: %+v", p)
 	}
 }
 

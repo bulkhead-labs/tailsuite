@@ -171,9 +171,7 @@ func TestBaselineAdminPortPaths(t *testing.T) {
 	}
 
 	// An HTTP listener on an admin port is probed as one. UDP isn't TCP.
-	d := p.Lab.Devices["db"]
-	d.Listen = []project.Listen{{Proto: "http", Port: 9200}, {Proto: "udp", Port: 6379}}
-	p.Lab.Devices["db"] = d
+	listen(p, "db", project.Listen{Proto: "http", Port: 9200}, project.Listen{Proto: "udp", Port: 6379})
 	low, err := headscale.Lower(p.Tailnet)
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +184,7 @@ func TestBaselineAdminPortPaths(t *testing.T) {
 		if path.To != "db" {
 			continue
 		}
-		if declared := path.Port == 9200; path.StandIn == declared || (path.Probe == "http") != declared {
+		if declared := path.Port == 9200 || path.Port == 5432; path.StandIn == declared || (path.Probe == "http") != (path.Port == 9200) || path.Protocol != "tcp" {
 			t.Errorf("%+v", path)
 		}
 	}
@@ -207,6 +205,9 @@ func TestBaselineExpectedPaths(t *testing.T) {
 		"a deny":                       {allowDB + `}`, test("from: laptop, to: db, port: 5432, expect: deny"), Options{}, "laptop>db:5432", ""},
 		"a policy test over UDP alone": {allowDB + `"tests": [{"src": "tag:prod", "proto": "udp", "accept": ["tag:db:6379"]}]}`, noTests, Options{}, "server>db:6379", ""},
 		"a test that pins a condition": {allowDB + `}`, test("from: server, to: db, port: 5432, expect: allow, when: {os: windows}"), Options{}, "server>db:5432", ""},
+		"a policy test over both":      {allowDB + `"tests": [{"src": "tag:prod", "accept": ["tag:db:5432"]}]}`, noTests, Options{}, "server>db:5432", "policy tests[0]: tag:prod → tag:db:5432"},
+		"a policy test of a ping":      {allowDB + `"tests": [{"src": "tag:prod", "proto": "icmp", "accept": ["tag:db:6379"]}]}`, noTests, Options{}, "server>db:6379", ""},
+		"a ping":                       {allowDB + `}`, test("from: server, to: db, probe: icmp, expect: allow"), Options{}, "server>db:22", ""},
 	} {
 		b := planBaseline(t, writeProject(t, c.policy, c.tests), c.o)
 		i := slices.IndexFunc(b.Paths, func(p BaselinePath) bool { return fmt.Sprintf("%s>%s:%d", p.From, p.To, p.Port) == c.path })
@@ -218,6 +219,47 @@ func TestBaselineExpectedPaths(t *testing.T) {
 			t.Errorf("%s: %s expected by %q, want %q", name, c.path, got, c.by)
 		}
 	}
+}
+
+// A test over UDP expects the UDP path alone, on a port where TCP has a
+// stand-in: whichever protocol the test names, or the port's one listener.
+func TestBaselineExpectedByProtocol(t *testing.T) {
+	grant := func(ip string) string {
+		return `{"grants": [{"src": ["*"], "dst": ["tag:db"], "ip": [` + ip + `]}], ` + tags + `}`
+	}
+	for name, c := range map[string]struct {
+		listen   []project.Listen
+		probe    string
+		policy   string
+		tcp, udp string
+	}{
+		"the port's one listener, over UDP": {[]project.Listen{{Proto: "udp", Port: 6379}}, "", grant(`"udp:6379"`), "", "t"},
+		"both listen, and the test is UDP":  {[]project.Listen{{Proto: "tcp", Port: 6379}, {Proto: "udp", Port: 6379}}, ", probe: udp", grant(`"udp:6379"`), "", "t"},
+		"both listen, and the test is TCP":  {[]project.Listen{{Proto: "tcp", Port: 6379}, {Proto: "udp", Port: 6379}}, ", probe: tcp", grant(`"udp:6379"`), "t", ""},
+	} {
+		p := writeProject(t, c.policy, "version: 1\ntests:\n  - {name: t, from: server, to: db, port: 6379, expect: allow"+c.probe+"}\n")
+		listen(p, "db", c.listen...)
+		got := map[string]string{}
+		for _, path := range planBaseline(t, p, Options{}).Paths {
+			if path.From == "server" && path.To == "db" && path.Port == 6379 {
+				got[path.Protocol] = path.ExpectedBy
+				declared := slices.ContainsFunc(c.listen, func(l project.Listen) bool { return l.Transport() == path.Protocol })
+				if path.StandIn == declared || path.Probe != path.Protocol {
+					t.Errorf("%s: %+v", name, path)
+				}
+			}
+		}
+		if want := map[string]string{"tcp": c.tcp, "udp": c.udp}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %v, want %v", name, got, want)
+		}
+	}
+}
+
+// listen adds listeners to a device of a loaded project.
+func listen(p *project.Project, device string, add ...project.Listen) {
+	d := p.Lab.Devices[device]
+	d.Listen = append(slices.Clone(d.Listen), add...)
+	p.Lab.Devices[device] = d
 }
 
 // Which paths stand for a rule with a wildcard source, and why some
@@ -237,15 +279,30 @@ func TestBaselineWildcardPaths(t *testing.T) {
 		"one declared port":            {grant("tag:db", "tcp:5432"), []string{"db:5432"}, "", ""},
 		"an admin port, on a stand-in": {grant("tag:db", "6000-7000"), []string{"db:6379"}, "", ""},
 		"a port nothing listens on":    {grant("tag:db", "tcp:8080"), nil, "no-listener", "listen: [{ tcp: 8080 }]"},
-		"UDP":                          {grant("tag:db", "udp:53"), nil, "no-listener", "no udp probe"},
-		"an IP set":                    {grant("ipset:office", "*"), nil, "no-device", "match one of its destinations"},
-		"a host outside the lab":       {grant("far", "*"), nil, "no-device", "match one of its destinations"},
-		"the source's own devices":     {grant("autogroup:self", "*"), nil, "no-device", "match one of its destinations"},
-		"a tag no device has":          {strings.Replace(grant("tag:none", "*"), `"tagOwners": {`, `"tagOwners": {"tag:none": ["autogroup:admin"], `, 1), nil, "no-device", "match one of its destinations"},
-		"a port it can't read":         {strings.Replace(grant("tag:db", "tcp:5432"), `"tcp:5432"`, `"tcp:5432", "http"`, 1), []string{"db:5432"}, "ports", "can't read every port"},
-		"a null source":                {strings.Replace(grant("tag:db", "tcp:5432"), `["*"]`, `null`, 1), nil, "null", "null"},
+		// UDP only where lab.yaml declares a UDP listener: a TCP one, or a
+		// stand-in, never speaks for it.
+		"UDP":                           {grant("tag:db", "udp:53"), []string{"db:53/udp"}, "", ""},
+		"UDP, on a TCP listener's port": {grant("tag:db", "udp:5432"), nil, "no-listener", "none of the UDP ports it opens on db; `listen: [{ udp: 5432 }]` under devices.db"},
+		"UDP, on an admin port":         {grant("tag:db", "udp:6379"), nil, "no-listener", "`listen: [{ udp: 6379 }]`"},
+		"every UDP port":                {grant("tag:db", "udp:*"), []string{"db:53/udp"}, "", ""},
+		"TCP, on a UDP listener's port": {grant("tag:db", "tcp:53"), nil, "no-listener", "none of the TCP ports it opens on db; `listen: [{ tcp: 53 }]`"},
+		"either, on a UDP listener's":   {grant("tag:db", "53"), []string{"db:53/udp"}, "", ""},
+		"TCP nobody hears, and UDP":     {grant("tag:db", `tcp:8080", "udp:53`), []string{"db:53/udp"}, "", ""},
+		"TCP on a stand-in, before UDP": {grant("tag:db", `udp:53", "tcp:6379`), []string{"db:6379"}, "", ""},
+		"neither heard":                 {grant("tag:db", `udp:54", "tcp:8080`), nil, "no-listener", "none of the ports it opens on db; `listen: [{ tcp: 8080 }]`"},
+		"pings":                         {grant("tag:db", "icmp:*"), nil, "no-probe", "opens only pings on db, and a ping can't show"},
+		"pings, by number":              {grant("tag:db", "1:*"), nil, "no-probe", "opens only pings on db"},
+		"pings, and one with no probe":  {grant("tag:db", `sctp:*", "icmp:*`), nil, "no-probe", "opens no TCP or UDP port on db, and tailsuite has no sctp probe"},
+		"pings, and UDP":                {grant("tag:db", `icmp:*", "udp:53`), []string{"db:53/udp"}, "", ""},
+		"an IP set":                     {grant("ipset:office", "*"), nil, "no-device", "match one of its destinations"},
+		"a host outside the lab":        {grant("far", "*"), nil, "no-device", "match one of its destinations"},
+		"the source's own devices":      {grant("autogroup:self", "*"), nil, "no-device", "match one of its destinations"},
+		"a tag no device has":           {strings.Replace(grant("tag:none", "*"), `"tagOwners": {`, `"tagOwners": {"tag:none": ["autogroup:admin"], `, 1), nil, "no-device", "match one of its destinations"},
+		"a port it can't read":          {strings.Replace(grant("tag:db", "tcp:5432"), `"tcp:5432"`, `"tcp:5432", "http"`, 1), []string{"db:5432"}, "ports", "can't read every port"},
+		"a null source":                 {strings.Replace(grant("tag:db", "tcp:5432"), `["*"]`, `null`, 1), nil, "null", "null"},
 	} {
 		p := writeProject(t, c.policy, noTests)
+		listen(p, "db", project.Listen{Proto: "udp", Port: 53})
 		// What the engine takes isn't the question here: plan with no lowering.
 		pack, err := BaselineTests()
 		if err != nil {
@@ -259,11 +316,15 @@ func TestBaselineWildcardPaths(t *testing.T) {
 		}
 		var got []string
 		for _, target := range w.Rules[0].Targets {
-			got = append(got, fmt.Sprintf("%s:%d", target.To, target.Port))
+			at := fmt.Sprintf("%s:%d", target.To, target.Port)
+			if target.Protocol != "tcp" {
+				at += "/" + target.Protocol
+			}
+			got = append(got, at)
 			var from []string
 			for _, at := range target.Paths {
 				path := b.Paths[at]
-				if path.To != target.To || path.Port != target.Port {
+				if path.To != target.To || path.Port != target.Port || path.Protocol != target.Protocol || path.StandIn && path.Protocol != "tcp" {
 					t.Errorf("%s: a path to %s:%d stands for %s:%d", name, path.To, path.Port, target.To, target.Port)
 				}
 				from = append(from, path.From)

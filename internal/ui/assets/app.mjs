@@ -104,7 +104,7 @@ const Cli = ({ w }) => w
 // Say is the intent in a plain sentence. Allow or block is said in words,
 // never in color.
 function Say({ r }) {
-  return html`<span class="say"><code class="nm">${r.from}</code> should ${r.deny ? html`<b class="not">not</b> ` : ""}connect to <code class="nm">${r.to}</code> on ${r.on}</span>`;
+  return html`<span class="say"><code class="nm">${r.from}</code> should ${r.deny ? html`<b class="not">not</b> ` : ""}${r.verb} <code class="nm">${r.to}</code>${r.on && ` on ${r.on}`}</span>`;
 }
 
 // Why is the reason something wasn't tested, and what would prove it.
@@ -147,7 +147,7 @@ function Tally({ c, tests }) {
     <div class="A-tally" role="img" aria-label=${`${c.failed} failed, ${c.untested} not tested, ${c.held} held`}>
       ${seg("failed", c.failed, "failed")}${seg("untested", c.untested, "not tested")}${seg("held", c.held, "held")}
     </div>
-    <p class="A-unit">${n(c.total, "intent", "intents")} from ${n(tests, "test", "tests")}. An intent is one device reaching one other on one port, so a test that covers two devices is two.</p>
+    <p class="A-unit">${n(c.total, "intent", "intents")} from ${n(tests, "test", "tests")}. An intent is one device reaching one other on one port, or by a ping, so a test that covers two devices is two.</p>
   </div>`;
 }
 
@@ -185,7 +185,7 @@ function OpenPaths({ h }) {
 
 // Row is one intent: its sentence, the verdict and what the traffic did,
 // then the test it came from in its author's words.
-function Row({ r, lead, onHot, canRun, disabled, onRunTest }) {
+function Row({ r, onHot, canRun, disabled, onRunTest }) {
   const t = r.test;
   const runThis = canRun && t.name;
   const more = r.others.length > 0 || t.comment || r.detail || runThis;
@@ -195,7 +195,7 @@ function Row({ r, lead, onHot, canRun, disabled, onRunTest }) {
   const head = html`<${Mark} v=${r.state} />
     <span class="row-b">
       <span class="row-say"><${Say} r=${r} /></span>
-      <span class="row-v"><b class=${"vs vs-" + r.verdict}>${r.verdictSays}</b> ${lead !== false && r.says}</span>
+      <span class="row-v"><b class=${"vs vs-" + r.verdict}>${r.verdictSays}</b> ${r.says}</span>
       <span class="src">
         ${t.name && html`<span class="q">“${t.name}”</span> · `}
         ${r.wider && html`${t.from} → ${t.to} · `}
@@ -458,7 +458,7 @@ function App() {
         </aside>
         <main>
           ${sel && html`<p class="A-pick" role="status" ref=${bar}>
-            <span>Showing ${n(list.length + bare.length, "intent", "intents")}: <b>${picked(sel)}</b>.
+            <span>Showing ${n(list.length + bare.length, "intent", "intents")}: <b>${picked(sel, list)}</b>.
               ${pickedRules.length > 0 && html`<span class="A-pick-rules">Rules: ${pickedRules.map((r) => ruleRef(r)).join(", ")}</span>`}</span>
             <button type="button" onClick=${() => setSel(null)}>Show all ${all.length}</button></p>`}
           ${failed.length > 0 && html`<${Section} v="failed" title="Failed" count=${failed.length} sub="The traffic did the opposite of what these say.">
@@ -470,7 +470,7 @@ function App() {
             ${gs.map((g) => html`<div class="A-group" key=${g.key}>
               <div class="A-why"><h3>${g.why.title}<span>${n(g.rows.length, "intent", "intents")}</span></h3>
                 <${Why} w=${g.why} title=${false} /></div>
-              ${g.rows.map((r) => html`<${Row} key=${r.id} r=${r} lead=${false} onHot=${setHot} canRun=${canRun} disabled=${locked} onRunTest=${onRunTest} />`)}
+              ${g.rows.map((r) => html`<${Row} key=${r.id} r=${r} onHot=${setHot} canRun=${canRun} disabled=${locked} onRunTest=${onRunTest} />`)}
             </div>`)}
           <//>`}
           ${held.length > 0 && html`<${Section} v="held" title="Held" count=${held.length} sub="Proven with real traffic.">

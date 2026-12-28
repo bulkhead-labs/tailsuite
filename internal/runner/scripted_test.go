@@ -26,11 +26,17 @@ import (
 type scripted struct {
 	nodes []string
 	// open are the paths that get through, and that the destination's
-	// filter admits: "laptop>db:5432". A node always reaches itself.
+	// filter admits: "laptop>db:5432", or "laptop>dns:53/udp". A ping gets
+	// through wherever any of them does. A node always reaches itself.
 	open []string
-	// answer and filter, if set, replace the script for what they return.
+	// answer, reply and filter, if set, replace the script for what they
+	// return. reply sees the whole spec.
 	answer func(from, to string, port int) *agent.ProbeResult
+	reply  func(from, to string, spec agent.ProbeSpec) *agent.ProbeResult
 	filter func(node string) (*engine.Filter, error)
+	// holds, if set, is the address a node's agent says it has on the
+	// tailnet interface, in place of the one the lab gave it.
+	holds map[string]string
 	// hang are paths whose probe never answers.
 	hang []string
 	// unopened are the listeners a node can't open: "db:6379".
@@ -39,8 +45,17 @@ type scripted struct {
 	mu   sync.Mutex
 	sets map[string][][]agent.Listener // each set a node was asked for
 	log  []string
-	gens map[string]uint64
-	mute map[string]bool
+	sent []sentProbe
+	// wanted are the listeners each node was last told to have.
+	wanted map[string][]agent.Listener
+	gens   map[string]uint64
+	mute   map[string]bool
+}
+
+// sentProbe is one probe the runner asked for.
+type sentProbe struct {
+	from, to string
+	spec     agent.ProbeSpec
 }
 
 func (s *scripted) RunID() string { return "0a1b2c3d" }
@@ -97,37 +112,55 @@ func (s *scripted) CompiledFilter(ctx context.Context, n engine.Node) (engine.Fi
 		}
 	}
 	var f engine.Filter
-	for _, path := range s.open {
-		from, rest, _ := strings.Cut(path, ">")
-		var to string
-		var port uint16
-		if _, err := fmt.Sscanf(strings.Replace(rest, ":", " ", 1), "%s %d", &to, &port); err != nil {
-			return f, err
-		}
-		if to == n.Name {
-			f.Rules = append(f.Rules, engine.FilterRule{SrcIPs: []string{s.addr(from).String()},
-				DstPorts: []engine.DstPort{{IP: s.addr(to).String(), Ports: engine.PortRange{First: port, Last: port}}}})
+	for _, p := range s.open {
+		if c := path(p); c.To == n.Name {
+			port := uint16(c.Port) //nolint:gosec // G115: the tests' own
+			f.Rules = append(f.Rules, engine.FilterRule{SrcIPs: []string{s.addr(c.From).String()}, IPProto: []int{map[string]int{"tcp": 6, "udp": 17}[c.Protocol]},
+				DstPorts: []engine.DstPort{{IP: s.addr(c.To).String(), Ports: engine.PortRange{First: port, Last: port}}}})
 		}
 	}
 	return f, nil
 }
 
 func (s *scripted) probe(from string, spec agent.ProbeSpec) agent.ProbeResult {
-	to := ""
-	for _, n := range s.nodes {
-		if s.addr(n).String() == spec.Host {
-			to = n
-		}
-	}
+	to := s.nameOf(spec.Host)
 	if s.answer != nil {
 		if res := s.answer(from, to, spec.Port); res != nil {
 			return *res
 		}
 	}
-	if from == to || slices.Contains(s.open, fmt.Sprintf("%s>%s:%d", from, to, spec.Port)) {
+	if s.reply != nil {
+		if res := s.reply(from, to, spec); res != nil {
+			return *res
+		}
+	}
+	through := from == to || slices.ContainsFunc(s.open, func(p string) bool {
+		c := path(p)
+		if c.From != from || c.To != to {
+			return false
+		}
+		return spec.Proto == "icmp" || (c.Port == spec.Port && (c.Protocol == "udp") == (spec.Proto == "udp"))
+	})
+	switch {
+	case through && spec.Proto == "icmp":
+		return agent.ProbeResult{Outcome: agent.Success, Sent: 1}
+	case through && spec.Proto == "udp":
+		return agent.ProbeResult{Outcome: agent.Success, Sent: 1, Peer: to}
+	case through:
 		return agent.ProbeResult{Outcome: agent.Success, Connected: true, Peer: to}
+	case spec.Proto == "icmp":
+		return agent.ProbeResult{Outcome: agent.Timeout, Sent: 3, Detail: "no reply to 3 pings in 3s"}
+	case spec.Proto == "udp":
+		return agent.ProbeResult{Outcome: agent.Timeout, Sent: 3, Detail: "no reply to 3 datagrams in 3s: a timeout, not a refusal"}
 	}
 	return agent.ProbeResult{Outcome: agent.Timeout, Detail: "i/o timeout"}
+}
+
+// probes are the probes the runner asked for so far.
+func (s *scripted) probes() []sentProbe {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.sent)
 }
 
 // Exec is a node's agent, for as long as its session lasts.
@@ -152,17 +185,26 @@ func (s *scripted) Exec(ctx context.Context, node sandbox.Node, spec sandbox.Exe
 		resp := agent.Response{ID: req.ID}
 		switch req.Op {
 		case agent.OpHello:
-			resp.Hello = &agent.Hello{Version: agent.ProtocolVersion, Node: node.Name}
+			s.note("hello %s", node.Name)
+			holds := s.addr(node.Name)
+			if a, ok := s.holds[node.Name]; ok {
+				holds, _ = netip.ParseAddr(a)
+			}
+			resp.Hello = &agent.Hello{Version: agent.ProtocolVersion, Node: node.Name, Addrs: map[string][]netip.Addr{"eth0": {s.addr(node.Name)}, "tailscale0": {holds}}}
 		case agent.OpSetListeners, agent.OpListeners:
 			s.note("%s %s", req.Op, node.Name)
 			s.mu.Lock()
 			if req.Op == agent.OpSetListeners {
+				if s.wanted == nil {
+					s.wanted = map[string][]agent.Listener{}
+				}
+				s.wanted[node.Name] = req.Want
 				s.setLocked(node.Name, req.Want)
 			}
 			resp.Generation = s.gens[node.Name]
 			if sets := s.sets[node.Name]; len(sets) > 0 {
 				for _, l := range sets[len(sets)-1] {
-					if slices.Contains(s.unopened, fmt.Sprintf("%s:%d", node.Name, l.Port)) {
+					if l.Proto != agent.ProtoUDP && slices.Contains(s.unopened, fmt.Sprintf("%s:%d", node.Name, l.Port)) {
 						resp.Error = "listen: address already in use"
 						continue
 					}
@@ -178,6 +220,9 @@ func (s *scripted) Exec(ctx context.Context, node sandbox.Node, spec sandbox.Exe
 			wg.Go(func() {
 				path := fmt.Sprintf("%s>%s:%d", node.Name, s.nameOf(req.Probe.Host), req.Probe.Port)
 				s.note("probe %s", path)
+				s.mu.Lock()
+				s.sent = append(s.sent, sentProbe{node.Name, s.nameOf(req.Probe.Host), *req.Probe})
+				s.mu.Unlock()
 				if slices.Contains(s.hang, path) {
 					select {
 					case <-over:
@@ -191,7 +236,9 @@ func (s *scripted) Exec(ctx context.Context, node sandbox.Node, spec sandbox.Exe
 			})
 			continue
 		}
-		send(resp)
+		// Like the real agent, never keep the next request waiting on a
+		// reply: the client may be sending one, and not reading.
+		wg.Go(func() { send(resp) })
 	}
 	return 0, nil
 }
@@ -251,12 +298,17 @@ func (s *scripted) config(cells ...suite.Cell) Config {
 		Options: suite.Options{Profile: "default"}, Matrix: &suite.Matrix{Cells: cells}}
 }
 
-// path is a planned cell, from "laptop>db:5432". Its needs say how the
-// engine's copy of the policy treats the pair: none is an exact copy.
+// path is a planned cell, from "laptop>db:5432", over TCP, or
+// "laptop>dns:53/udp". Its needs say how the engine's copy of the policy
+// treats the pair: none is an exact copy.
 func path(p string, needs ...suite.Needs) suite.Cell {
 	from, rest, _ := strings.Cut(p, ">")
-	c := suite.Cell{Protocol: "tcp"}
-	c.From, c.Probe = from, "tcp"
+	rest, proto, ok := strings.Cut(rest, "/")
+	if !ok {
+		proto = "tcp"
+	}
+	c := suite.Cell{Protocol: proto}
+	c.From, c.Probe = from, proto
 	if _, err := fmt.Sscanf(strings.Replace(rest, ":", " ", 1), "%s %d", &c.To, &c.Port); err != nil {
 		panic(err)
 	}
@@ -286,10 +338,17 @@ func execute(t *testing.T, cfg Config, planned ...suite.Planned) *Run {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Whatever the test is about, nothing the runner sends may leave the
+	// tailnet (0049).
+	for _, p := range cfg.Sandbox.(*scripted).probes() {
+		if p.spec.Via != "tailscale0" {
+			t.Errorf("the %s probe from %s to %s:%d isn't held to the tailnet: via %q", p.spec.Proto, p.from, p.to, p.spec.Port, p.spec.Via)
+		}
+	}
 	return run
 }
 
-// cellAt finds a run's cell by its path, "laptop>db:5432".
+// cellAt finds a run's cell by its path, as path reads it.
 func cellAt(t *testing.T, run *Run, p string) CellResult {
 	t.Helper()
 	if run.Matrix == nil {
@@ -297,7 +356,7 @@ func cellAt(t *testing.T, run *Run, p string) CellResult {
 	}
 	want := path(p)
 	i := slices.IndexFunc(run.Matrix.Cells, func(c CellResult) bool {
-		return c.From == want.From && c.To == want.To && c.Port == want.Port
+		return c.From == want.From && c.To == want.To && c.Port == want.Port && c.Protocol == want.Protocol
 	})
 	if i < 0 {
 		t.Fatalf("no cell %s in %+v", p, run.Matrix.Cells)

@@ -24,9 +24,10 @@ type Matrix struct {
 
 // Cell is one path: a device to one declared port of another.
 type Cell struct {
-	// PlannedPair's Probe is what listens on the port: tcp or http.
+	// PlannedPair's Probe is what listens on the port: tcp, http or udp.
 	PlannedPair
-	// Protocol is what carries the traffic, and what a rule allows: tcp.
+	// Protocol is what carries the traffic, and what a rule allows: tcp
+	// or udp.
 	Protocol string
 	Port     int
 }
@@ -64,7 +65,7 @@ func BuildMatrix(p *project.Project, caps engine.Capabilities, low engine.Loweri
 
 // cell plans one path: a pair, and what listens on the destination.
 func (pl *Planner) cell(pair Pair, l project.Listen) Cell {
-	c := Cell{PlannedPair: PlannedPair{Pair: pair, Probe: l.Proto}, Protocol: ProtocolOf(l.Proto), Port: l.Port}
+	c := Cell{PlannedPair: PlannedPair{Pair: pair, Probe: l.Proto}, Protocol: l.Transport(), Port: l.Port}
 	c.Needs = pl.sayOnce(pl.Needs(Test{Port: c.Port, Protocols: []string{c.Protocol}}, pair))
 	return c
 }
@@ -72,14 +73,6 @@ func (pl *Planner) cell(pair Pair, l project.Listen) Cell {
 // compareCells orders cells by destination, port, protocol and source.
 func compareCells(a, b Cell) int {
 	return cmp.Or(cmp.Compare(a.To, b.To), cmp.Compare(a.Port, b.Port), cmp.Compare(a.Protocol, b.Protocol), cmp.Compare(a.From, b.From))
-}
-
-// ProtocolOf is what carries a listener's traffic.
-func ProtocolOf(listener string) string {
-	if listener == "http" {
-		return "tcp"
-	}
-	return listener
 }
 
 // sayOnce drops a reason that says a rule needs a capability the engine

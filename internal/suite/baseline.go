@@ -219,7 +219,7 @@ func (b *baselineBuilder) path(pair Pair, port int) int {
 // listener is what lab.yaml declares on a device's TCP port.
 func (b *baselineBuilder) listener(device string, port int) (project.Listen, bool) {
 	for _, l := range b.p.Lab.Devices[device].Listen {
-		if l.Port == port && ProtocolOf(l.Proto) == "tcp" {
+		if l.Port == port && l.Transport() == "tcp" {
 			return l, true
 		}
 	}
@@ -309,7 +309,7 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 func (b *baselineBuilder) portFor(device string, open []policy.Opening) int {
 	var declared, admin []int
 	for _, l := range b.p.Lab.Devices[device].Listen {
-		if ProtocolOf(l.Proto) == "tcp" {
+		if l.Transport() == "tcp" {
 			declared = append(declared, l.Port)
 		}
 	}

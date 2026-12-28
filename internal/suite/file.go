@@ -50,7 +50,8 @@ type Test struct {
 	Labels []string `json:"labels,omitempty"` // the user's own
 	From   string   `json:"from"`
 	To     string   `json:"to"`
-	Port   int      `json:"port,omitempty"`
+	// Port is 0 for a ping, which has none.
+	Port int `json:"port,omitempty"`
 	// Probe forces a protocol; empty means whatever listens on the port.
 	Probe string `json:"probe,omitempty"`
 	// SSH is the login an SSH test tries.
@@ -66,8 +67,11 @@ type Test struct {
 	Where string `json:"where"`
 	// Comment is the author's own words, written above the test.
 	Comment string `json:"comment,omitempty"`
-	// Protocols are the halves a policy test asserts ("tcp", "udp"); a
-	// test from tests/ is TCP only.
+	// Protocols are what the test asserts: "tcp", "udp" or "icmp", or
+	// another the policy's own test names, which can't be probed. A policy
+	// test that names none asserts two, TCP and UDP. A test from tests/
+	// has one: its probe's, or if it has no probe, what listens on the port,
+	// which Build fills in.
 	Protocols []string `json:"protocols,omitempty"`
 
 	// Ports and Policy are the baseline pack's alone (0053): a list of ports,
@@ -174,8 +178,11 @@ func commentBlock(s string) string {
 	return strings.Join(block, " ")
 }
 
-// Probes a test may force. UDP and ICMP come after M1 (#56).
-var probes = []string{"tcp", "http"}
+// Probes a test may force, and those that come later (#145).
+var (
+	probes      = []string{"tcp", "http", "udp", "icmp"}
+	laterProbes = []string{"https", "postgres"}
+)
 
 // whenKeys are the conditions a test may pin. The lab can build an OS;
 // the rest come with posture (M4).
@@ -279,6 +286,10 @@ func readFile(b []byte, name, source string) ([]Test, error) {
 			}
 		case ft.From == "" || ft.To == "":
 			bad("needs from and to")
+		case ft.Probe == "icmp" && ft.SSH == "":
+			if port != 0 {
+				bad("port %d with probe: icmp; a ping has no port", port)
+			}
 		case ft.SSH != "" && port == 0:
 			port = 22 // an SSH test's port, unless it says otherwise
 		case port < 1 || port > 65535:
@@ -295,8 +306,19 @@ func readFile(b []byte, name, source string) ([]Test, error) {
 		case ft.Expect != Allow && ft.Expect != Deny:
 			bad("expect %q; want allow or deny (check is for SSH tests)", ft.Expect)
 		}
-		if ft.Probe != "" && !slices.Contains(probes, ft.Probe) {
-			bad("probe %q isn't supported yet; want %s (#56 brings more)", ft.Probe, strings.Join(probes, " or "))
+		switch {
+		case ft.Probe == "" || slices.Contains(probes, ft.Probe):
+		case slices.Contains(laterProbes, ft.Probe):
+			bad("probe %q isn't supported yet (#145); want one of %s", ft.Probe, strings.Join(probes, ", "))
+		default:
+			bad("probe %q; want one of %s", ft.Probe, strings.Join(probes, ", "))
+		}
+		var protocols []string // without a probe, only lab.yaml says: see Build
+		switch {
+		case ft.SSH != "" || pack: // an admin port is a TCP one
+			protocols = []string{"tcp"}
+		case ft.Probe != "":
+			protocols = []string{transport(ft.Probe)}
 		}
 		for k := range ft.When {
 			if !slices.Contains(whenKeys, k) {
@@ -311,7 +333,7 @@ func readFile(b []byte, name, source string) ([]Test, error) {
 		t := Test{
 			Name: ft.Name, Labels: ft.Labels, From: ft.From, To: ft.To, Port: port,
 			Probe: ft.Probe, SSH: ft.SSH, Expect: ft.Expect, When: ft.When,
-			Source: source, Where: where, Comment: ft.comment, Protocols: []string{"tcp"},
+			Source: source, Where: where, Comment: ft.comment, Protocols: protocols,
 		}
 		if pack {
 			t.Port, t.Ports = 0, ft.Port.ports

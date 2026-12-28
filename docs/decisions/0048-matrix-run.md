@@ -13,11 +13,15 @@ Status: **accepted** (2026-12-27). Built in #138. Amends:
   IP sets and app grants (#144), and pinned addresses on headscale (#67),
   are M4, not M2.
 
-Amended by [0051](0051-the-diff.md) (2026-12-27): the cells are probed in
-two waves, and `tailsuite diff` runs the matrix with no tests. Amended by
-[0053](0053-the-baseline-pack.md) (2026-12-27): after the matrix, the
-baseline pack probes ports nobody declared, with the same judge and outside
-the matrix.
+Amended by:
+
+- [0049](0049-udp-and-icmp-probes.md) (2026-12-27): a declared UDP port has
+  cells too;
+- [0051](0051-the-diff.md) (2026-12-27): the cells are probed in two waves,
+  and `tailsuite diff` runs the matrix with no tests;
+- [0053](0053-the-baseline-pack.md) (2026-12-27): after the matrix, the
+  baseline pack probes ports nobody declared, with the same judge and outside
+  the matrix.
 
 Adds to [0015](0015-test-file-labels-profiles.md) (what a narrowed run
 leaves out, and that a cell never changes the exit code),
@@ -240,7 +244,7 @@ All on a real headscale 0.29.6 lab with the `startup` template, on
 - **A page run whose tests end after 8½ minutes gets a shorter matrix.**
   After 13½ minutes it gets none: no cell is proven.
 - **Undeclared ports and ICMP have no cell**, and nor does UDP until #56
-  adds listeners and probes for it.
+  adds listeners and probes for it. **It does since 0049.**
 - **Every pair is probed.** Grouping like devices is #22.
 - **A narrowed run has no matrix.** `tailsuite diff` has no flag that narrows
   it, and a missing matrix is an error there, never an empty diff (0051).

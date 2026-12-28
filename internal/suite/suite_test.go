@@ -61,7 +61,11 @@ func TestReadFileRefusesWhatDoesntMakeSense(t *testing.T) {
 		"no name":        "version: 1\ntests:\n  - {from: x, to: y, port: 1, expect: allow}\n",
 		"bad port":       "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 70000, expect: allow}\n",
 		"check, not SSH": "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 22, expect: check}\n",
-		"udp probe":      "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 53, probe: udp, expect: allow}\n",
+		"later probe":    "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 443, probe: https, expect: allow}\n",
+		"no such probe":  "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 53, probe: sctp, expect: allow}\n",
+		"udp, no port":   "version: 1\ntests:\n  - {name: a, from: x, to: y, probe: udp, expect: allow}\n",
+		"ping on a port": "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 53, probe: icmp, expect: allow}\n",
+		"ping over SSH":  "version: 1\ntests:\n  - {name: a, from: x, to: y, ssh: root, probe: icmp, expect: allow}\n",
 		"posture when":   "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 1, expect: allow, when: {custom:tier: gold}}\n",
 		"our label":      "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 1, expect: allow, labels: [needs:ssh]}\n",
 	} {
@@ -184,6 +188,30 @@ func TestBuildLoadErrors(t *testing.T) {
 	_, err := Build(p, []Test{{Name: "a", From: "laptop", To: "db", Port: 6543, Expect: Deny, Source: SourceTests, Protocols: []string{"tcp"}}}, caps, low)
 	if err == nil || !strings.Contains(err.Error(), "listen: [{ tcp: 6543 }]") {
 		t.Errorf("%v", err)
+	}
+}
+
+// A UDP listener says nothing about TCP: it never picks a TCP test's probe,
+// and a port with nothing else can't be tested over TCP.
+func TestAUDPListenerIsNoTCPListener(t *testing.T) {
+	p, low := startup(t)
+	caps := headscale.New(headscale.Config{}).Capabilities()
+	db := p.Lab.Devices["db"]
+	db.Listen = []project.Listen{{Proto: "udp", Port: 5432}, {Proto: "tcp", Port: 5432}, {Proto: "udp", Port: 53}}
+	p.Lab.Devices["db"] = db
+	tcp := func(port int, source string) []Test {
+		return []Test{{Name: "a", From: "laptop", To: "db", Port: port, Expect: Deny, Source: source, Protocols: []string{"tcp"}}}
+	}
+	planned, err := Build(p, tcp(5432, SourceTests), caps, low)
+	if err != nil || len(planned[0].Pairs) != 1 || planned[0].Pairs[0].Probe != "tcp" {
+		t.Errorf("a port with both: %+v, %v; want a tcp probe", planned, err)
+	}
+	if _, err := Build(p, tcp(53, SourceTests), caps, low); err == nil || !strings.Contains(err.Error(), "listen: [{ tcp: 53 }]") {
+		t.Errorf("a port with UDP only: %v, want a load error saying what to add", err)
+	}
+	planned, err = Build(p, tcp(53, SourcePolicy), caps, low)
+	if err != nil || planned[0].Cause != "no-listener" || len(planned[0].Pairs) != 0 {
+		t.Errorf("a policy test of a port with UDP only: %+v, %v; want no-listener, and nothing to probe", planned, err)
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -31,11 +30,22 @@ func realDiff(ctx context.Context, t *testing.T, dir string, errOut *syncBuf, si
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	repo := filepath.Dir(dir)
-	before, status := files(t, repo), gitIn(t, repo, "status", "--porcelain", "--ignored")
+	// git status first: it can rewrite the index itself, when a file has just
+	// changed and kept its size.
+	status := gitIn(t, repo, "status", "--porcelain", "--ignored")
+	before := files(t, repo)
 	out := &syncBuf{}
 	code := run(ctx, append([]string{"diff", "--dir", dir}, args...), out, errOut)
-	if after := files(t, repo); !maps.Equal(before, after) {
-		t.Errorf("diff changed the repository's files")
+	after := files(t, repo)
+	for f := range after {
+		if _, ok := before[f]; !ok {
+			t.Errorf("diff wrote %s in the repository", f)
+		}
+	}
+	for f, was := range before {
+		if now, ok := after[f]; !ok || now != was {
+			t.Errorf("diff changed or removed the repository's %s", f)
+		}
 	}
 	if now := gitIn(t, repo, "status", "--porcelain", "--ignored"); now != status {
 		t.Errorf("git status was\n%s\nand is\n%s", status, now)
@@ -188,6 +198,56 @@ func TestDiff(t *testing.T) {
 		}
 		if want := (runner.DiffPorts{OnlyBase: []runner.DiffPort{}, OnlyNow: []runner.DiffPort{{Device: "server", Protocol: "tcp", Port: 8080}}}); !reflect.DeepEqual(d.Ports, want) {
 			t.Errorf("ports %+v, want %+v", d.Ports, want)
+		}
+	})
+
+	// A rule goes from tcp:53 to udp:53, on a port that listens on both, and
+	// a UDP port is newly declared. Nothing but the matrix sends a packet.
+	t.Run("protocols", func(t *testing.T) {
+		tcp, udp := `"ip": ["tcp:53"]`, `"ip": ["udp:53"]`
+		dir := committedIn(t, func(dir string) {
+			if err := os.CopyFS(dir, os.DirFS("../../internal/suite/testdata/protocols")); err != nil {
+				t.Fatal(err)
+			}
+			if code, _, errOut := runCmd(t, "upgrade", "tofu", "--dir", dir); code != 0 {
+				t.Fatalf("upgrade tofu: exit %d: %s", code, errOut)
+			}
+		}, func(dir string) { rewrite(t, filepath.Join(dir, project.PolicyFile), udp, tcp) })
+		rewrite(t, filepath.Join(dir, project.PolicyFile), tcp, udp)
+		rewrite(t, filepath.Join(dir, project.LabFile), "{ tcp: 9000 }]", "{ tcp: 9000 }, { udp: 9000 }]")
+		errOut := &syncBuf{}
+		code, out := realDiff(t.Context(), t, dir, errOut, 2, "--base", "HEAD", "--json")
+		if code != 0 {
+			t.Fatalf("exit %d\n%s", code, errOut.String())
+		}
+		d := diffJSON(t, out)
+		const want = `1 path opens, 1 closes, 8 unchanged. 2 more are declared only in this version (0 open)
+  OPENS   laptop -> dns on UDP 53
+  CLOSES  laptop -> dns on TCP 53
+
+Declared only in this version, so there's nothing to compare with (new port: db UDP 9000):
+  closed  dns -> db on UDP 9000
+  closed  laptop -> db on UDP 9000
+`
+		var text strings.Builder
+		if err := runner.WriteDiffText(&text, &d); err != nil || text.String() != want {
+			t.Errorf("%v\n%s\nwant\n%s\n%s", err, text.String(), want, out)
+		}
+		// Each cell was probed, and a closed one has a control, over its own
+		// protocol.
+		for _, p := range d.Paths {
+			for _, c := range []*runner.CellResult{p.Base, p.Now} {
+				if c == nil {
+					continue
+				}
+				seen := c.Outcome
+				if c.Control != nil {
+					seen = c.Control.Outcome
+				}
+				if c.Probe != p.Protocol || seen == nil || seen.Connected != (p.Protocol == "tcp") {
+					t.Errorf("%s to %s:%d over %s: %+v, answered as %+v", p.From, p.To, p.Port, p.Protocol, c, seen)
+				}
+			}
 		}
 	})
 

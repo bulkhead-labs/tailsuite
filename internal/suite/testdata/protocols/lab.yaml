@@ -1,0 +1,11 @@
+# Synthetic. One DNS server and one database, on more than TCP.
+version: 1
+devices:
+  laptop: { user: alice@example.com, os: linux }
+  dns:
+    os: linux
+    listen: [{ tcp: 53 }, { udp: 53 }]
+  db:
+    os: linux
+    # Nothing listens on 9000 over UDP, so a test that needs it says so.
+    listen: [{ tcp: 5432 }, { udp: 5432 }, { tcp: 9000 }]

@@ -62,9 +62,16 @@ type fixture struct {
 	matrix  func() *suite.Matrix
 }
 
+// startLab brings up the startup project's lab, and startProject any
+// other's.
 func startLab(t *testing.T, extra ...suite.Test) *fixture {
 	t.Helper()
-	p, err := project.Load("../suite/testdata/startup")
+	return startProject(t, "../suite/testdata/startup", extra...)
+}
+
+func startProject(t *testing.T, dir string, extra ...suite.Test) *fixture {
+	t.Helper()
+	p, err := project.Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,12 +216,12 @@ func TestTheStartupSuite(t *testing.T) {
 	}
 
 	// The policy's own tests: an accept passes on TCP alone (either half);
-	// a deny with an omitted proto is UNKNOWN until UDP probes exist; one
-	// naming no lab device is UNKNOWN.
+	// a deny with an omitted proto is UNKNOWN, because nothing listens on
+	// db over UDP here; one naming no lab device is UNKNOWN.
 	if r := test(t, run, "policy tests[0]: alice@example.com → tag:prod:80"); r.Result != Pass {
 		t.Errorf("%+v", r)
 	}
-	if r := test(t, run, "policy tests[0]: alice@example.com → tag:db:5432"); r.Result != Unknown {
+	if r := test(t, run, "policy tests[0]: alice@example.com → tag:db:5432"); r.Result != Unknown || halfOf(t, r, "tcp").Saw != sawBlocked || halfOf(t, r, "udp").Cause != "no-listener" {
 		t.Errorf("%+v", r)
 	}
 	if r := test(t, run, "policy tests[1]: carol@example.com → tag:prod:80"); r.Result != Unknown {
@@ -313,7 +320,6 @@ func TestTheStartupMatrix(t *testing.T) {
 	// saw is how the traffic ended. A cell with a control was blocked: with
 	// no route when the policy gives the two devices no path at all, and
 	// with a drop when it gives them another.
-	const answered, dropped, noRoute = "answered", "dropped", "no route"
 	want := map[string]struct {
 		state   CellState
 		saw     string
@@ -338,18 +344,8 @@ func TestTheStartupMatrix(t *testing.T) {
 			t.Errorf("%s is %s (%s %s), want %s", p, c.State, c.Cause, c.Reason, w.state)
 			continue
 		}
-		saw := "nothing"
-		if c.Outcome != nil {
-			switch {
-			case c.Outcome.Outcome == agent.Success && c.Outcome.Peer == c.To:
-				saw = answered
-			case c.Outcome.Outcome == agent.Timeout && !c.Outcome.Connected:
-				saw = dropped
-			case strings.Contains(c.Outcome.Detail, "network is unreachable"):
-				saw = noRoute
-			}
-		}
-		if saw != w.saw {
+		saw := ended(c.Outcome)
+		if saw != w.saw || (saw == answered && c.Outcome.Peer != c.To) {
 			t.Errorf("%s saw %s (%+v), want %s", p, saw, c.Outcome, w.saw)
 		}
 		if w.control == "" {

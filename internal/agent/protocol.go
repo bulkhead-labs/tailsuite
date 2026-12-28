@@ -17,11 +17,12 @@ package agent
 
 import (
 	"encoding/json"
+	"net/netip"
 	"time"
 )
 
 // ProtocolVersion changes whenever a message changes incompatibly.
-const ProtocolVersion = 1
+const ProtocolVersion = 2
 
 // Ops a request can name.
 const (
@@ -58,12 +59,19 @@ type Response struct {
 type Hello struct {
 	Version int    `json:"version"`
 	Node    string `json:"node"`
+	// Addrs are the node's addresses by network interface, read as it
+	// answers. They show whether a node really holds the address a probe
+	// was sent to.
+	Addrs map[string][]netip.Addr `json:"addrs,omitempty"`
 }
 
-// Protocols a listener serves or a probe speaks.
+// Protocols a listener serves or a probe speaks. ICMP is a probe's only: a
+// ping, which every node's own kernel answers.
 const (
 	ProtoTCP  = "tcp"
 	ProtoHTTP = "http"
+	ProtoUDP  = "udp"
+	ProtoICMP = "icmp"
 )
 
 // Listener is one listener on the node: wanted, in a set_listeners
@@ -80,10 +88,16 @@ type Listener struct {
 type ProbeSpec struct {
 	Proto string `json:"proto"`
 	Host  string `json:"host"`
-	Port  int    `json:"port"`
+	// Port is 0 for a ping, which has none.
+	Port int `json:"port"`
 	// Path is the HTTP request's path, a plain path with no query,
 	// fragment or escape. Empty means "/".
 	Path string `json:"path,omitempty"`
+	// Via names the network interface the probe has to go through, such as
+	// tailscale0. If the node's route to Host doesn't lead there, nothing
+	// is sent, and the result says NoRoute. Empty lets the probe take any
+	// route the node has.
+	Via string `json:"via,omitempty"`
 	// Timeout bounds the whole probe. Zero means DefaultProbeTimeout.
 	Timeout Duration `json:"timeout,omitempty"`
 }
@@ -97,18 +111,22 @@ type Outcome string
 
 const (
 	// Success: the connection opened, and for HTTP, a response came back.
+	// For UDP: a datagram came back from the probed address and port. For
+	// ICMP: the reply to this probe's ping came back from the address.
 	Success Outcome = "success"
-	// Refused: something answered with a refusal. Usually that's the
-	// target, with nothing listening on the port; a REJECT rule on the path
-	// answers the same way. It isn't a drop, and a Tailscale filter only
-	// drops, so it isn't the lab's deny either.
+	// Refused: something answered with a refusal; for UDP, a port
+	// unreachable. Usually that's the target, with nothing listening on the
+	// port; a REJECT rule on the path answers the same way. It isn't a
+	// drop, and a Tailscale filter only drops, so it isn't the lab's deny
+	// either. ICMP has no port to refuse, so it never says this.
 	Refused Outcome = "refused"
 	// Timeout: no answer within the timeout. A Tailscale filter drops
 	// denied packets silently, so a deny looks like this; so does a node
-	// that's down.
+	// that's down. For UDP it's all silence can mean: a closed port may
+	// stay silent too, since kernels limit how many refusals they send.
 	Timeout Outcome = "timeout"
-	// Error: anything else, such as no route to the address. Detail says
-	// what.
+	// Error: anything else, such as no route to the address (NoRoute).
+	// Detail says what.
 	Error Outcome = "error"
 )
 
@@ -117,14 +135,24 @@ type ProbeResult struct {
 	Outcome Outcome `json:"outcome"`
 	// Detail is the error behind any outcome but Success.
 	Detail string `json:"detail,omitempty"`
+	// NoRoute says the node has no route to the address through the spec's
+	// Via, so nothing was sent. It comes with Error, and only from looking
+	// the route up: an interface that's missing, down or without an address
+	// is an Error without it.
+	NoRoute bool `json:"no_route,omitempty"`
 	// Connected says the TCP connection opened, even if the probe then
 	// failed, such as an HTTP server that never answered.
 	Connected bool `json:"connected"`
 	// Peer is the node name the far end's tailsuite listener reported,
-	// if it reported one. It proves which node answered.
+	// if it reported one. It proves which node answered. For UDP it's
+	// only taken from an answer that carries this probe's random value;
+	// a Success without it means nothing that came back did. ICMP never
+	// has one: a kernel's reply names no node.
 	Peer string `json:"peer,omitempty"`
 	// HTTPStatus is the response's status code, for HTTP.
 	HTTPStatus int `json:"http_status,omitempty"`
+	// Sent is how many datagrams or pings went out, for UDP and ICMP.
+	Sent int `json:"sent,omitempty"`
 	// Connect is how long the TCP connection took to open, if it did.
 	Connect Duration `json:"connect,omitempty"`
 	// Total is how long the whole probe took.

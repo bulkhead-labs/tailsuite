@@ -1,7 +1,8 @@
 # 0022: Reading a project: the policy's edge cases, and strict project files
 
 Status: **accepted** (2026-10-25). Built in #58. Fills in the details
-[0014](0014-tailnet-model-and-project-layout.md) left to the code.
+[0014](0014-tailnet-model-and-project-layout.md) left to the code. Amended
+by [0049](0049-udp-and-icmp-probes.md): `listen` takes `udp`.
 
 ## Context
 
@@ -84,7 +85,9 @@ Building it raised cases 0014 doesn't name.
   twice is an error.
 - **`listen` takes only what the node agent serves:** `tcp` and `http`
   (decision 0020, in #53). Others fail to load, naming #56, rather than
-  giving a test a port nothing can listen on.
+  giving a test a port nothing can listen on. **Amended by 0049:** `udp`
+  too. `icmp` fails to load because every device answers pings, and `https`
+  and `postgres` name #145.
 - **`tofu/tailnet.auto.tfvars` takes literal syntax only**, stricter than
   OpenTofu, which also evaluates constant expressions:
   - objects with literal keys, written once each; lists; strings with no
@@ -175,4 +178,5 @@ Building it raised cases 0014 doesn't name.
   constant expressions.
 - **Every new Tailscale policy field needs a type change**, or it shows
   as unknown. That's 0014's forcing function.
-- **New listener protocols need the agent first** (#56).
+- **New listener protocols need the agent first** (#56; HTTPS and Postgres
+  are **#145 since 0049**).

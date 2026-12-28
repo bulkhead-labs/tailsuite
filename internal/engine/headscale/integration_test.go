@@ -126,6 +126,11 @@ func (l *testLab) listen(name string, ports ...int) {
 	for _, p := range ports {
 		want = append(want, agent.Listener{Proto: "tcp", Port: p})
 	}
+	l.listenOn(name, want...)
+}
+
+func (l *testLab) listenOn(name string, want ...agent.Listener) {
+	l.t.Helper()
 	if _, _, err := l.session(name).SetListeners(context.Background(), want); err != nil {
 		l.t.Fatal(err)
 	}
@@ -133,8 +138,15 @@ func (l *testLab) listen(name string, ports ...int) {
 
 func (l *testLab) probe(from, to string, port int) agent.ProbeResult {
 	l.t.Helper()
+	return l.probeOver("tcp", from, to, port)
+}
+
+// probeOver probes over any protocol, through the tailnet or not at all, as
+// the runner does.
+func (l *testLab) probeOver(proto, from, to string, port int) agent.ProbeResult {
+	l.t.Helper()
 	r, err := l.session(from).Probe(context.Background(), agent.ProbeSpec{
-		Proto: "tcp", Host: l.nodes[to].IPv4.String(), Port: port, Timeout: agent.Duration(3 * time.Second),
+		Proto: proto, Host: l.nodes[to].IPv4.String(), Port: port, Via: engine.TailnetInterface, Timeout: agent.Duration(3 * time.Second),
 	})
 	if err != nil {
 		l.t.Fatal(err)
@@ -217,8 +229,10 @@ func TestStartAndProbe(t *testing.T) {
 	// The policy gives laptop and db no path either way, so they aren't
 	// peers, and laptop has no route to db at all. That's Tailscale's
 	// behaviour too: a node is sent only the peers it has a path with.
-	if r := l.probe("laptop", "db", 5432); r.Outcome != agent.Error || !strings.Contains(r.Detail, "unreachable") {
-		t.Errorf("laptop → db:5432: %+v", r)
+	for proto, port := range map[string]int{"tcp": 5432, "http": 80, "udp": 5432, "icmp": 0} {
+		if r := l.probeOver(proto, "laptop", "db", port); r.Outcome != agent.Error || !r.NoRoute || r.Sent != 0 {
+			t.Errorf("laptop → db over %s: %+v, want no route", proto, r)
+		}
 	}
 	// headscale's copy took the role autogroup's tag owners.
 	applied, _ := l.Applied()
@@ -291,8 +305,7 @@ func TestEmptyGrantsDeniesEverything(t *testing.T) {
 	// no route rather than a drop; refused would be something answering.
 	r := l.probe("server", "db", 8080)
 	dropped := r.Outcome == agent.Timeout && !r.Connected
-	noRoute := r.Outcome == agent.Error && strings.Contains(r.Detail, "unreachable")
-	if !dropped && !noRoute {
+	if !dropped && !r.NoRoute {
 		t.Errorf("server → db:8080 after the bare shape: %+v", r)
 	}
 }

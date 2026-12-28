@@ -81,7 +81,7 @@ func TestBuildMatrix(t *testing.T) {
 	}); len(m.Cells) != 0 || m.Skipped != "" {
 		t.Errorf("one device: %+v", m)
 	}
-	// What listens names its protocol, once lab.yaml takes it (#56).
+	// What listens names its protocol.
 	m = matrixOf(t, Options{}, func(p *project.Project) {
 		p.Lab.Devices = map[string]project.LabDevice{"db": {Listen: []project.Listen{{Proto: "udp", Port: 53}, {Proto: "tcp", Port: 53}}}, "laptop": {}}
 	})

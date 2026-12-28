@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,6 +98,16 @@ func TestHello(t *testing.T) {
 	}
 	if h.Node != "laptop" || h.Version != ProtocolVersion {
 		t.Errorf("hello = %+v", h)
+	}
+	// It says which interface holds each address.
+	lo := ""
+	for name, addrs := range h.Addrs {
+		if slices.Contains(addrs, netip.MustParseAddr("127.0.0.1")) {
+			lo = name
+		}
+	}
+	if ifi, err := net.InterfaceByName(lo); err != nil || ifi.Flags&net.FlagLoopback == 0 {
+		t.Errorf("addresses %v put 127.0.0.1 on %q, want the loopback interface", h.Addrs, lo)
 	}
 }
 
@@ -235,7 +246,8 @@ func TestSetListenersErrors(t *testing.T) {
 	ctx := context.Background()
 	c := session(t, newAgent(t, "server"))
 	for name, want := range map[string][]Listener{
-		"unknown protocol": {{Proto: "udp", Port: 53}},
+		"unknown protocol": {{Proto: "sctp", Port: 53}},
+		"a ping":           {{Proto: ProtoICMP, Port: 53}},
 		"port 0":           {{Proto: ProtoTCP, Port: 0}},
 		"port too big":     {{Proto: ProtoTCP, Port: 70000}},
 		"wanted twice":     {local(ProtoTCP, 4000), local(ProtoTCP, 4000)},
@@ -267,7 +279,7 @@ func TestSetListenersErrors(t *testing.T) {
 func TestProbeRefused(t *testing.T) {
 	free := freePort(t)
 	for _, proto := range []string{ProtoTCP, ProtoHTTP} {
-		res := Probe(context.Background(), probeLocal(proto, free))
+		res := newAgent(t, "prober").Probe(context.Background(), probeLocal(proto, free))
 		if res.Outcome != Refused || res.Connected {
 			t.Errorf("%s probe of a closed port = %+v, want refused", proto, res)
 		}
@@ -304,7 +316,7 @@ func TestProbeHTTPConnectedButSilent(t *testing.T) {
 	}()
 	spec := probeLocal(ProtoHTTP, port(t, ln.Addr().String()))
 	spec.Timeout = Duration(300 * time.Millisecond)
-	res := Probe(context.Background(), spec)
+	res := newAgent(t, "prober").Probe(context.Background(), spec)
 	if res.Outcome != Timeout || !res.Connected || !strings.Contains(res.Detail, "connected") {
 		t.Errorf("probe = %+v, want a connected timeout", res)
 	}
@@ -327,7 +339,7 @@ func TestProbeTCPForeignListener(t *testing.T) {
 			_ = conn.Close()
 		}
 	}()
-	res := Probe(context.Background(), probeLocal(ProtoTCP, port(t, ln.Addr().String())))
+	res := newAgent(t, "prober").Probe(context.Background(), probeLocal(ProtoTCP, port(t, ln.Addr().String())))
 	if res.Outcome != Success || res.Peer != "" {
 		t.Errorf("probe = %+v, want success with no peer", res)
 	}
@@ -484,7 +496,7 @@ func TestRunServesSessionsUntilStopped(t *testing.T) {
 	if _, err := os.Stat(socket); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the socket is still there: %v", err)
 	}
-	if res := Probe(context.Background(), probeLocal(web.Proto, web.Port)); res.Outcome != Refused {
+	if res := newAgent(t, "prober").Probe(context.Background(), probeLocal(web.Proto, web.Port)); res.Outcome != Refused {
 		t.Errorf("after Run stopped, its listener answered: %+v", res)
 	}
 }
@@ -610,12 +622,21 @@ func TestBadProbeSpecs(t *testing.T) {
 		"a path with a query":          {Proto: ProtoHTTP, Host: "127.0.0.1", Port: web.Port, Path: "/health?ready=1"},
 		"a path with a fragment":       {Proto: ProtoHTTP, Host: "127.0.0.1", Port: web.Port, Path: "/a#b"},
 		"a path with an escape":        {Proto: ProtoHTTP, Host: "127.0.0.1", Port: web.Port, Path: "/a%20b"},
+		"a path on a UDP probe":        {Proto: ProtoUDP, Host: "127.0.0.1", Port: web.Port, Path: "/"},
+		"UDP port 0":                   {Proto: ProtoUDP, Host: "127.0.0.1", Port: 0},
+		"a ping with a port":           {Proto: ProtoICMP, Host: "127.0.0.1", Port: web.Port},
+		"a ping with a path":           {Proto: ProtoICMP, Host: "127.0.0.1", Path: "/"},
+		"a ping over IPv6":             {Proto: ProtoICMP, Host: "::1"},
+		"a ping to 0.0.0.0":            {Proto: ProtoICMP, Host: "0.0.0.0"},
+		"a via too long for a name":    {Proto: ProtoTCP, Host: "127.0.0.1", Port: web.Port, Via: "sixteen-letters0"},
+		"a via with a slash":           {Proto: ProtoTCP, Host: "127.0.0.1", Port: web.Port, Via: "../lo"},
+		"a via with a space":           {Proto: ProtoTCP, Host: "127.0.0.1", Port: web.Port, Via: "lo 0"},
 	}
 	for name, spec := range bad {
 		if res, err := c.Probe(ctx, spec); err == nil {
 			t.Errorf("%s: probe ran: %+v", name, res)
 		}
-		if res := Probe(ctx, spec); res.Outcome != Error || !strings.Contains(res.Detail, "bad probe spec") {
+		if res := newAgent(t, "prober").Probe(ctx, spec); res.Outcome != Error || !strings.Contains(res.Detail, "bad probe spec") {
 			t.Errorf("%s: Probe = %+v, want an Error outcome naming the spec", name, res)
 		}
 	}

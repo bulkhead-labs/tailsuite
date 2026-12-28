@@ -139,34 +139,54 @@ func prefixAddrs(ss []string) ([]netip.Addr, error) {
 // bound (exit 3), while one it wrongly left out could let a probe start
 // before the path exists, and time out like a deny.
 func (r FilterRule) SrcAdmits(addr netip.Addr) bool {
-	return slices.ContainsFunc(r.SrcIPs, func(s string) bool { return matchAddr(s, addr) })
+	return slices.ContainsFunc(r.SrcIPs, func(s string) bool {
+		match, readable := matchAddr(s, addr)
+		return match || !readable
+	})
 }
 
-// HasPort says whether the rule allows TCP to port on any destination.
-func (r FilterRule) HasPort(port uint16) bool {
-	if len(r.IPProto) > 0 && !slices.Contains(r.IPProto, 6) {
+// SrcUnreadable says whether any of the rule's sources is one SrcAdmits
+// can't read, such as a node capability ("cap:…").
+func (r FilterRule) SrcUnreadable() bool {
+	return slices.ContainsFunc(r.SrcIPs, func(s string) bool {
+		_, readable := matchAddr(s, netip.Addr{})
+		return !readable
+	})
+}
+
+// HasPort says whether the rule allows TCP to port on any destination. A
+// rule for UDP alone doesn't: see HasUDPPort.
+func (r FilterRule) HasPort(port uint16) bool { return r.hasPort(6, port) }
+
+// HasUDPPort says whether the rule allows UDP to port on any destination.
+func (r FilterRule) HasUDPPort(port uint16) bool { return r.hasPort(17, port) }
+
+func (r FilterRule) hasPort(ipProto int, port uint16) bool {
+	if len(r.IPProto) > 0 && !slices.Contains(r.IPProto, ipProto) {
 		return false
 	}
 	return slices.ContainsFunc(r.DstPorts, func(d DstPort) bool { return d.Ports.First <= port && port <= d.Ports.Last })
 }
 
-func matchAddr(s string, addr netip.Addr) bool {
+// matchAddr says whether a filter's address, prefix or range includes addr,
+// and whether it could be read at all.
+func matchAddr(s string, addr netip.Addr) (match, readable bool) {
 	if s == "*" {
-		return true
+		return true, true
 	}
 	if lo, hi, ok := strings.Cut(s, "-"); ok {
 		a, err1 := netip.ParseAddr(lo)
 		b, err2 := netip.ParseAddr(hi)
 		if err1 != nil || err2 != nil {
-			return true // unreadable: see SrcAdmits
+			return false, false
 		}
-		return a.Compare(addr) <= 0 && addr.Compare(b) <= 0
+		return a.Compare(addr) <= 0 && addr.Compare(b) <= 0, true
 	}
 	if p, err := netip.ParsePrefix(s); err == nil {
-		return p.Contains(addr)
+		return p.Contains(addr), true
 	}
 	if a, err := netip.ParseAddr(s); err == nil {
-		return a == addr
+		return a == addr, true
 	}
-	return true // unreadable: see SrcAdmits
+	return false, false
 }

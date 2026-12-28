@@ -30,6 +30,7 @@ func diffWith(ctx context.Context, args []string, stdout, stderr io.Writer, on d
 	fs.StringVar(&f.Profile, "profile", "", "the profile in lab.yaml that names the engine (default: default)")
 	fs.StringVar(&f.Engine, "engine", "", "the engine, over the profile's")
 	asJSON := fs.Bool("json", false, "print the comparison as JSON")
+	markdown := fs.String("markdown", "", "also write the comparison as Markdown to this file, for a CI job's page")
 	if ok, code := parse(fs, args, 0); !ok {
 		return code
 	}
@@ -39,6 +40,11 @@ func diffWith(ctx context.Context, args []string, stdout, stderr io.Writer, on d
 	d, err := runDiff(ctx, *dir, *base, f, stderr, on)
 	if err != nil {
 		return fail(stderr, err)
+	}
+	if *markdown != "" {
+		if err := writeReport(*markdown, func(w io.Writer) error { return runner.WriteDiffMarkdown(w, d) }); err != nil {
+			return fail(stderr, fmt.Errorf("--markdown: %w", err))
+		}
 	}
 	write := runner.WriteDiffText
 	if *asJSON {
@@ -106,7 +112,7 @@ func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr i
 	}()
 	var warnings []string
 	warn := func(w string) {
-		_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", w)
+		_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", runner.OneLine(w))
 		warnings = append(warnings, w)
 	}
 	for _, w := range b.Warnings {

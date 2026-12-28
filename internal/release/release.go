@@ -1,5 +1,6 @@
 // Package release renders the release artifacts GoReleaser does not: the
-// version-stamped install script, the Homebrew formula, the SLSA provenance
+// version-stamped install script, the workflow file users copy (decision
+// 0052), the Homebrew formula, the SLSA provenance
 // predicate, digests.txt and the expected release asset list (decision 0045).
 package release
 
@@ -37,6 +38,9 @@ const (
 	Image = "ghcr.io/bulkhead-labs/tailsuite"
 	// InstallScriptVersionMarker is replaced by the release tag in install.sh.
 	InstallScriptVersionMarker = "@TAILSUITE_VERSION@"
+	// WorkflowCommitMarker is replaced by the tag's commit in the workflow
+	// file users copy, which also holds InstallScriptVersionMarker.
+	WorkflowCommitMarker = "@TAILSUITE_COMMIT@"
 	// License is the SPDX license identifier of tailsuite and its formula.
 	License = "Apache-2.0"
 	// ChecksumsFile is GoReleaser's checksums file name.
@@ -45,6 +49,9 @@ const (
 	ProvenanceFile = "provenance.json"
 	// InstallScriptFile is the generated install script asset.
 	InstallScriptFile = "install.sh"
+	// UserWorkflowFile is the workflow file users copy to run the Action
+	// (decision 0052).
+	UserWorkflowFile = "tailsuite-pr.yml"
 	// DigestsFile names the container digest asset.
 	DigestsFile = "digests.txt"
 	// ImageSBOMPath is the container image's CycloneDX SBOM asset.
@@ -163,6 +170,27 @@ func RenderInstallScript(template []byte, tag string) ([]byte, error) {
 	out := bytes.Replace(template, []byte(InstallScriptVersionMarker), []byte(tag), 1)
 	if bytes.Contains(out, []byte(InstallScriptVersionMarker)) {
 		return nil, errors.New("install script still contains its version marker")
+	}
+	return out, nil
+}
+
+// RenderUserWorkflow stamps the release tag, and the commit it points to,
+// into the workflow file users copy. What runs is pinned by the commit; the
+// tag beside it is for people, and for the bots that update pins.
+func RenderUserWorkflow(template []byte, tag, commit string) ([]byte, error) {
+	if err := ValidateTag(tag); err != nil {
+		return nil, err
+	}
+	if !commitRE.MatchString(commit) {
+		return nil, fmt.Errorf("commit %q is not a full lowercase SHA-1", commit)
+	}
+	line := []byte("uses: " + Repository + "/action@" + WorkflowCommitMarker + " # " + InstallScriptVersionMarker + "\n")
+	if n := bytes.Count(template, line); n != 1 {
+		return nil, fmt.Errorf("workflow template has %d lines that use the Action, want 1", n)
+	}
+	out := bytes.Replace(template, line, []byte("uses: "+Repository+"/action@"+commit+" # "+tag+"\n"), 1)
+	if bytes.Contains(out, []byte("@TAILSUITE_")) {
+		return nil, errors.New("workflow file still contains a marker")
 	}
 	return out, nil
 }
@@ -481,6 +509,8 @@ func DistFiles(version string, signed bool) ([]string, error) {
 		ProvenanceFile+".sigstore.json",
 		InstallScriptFile,
 		InstallScriptFile+".sigstore.json",
+		UserWorkflowFile,
+		UserWorkflowFile+".sigstore.json",
 		DigestsFile,
 		DigestsFile+".sigstore.json",
 		ImageSBOMPath,

@@ -257,6 +257,18 @@ func TestSymlinksInTheCommit(t *testing.T) {
 	r2.commit()
 	b, err = r2.read("other", "HEAD")
 	r2.wantCopy(b, err, copied("v2"))
+
+	// The project's own folder, a real one here and a symlink in the commit.
+	r3 := newRepo(t)
+	r3.project("real", "v3")
+	r3.link("real", "net")
+	id := r3.commit()
+	if err := os.Remove(filepath.Join(r3.dir, "net")); err != nil {
+		t.Fatal(err)
+	}
+	r3.project("net", "v4")
+	b, err = r3.read("net", id)
+	r3.wantCopy(b, err, copied("v3"))
 }
 
 // What a commit can hold that can't be compared is an error that says so,
@@ -320,6 +332,18 @@ func TestCannotRead(t *testing.T) {
 		if _, err := r.read("net", id); err != nil {
 			t.Errorf("the commit before the submodule: %v", err)
 		}
+	}
+	// A submodule for the project's folder, and for the one above it. The
+	// Action counts on an error here (0052).
+	for _, at := range []string{"nets/net", "nets"} {
+		r := newRepo(t)
+		r.project("nets/net", "v1")
+		r.git("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("ab", 20)+","+at)
+		r.git("commit", "-q", "-m", "synthetic")
+		if b, err := r.read("nets/net", "HEAD"); err == nil {
+			t.Errorf("a submodule at %s was read as %v", at, b)
+		}
+		r.noneLeft(at)
 	}
 }
 
@@ -397,7 +421,8 @@ func TestNoSuchBase(t *testing.T) {
 	if _, err := Read(t.Context(), t.TempDir(), "HEAD"); err == nil || !strings.Contains(err.Error(), "not a git repository") {
 		t.Errorf("outside a repository: %v", err)
 	}
-	if _, err := r.read(".git", "HEAD"); err == nil || !strings.Contains(err.Error(), "working tree") {
+	// Older gits read there, and find no working tree. Newer ones refuse to.
+	if _, err := r.read(".git", "HEAD"); err == nil || !strings.Contains(err.Error(), "working tree") && !strings.Contains(err.Error(), "bare repository") {
 		t.Errorf("in .git: %v", err)
 	}
 
@@ -561,5 +586,21 @@ func TestEnvironment(t *testing.T) {
 		if strings.HasPrefix(e, "GIT_DIR=") || strings.HasPrefix(e, "GIT_INDEX_FILE=") || e == "GIT_NO_LAZY_FETCH=0" {
 			t.Errorf("git still gets %s", e)
 		}
+	}
+}
+
+// A commit can hold a folder that git takes for a repository of its own, with
+// a config and objects that whoever wrote it chose. It's never read as one.
+func TestAFolderThatLooksLikeARepository(t *testing.T) {
+	r := newRepo(t)
+	r.write("net/policy.hujson", "{}")
+	r.write("net/lab.yaml", "version: 1\n")
+	r.commit()
+	net := filepath.Join(r.dir, "net")
+	r.git("init", "-q", "--bare", net)
+	r.git("--git-dir="+net, "config", "core.bare", "false")
+	r.git("--git-dir="+net, "config", "core.worktree", ".")
+	if b, err := r.read("net", "HEAD"); err == nil || !strings.Contains(err.Error(), "bare repository") {
+		t.Errorf("read %+v, %v; want git to refuse the folder", b, err)
 	}
 }

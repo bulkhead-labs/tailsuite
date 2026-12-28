@@ -27,6 +27,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "install-script":
 		err = cmdInstallScript(args[1:], stdout, stderr)
+	case "user-workflow":
+		err = cmdUserWorkflow(args[1:], stdout, stderr)
 	case "formula":
 		err = cmdFormula(args[1:], stdout, stderr)
 	case "provenance":
@@ -59,6 +61,7 @@ func printUsage(w io.Writer) {
 
 Usage:
   tailsuite-release install-script --version vX.Y.Z --template PATH --out PATH
+  tailsuite-release user-workflow --version vX.Y.Z --commit SHA --template PATH --out PATH
   tailsuite-release formula --version vX.Y.Z --checksums PATH --out PATH
   tailsuite-release provenance --version vX.Y.Z --commit SHA --run-id ID \
       (--checksums PATH | --blob PATH | --image-digest sha256:...) --out PATH
@@ -127,6 +130,30 @@ func cmdInstallScript(args []string, _ io.Writer, stderr io.Writer) error {
 		return err
 	}
 	return write(*out, script, 0o755)
+}
+
+func cmdUserWorkflow(args []string, _ io.Writer, stderr io.Writer) error {
+	fs := flags("user-workflow", stderr)
+	version := fs.String("version", "", "release tag vX.Y.Z")
+	commit := fs.String("commit", "", "the commit the tag points to")
+	template := fs.String("template", "", "tailsuite-pr.yml.in template")
+	out := fs.String("out", "", "output file")
+	ok, err := parse(fs, args)
+	if err != nil || !ok {
+		return err
+	}
+	if *version == "" || *commit == "" || *template == "" || *out == "" {
+		return errors.New("user-workflow needs --version, --commit, --template and --out")
+	}
+	tmpl, err := read(*template)
+	if err != nil {
+		return err
+	}
+	workflow, err := release.RenderUserWorkflow(tmpl, *version, *commit)
+	if err != nil {
+		return err
+	}
+	return write(*out, workflow, 0o644)
 }
 
 func cmdFormula(args []string, _ io.Writer, stderr io.Writer) error {

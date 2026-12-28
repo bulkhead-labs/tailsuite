@@ -16,13 +16,15 @@ first) and [0044](0044-tofu-export-and-roundtrip.md) (`Compare` covers it).
   matter of traffic. Whether the policy is allow-all is a matter of what its
   file says. A policy can open every declared path and still have no
   allow-all rule.
-- **Three things show it**: the terminal, the JSON and the page. #143 will
-  too. `tailsuite diff` doesn't: it has a first line of its own, which counts
-  what changed, not what's open ([0051](0051-the-diff.md)).
+- **Four things show it**: the terminal, the JSON, the page, and the
+  Action's job page, which holds the terminal's text
+  ([0052](0052-the-github-action.md)). `tailsuite diff` doesn't: it has a
+  first line of its own, which counts what changed, not what's open
+  ([0051](0051-the-diff.md)).
 
 ## Decision
 
-After a run, all three say the same three lines. On `wide-open`:
+After a run, all four say the same three lines. On `wide-open`:
 
 > **All 9 paths checked are open.**
 > 4 devices. 3 of the open paths reach an admin port (Postgres, 5432).
@@ -84,7 +86,8 @@ and adds tailsuite's marker.
   narrowed run, which says what narrowed it. That's the value of `--run`, the
   labels of `--only` or of a profile's `only:` in `lab.yaml`, or the name of
   the one test the page was asked to run. A pull request can change
-  `lab.yaml`, so #143 must escape the line before it goes on a job page.
+  `lab.yaml`, so the job page escapes it, with the rest of the text
+  ([0052](0052-the-github-action.md)).
 - **Nothing else is quoted from the user's files.** A rule is "grant 1", as
   the page's list of rules calls it.
 - **They go first when a path was counted and no test failed.** A failed test

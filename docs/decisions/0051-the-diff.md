@@ -1,6 +1,9 @@
 # 0051: The diff: which paths a change opens or closes
 
-Status: **accepted** (2026-12-27). Built in #140. Amends:
+Status: **accepted** (2026-12-27). Built in #140. Amended by
+[0052](0052-the-github-action.md): in the Action, exit 3 fails the job, a base
+with no project doesn't, and git never takes the project's folder for a
+repository of its own. Amends:
 
 - [0030](0030-the-cli.md): a new command, `tailsuite diff`;
 - [0048](0048-matrix-run.md): the matrix probes in two waves, and what a diff
@@ -230,7 +233,8 @@ unless it says otherwise.
   engine: a rule that names an IP set may touch them.
 - **It takes two lab starts**, one after the other.
 - **A base with no tailsuite project can't be compared with.** That's the pull
-  request that first adds tailsuite, and the Action (#143) has to allow for it.
+  request that first adds tailsuite, and the Action allows for it
+  ([0052](0052-the-github-action.md)).
 - **A shallow clone can't tell** whether the branch lacks commits, so there's
   no warning in one.
 - **On real Tailscale, only the journey's `diff` has run**, where one TCP path

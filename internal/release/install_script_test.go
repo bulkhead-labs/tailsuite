@@ -325,6 +325,33 @@ func TestInstallScriptDownloadsAndChecksPinnedCosign(t *testing.T) {
 	}
 }
 
+// The Action's setting: a cosign on PATH that approves everything is never
+// asked, so a release that only it would approve isn't installed.
+func TestInstallScriptPinnedCosign(t *testing.T) {
+	e := newInstallEnv(t, "v1.2.3", true)
+	stageRelease(t, e, "v1.2.3", "linux", "amd64", "tailsuite v1.2.3 fake", "node agent: linux/amd64, linux/arm64")
+	out, err := e.run(t, "TAILSUITE_COSIGN=pinned")
+	if err == nil || !strings.Contains(out, "download failed: https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64") {
+		t.Fatalf("with no cosign to download: err=%v out=%s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(e.fixtures, "cosign-linux-amd64"), []byte("#!/bin/sh\nexit 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err = e.run(t, "TAILSUITE_COSIGN=pinned")
+	if err == nil || !strings.Contains(out, "cosign download checksum mismatch") {
+		t.Fatalf("with another cosign to download: err=%v out=%s", err, out)
+	}
+	if log := readLog(t, e.log); strings.Contains(log, "cosign verify-blob") || strings.Contains(log, "checksums.txt") {
+		t.Errorf("the cosign on PATH was used, or the release fetched before there was one:\n%s", log)
+	}
+	if _, err := os.Stat(filepath.Join(e.install, "tailsuite")); err == nil {
+		t.Error("installed a binary that only the cosign on PATH would approve")
+	}
+	if out, err := e.run(t, "TAILSUITE_COSIGN=path"); err == nil || !strings.Contains(out, "must be pinned or unset") {
+		t.Errorf("another value: err=%v out=%s", err, out)
+	}
+}
+
 func TestInstallScriptChecksInstalledVersionAndAgents(t *testing.T) {
 	for name, tc := range map[string]struct {
 		versionLine, agentLine, wantErr string

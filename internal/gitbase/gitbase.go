@@ -176,7 +176,11 @@ func environment(user []string) []string {
 
 // run returns what git prints. A git that ran and failed is a *failed.
 func (g git) run(ctx context.Context, stdin string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", g.dir}, args...)...) //nolint:gosec // G204: git, with arguments and no shell; a ref is checked first
+	// A commit can hold a folder with a HEAD, config, objects and refs of its
+	// own. git takes such a folder for a bare repository, and then whoever
+	// wrote it chooses the config, and what every commit ID leads to. This
+	// has git refuse one that nothing names.
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", g.dir, "-c", "safe.bareRepository=explicit"}, args...)...) //nolint:gosec // G204: git, with arguments and no shell; a ref is checked first
 	cmd.Env = environment(os.Environ())
 	cmd.Stdin = strings.NewReader(stdin)
 	cmd.WaitDelay = 5 * time.Second

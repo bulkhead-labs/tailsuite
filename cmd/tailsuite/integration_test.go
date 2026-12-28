@@ -703,6 +703,12 @@ func wideOpenPolicyForms(t *testing.T, dir string, open map[string]runner.CellSt
 		{"TCP only", `"grants": [{"src": ["*"], "dst": ["*"], "ip": ["tcp:*"]}],`, 0, pass, runner.CellOpen, [3]string{
 			wideOpenLines[0], wideOpenLines[1], startupLines[2],
 		}, runner.Finding, runner.Clean, open81},
+		{"an address range that holds every device", `"grants": [{"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}],`, 0, pass, runner.CellOpen, [3]string{
+			wideOpenLines[0], wideOpenLines[1], startupLines[2],
+		}, runner.Clean, runner.Clean, open81},
+		{"a null destination", `"grants": [{"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}, {"src": ["tag:prod"], "dst": null, "ip": ["5432"]}],`, 0, pass, runner.CellOpen, [3]string{
+			wideOpenLines[0], wideOpenLines[1], startupLines[2],
+		}, runner.BaselineUnknown, runner.Clean, open81},
 		{"a posture", `"postures": {"posture:mac": ["node:os == 'macos'"]},
 	"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": ["posture:mac"]}],`, 2, runner.Summary{Refused: 2}, runner.CellRefused, [3]string{
 			"None of the 9 paths could be proven open or closed.",
@@ -742,7 +748,7 @@ func wideOpenPolicyForms(t *testing.T, dir string, open map[string]runner.CellSt
 	})
 	narrow := test("every device to the database", 0, pass)
 	checkBaseline(t, "every device to the database", narrow, [3]runner.BaselineResult{runner.Finding, runner.Finding, runner.Clean}, runner.PathSummary{Open: 3, Expected: 1, Closed: 78, Unknown: 3})
-	if c := narrow.Baseline.Checks[1]; c.Title != "The source of grant 1 is every device (*), and in the lab every other device got through where it leads: db on 5432." {
+	if c := narrow.Baseline.Checks[1]; c.Title != "Grant 1 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: db on 5432." {
 		t.Errorf("every device to the database: %s", c.Title)
 	}
 	if err := os.WriteFile(pol, shipped, 0o600); err != nil {

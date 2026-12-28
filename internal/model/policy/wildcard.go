@@ -6,9 +6,10 @@ import (
 	"strings"
 )
 
-// WildcardRule is an accept rule whose source is every device: *, or
-// autogroup:danger-all (decision 0053). It's what the file says. Whether
-// every device gets through is for traffic to show.
+// WildcardRule is an accept rule with * or autogroup:danger-all as a source
+// (decision 0053), or one a null makes unreadable. It's what the file says: a
+// condition can still narrow it, and whether every device gets through is for
+// traffic to show.
 type WildcardRule struct {
 	// Rule is its pointer in the file's own spelling, such as /grants/0. It's
 	// "" for a file with neither an acls nor a grants section, which Tailscale
@@ -31,8 +32,9 @@ type Opening struct {
 	First, Last int
 }
 
-// WildcardRules lists the accept rules whose source is every device, in the
-// order the page lists the rules. A cause means the file can't be vouched
+// WildcardRules lists those rules, in the order the page lists them. A rule
+// that covers every device another way, such as by an address range, isn't
+// one. A cause means the file can't be vouched
 // for, so no list says anything: an unknown key, a key written twice, or a
 // null section.
 func (f *File) WildcardRules() (rules []WildcardRule, cause string) {

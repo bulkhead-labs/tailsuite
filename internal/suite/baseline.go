@@ -32,7 +32,8 @@ type BaselineCheck struct {
 	Check string
 	// Paths are an admin port check's paths, as indexes in Baseline.Paths.
 	Paths []int
-	// Rules are the rules whose source is every device.
+	// Rules are those with * or autogroup:danger-all as a source, and those a
+	// null makes unreadable.
 	Rules []BaselineRule
 	// Entries are the nodeAttrs entries that allow Funnel, as pointers.
 	Entries []string
@@ -55,7 +56,7 @@ type BaselinePath struct {
 	ExpectedBy string
 }
 
-// BaselineRule is one rule whose source is every device.
+// BaselineRule is one rule with a wildcard source, or with a null.
 type BaselineRule struct {
 	// Rule is its pointer, or "" for a policy with neither section.
 	Rule string
@@ -221,7 +222,7 @@ func (b *baselineBuilder) listener(device string, port int) (project.Listen, boo
 	return project.Listen{}, false
 }
 
-// wildcards plans the check for rules whose source is every device: for each
+// wildcards plans the check for rules with a wildcard source: for each
 // device a rule certainly opens a TCP port on, the paths to it from every
 // other device.
 func (b *baselineBuilder) wildcards(c *BaselineCheck) {
@@ -254,7 +255,7 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 	for _, o := range r.Opens {
 		m, err := b.r.Resolve(o.Dst)
 		if err != nil || m.Self {
-			problem("no-device", "tailsuite can't tell which device in the lab one of its destinations is")
+			problem("no-device", "tailsuite can't match one of its destinations to a device in the lab")
 			continue
 		}
 		for _, d := range m.Devices {
@@ -278,7 +279,7 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 		port := b.portFor(d, open[d])
 		if port == 0 {
 			first := max(1, slices.MinFunc(open[d], func(x, y policy.Opening) int { return x.First - y.First }).First)
-			problem("no-listener", fmt.Sprintf("the lab listens on none of the ports it opens on %s; `listen: [{ tcp: %d }]` under devices.%s in lab.yaml would prove it", d, first, d))
+			problem("no-listener", fmt.Sprintf("the lab listens on none of the ports it opens on %s; `listen: [{ tcp: %d }]` under devices.%s in lab.yaml would let tailsuite try it", d, first, d))
 			continue
 		}
 		t := BaselineTarget{To: d, Port: port}

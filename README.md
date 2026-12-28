@@ -19,7 +19,7 @@ the lockdown works on every pull request, and deploys it through OpenTofu.
 > not yet in a release, `test` also checks every device pair on every
 > declared port ([0048](docs/decisions/0048-matrix-run.md)) and starts with
 > how many of those paths are open ([0050](docs/decisions/0050-the-headline.md)),
-> `test` checks admin ports, rules open to every device and Funnel on its own
+> `test` checks admin ports, wildcard sources and Funnel on its own
 > ([0053](docs/decisions/0053-the-baseline-pack.md)), not yet run on real
 > Tailscale,
 > `diff` says which of them a change opens or closes
@@ -80,9 +80,10 @@ Then narrow the policy and watch paths close.
   prove is never counted as closed.
 - **The ports you forgot.** Every run also tries seven admin ports, such as
   SSH, Docker and Redis, between every pair of devices, even where `lab.yaml`
-  declares nothing. It flags rules open to every device, and a policy that
-  allows Funnel. A path your tests expect isn't flagged, and findings fail a
-  run only if its profile says `findings: fail`.
+  declares nothing. It flags a rule with `*` as its source that really lets
+  every device in, and a policy that allows Funnel. A path your tests expect
+  isn't flagged, and findings fail a run only if its profile says
+  `findings: fail`.
 - **OpenTofu owns the config; tailsuite owns the machines.** The module that
   configures the lab is the one that configures production. On headscale,
   for now, tailsuite applies the module's values itself.

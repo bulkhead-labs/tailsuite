@@ -58,39 +58,57 @@ func adminTitle(s PathSummary) string {
 	return fmt.Sprintf("All %d paths to an admin port are closed.", n)
 }
 
-// wildcardTitle says what came of the rules whose source is every device.
+// wildcardSource is what the file was searched for, and all a sentence may say
+// of a rule's source: a condition can narrow it, and another source can be
+// every device too.
+const wildcardSource = "* or autogroup:danger-all as a source"
+
+// wildcardTitle says what came of the rules listed, in sentences of their own:
+// what the file says, what traffic showed, and what neither did.
 func wildcardTitle(rules []BaselineRule) string {
-	var found, names, leads, not []string
+	var found, leads, not, null, out []string
 	for _, r := range rules {
-		if r.Result != Finding {
+		switch {
+		case r.Result == Finding:
+			var to []string
+			for _, t := range r.reached {
+				to = append(to, fmt.Sprintf("%s on %d", t.To, t.Port))
+			}
+			found, leads = append(found, ruleTitle(r.Rule)), append(leads, listed(to))
+		case r.Cause == policy.CauseNull:
+			null = append(null, ruleTitle(r.Rule))
+		default:
 			not = append(not, ruleTitle(r.Rule))
-			continue
 		}
-		var to []string
-		for _, t := range r.reached {
-			to = append(to, fmt.Sprintf("%s on %d", t.To, t.Port))
+	}
+	switch len(found) {
+	case 0:
+	case 1:
+		out = append(out, capital(found[0])+" has "+wildcardSource+". In the lab, every other device got through to each of these: "+leads[0]+".")
+	default:
+		for i := range found {
+			found[i] += " (" + leads[i] + ")"
 		}
-		names, leads = append(names, ruleTitle(r.Rule)), append(leads, listed(to))
-		found = append(found, ruleTitle(r.Rule)+" ("+listed(to)+")")
+		out = append(out, fmt.Sprintf("%d rules have %s. In the lab, every other device got through to what's named beside each: %s.", len(found), wildcardSource, listed(found)))
 	}
-	unproven := ""
-	if len(not) == 1 {
-		unproven = "The source of " + not[0] + " is every device (*) too, and what it opens to them all couldn't be proven."
-	} else if len(not) > 1 {
-		unproven = fmt.Sprintf("The source of %d more rules is every device (*) too, and what they open to them all couldn't be proven: %s.", len(not), listed(not))
+	switch len(not) {
+	case 0:
+	case 1:
+		out = append(out, capital(not[0])+" has "+wildcardSource+". The lab didn't prove that it lets every other device in.")
+	default:
+		out = append(out, fmt.Sprintf("%d rules have %s, and the lab didn't prove that they let every other device in: %s.", len(not), wildcardSource, listed(not)))
 	}
-	switch {
-	case len(found) == 1:
-		out := "The source of " + names[0] + " is every device (*), and in the lab every other device got through where it leads: " + leads[0] + "."
-		return strings.TrimSpace(out + " " + unproven)
-	case len(found) > 1:
-		out := fmt.Sprintf("The source of %d rules is every device (*), and in the lab every other device got through where they lead: %s.", len(found), listed(found))
-		return strings.TrimSpace(out + " " + unproven)
-	case len(not) == 1:
-		return "The source of " + not[0] + " is every device (*). What it opens to them all couldn't be proven."
+	switch len(null) {
+	case 0:
+	case 1:
+		out = append(out, "Can't tell whether "+null[0]+" lets every device in: it has a null where a value belongs.")
+	default:
+		out = append(out, fmt.Sprintf("Can't tell whether %d rules let every device in, because each has a null where a value belongs: %s.", len(null), listed(null)))
 	}
-	return fmt.Sprintf("The source of %d rules is every device (*). What they open to them all couldn't be proven: %s.", len(not), listed(not))
+	return strings.Join(out, " ")
 }
+
+func capital(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 
 // ruleTitle names a rule, or the rule Tailscale assumes for a policy with
 // none.
@@ -112,7 +130,7 @@ func funnelTitle(entries []string) string {
 	if len(at) > 1 {
 		entry = "nodeAttrs entries "
 	}
-	return "The policy lets devices turn on Funnel, which publishes a service to the internet (" + entry + listed(at) + "). " +
+	return "The policy file allows Funnel, which lets a device publish a service to the internet (" + entry + listed(at) + "). " +
 		"Read from the policy file: no traffic was sent, and tailsuite can't tell whether any device has it on."
 }
 
@@ -124,7 +142,7 @@ func unreadable(cause string) string {
 	case policy.CauseDuplicateKey:
 		return "the policy file has a key written twice."
 	case policy.CauseNull:
-		return "the policy file has a null where a list belongs."
+		return "the policy file has a null where a value belongs."
 	}
 	return "tailsuite couldn't read the policy file."
 }

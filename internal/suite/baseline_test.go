@@ -220,7 +220,7 @@ func TestBaselineExpectedPaths(t *testing.T) {
 	}
 }
 
-// Which paths stand for a rule whose source is every device, and why some
+// Which paths stand for a rule with a wildcard source, and why some
 // have none.
 func TestBaselineWildcardPaths(t *testing.T) {
 	grant := func(dst, ip string) string {
@@ -238,10 +238,10 @@ func TestBaselineWildcardPaths(t *testing.T) {
 		"an admin port, on a stand-in": {grant("tag:db", "6000-7000"), []string{"db:6379"}, "", ""},
 		"a port nothing listens on":    {grant("tag:db", "tcp:8080"), nil, "no-listener", "listen: [{ tcp: 8080 }]"},
 		"UDP":                          {grant("tag:db", "udp:53"), nil, "no-listener", "no udp probe"},
-		"an IP set":                    {grant("ipset:office", "*"), nil, "no-device", "which device"},
-		"a host outside the lab":       {grant("far", "*"), nil, "no-device", "which device"},
-		"the source's own devices":     {grant("autogroup:self", "*"), nil, "no-device", "which device"},
-		"a tag no device has":          {strings.Replace(grant("tag:none", "*"), `"tagOwners": {`, `"tagOwners": {"tag:none": ["autogroup:admin"], `, 1), nil, "no-device", "which device"},
+		"an IP set":                    {grant("ipset:office", "*"), nil, "no-device", "match one of its destinations"},
+		"a host outside the lab":       {grant("far", "*"), nil, "no-device", "match one of its destinations"},
+		"the source's own devices":     {grant("autogroup:self", "*"), nil, "no-device", "match one of its destinations"},
+		"a tag no device has":          {strings.Replace(grant("tag:none", "*"), `"tagOwners": {`, `"tagOwners": {"tag:none": ["autogroup:admin"], `, 1), nil, "no-device", "match one of its destinations"},
 		"a port it can't read":         {strings.Replace(grant("tag:db", "tcp:5432"), `"tcp:5432"`, `"tcp:5432", "http"`, 1), []string{"db:5432"}, "ports", "can't read every port"},
 		"a null source":                {strings.Replace(grant("tag:db", "tcp:5432"), `["*"]`, `null`, 1), nil, "null", "null"},
 	} {

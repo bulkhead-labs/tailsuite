@@ -50,7 +50,8 @@ binary, and read by the parser that reads `tests/*.yaml`.
   for in 0048: a block, the target's filter read, a positive control alive in
   this run, and an exact copy of the policy. There's no second judge.
 - **`proof` is `traffic` or `config`.** Whatever rests on the file alone says
-  so, in the JSON, the text and the page.
+  so, in the JSON, the text and the page. That includes a wildcard rule with no
+  path to try.
 - **A policy file with an unknown key, a key written twice or a `null`
   section** makes the two checks of the file UNKNOWN, never clean.
 - **A `tofu/` that isn't tailsuite's module alone** makes all three REFUSED,
@@ -81,12 +82,18 @@ turn `findings: fail` on.
   finding says "This policy is allow-all".
 - **Not proven**: a destination that can't be resolved, a posture, a rule that
   opens no port the lab can listen on. The reason says which.
+- **A rule with a `null` in it** is UNKNOWN whatever its source is, and the
+  sentence says only that. Tailscale doesn't document what a `null` means there.
+- **The sentences claim no more than was read.** A rule "has `*` or
+  `autogroup:danger-all` as a source"; none is said to be open to every device
+  on the file's word, because a posture can narrow it. A clean result adds that
+  a rule can still cover every device another way.
 
 ### Funnel
 
 The finding says what the file allows, and what nobody has shown:
 
-> The policy lets devices turn on Funnel, which publishes a service to the
+> The policy file allows Funnel, which lets a device publish a service to the
 > internet (nodeAttrs entry 1). Read from the policy file: no traffic was sent,
 > and tailsuite can't tell whether any device has it on.
 
@@ -173,6 +180,7 @@ checks both templates there from the first night after the merge.
 | `startup` without that rule | clean: 1 open and expected, 83 closed, each with a live control | clean | clean |
 | `*` to `tag:db` on 5432, on `wide-open`'s devices | finding | finding, not allow-all | clean |
 | That with Funnel allowed for the web tier | finding, with the web tier's 42 paths REFUSED | REFUSED | finding |
+| `100.64.0.0/10` to `*` on every port, on `wide-open`'s devices | finding | clean, and says a rule can still cover every device | clean |
 
 - **`TestBaselineAloneProvesEveryPath`** runs the pack alone on a fresh lab:
   84 of 84 paths proven, so the first contacts that #155 is about didn't cost it any.
@@ -219,8 +227,10 @@ checks both templates there from the first night after the merge.
 ## Given up
 
 - **A clean wildcard result speaks of the file only.** Several rules can add up
-  to every device, as can an address range that covers them all, and neither
-  is a candidate. The admin ports check and the matrix show what's open.
+  to every device. So can one rule, by an address range that holds them all, a
+  `hosts` name for one, or `autogroup:member` and `autogroup:tagged` together.
+  None of these is a candidate, and the result says a rule can still do it. The
+  admin ports check and the matrix show what's open.
 - **Whether Funnel is on isn't visible.**
 - **A rule that opens only UDP is UNKNOWN**: this version has no UDP probe.
 - **Every run is some seconds longer.** Twenty devices make 2,660 paths.

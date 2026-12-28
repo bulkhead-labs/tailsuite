@@ -13,8 +13,8 @@ tests:
     port: [22, 2375, 3389, 5432, 6379, 9200, 10250]
     expect: deny
 
-  # Rules whose source is every device. The file names them, and traffic
-  # shows whether every device gets through.
+  # Rules with * or autogroup:danger-all as a source. The file names them,
+  # and traffic shows whether every device gets through.
   - name: "baseline: wildcard sources"
     labels: [baseline-wildcard-sources]
     policy: no-wildcard-source

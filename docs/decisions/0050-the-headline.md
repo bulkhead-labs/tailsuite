@@ -220,7 +220,8 @@ One at a time, in a copy of the code. Each was caught:
 
 - **Several rules that add up to allow-all read as "no allow-all rule".** The
   count shows what they open. The baseline pack
-  ([0053](0053-the-baseline-pack.md)) flags a rule whose source is every device.
+  ([0053](0053-the-baseline-pack.md)) flags a rule with `*` or
+  `autogroup:danger-all` as a source, when traffic shows it lets them all in.
 - **Which paths are open isn't on the page yet** (#142). The terminal and the
   JSON list them.
 - **A page left open after the policy changes keeps the last run's lines**,

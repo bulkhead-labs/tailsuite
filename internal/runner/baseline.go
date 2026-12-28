@@ -82,7 +82,8 @@ type BaselineCheck struct {
 	// Summary counts an admin port check's paths.
 	Summary *PathSummary   `json:"summary,omitempty"`
 	Paths   []BaselinePath `json:"paths,omitempty"`
-	// Rules are the rules whose source is every device.
+	// Rules are those with * or autogroup:danger-all as a source, and those a
+	// null makes unreadable.
 	Rules []BaselineRule `json:"rules,omitempty"`
 	// Entries are the nodeAttrs entries that allow Funnel.
 	Entries []string `json:"entries,omitempty"`
@@ -111,7 +112,7 @@ type BaselinePath struct {
 	ExpectedBy string `json:"expectedBy,omitempty"`
 }
 
-// BaselineRule is one rule whose source is every device.
+// BaselineRule is one rule with a wildcard source, or with a null.
 type BaselineRule struct {
 	// Rule is its pointer, or "" for a policy with neither an acls nor a
 	// grants section.
@@ -154,24 +155,35 @@ func (r *runner) baselinePaths(ctx context.Context, b *Baseline, prog *progress,
 			prog.one()
 		}
 	}
-	if unproved == "" && r.cfg.Holds != nil {
-		check, cancel := context.WithTimeout(ctx, r.cfg.matrixChecks)
-		if err := r.cfg.Holds(check); err != nil {
+	// What comes before the paths is held to the same time as they are, so an
+	// agent that hangs there never eats into what the closing checks need.
+	limit, late := r.phaseTime(ctx, "the baseline pack")
+	if unproved == "" && r.cfg.Holds != nil && limit > 0 {
+		check, cancel := context.WithTimeout(ctx, min(limit, r.cfg.matrixChecks))
+		err := r.cfg.Holds(check)
+		cut := check.Err() != nil
+		cancel()
+		switch {
+		case err != nil && cut:
+			// Nobody said the policy was replaced.
+			none("out-of-time", "the check of the policy before the baseline pack didn't finish in time")
+			return
+		case err != nil:
 			unproved = notUnderThisPolicy(err)
 		}
-		cancel()
+		limit, late = r.phaseTime(ctx, "the baseline pack")
 	}
 	if unproved != "" {
 		none("unproved", unproved)
 		return
 	}
-	if limit, late := r.phaseTime(ctx, "the baseline pack"); limit <= 0 {
+	if limit <= 0 {
 		none("out-of-time", late)
 		return
 	}
 
 	defer r.closeStandIns(ctx, b.planned.Paths)
-	missing := r.openStandIns(ctx, b.planned.Paths)
+	missing := r.openStandIns(ctx, b.planned.Paths, min(limit, r.cfg.matrixChecks))
 	var live []int
 	for i, p := range b.planned.Paths {
 		if why, ok := missing[listenerKey{p.To, p.Port}]; ok && p.StandIn {
@@ -187,7 +199,7 @@ func (r *runner) baselinePaths(ctx context.Context, b *Baseline, prog *progress,
 	r.controls = map[string]*Control{}
 	r.mu.Unlock()
 
-	limit, late := r.phaseTime(ctx, "the baseline pack")
+	limit, late = r.phaseTime(ctx, "the baseline pack")
 	if r.cfg.BaselineStarts != nil && len(live) > 0 && limit > 0 {
 		r.cfg.BaselineStarts(len(live), limit)
 	}
@@ -224,8 +236,8 @@ func standIns(paths []suite.BaselinePath) map[string][]int {
 // openStandIns opens the stand-ins beside the declared listeners, each on its
 // node's own tailnet address alone, and records each node's new generation.
 // It returns why any of them isn't open.
-func (r *runner) openStandIns(ctx context.Context, paths []suite.BaselinePath) map[listenerKey]string {
-	ctx, cancel := context.WithTimeout(ctx, r.cfg.matrixChecks)
+func (r *runner) openStandIns(ctx context.Context, paths []suite.BaselinePath, limit time.Duration) map[listenerKey]string {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	missing := map[listenerKey]string{}
 	var mu sync.Mutex
@@ -253,6 +265,9 @@ func (r *runner) openStandIns(ctx context.Context, paths []suite.BaselinePath) m
 			// With no answer the generation is 0, which a node that changed
 			// anything never says: its paths are then taken back as moved.
 			r.gens[node] = gen
+			if gen == 0 {
+				r.silent[node] = true
+			}
 			for _, port := range ports {
 				if !slices.ContainsFunc(open, func(l agent.Listener) bool {
 					return l.Proto == agent.ProtoTCP && l.Port == port && l.Addr == addr.String()
@@ -387,22 +402,27 @@ func firstIn(paths []BaselinePath, state CellState) (cause, reason string) {
 	return "", ""
 }
 
-// judgeWildcards judges the rules whose source is every device. The file
-// names the rule; only traffic makes it a finding.
+// judgeWildcards judges the rules with a wildcard source. The file names the
+// rule; only traffic makes it a finding.
 func (b *Baseline) judgeWildcards(c *BaselineCheck, p suite.BaselineCheck) {
 	if p.Unreadable != "" {
 		c.Proof, c.Result, c.Cause = ProofConfig, BaselineUnknown, p.Unreadable
-		c.Title = "Can't tell whether a rule's source is every device: " + unreadable(p.Unreadable)
+		c.Title = "Can't tell whether a rule lets every device in: " + unreadable(p.Unreadable)
 		return
 	}
 	if len(p.Rules) == 0 {
 		c.Proof, c.Result = ProofConfig, Clean
-		c.Title = "No rule's source is every device (*)."
+		c.Title = "No grant or accepting acl has " + wildcardSource + ". One can still cover every device another way, such as by an address range, and so can several together."
 		return
 	}
-	c.Proof = ProofTraffic
+	// With no path to try, the file is all that was read.
+	c.Proof = ProofConfig
 	for _, r := range p.Rules {
-		c.Rules = append(c.Rules, b.judgeRule(r))
+		rule := b.judgeRule(r)
+		if len(rule.Paths) > 0 {
+			c.Proof = ProofTraffic
+		}
+		c.Rules = append(c.Rules, rule)
 	}
 	for _, want := range []BaselineResult{Finding, BaselineRefused, BaselineUnknown} {
 		i := slices.IndexFunc(c.Rules, func(r BaselineRule) bool { return r.Result == want })
@@ -453,7 +473,7 @@ func (b *Baseline) judgeRule(r suite.BaselineRule) BaselineRule {
 		out.Result = BaselineUnknown
 		out.Cause, out.Reason = firstIn(out.Paths, CellUnknown)
 	case has(CellClosed):
-		out.Result, out.Cause, out.Reason = BaselineUnknown, causeClosedPath, "the file opens it to every device, and yet the lab proved a path closed"
+		out.Result, out.Cause, out.Reason = BaselineUnknown, causeClosedPath, "the lab proved a path closed, to a device the rule leads to"
 	default:
 		out.Result, out.Cause, out.Reason = BaselineUnknown, r.Cause, r.Reason
 	}
@@ -467,7 +487,7 @@ func judgeFunnel(c *BaselineCheck, p suite.BaselineCheck) {
 	switch {
 	case p.Unreadable != "":
 		c.Result, c.Cause = BaselineUnknown, p.Unreadable
-		c.Title = "Can't tell whether the policy lets devices turn on Funnel: " + unreadable(p.Unreadable)
+		c.Title = "Can't tell whether the policy file allows Funnel: " + unreadable(p.Unreadable)
 	case len(p.Entries) > 0:
 		c.Result, c.Title = Finding, funnelTitle(p.Entries)
 	default:

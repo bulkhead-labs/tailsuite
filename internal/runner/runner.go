@@ -208,6 +208,7 @@ type runner struct {
 	nodes    map[string]engine.Node
 	sessions map[string]*control.Session
 	gens     map[string]uint64
+	silent   map[string]bool // nodes that never said what they opened for the pack
 
 	mu       sync.Mutex
 	controls map[string]*Control // by "to:port:probe"
@@ -240,7 +241,7 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 		cfg.matrixChecks = defaultMatrixChecks
 	}
 	r := &runner{cfg: cfg, nodes: map[string]engine.Node{}, sessions: map[string]*control.Session{},
-		gens: map[string]uint64{}, controls: map[string]*Control{}, filters: map[string]engine.Filter{}, busy: map[string]*sync.Mutex{}}
+		gens: map[string]uint64{}, silent: map[string]bool{}, controls: map[string]*Control{}, filters: map[string]engine.Filter{}, busy: map[string]*sync.Mutex{}}
 	for _, n := range cfg.Lab.Nodes() {
 		r.nodes[n.Name] = n
 	}
@@ -535,6 +536,8 @@ func (r *runner) moved(ctx context.Context) map[string]string {
 		switch {
 		case err != nil:
 			out[name] = fmt.Sprintf("lost the session with %s's agent, so its listeners can't be vouched for: %v", name, err)
+		case gen != r.gens[name] && r.silent[name]:
+			out[name] = fmt.Sprintf("%s's agent didn't answer when tailsuite opened its own listeners there, so its listeners can't be vouched for", name)
 		case gen != r.gens[name]:
 			out[name] = fmt.Sprintf("%s's listeners changed during the run (another tailsuite process declared a different set)", name)
 		}
@@ -624,7 +627,7 @@ func read(res agent.ProbeResult, to string) (saw, reason, cause string) {
 	case res.Outcome == agent.Error && strings.Contains(res.Detail, "network is unreachable"):
 		return sawBlocked, "no route: the policy gives the two devices no path, so they aren't peers", ""
 	case res.Outcome == agent.Refused:
-		return sawUnknown, "the target refused the connection: nothing listened, though lab.yaml declares a listener there", "target-refused"
+		return sawUnknown, "the target refused the connection, as if nothing listened there", "target-refused"
 	default:
 		return sawUnknown, "the probe failed: " + res.Detail, "probe-error"
 	}

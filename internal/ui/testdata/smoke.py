@@ -102,7 +102,7 @@ RUN = {
 # The baseline pack's section (decision 0053): the run's own sentences.
 BASE_TITLES = {
     "admin-ports": "The policy lets devices through on 84 of the 84 paths to an admin port. Your tests expect 1 of them.",
-    "wildcard-sources": "No rule's source is every device (*).",
+    "wildcard-sources": "No grant or accepting acl has * or autogroup:danger-all as a source. One can still cover every device another way, such as by an address range, and so can several together.",
     "funnel": "No nodeAttrs entry allows Funnel.",
 }
 RUN["baseline"] = {

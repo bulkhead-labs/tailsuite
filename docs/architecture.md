@@ -438,7 +438,7 @@ Baseline checks (findings don't fail this run):
 | Check | Rests on | `finding` | `clean` |
 |---|---|---|---|
 | `admin-ports` | traffic, between every two devices on each of the seven admin ports | a path is open that no test of the project expects | every path is proven closed, or is open and expected |
-| `wildcard-sources` | the file names the rules, traffic proves them | every other device got through to a device the rule leads to | the file has no rule whose source is `*` or `autogroup:danger-all` |
+| `wildcard-sources` | the file names the rules, traffic proves them | every other device got through to a device the rule leads to | no `grants` rule or accepting ACL has `*` or `autogroup:danger-all` as a source. One can still cover every device another way |
 | `funnel` | the policy file | a `nodeAttrs` entry allows Funnel | none does |
 
 - **`REFUSED` and `UNKNOWN`** mean what they do in the matrix, and win over

@@ -11,10 +11,14 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
+	"github.com/bulkhead-labs/tailsuite/internal/agent/control"
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
@@ -116,12 +120,12 @@ func TestBaselineOnTheTemplates(t *testing.T) {
 		}},
 		"startup": {loadTemplate(t, "startup", nil), startupPaths, BaselineRefused, Clean, Clean, PathSummary{Open: 1, Expected: 1, Closed: 62, Refused: 21}, []string{
 			"Can't tell whether every admin port is closed: of the 84 paths to one, 21 can't be judged on this engine (REFUSED). 62 are closed. 1 is open, as your tests expect.",
-			"No rule's source is every device (*).",
+			"No grant or accepting acl has * or autogroup:danger-all as a source. One can still cover every device another way, such as by an address range, and so can several together.",
 			"No nodeAttrs entry allows Funnel.",
 		}},
 		"startup without its IP set": {loadTemplate(t, "startup", withoutIPSet), startupPaths, Clean, Clean, Clean, PathSummary{Open: 1, Expected: 1, Closed: 83}, []string{
 			"No path to an admin port is open but what your tests expect. Of the 84, 83 are closed, and 1 is open and expected.",
-			"No rule's source is every device (*).",
+			"No grant or accepting acl has * or autogroup:danger-all as a source. One can still cover every device another way, such as by an address range, and so can several together.",
 			"No nodeAttrs entry allows Funnel.",
 		}},
 	} {
@@ -228,6 +232,7 @@ func TestBaselineWildcard(t *testing.T) {
 	toDB := func(but string) func(string, string, int) bool {
 		return func(from, to string, port int) bool { return to == "db" && port == 5432 && from != but }
 	}
+	const noWildcard = "No grant or accepting acl has * or autogroup:danger-all as a source. One can still cover every device another way, such as by an address range, and so can several together."
 	oneRule := grant(`{"src": ["*"], "dst": ["tag:db"], "ip": ["tcp:5432"]}`)
 	for name, c := range map[string]struct {
 		edit     func(string) string
@@ -241,23 +246,148 @@ func TestBaselineWildcard(t *testing.T) {
 		"allow-all, no section": {func(string) string {
 			return `{"groups": {"group:eng": ["alice@example.com"]}, "tagOwners": {"tag:prod": ["autogroup:admin"], "tag:db": ["autogroup:admin"]}}`
 		}, everything, Finding, "", true, "This policy is allow-all: with no acls or grants section, Tailscale lets every device reach every other on every port."},
-		"allow-all, a path closed": {nil, func(from, to string, port int) bool { return from != "laptop" || to != "db" || port != 9200 }, Finding, "", false, "The source of grant 1 is every device (*), and in the lab every other device got through where it leads: bobs-laptop on 22, db on 5432, laptop on 22, server on 80."},
-		"one port of one device":   {oneRule, toDB(""), Finding, "", false, "The source of grant 1 is every device (*), and in the lab every other device got through where it leads: db on 5432."},
-		"one source didn't":        {oneRule, toDB("laptop"), BaselineUnknown, causeClosedPath, false, "The source of grant 1 is every device (*). What it opens to them all couldn't be proven."},
-		"no listener to try":       {grant(`{"src": ["*"], "dst": ["tag:db"], "ip": ["tcp:8080"]}`), nothing, BaselineUnknown, "no-listener", false, "The source of grant 1 is every device (*). What it opens to them all couldn't be proven."},
+		"allow-all, a path closed": {nil, func(from, to string, port int) bool { return from != "laptop" || to != "db" || port != 9200 }, Finding, "", false, "Grant 1 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: bobs-laptop on 22, db on 5432, laptop on 22, server on 80."},
+		"one port of one device":   {oneRule, toDB(""), Finding, "", false, "Grant 1 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: db on 5432."},
+		"one source didn't":        {oneRule, toDB("laptop"), BaselineUnknown, causeClosedPath, false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
+		"no listener to try":       {grant(`{"src": ["*"], "dst": ["tag:db"], "ip": ["tcp:8080"]}`), nothing, BaselineUnknown, "no-listener", false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
+		// The file is searched for two names alone, so a clean result claims no
+		// more than that: here every device does get through.
+		"an address range": {grant(`{"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}`), everything, Clean, "", false, noWildcard},
+		"a name for one": {func(s string) string {
+			return strings.Replace(grant(`{"src": ["all"], "dst": ["*"], "ip": ["*"]}`)(s), `"groups"`, `"hosts": {"all": "0.0.0.0/0"}, "groups"`, 1)
+		}, everything, Clean, "", false, noWildcard},
+		// A rule with a null is listed whatever its source is.
+		"a null destination, from one tag": {grant(`{"src": ["group:eng"], "dst": ["tag:prod"], "ip": ["80"]}, {"src": ["tag:prod"], "dst": null, "ip": ["5432"]}`), nothing, BaselineUnknown, policy.CauseNull, false,
+			"Can't tell whether grant 2 lets every device in: it has a null where a value belongs."},
+		// A posture narrows it, so the source isn't every device.
+		"a posture": {func(s string) string {
+			return strings.Replace(grant(`{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": ["posture:mac"]}`)(s), `"groups"`, `"postures": {"posture:mac": ["node:os == 'macos'"]}, "groups"`, 1)
+		}, nothing, BaselineRefused, "engine", false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
 	} {
 		run := newPackRun(t, loadTemplate(t, "wide-open", c.edit), headscale.Name, suite.Options{}, c.open)
 		got := checkOf(t, run.run(t), "wildcard-sources")
 		if got.Result != c.result || got.Cause != c.cause || got.AllowAll != c.allowAll || got.Title != c.title {
 			t.Errorf("%s: %s %q %v (%s)", name, got.Result, got.Cause, got.AllowAll, got.Title)
 		}
+		// Only a rule with a path to try says anything of traffic.
+		tried := slices.ContainsFunc(got.Rules, func(r BaselineRule) bool { return len(r.Paths) > 0 })
+		if tried != (got.Proof == ProofTraffic) {
+			t.Errorf("%s: proof %s, with paths tried: %v", name, got.Proof, tried)
+		}
 	}
 	// Both engines refuse a file with a key they don't know before any run.
 	// The answer is still never clean.
 	c := BaselineCheck{}
 	(&Baseline{}).judgeWildcards(&c, suite.BaselineCheck{Unreadable: policy.CauseUnknownKey})
-	if c.Result != BaselineUnknown || c.Cause != policy.CauseUnknownKey || c.Title != "Can't tell whether a rule's source is every device: the policy file has a key tailsuite doesn't know." {
+	if c.Result != BaselineUnknown || c.Cause != policy.CauseUnknownKey || c.Title != "Can't tell whether a rule lets every device in: the policy file has a key tailsuite doesn't know." {
 		t.Errorf("a key it doesn't know: %+v", c)
+	}
+}
+
+// Each kind of rule has a sentence of its own, however many there are.
+func TestWildcardTitle(t *testing.T) {
+	found := func(rule string, to ...string) BaselineRule {
+		r := BaselineRule{Rule: rule, Result: Finding}
+		for _, d := range to {
+			r.reached = append(r.reached, suite.BaselineTarget{To: d, Port: 22})
+		}
+		return r
+	}
+	not := func(rule string) BaselineRule {
+		return BaselineRule{Rule: rule, Result: BaselineRefused, Cause: "engine"}
+	}
+	null := func(rule string) BaselineRule {
+		return BaselineRule{Rule: rule, Result: BaselineUnknown, Cause: policy.CauseNull}
+	}
+	for _, c := range []struct {
+		rules []BaselineRule
+		want  string
+	}{
+		{[]BaselineRule{null("/acls/2"), found("/grants/0", "db", "web"), not("/grants/1")},
+			"Grant 1 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: db on 22, web on 22. " +
+				"Grant 2 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in. " +
+				"Can't tell whether acl 3 lets every device in: it has a null where a value belongs."},
+		{[]BaselineRule{found("/grants/0", "db"), found("/grants/1", "web"), not("/grants/2"), not("/grants/3"), null("/grants/4"), null("/grants/5")},
+			"2 rules have * or autogroup:danger-all as a source. In the lab, every other device got through to what's named beside each: grant 1 (db on 22), grant 2 (web on 22). " +
+				"2 rules have * or autogroup:danger-all as a source, and the lab didn't prove that they let every other device in: grant 3, grant 4. " +
+				"Can't tell whether 2 rules let every device in, because each has a null where a value belongs: grant 5, grant 6."},
+	} {
+		if got := wildcardTitle(c.rules); got != c.want {
+			t.Errorf("%s\nwant\n%s", got, c.want)
+		}
+	}
+}
+
+// A stand-in that refuses is UNKNOWN, and nothing says lab.yaml declares it.
+func TestBaselineRefusedStandIn(t *testing.T) {
+	r := newPackRun(t, loadTemplate(t, "wide-open", nil), headscale.Name, suite.Options{}, everything)
+	r.lab.answer = func(_, to string, port int) *agent.ProbeResult {
+		if to == "db" && port == 6379 {
+			return &agent.ProbeResult{Outcome: agent.Refused}
+		}
+		return nil
+	}
+	p := pathOf(t, checkOf(t, r.run(t), "admin-ports"), "laptop>db:6379")
+	if !p.StandIn || p.State != CellUnknown || p.Cause != "target-refused" || strings.Contains(p.Reason, "lab.yaml") {
+		t.Errorf("%+v", p)
+	}
+}
+
+// Whatever hangs before the paths, near the run's own deadline, leaves the
+// run time to be saved, and isn't blamed on another process.
+func TestBaselineHangsNearTheDeadline(t *testing.T) {
+	for name, c := range map[string]struct {
+		hang  func(*packRun)
+		cause string
+	}{
+		"opening the stand-ins": {func(r *packRun) { r.lab.muteListeners("db") }, "no-stand-in"},
+		"the check of the policy": {func(r *packRun) {
+			r.cfg.Holds = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+		}, "out-of-time"},
+	} {
+		p := loadTemplate(t, "wide-open", nil)
+		synctest.Test(t, func(t *testing.T) {
+			// The matrix kept the pack all it needs, and a second for its paths.
+			const left = defaultMatrixChecks + matrixSave + time.Second
+			ctx, cancel := context.WithTimeout(t.Context(), left)
+			defer cancel()
+			r := newPackRun(t, p, headscale.Name, suite.Options{}, everything)
+			r.cfg.Matrix = nil
+			c.hang(r)
+			nodes := map[string]engine.Node{}
+			for _, n := range r.lab.Nodes() {
+				nodes[n.Name] = n
+			}
+			cfg := r.cfg
+			cfg.matrixTimeout, cfg.matrixChecks, cfg.matrixParallel, cfg.ProbeTimeout = defaultMatrixTimeout, defaultMatrixChecks, defaultMatrixParallel, time.Second
+			run := &runner{cfg: cfg, nodes: nodes, sessions: map[string]*control.Session{}, gens: map[string]uint64{}, silent: map[string]bool{},
+				controls: map[string]*Control{}, filters: map[string]engine.Filter{}, busy: map[string]*sync.Mutex{}}
+			for n := range nodes {
+				s, err := control.Start(ctx, r.lab, nodes[n].Sandbox)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = s.Close() }()
+				run.sessions[n] = s
+			}
+			start := time.Now()
+			b := run.baseline(ctx, cfg.Baseline, policy.AllowAll{}, nil, "")
+			if took := time.Since(start); took > left-matrixSave+standInClose {
+				t.Errorf("%s: took %s of the %s left", name, took, left)
+			}
+			causes := map[string]bool{}
+			for i, got := range b.paths {
+				if got.State != CellUnknown || strings.Contains(got.Reason, "another tailsuite process") || strings.Contains(got.Reason, "not read under this run's policy") {
+					t.Errorf("%s: %s to %s:%d is %s (%s)", name, got.From, got.To, got.Port, got.State, got.Reason)
+				}
+				if got.To == "db" && b.planned.Paths[i].StandIn {
+					causes[got.Cause] = true
+				}
+			}
+			if len(causes) != 1 || !causes[c.cause] {
+				t.Errorf("%s: %v, want %s", name, causes, c.cause)
+			}
+		})
 	}
 }
 
@@ -269,8 +399,8 @@ func TestBaselineFunnel(t *testing.T) {
 		title   string
 	}{
 		"none":     {``, Clean, "No nodeAttrs entry allows Funnel."},
-		"an entry": {`"nodeAttrs": [` + entry + `],`, Finding, "The policy lets devices turn on Funnel, which publishes a service to the internet (nodeAttrs entry 1). Read from the policy file: no traffic was sent, and tailsuite can't tell whether any device has it on."},
-		"two":      {`"nodeAttrs": [` + entry + `, ` + entry + `],`, Finding, "The policy lets devices turn on Funnel, which publishes a service to the internet (nodeAttrs entries 1, 2). Read from the policy file: no traffic was sent, and tailsuite can't tell whether any device has it on."},
+		"an entry": {`"nodeAttrs": [` + entry + `],`, Finding, "The policy file allows Funnel, which lets a device publish a service to the internet (nodeAttrs entry 1). Read from the policy file: no traffic was sent, and tailsuite can't tell whether any device has it on."},
+		"two":      {`"nodeAttrs": [` + entry + `, ` + entry + `],`, Finding, "The policy file allows Funnel, which lets a device publish a service to the internet (nodeAttrs entries 1, 2). Read from the policy file: no traffic was sent, and tailsuite can't tell whether any device has it on."},
 	} {
 		p := loadTemplate(t, "wide-open", func(s string) string { return strings.Replace(s, `"groups"`, c.section+` "groups"`, 1) })
 		run := newPackRun(t, p, headscale.Name, suite.Options{}, everything).run(t)
@@ -293,7 +423,7 @@ func TestBaselineFunnel(t *testing.T) {
 	// A file that can't be vouched for is never clean.
 	var c BaselineCheck
 	judgeFunnel(&c, suite.BaselineCheck{Unreadable: policy.CauseNull})
-	if c.Result != BaselineUnknown || c.Cause != policy.CauseNull || c.Proof != ProofConfig || c.Title != "Can't tell whether the policy lets devices turn on Funnel: the policy file has a null where a list belongs." {
+	if c.Result != BaselineUnknown || c.Cause != policy.CauseNull || c.Proof != ProofConfig || c.Title != "Can't tell whether the policy file allows Funnel: the policy file has a null where a value belongs." {
 		t.Errorf("null: %+v", c)
 	}
 }

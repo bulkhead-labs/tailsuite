@@ -239,8 +239,9 @@ One at a time, in a copy of the code. Each was caught:
   count shows what they open. The baseline pack
   ([0053](0053-the-baseline-pack.md)) flags a rule with `*` or
   `autogroup:danger-all` as a source, when traffic shows it lets them all in.
-- **Which paths are open isn't on the page yet** (#142). The terminal and the
-  JSON list them.
+- **Which paths are open is the page's matrix table** (#142,
+  [0054](0054-the-matrix-on-the-page.md)). That section gives no totals, so
+  these lines stay the only counts of the matrix.
 - **A page left open after the policy changes keeps the last run's lines**,
   and says whose results they are, as it does for the tests.
 - **A run saved by an older version has no headline.** The page shows that

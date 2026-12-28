@@ -270,10 +270,10 @@ with sync_playwright() as p:
     rules_text = page.locator(".A-sec-rules").inner_text()
     for w in ("grant 1", "Engineers reach the web tier over HTTP.",
               "group:eng can reach tag:prod on TCP 80.",
-              "not in this lab: ipset:office names no lab device"):
+              "can't tell: which lab devices ipset:office names"):
         check(w.lower() in rules_text.lower(), "the policy's rules list lacks %r" % w)
     notest_text = page.locator(".A-sec-notest").inner_text().lower()
-    check("grant 3" in notest_text and "not in this lab: ipset:office names no lab device" in notest_text,
+    check("grant 3" in notest_text and "can't tell: which lab devices ipset:office names" in notest_text,
           "the no-test pile lacks an undrawn rule and its note")
     # A deny row never names an allow rule.
     for deny_test in (B, D, F, H, U, P):
@@ -541,6 +541,10 @@ with sync_playwright() as p:
             devices: [{name: 'a'}, {name: 'b'}],
             paths: [{from: 'a', to: 'b', ports: ['80', 'tcp:443', '*'], rules: ['grant 1']}],
             rules: [{id: 'grant 1', src: ['a'], dst: ['b'], ports: ['80', 'tcp:443', '*']}],
+            reads: [{from: 'a', to: 'b', opens: [
+                {rule: 'grant 1', protocols: ['tcp', 'udp'], first: 80, last: 80, spec: '80'},
+                {rule: 'grant 1', protocols: ['tcp'], first: 443, last: 443, spec: 'tcp:443'},
+                {rule: 'grant 1', protocols: ['tcp', 'udp'], first: 0, last: 65535, spec: '*'}]}],
             tests: [],
         };
         const r = {loose: false, from: 'a', to: 'b', deny: false, test: {port: 80, protocols: ['tcp']},
@@ -613,7 +617,7 @@ with sync_playwright() as p:
     # The model's edge cases: ACL ports on a failed deny, port 0, a test
     # unresolved on `to`, and several refusal reasons in one group.
     edges = page.evaluate("""async () => {
-        const { rows, groups, ruleCoversTest } = await import('/model.mjs');
+        const { rows, groups, rulesFor } = await import('/model.mjs');
         const { sentence } = await import('/model.mjs');
         const { sideSelector } = await import('/words.mjs');
         const { picked, lines } = await import('/map.mjs');
@@ -626,6 +630,9 @@ with sync_playwright() as p:
             paths: [
                 {from: 'a', to: 'b', ports: ['8000-9000', '80'], rules: ['acl 1', 'acl 2']},
             ],
+            reads: [{from: 'a', to: 'b', opens: [
+                {rule: 'acl 1', protocols: ['tcp', 'udp'], first: 8000, last: 9000, spec: '8000-9000'},
+                {rule: 'acl 2', protocols: ['tcp', 'udp'], first: 80, last: 80, spec: '80'}]}],
             tests: [],
         };
         const aclRun = (port, expect = 'deny') => ({profile: 'default', tests: [{
@@ -639,10 +646,10 @@ with sync_playwright() as p:
         const aclDenyRules = rows(aclView, aclRun(8080))[0].rules;
         const aclAllowRules = rows(aclView, aclRun(8080, 'allow'))[0].rules;
         const aclAllow80Rules = rows(aclView, aclRun(80, 'allow'))[0].rules;
-        const coversBare = ruleCoversTest({id: 'acl 2', dst: ['tag:b:80']}, {port: 80, protocols: ['udp']});
-        const coversRange = ruleCoversTest({id: 'acl 1', dst: ['tag:b:8000-9000']}, {port: 8080, protocols: ['tcp']});
-        const coversOutside = ruleCoversTest({id: 'acl 1', dst: ['tag:b:8000-9000']}, {port: 7999, protocols: ['tcp']});
-        const coversIdentity = ruleCoversTest({id: 'g', dst: ['tag:db'], ports: []}, {port: 5432, protocols: ['tcp']});
+        const covers = (port, protocol) => rulesFor(aclView, 'a', 'b', {port, protocols: [protocol]}).map(r => r.id).join();
+        const coversBare = covers(80, 'udp') === 'acl 2';
+        const coversRange = covers(8080, 'tcp') === 'acl 1';
+        const coversOutside = covers(7999, 'tcp') !== '';
 
         const zeroRows = rows({devices: [{name: 'a'}, {name: 'b'}], tests: [{
             name: 'z', from: 'a', to: 'b', port: 0, protocols: ['tcp', 'udp'], expect: 'allow',
@@ -691,7 +698,7 @@ with sync_playwright() as p:
         const gs = groups(refRows);
         return {
             rangeSay, exactSay, aclDenyRules, aclAllowRules, aclAllow80Rules,
-            coversBare, coversRange, coversOutside, coversIdentity,
+            coversBare, coversRange, coversOutside,
             zeroOn: zeroRows[0].on, zeroSentence: sentence(zeroRows[0]),
             zeroTcpOn: zeroTcp.on, zeroChip,
             toTitle: toRow.why.title, toText: toRow.why.text, toProve: toRow.why.prove,
@@ -709,7 +716,7 @@ with sync_playwright() as p:
     check(edges["aclDenyRules"] == [], "deny row rules = %s" % edges["aclDenyRules"])
     check(edges["aclAllowRules"] == ["acl 1"], "allow range row rules = %s" % edges["aclAllowRules"])
     check(edges["aclAllow80Rules"] == ["acl 2"], "allow port row rules = %s" % edges["aclAllow80Rules"])
-    check(edges["coversBare"] and edges["coversRange"] and not edges["coversOutside"] and not edges["coversIdentity"],
+    check(edges["coversBare"] and edges["coversRange"] and not edges["coversOutside"],
           "ACL port coverage = %s" % edges)
     check("port 0" not in edges["zeroSentence"] and "TCP 0" not in edges["zeroSentence"]
           and "can't be probed" in edges["zeroSentence"], "port 0 sentence = %s" % edges["zeroSentence"])
@@ -733,7 +740,7 @@ with sync_playwright() as p:
     # it, no protocol its test covers goes unsaid, and only a control over
     # the same protocol shows a target up.
     protos = page.evaluate("""async () => {
-        const { rows, groups, sentence, ruleCoversTest } = await import('/model.mjs');
+        const { rows, groups, sentence, rulesFor } = await import('/model.mjs');
         const { lines, matches, picked } = await import('/map.mjs');
         const view = {
             devices: [{name: 'a'}, {name: 'b'}, {name: 'c'}],
@@ -743,6 +750,11 @@ with sync_playwright() as p:
                 {id: 'grant 3', pointer: '/grants/2', src: ['a'], dst: ['b'], ports: ['app']},
             ],
             paths: [{from: 'a', to: 'b', ports: ['udp:53', 'tcp:80', 'app'], rules: ['grant 1', 'grant 2', 'grant 3']}],
+            // As Go reads them: an app capability opens nothing.
+            reads: [{from: 'a', to: 'b', opens: [
+                {rule: 'grant 1', protocols: ['udp'], first: 53, last: 53, spec: 'udp:53'},
+                {rule: 'grant 2', protocols: ['tcp'], first: 80, last: 80, spec: 'tcp:80'},
+            ]}],
             tests: [],
         };
         const by = (from, alive = true) => ({from, alive});
@@ -785,7 +797,7 @@ with sync_playwright() as p:
             pingFailed: failedPing.says,
             pingSentence: sentence(failedPing),
             pingRules: ping('allow', 'PASS', icmp('reached')).rules,
-            pingApp: ruleCoversTest(view.rules[2], {protocols: ['icmp']}),
+            pingApp: rulesFor(view, 'a', 'b', {protocols: ['icmp']}).some(r => r.id === 'grant 3'),
             sctp: why(sctp),
             udpRefused: why(unknown(udp('unknown', {cause: 'target-refused'}))),
             udpDead: why(unknown(udp('unknown', {cause: 'control-dead', control: by('b', false)}))),

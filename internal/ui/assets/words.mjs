@@ -26,9 +26,11 @@ export const CAPABILITY = {
   "compiled-filter-dump": "a dump of each device's filter", "disable-ipv4": "disableIPv4", "policy-tests": "the policy's own tests",
 };
 
-export const up = (s) => String(s).toUpperCase();
+// up is a protocol as the page writes it.
+export const up = (s) => (s === "ip-in-ip" ? "IP-in-IP" : String(s).toUpperCase());
 export const unique = (xs) => [...new Set(xs)];
 export const andList = (xs) => (xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]);
+export const orList = (xs) => (xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " or " + xs[xs.length - 1]);
 export const stop = (s) => String(s || "").replace(/\.$/, "");
 export const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 export const lowFirst = (s) => (s ? s[0].toLowerCase() + s.slice(1) : "");
@@ -75,39 +77,58 @@ export function chipPort(t) {
   return protocols(t).join() === "udp" ? `UDP ${t.port}` : String(t.port);
 }
 
-// portLabel says a policy port in words: "tcp:80" is TCP 80, a bare
-// port is any protocol on it, "*" every port. An open port whose TCP or
-// UDP was proven (see untested) is the protocols other than those.
+// otherThan is the protocol of a bare port that `except` leaves: no
+// protocol means TCP and UDP.
+const otherThan = (except) => ["tcp", "udp"].filter((x) => !except.includes(x)).map(up).join(" and ");
+
+// isPingPort says whether a policy port, as the view spells it, is ICMP's,
+// which has no ports: a ping covers it.
+export const isPingPort = (p) => p.startsWith("icmp:");
+
+// portLabel says a policy port in words, as the view spells it: "tcp:80" is
+// TCP 80, a bare port is TCP and UDP on it, "*" every port. A bare port one
+// of whose protocols was proven (see untested) is the other one.
 export function portLabel(o) {
   const p = o.port;
   if (p === "app") return "an app capability";
   if (p === "*") return "every port";
+  if (p === "icmp:*") return "ICMP";
   const i = p.indexOf(":");
-  if (i < 0) return o.except ? `protocols other than ${o.except.map((x) => x.toUpperCase()).join(" and ")} on ${p}` : "any protocol on " + p;
-  const proto = p.slice(0, i).toUpperCase(), port = p.slice(i + 1);
-  return proto + " " + (port === "*" ? "every port" : port);
+  if (i < 0) return o.except ? `${otherThan(o.except)} ${p}` : `port ${p} (TCP and UDP)`;
+  const port = p.slice(i + 1);
+  return up(p.slice(0, i)) + " " + (port === "*" ? "every port" : port);
 }
 
 // shortPort is portLabel for a line on the map, where space is short.
 export function shortPort(o) {
   const p = o.port;
   if (p === "*") return "all";
+  if (isPingPort(p)) return "ping";
   const i = p.indexOf(":");
-  if (i < 0) return p === "app" ? p : (o.except ? "other " : "any ") + p;
-  return p.slice(0, i).toUpperCase() + " " + (p.slice(i + 1) === "*" ? "all" : p.slice(i + 1));
+  if (i < 0) return o.except ? `${otherThan(o.except)} ${p}` : p;
+  return up(p.slice(0, i)) + " " + (p.slice(i + 1) === "*" ? "all" : p.slice(i + 1));
 }
 
 const list = (xs, all) => xs.map((x) => (x === "*" ? all : x)).join(", ");
 
-// ruleSays is a rule in a sentence: who may reach what, on which ports.
+// onlyIf is a rule's condition, which the page never says is met.
+const onlyIf = (r) => (r.condition ? `, if its ${r.condition} condition is met` : "");
+
+// ruleSays is a rule in a sentence: who may reach what, on which ports, over
+// an ACL's protocol when it names one. A rule tailsuite can't read says so,
+// and never what it allows.
 export function ruleSays(r) {
+  if (r.unread) {
+    return `From ${list(r.src, "anyone")} to ${list(r.dst, "anything")}: tailsuite can't read ${r.unread}, so it can't say what this allows.`;
+  }
   const on = r.ports && r.ports.length ? " on " + r.ports.map((p) => portLabel({ port: p })).join(", ") : "";
-  return `${list(r.src, "anyone")} can reach ${list(r.dst, "anything")}${on}.`;
+  const over = r.proto ? " over " + up(r.proto) : "";
+  return `${list(r.src, "anyone")} can reach ${list(r.dst, "anything")}${over}${on}${onlyIf(r)}.`;
 }
 
 // ruleRef names a rule in a sentence: its author's words, or what it says.
 export function ruleRef(r) {
-  return r.comment ? `${r.id} (“${r.comment.replace(/\.$/, "")}”)` : `${r.id} (${ruleSays(r).replace(/\.$/, "")})`;
+  return r.comment ? `${r.id} (“${r.comment.replace(/\.$/, "")}”${onlyIf(r)})` : `${r.id} (${ruleSays(r).replace(/\.$/, "")})`;
 }
 
 // ruleAt is the view's rule a results pointer, such as /grants/2, is in.
@@ -132,19 +153,24 @@ export function probed(from, to, run) {
 
 // untested is a policy path's ports nothing proved, as {port, except}: a
 // result on one port and protocol proves nothing about the others. A
-// bare port is every protocol, so proving its TCP or UDP leaves the rest.
+// bare port is TCP and UDP, so proving one leaves the other. ICMP has no
+// ports, so one ping covers all of it, and it's listed once.
 export function untested(ports, seen) {
   const out = [];
   for (const p of ports) {
+    if (isPingPort(p)) {
+      if (![...seen].some(isPingPort) && !out.some((o) => isPingPort(o.port))) out.push({ port: p });
+      continue;
+    }
     const i = p.indexOf(":");
     const n = i < 0 ? p : p.slice(i + 1);
     if (!/^\d+$/.test(n)) { out.push({ port: p }); continue; }
     if (i >= 0) {
-      if (!seen.has(p.slice(0, i).toLowerCase() + ":" + n)) out.push({ port: p });
+      if (!seen.has(p)) out.push({ port: p });
       continue;
     }
     const done = ["tcp", "udp"].filter((x) => seen.has(x + ":" + n));
-    out.push(done.length > 0 ? { port: p, except: done } : { port: p });
+    if (done.length < 2) out.push(done.length > 0 ? { port: p, except: done } : { port: p });
   }
   return out;
 }
@@ -179,7 +205,8 @@ export const PING_RULE = "Tailscale lets a ping through when any rule opens anyt
 
 // CAUSE says, for each cause code, the group's headline, why it stopped
 // the row, and what would prove it. A code with no entry falls back to the
-// runner's free text in the model.
+// runner's free text in the model. A row with `cell` set is a path of the
+// matrix (matrix.mjs), which has no test to speak of.
 export const CAUSE = {
   waiting: {
     title: () => "Not run yet",
@@ -254,7 +281,8 @@ export const CAUSE = {
     text: (row) => {
       if (!row.half) return "lab.yaml declares no listener on the port, so a blocked probe couldn't tell a deny from a dead service.";
       const proto = up(row.half.protocol);
-      return `The test covers ${andList(protocols(row.test).map(up))}. lab.yaml declares no ${proto} listener on that port, so ${proto} wasn't probed: silence couldn't tell a deny from a dead service.`;
+      const covers = row.cell ? "" : `The test covers ${andList(protocols(row.test).map(up))}. `;
+      return `${covers}lab.yaml declares no ${proto} listener on that port, so ${proto} wasn't probed: silence couldn't tell a deny from a dead service.`;
     },
     prove: (row) => {
       if (!row.half) return "Add the listener to the target device in lab.yaml.";
@@ -302,7 +330,7 @@ export const CAUSE = {
           const how = x.change === "can't reproduce" ? `can only copy ${ruleRef(rule)} approximately` : `can't copy ${ruleRef(rule)}`;
           return `This lab runs on ${r.engine}, which ${how}, because it uses ${CAPABILITY[x.capability] || x.capability}. That rule could change what ${row.from} can reach on ${row.to}, so the lab's answer might not match your real tailnet.`;
         }
-        return `This lab runs on ${r.engine}, which ${p.s}, and the test needs it.`;
+        return `This lab runs on ${r.engine}. It ${p.s}, which this needs.`;
       }
       const rulesCount = phrases.filter((p) => p.rule).length;
       const saying = phrases.map((p, i) => (i === 0 ? p.s : `it also ${p.s}`)).join("; ");
@@ -310,7 +338,7 @@ export const CAUSE = {
       if (rulesCount) {
         text += ` ${rulesCount > 1 ? "Those rules" : "That rule"} could change what ${row.from} can reach on ${row.to}, so the lab's answer might not match your real tailnet.`;
       } else {
-        text += " The test needs them.";
+        text += " This needs them.";
       }
       return text;
     },
@@ -318,13 +346,18 @@ export const CAUSE = {
       const es = refusalList(row), r = (es[0] && es[0].refusal) || row.refusal || {};
       const caps = unique(es.map((e) => CAPABILITY[e.refusal.capability] || e.refusal.capability).filter(Boolean));
       const what = caps.length ? andList(caps) : CAPABILITY[r.capability] || r.capability;
-      return `Run it on an engine that takes ${what}. tailsuite capabilities lists them.`;
+      return `This needs an engine that takes ${what}. tailsuite capabilities lists what each one takes.`;
     },
   },
   moved: {
     title: () => "Listeners changed during the run",
     text: () => "A listener moved under the probes, so the result can't be vouched for.",
     prove: () => "Run the tests again, with nothing else changing the lab's listeners.",
+  },
+  "out-of-time": {
+    title: () => "There was no time left for this path",
+    text: (row) => (row.detail ? capFirst(stop(row.detail)) + "." : "There was no time left for this path."),
+    prove: () => "Run the tests again.",
   },
   "needs-ssh": {
     title: () => "tailsuite can't check an SSH login yet",
@@ -333,7 +366,9 @@ export const CAUSE = {
   },
   "no-probe": {
     title: (row) => `tailsuite has no ${up(row.half.protocol)} probe`,
-    text: (row) => `The test covers ${andList(protocols(row.test).map(up))}. tailsuite sends TCP, UDP and pings, so ${up(row.half.protocol)} wasn't probed and the test isn't proven.`,
+    text: (row) => (row.cell
+      ? `tailsuite sends TCP, UDP and pings, so ${up(row.half.protocol)} wasn't probed.`
+      : `The test covers ${andList(protocols(row.test).map(up))}. tailsuite sends TCP, UDP and pings, so ${up(row.half.protocol)} wasn't probed and the test isn't proven.`),
     prove: (row) => (row.half.issue ? `Waits on #${row.half.issue}, the ${up(row.half.protocol)} probe.` : ""),
   },
   "probe-error": {
@@ -343,7 +378,7 @@ export const CAUSE = {
   },
   "other-peer": {
     title: () => "Something else answered",
-    text: () => "An answer came back that couldn't be shown to be from the device the test names, so the result can't be trusted.",
+    text: () => "An answer came back that couldn't be shown to be from the device that was probed, so the result can't be trusted.",
     prove: () => "Check the lab's addresses and listeners, then run the tests again.",
   },
   silent: {

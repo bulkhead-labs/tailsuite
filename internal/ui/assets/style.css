@@ -276,6 +276,69 @@ body { margin: 0; background: var(--bh-bg); color: var(--bh-text); }
 .A-pick button { padding: 5px 12px; cursor: pointer; font: 600 13px var(--bh-font-mono); color: var(--bh-bg); background: var(--bh-text); border: 0; border-radius: 999px; }
 .A-pick + .A-sec { margin-top: 18px; }
 .A-none { margin-top: 18px !important; color: var(--bh-muted); }
+/* The reachability matrix on the page (#142, decision 0054). Shape is
+   the state and the word is always there; open and closed use only text
+   colors, never a verdict color. */
+.mx-text { font-size: 15px; color: var(--bh-text); overflow-wrap: anywhere; }
+.mx-note {
+  font: 11.5px/1.4 var(--bh-font-mono); letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--bh-muted);
+}
+.mx-scroll {
+  overflow-x: auto; max-width: 100%; min-width: 0;
+  background: var(--bh-surface); border: 1px solid var(--bh-line); border-radius: 4px;
+  scroll-padding-left: 132px;
+}
+.mx-table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; }
+.mx-cap { caption-side: top; text-align: left; padding: 10px 12px 6px; font-size: 12.5px; color: var(--bh-muted); }
+.mx-table th, .mx-table td { padding: 6px 8px; border-top: 1px solid var(--bh-line); text-align: left; vertical-align: middle; }
+.mx-table thead th { border-top: 0; font: 600 12.5px/1.3 var(--bh-font-mono); color: var(--bh-muted); }
+.mx-table .mx-dev {
+  position: sticky; left: 0; z-index: 2;
+  width: 132px; min-width: 132px; max-width: 132px;
+  background: var(--bh-surface); color: var(--bh-text);
+  font: 600 13px/1.3 var(--bh-font-mono); overflow-wrap: anywhere;
+}
+.mx-table thead .mx-dev { z-index: 3; border-bottom: 1px solid var(--bh-line); }
+.mx-colname { display: inline-block; max-width: 100%; }
+.mx-td { white-space: nowrap; }
+.mx-cell {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; max-width: 100%;
+  padding: 4px 8px; cursor: pointer; text-align: left; white-space: normal; overflow-wrap: anywhere;
+  font: 600 13px/1.25 var(--bh-font-body); color: var(--bh-text);
+  background: transparent; border: 1px solid transparent; border-radius: 3px;
+}
+.mx-cell:hover { border-color: var(--bh-line); }
+.mx-cell:focus-visible { outline: 2px solid var(--bh-accent); outline-offset: 1px; }
+.mx-cell[aria-pressed="true"] { border-color: var(--bh-accent); background: var(--bh-sunk); }
+.mx-mark {
+  display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px;
+  border-radius: 2px; color: var(--bh-text);
+}
+.mx-mark svg { display: block; width: 12px; height: 12px; }
+.mx-mark-open { background: currentColor; }
+.mx-mark-open svg path { stroke: var(--bh-bg); }
+.mx-mark-closed { border: 2px solid currentColor; }
+.mx-mark-closed svg path { stroke: currentColor; }
+.mx-word { display: inline-block; min-width: 0; max-width: 100%; }
+.mx-self { color: var(--bh-muted); text-align: center; }
+.mx-self-m { font: 600 14px/1 var(--bh-font-mono); }
+.mx-key { font-size: 12.5px; color: var(--bh-muted); overflow-wrap: anywhere; }
+.mx-panel {
+  display: grid; gap: 10px; padding: 12px 14px; min-width: 0;
+  background: var(--bh-surface); border: 1px solid var(--bh-line); border-radius: 4px;
+  font-size: 14.5px;
+}
+.mx-panel:empty { padding: 0; border-width: 0; background: transparent; }
+.mx-panel-in { display: grid; gap: 10px; min-width: 0; }
+.mx-panel-h { font: 700 15px/1.3 var(--bh-font-body); overflow-wrap: anywhere; }
+.mx-traffic { overflow-wrap: anywhere; }
+.mx-rules-b { display: grid; gap: 6px; }
+.mx-rules-label { font-size: 14px; overflow-wrap: anywhere; }
+.mx-rules { display: grid; gap: 6px; }
+.mx-rules li { overflow-wrap: anywhere; }
+.mx-refused-test { overflow-wrap: anywhere; }
+.mx-tech { min-width: 0; }
 @media (prefers-reduced-motion: reduce) {
   .ui * { scroll-behavior: auto !important; }
   .line, .node { transition: none; }

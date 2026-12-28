@@ -13,8 +13,9 @@ gains the Run bar and the per-test button. Amended by
 [0049](0049-udp-and-icmp-probes.md): pings, and a row worded from the
 protocol that decided it. Amended by [0050](0050-the-headline.md): three
 lines on open paths, written in Go, go above the headline when no test
-failed. For #93, carrying #91's commits. The reachability matrix on the page
-(#142) stays open.
+failed. Amended by [0054](0054-the-matrix-on-the-page.md) (2026-12-28): the
+page shows the run's reachability matrix as a table. For #93, carrying #91's
+commits.
 
 ## Context
 
@@ -63,8 +64,9 @@ The design rounds on #93, against the synthetic startup template:
 - **The policy's rules are listed in plain words** (restoring 0035's
   rule list under the verdict-first layout): each accept rule's comment
   and `ruleSays` sentence, with a "Not in this lab" note for each entry
-  the map can't draw, such as an IP set naming no device. A rule with no
-  drawable path or with a Missing entry also appears in "In the policy,
+  that names no lab device, or "Can't tell" for one that might, such as an
+  IP set ([0054](0054-the-matrix-on-the-page.md)). A rule with no
+  drawable path or with such a note also appears in "In the policy,
   with no test"; picking a rule lights its lines and filters the piles,
   and a line or row names the rules behind it.
 - **Each row names its test, what the test selects when that's wider

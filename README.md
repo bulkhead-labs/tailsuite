@@ -20,8 +20,10 @@ the lockdown works on every pull request, and deploys it through OpenTofu.
 > ([0049](docs/decisions/0049-udp-and-icmp-probes.md)), checks every device
 > pair on every declared port ([0048](docs/decisions/0048-matrix-run.md)) and
 > starts with how many of those paths are open
-> ([0050](docs/decisions/0050-the-headline.md)), `test` checks admin ports,
-> wildcard sources and Funnel on its own
+> ([0050](docs/decisions/0050-the-headline.md)), the local UI's page shows
+> the same matrix as a table with each cell's evidence and rules
+> ([0054](docs/decisions/0054-the-matrix-on-the-page.md)), `test` checks
+> admin ports, wildcard sources and Funnel on its own
 > ([0053](docs/decisions/0053-the-baseline-pack.md)), not yet run on real
 > Tailscale, `diff` says which declared paths a change opens or closes
 > ([0051](docs/decisions/0051-the-diff.md)), and `init` has the `wide-open`

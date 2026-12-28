@@ -6,9 +6,10 @@
 import { h, render } from "./vendor/preact.mjs";
 import { useEffect, useMemo, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
-import { portLabel, ruleRef, ruleSays, MEANING } from "./words.mjs";
-import { rows as buildRows, groups as buildGroups, counts as countRows, policyOnly, undrawnRules, rulesFor, STATE_WORD, mergeJob, pickProfile, runPhase, runAnnounce } from "./model.mjs";
+import { ruleRef, ruleSays, MEANING } from "./words.mjs";
+import { rows as buildRows, groups as buildGroups, counts as countRows, policyOnly, undrawnRules, ruleNotes, rulesFor, STATE_WORD, mergeJob, pickProfile, runPhase, runAnnounce } from "./model.mjs";
 import { LabMap, matches, matchesPolicy, matchesRule, picked } from "./map.mjs";
+import { Matrix } from "./matrix.mjs";
 
 const html = htm.bind(h);
 const KEY = "tailsuite-session";
@@ -297,8 +298,8 @@ function RuleList({ rules, sel, onPick }) {
         ${r.comment && html`<q class="rule-c">${r.comment}</q>`}
         <span class="rule-s">${ruleSays(r)}</span>
       </button>
-      ${(r.missing || []).length > 0 && html`<ul class="rule-missing">
-        ${r.missing.map((m) => html`<li key=${m}><b>Not in this lab:</b> ${m}</li>`)}
+      ${ruleNotes(r).length > 0 && html`<ul class="rule-missing">
+        ${ruleNotes(r).map(([label, m]) => html`<li key=${m}><b>${label}</b> ${m}</li>`)}
       </ul>`}
     </li>`;
   })}</ul>`;
@@ -309,6 +310,7 @@ function App() {
   const [run, setRun] = useState(null);
   const [job, setJob] = useState(null);
   const [sel, setSel] = useState(null);
+  const [cell, setCell] = useState(null);
   const [hot, setHot] = useState(null);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -464,6 +466,7 @@ function App() {
           ${failed.length > 0 && html`<${Section} v="failed" title="Failed" count=${failed.length} sub="The traffic did the opposite of what these say.">
             ${failed.map((r) => html`<${Row} key=${r.id} r=${r} onHot=${setHot} canRun=${canRun} disabled=${locked} onRunTest=${onRunTest} />`)}
           <//>`}
+          <${Matrix} view=${view} run=${run} all=${all} older=${older} offline=${offline} cell=${cell} onPick=${setCell} />
           ${untested.length > 0 && html`<${Section} v="untested"
             title=${c.waiting ? "Waiting for a run" : "Couldn't be tested here"} count=${untested.length}
             sub=${c.waiting ? "Listed from your tests and the policy's own." : "Neither held nor failed. Each group says what stopped it and what would prove it."}>
@@ -487,13 +490,13 @@ function App() {
               <span class="A-sub">Rules say these connect, or name something the map can't draw. No test has asked.</span></h2>
             <ul class="A-bare">${bare.map((x) => html`<li key=${x.id}>
               <${Mark} v="notest" small />
-              <span><code class="nm">${x.from}</code> can connect to <code class="nm">${x.to}</code> on ${portLabel(x.port)}
+              <span><code class="nm">${x.from}</code> ${x.does} <code class="nm">${x.to}</code>${x.on}
                 ${x.rules.length > 0 && html`<span class="src"> · ${x.rules.map((r) => ruleRef(r)).join(", ")}</span>`}
               </span></li>`)}</ul>
             ${undrawn.length > 0 && html`<ul class="A-bare A-undrawn">${undrawn.map((r) => html`<li key=${"undrawn:" + r.id}>
               <${Mark} v="notest" small />
               <span><code class="nm">${r.id}</code> ${ruleSays(r)}
-                ${(r.missing || []).map((m) => html`<span class="rule-missing-i"><b>Not in this lab:</b> ${m}</span>`)}
+                ${ruleNotes(r).map(([label, m]) => html`<span class="rule-missing-i"><b>${label}</b> ${m}</span>`)}
               </span></li>`)}</ul>`}
           </section>`}
           ${sel && list.length === 0 && bare.length === 0 && undrawn.length === 0 && html`<p class="A-none">No test or rule names this.</p>`}

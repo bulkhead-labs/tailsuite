@@ -53,7 +53,7 @@ Live progress is on the
 | | Milestone | Status | What ships | How a user starts here |
 |---|---|---|---|---|
 | **M1** | [Walking skeleton](https://github.com/bulkhead-labs/tailsuite/milestone/1) | In progress | 3 nodes (laptop, server, db), a policy, 3 tests (allow, deny, positive control), both engines, the local UI, the OpenTofu module that configures the lab, the round-trip check, the release pipeline, the user-journey suite | `brew install` → `tailsuite init` → `tailsuite up`, about 5 minutes |
-| **M2** | [Tags, grants and the diff](https://github.com/bulkhead-labs/tailsuite/milestone/2) | In progress | Tags, grants and ports; UDP and ICMP probes ([0049](decisions/0049-udp-and-icmp-probes.md)); the reachability matrix; the blast-radius diff (#140, [0051](decisions/0051-the-diff.md)): built in the terminal, as JSON and as Markdown; the headline (#33, [0050](decisions/0050-the-headline.md)): built; the baseline pack (#32, [0053](decisions/0053-the-baseline-pack.md)): built, not yet run on real Tailscale; the GitHub Action (#143, [0052](decisions/0052-the-github-action.md)): built, and usable from v0.2.0, the release it installs; the `wide-open` template (#139) | Add tailsuite to their repo's CI |
+| **M2** | [Tags, grants and the diff](https://github.com/bulkhead-labs/tailsuite/milestone/2) | In progress | Tags, grants and ports; UDP and ICMP probes ([0049](decisions/0049-udp-and-icmp-probes.md)); the reachability matrix; the blast-radius diff (#140, [0051](decisions/0051-the-diff.md)): built in the terminal, as JSON and as Markdown; the headline (#33, [0050](decisions/0050-the-headline.md)): built; the matrix on the page (#142, [0054](decisions/0054-the-matrix-on-the-page.md)): built; the baseline pack (#32, [0053](decisions/0053-the-baseline-pack.md)): built, not yet run on real Tailscale; the GitHub Action (#143, [0052](decisions/0052-the-github-action.md)): built, and usable from v0.2.0, the release it installs; the `wide-open` template (#139) | Add tailsuite to their repo's CI |
 | **M3** | [SSH, subnets and exit nodes](https://github.com/bulkhead-labs/tailsuite/milestone/3) | Not started | Tailscale SSH (root vs nonroot, check mode, session recording); subnet routers with fake LANs; exit nodes with a fake internet; differential fuzzing across the engines (#42); **engine scorecard #1** | The scenarios people get burned by |
 | **M4** | [Users and posture](https://github.com/bulkhead-labs/tailsuite/milestone/4) | Not started | Users and groups; IP sets and app grants (#144); pinned addresses on headscale (#67); posture (OS mimicked, real client versions) and `attrConfig`; equivalence classes; **engine scorecard #2**. The lab is feature complete | |
 | **M5** | [Import](https://github.com/bulkhead-labs/tailsuite/milestone/5) | Not started | Read-only import from the Tailscale API or an OpenTofu plan (#36); onboarding with no credentials: a pasted policy or a demo (#35); a library of synthetic sample configs (a homelab, a segmented startup, contractors, subnet-heavy); import to OpenTofu with a zero-change plan as the proof | Connect read-only: their tailnet in 2 minutes, on IaC in 10 |
@@ -241,8 +241,8 @@ run by the maintainer.
      Cytoscape; amends 0017, 0031 and 0035 in 0036 ([0036](decisions/0036-intents-first-verdict-and-map.md)):
      done (2026-12-21, #95). The matrix run is built (#138,
      [0048](decisions/0048-matrix-run.md)), and so is the headline (#33,
-     [0050](decisions/0050-the-headline.md)); the matrix on the page
-     (#142) stays open;
+     [0050](decisions/0050-the-headline.md)), and the matrix on the page
+     (#142, [0054](decisions/0054-the-matrix-on-the-page.md));
    - #92, the CLI says there's no project in this folder: done
      (2026-12-21, #94);
    - #49, the sandbox follows the current Docker context: done

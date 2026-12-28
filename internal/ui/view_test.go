@@ -3,8 +3,9 @@ package ui
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
@@ -41,8 +42,8 @@ func TestTheViewDrawsThePolicysPaths(t *testing.T) {
 	if g := v.Rules[0]; g.ID != "grant 1" || g.Pointer != "/grants/0" || g.Comment != "Engineers reach the web tier over HTTP." {
 		t.Errorf("grant 1 = %+v", g)
 	}
-	if g := v.Rules[2]; len(g.Missing) != 1 || !strings.Contains(g.Missing[0], "ipset:office") {
-		t.Errorf("grant 3's missing = %q, want the IP set the map can't draw", g.Missing)
+	if g := v.Rules[2]; len(g.Missing) != 0 || !slices.Equal(g.Unclear, []string{"which lab devices ipset:office names"}) {
+		t.Errorf("grant 3's missing = %q, unclear = %q, want the IP set as unclear", g.Missing, g.Unclear)
 	}
 }
 
@@ -115,14 +116,53 @@ func TestWithSuitePlansTestsOrRecordsProblems(t *testing.T) {
 	}
 }
 
-func TestCutPort(t *testing.T) {
-	for in, want := range map[string][2]string{"tag:db:5432": {"tag:db", "5432"}, "*:*": {"*", "*"}, "fd7a::1:22": {"fd7a::1", "22"}} {
-		h, p, ok := cutPort(in)
-		if !ok || h != want[0] || p != want[1] {
-			t.Errorf("cutPort(%q) = %q %q %v", in, h, p, ok)
+// An ACL's protocol is carried into its view rule and its path ports, by
+// name: none means TCP and UDP both, and "6" is TCP. A rule whose protocol
+// can't be read is kept as written, says so, and draws nothing.
+func TestTheViewCarriesAnACLsProtocol(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if _, _, ok := cutPort("db:"); ok {
-		t.Error("cutPort accepted an empty port")
+	write("policy.hujson", `{
+		"acls": [
+			{"action": "accept", "proto": "udp", "src": ["alice@example.com"], "dst": ["bob@example.com:5432"]},
+			{"action": "accept", "src": ["alice@example.com"], "dst": ["bob@example.com:22"]},
+			{"action": "accept", "proto": "6", "src": ["bob@example.com"], "dst": ["alice@example.com:80"]},
+			{"action": "accept", "proto": "quic", "src": ["bob@example.com"], "dst": ["alice@example.com:443"]}
+		]
+	}`)
+	write("lab.yaml", `version: 1
+devices:
+  laptop: { user: alice@example.com }
+  db: { user: bob@example.com }
+`)
+	p, err := project.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := NewView(p)
+	if len(v.Rules) != 4 {
+		t.Fatalf("rules = %+v, want the policy's four ACLs", v.Rules)
+	}
+	for i, want := range []string{"udp", "", "tcp", "quic"} {
+		if got := v.Rules[i].Proto; got != want {
+			t.Errorf("%s proto = %q, want %q", v.Rules[i].ID, got, want)
+		}
+		if unread := v.Rules[i].Unread; (unread != "") != (want == "quic") {
+			t.Errorf("%s unread = %q", v.Rules[i].ID, unread)
+		}
+	}
+	want := []Path{
+		{From: "db", To: "laptop", Ports: []string{"tcp:80"}, Rules: []string{"acl 3"}},
+		{From: "laptop", To: "db", Ports: []string{"22", "udp:5432"}, Rules: []string{"acl 1", "acl 2"}},
+	}
+	if !slices.EqualFunc(v.Paths, want, func(a, b Path) bool {
+		return a.From == b.From && a.To == b.To && slices.Equal(a.Ports, b.Ports) && slices.Equal(a.Rules, b.Rules)
+	}) {
+		t.Errorf("paths = %+v, want %+v", v.Paths, want)
 	}
 }

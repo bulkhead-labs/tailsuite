@@ -84,7 +84,8 @@ turn `findings: fail` on.
 
 - **The rules** are those in `grants` or `acls` that accept, with `*` or
   `autogroup:danger-all` among their sources, the older `users` and `ports`
-  included.
+  included. Their protocols and ports are read by the one reader the headline
+  and the page use ([0054](0054-the-matrix-on-the-page.md)).
 - **The paths**: for each lab device the rule certainly leads to, one port it
   opens, probed from every other device. It's the first of these there is:
   1. the lowest TCP port `lab.yaml` declares;

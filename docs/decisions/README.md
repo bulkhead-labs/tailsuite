@@ -60,3 +60,4 @@ table in the same PR.
 | [0051](0051-the-diff.md) | The diff: which paths a change opens or closes, from two proven matrices | Accepted 2026-12-27; amends 0030 and 0048; amended by 0052 and 0053 |
 | [0052](0052-the-github-action.md) | The GitHub Action: the tests and the diff on a pull request, from one verified release | Accepted 2026-12-27; amends 0030, 0045, 0046 and 0051; amended by 0053 |
 | [0053](0053-the-baseline-pack.md) | The baseline pack: admin ports, wildcard sources and Funnel, checked after the tests, with stand-in listeners | Accepted 2026-12-27; amends 0015, 0016, 0026, 0048, 0050, 0051 and 0052; settles what 0015 left open |
+| [0054](0054-the-matrix-on-the-page.md) | The reachability matrix on the page: states, no-table cases, picking a cell | Accepted 2026-12-28; amends 0031 and 0036; points 0050 at it |

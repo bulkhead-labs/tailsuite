@@ -3,8 +3,8 @@
 // the same thing. Verdicts are held, failed or untested (UNKNOWN, REFUSED,
 // skipped, waiting); nothing unproven ever becomes held (0001).
 import {
-  CAUSE, MEANING, PING_RULE, protocols, onWords, isPing, verb, up, unique, andList, stop, capFirst, lowFirst,
-  ruleAt, portLabel, untested, sideSelector,
+  CAUSE, MEANING, PING_RULE, protocols, onWords, isPing, isPingPort, verb, up, unique, andList, stop, capFirst, lowFirst,
+  orList, ruleAt, portLabel, untested, sideSelector,
 } from "./words.mjs";
 
 const VERDICT = { PASS: "held", FAIL: "failed", UNKNOWN: "untested", REFUSED: "untested" };
@@ -87,128 +87,90 @@ export function sentence(row) {
   return `${row.from} should ${row.deny ? "not " : ""}${row.verb} ${row.to}${row.on && ` on ${row.on}`}`;
 }
 
-// isPort says whether a string is a port, range or wildcard a rule can
-// cover, so host:port entries and identity names containing a colon can
-// be told apart.
-function isPort(p) {
-  return p === "*" || /^\d+$/.test(p) || /^\d+-\d+$/.test(p);
+// opensOf is what the view reads each rule as opening on t's port, from one
+// device to another, for any protocol t names. Go reads the policy
+// (policy.Ports); the page only compares numbers and names. A ping has no
+// port, and whatever a rule opens lets one through (0049).
+function opensOf(view, from, to, t) {
+  const read = (view.reads || []).find((r) => r.from === from && r.to === to);
+  const opens = (read && read.opens) || [];
+  if (isPing(t)) return opens;
+  const port = Number(t.port), ps = protocols(t);
+  return opens.filter((o) =>
+    o.first <= port && port <= o.last && (!o.protocols || o.protocols.some((p) => ps.includes(p))));
 }
 
-// rulePorts are the ports a rule allows, from a grant's `ports` and an
-// ACL's `dst` entries, which carry host:port (split at the last colon so
-// an IPv6 host keeps its own).
-export function rulePorts(r) {
-  if (r.ports && r.ports.length) return [...r.ports];
-  const out = [];
-  for (const d of r.dst || []) {
-    const i = d.lastIndexOf(":");
-    if (i <= 0 || i === d.length - 1) continue;
-    const p = d.slice(i + 1);
-    if (isPort(p)) out.push(p);
+const rulesOf = (view, ids) => unique(ids).map((id) => (view.rules || []).find((r) => r.id === id)).filter(Boolean);
+
+// mayAllow is the rules that might let t through, but tailsuite can't say:
+// they have a condition, or something in them can't be read.
+export function mayAllow(view, from, to, t) {
+  const opens = opensOf(view, from, to, t);
+  const sure = opens.filter((o) => !o.unsure).map((o) => o.rule);
+  return rulesOf(view, opens.map((o) => o.rule).filter((id) => !sure.includes(id)));
+}
+
+// noneAllows ends a sentence about traffic that got through with no rule
+// that surely allows it. It says "No rule" only when that's sure too.
+function noneAllows(view, from, to, t) {
+  const may = mayAllow(view, from, to, t).map((r) => r.id);
+  return may.length ? ` tailsuite can't say whether ${orList(may)} allows it.` : " No rule on the page explains it.";
+}
+
+// policyRules is the rules that open all of a policy-only port ({port,
+// except}) from one device to another, and whether every one of them has a
+// condition. For ICMP it's every rule that lets a ping through.
+function policyRules(view, path, pp) {
+  if (pp.port === "app") {
+    const rules = rulesOf(view, path.rules || []).filter((r) => (r.ports || []).includes("app"));
+    return { rules, maybe: rules.every((r) => r.condition) };
   }
-  return out;
-}
-
-// portCovers says whether a port spec ("*", "80", "tcp:80", "8000-9000",
-// "tcp:*") covers the test's port and protocols. A bare port matches
-// both protocols, and any port at all lets a ping through (0049).
-function portCovers(p, t) {
-  if (p === "*") return true;
-  if (p === "app") return false;
-  if (isPing(t)) return true;
-  const ps = protocols(t).map((x) => x.toLowerCase());
-  const i = p.indexOf(":");
-  let spec = p;
-  if (i >= 0) {
-    const proto = p.slice(0, i).toLowerCase();
-    if (!ps.includes(proto)) return false;
-    spec = p.slice(i + 1);
+  if (isPingPort(pp.port)) {
+    const ping = { protocols: ["icmp"] };
+    return { rules: testRules(view, path.from, path.to, ping), maybe: allowedBy(view, path.from, path.to, ping).length === 0 };
   }
-  if (spec === "*") return true;
-  const range = /^(\d+)-(\d+)$/.exec(spec);
-  if (range) {
-    const n = Number(t.port), lo = Number(range[1]), hi = Number(range[2]);
-    return Number.isFinite(n) && n >= lo && n <= hi;
-  }
-  return /^\d+$/.test(spec) && spec === String(t.port);
-}
-
-// ruleCoversTest says whether one of a rule's ports covers a test's port
-// and protocols.
-export function ruleCoversTest(r, t) {
-  return rulePorts(r).some((p) => portCovers(p, t));
-}
-
-// portSpecsOverlap says whether two port specs ("80", "8000-9000", "*")
-// share a port.
-function portSpecsOverlap(a, b) {
-  if (a === "*" || b === "*") return true;
-  const ra = /^(\d+)-(\d+)$/.exec(a);
-  const rb = /^(\d+)-(\d+)$/.exec(b);
-  if (!ra && !rb) return a === b;
-  const alo = ra ? Number(ra[1]) : Number(a), ahi = ra ? Number(ra[2]) : Number(a);
-  const blo = rb ? Number(rb[1]) : Number(b), bhi = rb ? Number(rb[2]) : Number(b);
-  return alo <= bhi && blo <= ahi;
-}
-
-// specCoversPolicy says whether one port spec of a rule covers a
-// policy-only port entry ({port, except}): the port range overlaps and
-// the protocol covers what remains of the policy port.
-function specCoversPolicy(spec, pp) {
-  const p = pp.port;
-  if (spec === "app" || p === "app") return spec === p;
-  if (spec === "*" || p === "*") return true;
-  let rp = "", rs = spec;
-  const ri = spec.indexOf(":");
-  if (ri >= 0) { rp = spec.slice(0, ri).toLowerCase(); rs = spec.slice(ri + 1); }
-  let pp0 = "", ps = p;
-  const pi = p.indexOf(":");
-  if (pi >= 0) { pp0 = p.slice(0, pi).toLowerCase(); ps = p.slice(pi + 1); }
-  if (rp && pp0 && rp !== pp0) return false;
-  if (!pp0) {
-    if (pp.except) {
-      if (rp && pp.except.includes(rp)) return false;
-    } else if (rp) {
-      return false;
-    }
-  }
-  return portSpecsOverlap(rs, ps);
-}
-
-// ruleCoversPolicyPort says whether a rule covers a policy-only port.
-function ruleCoversPolicyPort(r, pp) {
-  return rulePorts(r).some((spec) => specCoversPolicy(spec, pp));
+  const read = (view.reads || []).find((r) => r.from === path.from && r.to === path.to);
+  const opens = ((read && read.opens) || []).filter((o) => !o.unsure || o.unsure === "condition");
+  const want = opens.find((o) => o.spec === pp.port);
+  if (!want) return { rules: [], maybe: true };
+  const ps = want.protocols.filter((p) => !(pp.except || []).includes(p));
+  const by = opens.filter((o) => o.first <= want.first && want.last <= o.last && ps.every((p) => o.protocols.includes(p)));
+  return { rules: rulesOf(view, by.map((o) => o.rule)), maybe: by.every((o) => o.unsure) };
 }
 
 // allowedBy is the rules that let from reach to on what t asserts.
 function allowedBy(view, from, to, t) {
-  const path = (view.paths || []).find((p) => p.from === from && p.to === to);
-  return ((path && path.rules) || [])
-    .map((id) => (view.rules || []).find((r) => r.id === id))
-    .filter((r) => r && ruleCoversTest(r, t));
+  return rulesOf(view, opensOf(view, from, to, t).filter((o) => !o.unsure).map((o) => o.rule));
 }
 
-// rulesFor returns the policy rules that draw a pair, optionally only
-// those whose ports cover t.
+// rulesFor returns the rules that draw a pair or, given t, only those that
+// surely allow it.
 export function rulesFor(view, from, to, t) {
-  const ids = [];
-  for (const p of view.paths || []) {
-    if (p.from !== from || p.to !== to) continue;
-    for (const id of p.rules || []) if (!ids.includes(id)) ids.push(id);
-  }
-  return ids
-    .map((id) => (view.rules || []).find((r) => r.id === id))
-    .filter((r) => r && (!t || ruleCoversTest(r, t)));
+  if (t) return allowedBy(view, from, to, t);
+  return rulesOf(view, (view.paths || []).filter((p) => p.from === from && p.to === to).flatMap((p) => p.rules || []));
 }
+
+// testRules is the rules a test's row names: those that allow what it asks,
+// and those that do on a condition, which their own words say.
+function testRules(view, from, to, t) {
+  return rulesOf(view, opensOf(view, from, to, t).filter((o) => !o.unsure || o.unsure === "condition").map((o) => o.rule));
+}
+
+// ruleNotes are what to say of a rule's entries that aren't simply some of
+// the lab's devices, each with its label.
+export const ruleNotes = (r) => [
+  ...(r.missing || []).map((m) => ["Not in this lab:", m]),
+  ...(r.unclear || []).map((m) => ["Can't tell:", m]),
+];
 
 // undrawnRules are the policy rules the map cannot draw a path for, or
-// whose entry has a Missing note (such as an IP set naming no device).
+// one of whose entries has a note (ruleNotes), such as an IP set.
 export function undrawnRules(view) {
   const drawn = new Set();
   for (const p of view.paths || []) {
     for (const id of p.rules || []) drawn.add(id);
   }
-  return (view.rules || []).filter((r) => !drawn.has(r.id) || (r.missing && r.missing.length > 0));
+  return (view.rules || []).filter((r) => !drawn.has(r.id) || ruleNotes(r).length > 0);
 }
 
 function whereFor(t, view) {
@@ -252,6 +214,20 @@ function restText(halves) {
   }).join("");
 }
 
+// allowsText names the rules behind traffic that got through a deny. Each
+// protocol has its own when they differ: a rule for TCP says nothing of UDP.
+function allowsText(view, row, through) {
+  const says = through.map((p) => {
+    const t = { ...row.test, protocols: [p] };
+    const by = allowedBy(view, row.from, row.to, t);
+    if (by.length === 0) return noneAllows(view, row.from, row.to, t).trim();
+    const quote = by.map((r) => (r.comment ? `${r.id} (“${stop(r.comment)}”)` : r.id));
+    return `${capFirst(andList(quote))} ${by.length > 1 ? "allow" : "allows"} it.`;
+  });
+  if (unique(says).length === 1) return " " + says[0];
+  return says.map((s, i) => ` On ${up(through[i])}, ${lowFirst(s)}`).join("");
+}
+
 // saysText is what the traffic did, for a row that held or failed. It names
 // the protocols that decided it: a deny fails on the one that got through.
 function saysText(view, row, pair) {
@@ -270,13 +246,8 @@ function saysText(view, row, pair) {
   }
   if (row.state === "failed" && row.deny) {
     const through = some(reached);
-    const by = allowedBy(view, row.from, row.to, { ...t, protocols: through });
-    const quote = by.map((r) => (r.comment ? `${r.id} (“${stop(r.comment)}”)` : r.id));
-    const why = quote.length
-      ? ` ${capFirst(andList(quote))} ${by.length > 1 ? "allow" : "allows"} it.`
-      : " No rule on the page explains it.";
     const ping = isPing(t) ? ` ${PING_RULE} ${row.from} to ${row.to}.` : "";
-    return didWords(row, through, true) + "." + why + ping + restText(halves.filter((h) => reached.length > 0 && h.saw !== "reached"));
+    return didWords(row, through, true) + "." + allowsText(view, row, through) + ping + restText(halves.filter((h) => reached.length > 0 && h.saw !== "reached"));
   }
   if (row.state === "failed") {
     const reason = pair.reason || t.reason || "";
@@ -320,7 +291,7 @@ function causeKey(row, code) {
 // whyFor is why a row is untested, and what would prove it. When both
 // protocols of a policy's test are unproven, it says why for each, so fixing
 // one doesn't only uncover the other.
-function whyFor(row) {
+export function whyFor(row) {
   const halves = row.half ? row.pair.halves.filter((h) => h.cause) : [];
   if (halves.length < 2) return whyOne(row);
   const whys = halves.map((h) => whyOne({ ...row, half: h, causeCode: h.cause, detail: h.reason || row.detail }));
@@ -359,7 +330,7 @@ function whyOne(row) {
   };
 }
 
-function refusalOf(pair, view) {
+export function refusalOf(pair, view) {
   const seen = new Set();
   const refusals = [];
   for (const r of pair.refusals || []) {
@@ -470,7 +441,7 @@ export function rows(view, run) {
       } else if (hasResult) state = VERDICT[pair.result];
       else state = notInRun ? "untested" : "untested";
       const verdict = state === "held" ? "held" : state === "failed" ? "failed" : "untested";
-      const ruleRefs = t.expect === "deny" ? [] : rulesFor(view, from, to, t);
+      const ruleRefs = t.expect === "deny" ? [] : testRules(view, from, to, t);
       const row = {
         id: `${testId}:${index}`,
         testId,
@@ -565,25 +536,27 @@ export function counts(list) {
 }
 
 // policyOnly lists the ports a policy path allows that no test on that
-// pair asks about, using real protocol coverage: a bare port covers
-// protocols, so proving TCP leaves UDP.
+// pair asks about: a bare port is TCP and UDP, so proving TCP leaves UDP.
+// A rule for ICMP is about pings, which have no port.
 export function policyOnly(view, list) {
   const out = [];
   for (const path of view.paths || []) {
     const seen = new Set();
     for (const r of list) {
       if (r.loose || r.from !== path.from || r.to !== path.to) continue;
-      for (const proto of protocols(r.test)) seen.add(proto.toLowerCase() + ":" + r.test.port);
+      for (const proto of protocols(r.test)) seen.add(proto + ":" + r.test.port);
     }
     for (const p of untested(path.ports || [], seen)) {
-      const rules = (path.rules || [])
-        .map((id) => (view.rules || []).find((r) => r.id === id))
-        .filter((r) => r && ruleCoversPolicyPort(r, p));
+      const { rules, maybe } = policyRules(view, path, p);
+      const app = p.port === "app", ping = isPingPort(p.port);
+      const way = ping ? "ping" : "connect to";
+      const does = app ? (maybe ? "may have" : "has") + " an app capability on" : `${maybe ? "may be able to" : "can"} ${way}`;
+      const on = app || ping ? "" : ` on ${portLabel(p)}`;
       out.push({
         id: `policy:${path.from}>${path.to}:${p.port}:${(p.except || []).join("+")}`,
         from: path.from, to: path.to,
-        port: p, rules,
-        sentence: `${path.from} can connect to ${path.to} on ${portLabel(p)}`,
+        port: p, rules, maybe, verb: way, does, on,
+        sentence: `${path.from} ${does} ${path.to}${on}`,
       });
     }
   }

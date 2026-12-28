@@ -257,7 +257,7 @@ export const CAUSE = {
           const how = x.change === "can't reproduce" ? `can only copy ${ruleRef(rule)} approximately` : `can't copy ${ruleRef(rule)}`;
           return `This lab runs on ${r.engine}, which ${how}, because it uses ${CAPABILITY[x.capability] || x.capability}. That rule could change what ${row.from} can reach on ${row.to}, so the lab's answer might not match your real tailnet.`;
         }
-        return `This lab runs on ${r.engine}, which ${p.s}, and the test needs it.`;
+        return `This lab runs on ${r.engine}, which ${p.s}, which this needs.`;
       }
       const rulesCount = phrases.filter((p) => p.rule).length;
       const saying = phrases.map((p, i) => (i === 0 ? p.s : `it also ${p.s}`)).join("; ");
@@ -265,7 +265,7 @@ export const CAUSE = {
       if (rulesCount) {
         text += ` ${rulesCount > 1 ? "Those rules" : "That rule"} could change what ${row.from} can reach on ${row.to}, so the lab's answer might not match your real tailnet.`;
       } else {
-        text += " The test needs them.";
+        text += " This needs them.";
       }
       return text;
     },
@@ -273,13 +273,18 @@ export const CAUSE = {
       const es = refusalList(row), r = (es[0] && es[0].refusal) || row.refusal || {};
       const caps = unique(es.map((e) => CAPABILITY[e.refusal.capability] || e.refusal.capability).filter(Boolean));
       const what = caps.length ? andList(caps) : CAPABILITY[r.capability] || r.capability;
-      return `Run it on an engine that takes ${what}. tailsuite capabilities lists them.`;
+      return `This needs an engine that takes ${what}. tailsuite capabilities lists what each one takes.`;
     },
   },
   moved: {
     title: () => "Listeners changed during the run",
     text: () => "A listener moved under the probes, so the result can't be vouched for.",
     prove: () => "Run the tests again, with nothing else changing the lab's listeners.",
+  },
+  "out-of-time": {
+    title: () => "There was no time left for this path",
+    text: (row) => (row.detail ? capFirst(stop(row.detail)) + "." : "There was no time left for this path."),
+    prove: () => "Run the tests again.",
   },
   "needs-ssh": {
     title: () => "tailsuite can't check an SSH login yet",
@@ -313,7 +318,7 @@ export const CAUSE = {
   },
   "other-peer": {
     title: () => "Something else answered",
-    text: () => "A different device answered than the one the test names, so the result can't be trusted.",
+    text: () => "A different device answered than the one that was probed, so the result can't be trusted.",
     prove: () => "Check the lab's addresses and listeners, then run the tests again.",
   },
   silent: {

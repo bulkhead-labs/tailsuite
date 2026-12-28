@@ -57,3 +57,4 @@ table in the same PR.
 | [0048](0048-matrix-run.md) | The matrix run: every device pair on every declared port, and what open and closed mean | Accepted 2026-12-27; amends 0016, 0025, 0026, 0030 and 0043; amended by 0051 |
 | [0050](0050-the-headline.md) | The headline: open paths counted from the matrix, admin ports, and whether the policy is allow-all | Accepted 2026-12-27; amends 0036 |
 | [0051](0051-the-diff.md) | The diff: which paths a change opens or closes, from two proven matrices | Accepted 2026-12-27; amends 0030 and 0048 |
+| [0054](0054-the-matrix-on-the-page.md) | The reachability matrix on the page: states, no-table cases, picking a cell | Accepted 2026-12-28; amends 0031 and 0036; points 0050 at it |

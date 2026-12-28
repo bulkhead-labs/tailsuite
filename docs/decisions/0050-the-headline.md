@@ -219,8 +219,9 @@ One at a time, in a copy of the code. Each was caught:
 
 - **Several rules that add up to allow-all read as "no allow-all rule".** The
   count shows what they open. Flagging wide rules is #32's.
-- **Which paths are open isn't on the page yet** (#142). The terminal and the
-  JSON list them.
+- **Which paths are open is the page's matrix table** (#142,
+  [0054](0054-the-matrix-on-the-page.md)). That section gives no totals, so
+  these lines stay the only counts.
 - **A page left open after the policy changes keeps the last run's lines**,
   and says whose results they are, as it does for the tests.
 - **A run saved by an older version has no headline.** The page shows that

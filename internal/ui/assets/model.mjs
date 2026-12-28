@@ -273,7 +273,7 @@ function causeKey(row, code) {
   return code;
 }
 
-function whyFor(row) {
+export function whyFor(row) {
   const code = row.causeCode, c = CAUSE[code];
   if (!c) {
     const detail = row.detail || "";
@@ -294,7 +294,7 @@ function whyFor(row) {
   };
 }
 
-function refusalOf(pair, view) {
+export function refusalOf(pair, view) {
   const seen = new Set();
   const refusals = [];
   for (const r of pair.refusals || []) {

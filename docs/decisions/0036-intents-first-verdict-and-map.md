@@ -11,8 +11,9 @@ the lock goes with zoom, pan and dragging. Amended by
 [0038](0038-page-runs.md): the view isn't built only once, and the page
 gains the Run bar and the per-test button. Amended by
 [0050](0050-the-headline.md): three lines on open paths, written in Go, go
-above the headline when no test failed. For #93, carrying #91's commits.
-The reachability matrix on the page (#142) stays open.
+above the headline when no test failed. Amended by
+[0054](0054-the-matrix-on-the-page.md) (2026-12-28): the page shows the
+run's reachability matrix as a table. For #93, carrying #91's commits.
 
 ## Context
 

@@ -8,8 +8,10 @@ Cytoscape is dropped. Amended by [0038](0038-page-runs.md): the session
 trade is no longer the only POST, the stream carries a `run` event, and
 the view can be re-sent. Amended by [0041](0041-status-page-plan-tests.md):
 Node runs the status page's unit tests in the dev/CI shell only; the
-local UI and its Playwright smoke test still use no Node. Builds
-[0017](0017-local-ui.md) for
+local UI and its Playwright smoke test still use no Node. Amended by
+[0054](0054-the-matrix-on-the-page.md) (2026-12-28): the page shows the
+run's reachability matrix as a table with each cell's evidence and rules.
+Builds [0017](0017-local-ui.md) for
 #11, and amends its "It always prints the link": the foreground `up`
 prints it only when the browser can't be used or hasn't traded it.
 Records the implementation choices 0017 left open.

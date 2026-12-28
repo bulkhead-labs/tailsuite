@@ -9,6 +9,7 @@ import htm from "./vendor/htm.mjs";
 import { portLabel, ruleRef, ruleSays, MEANING } from "./words.mjs";
 import { rows as buildRows, groups as buildGroups, counts as countRows, policyOnly, undrawnRules, rulesFor, STATE_WORD, mergeJob, pickProfile, runPhase, runAnnounce } from "./model.mjs";
 import { LabMap, matches, matchesPolicy, matchesRule, picked } from "./map.mjs";
+import { Matrix } from "./matrix.mjs";
 
 const html = htm.bind(h);
 const KEY = "tailsuite-session";
@@ -290,6 +291,7 @@ function App() {
   const [run, setRun] = useState(null);
   const [job, setJob] = useState(null);
   const [sel, setSel] = useState(null);
+  const [cell, setCell] = useState(null);
   const [hot, setHot] = useState(null);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -445,6 +447,7 @@ function App() {
           ${failed.length > 0 && html`<${Section} v="failed" title="Failed" count=${failed.length} sub="The traffic did the opposite of what these say.">
             ${failed.map((r) => html`<${Row} key=${r.id} r=${r} onHot=${setHot} canRun=${canRun} disabled=${locked} onRunTest=${onRunTest} />`)}
           <//>`}
+          <${Matrix} view=${view} run=${run} all=${all} older=${older} offline=${offline} cell=${cell} onPick=${setCell} />
           ${untested.length > 0 && html`<${Section} v="untested"
             title=${c.waiting ? "Waiting for a run" : "Couldn't be tested here"} count=${untested.length}
             sub=${c.waiting ? "Listed from your tests and the policy's own." : "Neither held nor failed. Each group says what stopped it and what would prove it."}>

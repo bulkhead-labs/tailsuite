@@ -16,10 +16,14 @@ import (
 // ruleCase is one policy, and everything the page may say of its rules.
 // TestTheViewReadsRules checks what the view reads, and TestRuleWordsOnThePage
 // what the page says from it, everywhere it names a rule. The lab is laptop,
-// a user's, with server (tag:prod) and db (tag:db).
+// a user's, with server (tag:prod) and db (tag:db), and what the case adds.
 type ruleCase struct {
 	Name   string `json:"name"`
 	Policy string `json:"policy"`
+	// Pins are the lab devices' fixed addresses, by name.
+	Pins map[string]string `json:"-"`
+	// Lab is more of lab.yaml: devices first, then other sections.
+	Lab string `json:"-"`
 	// Reads are the view's, one a line: "laptop>server acl 1 tcp 80-80",
 	// then why it's unsure, if it is.
 	Reads []string `json:"-"`
@@ -74,7 +78,27 @@ func everywhere(to, rule string, protocols ...string) map[string]string {
 	return out
 }
 
+// aliceTo is a grant of TCP 80 from the laptop's user, and toServer one to the
+// server.
+func aliceTo(dst string) string {
+	return `{"src": ["alice@example.com"], "dst": ["` + dst + `"], "ip": ["tcp:80"]}`
+}
+
+func toServer(src string) string {
+	return `{"src": ["` + src + `"], "dst": ["tag:prod"], "ip": ["tcp:80"]}`
+}
+
 func ruleCases() []ruleCase {
+	serverPinned := map[string]string{"server": "100.64.0.10"}
+	serverMaybeDB := []string{"laptop>db grant 1 tcp 80-80 names", "laptop>server grant 1 tcp 80-80"}
+	serverSureDBMaybe := map[string]string{
+		"server:80/tcp": "grant 1", "server:0/icmp": "grant 1", "db:80/tcp": "grant 1?", "db:0/icmp": "grant 1?",
+	}
+	eitherMaybe := map[string]string{
+		"server:80/tcp": "grant 1?", "server:0/icmp": "grant 1?", "db:80/tcp": "grant 1?", "db:0/icmp": "grant 1?",
+	}
+	anyoneMaybe := []string{"db>server grant 1 tcp 80-80 names", "laptop>server grant 1 tcp 80-80 names"}
+	serverMaybe := map[string]string{"server:80/tcp": "grant 1?", "server:0/icmp": "grant 1?"}
 	return []ruleCase{
 		// Grants.
 		{
@@ -255,6 +279,162 @@ func ruleCases() []ruleCase {
 			Allows: anyPath("server", "acl 1?"),
 			Says:   []string{"From alice@example.com to tag:prod:80: tailsuite can't read a null in it, so it can't say what this allows."},
 		},
+		// An entry that isn't read exactly may name any device. One that is, for
+		// some devices, says nothing of the others: round 3's "No rule".
+		{
+			Name: "grant to the tailnet's range, one device pinned", Policy: grants(aliceTo("100.64.0.0/10")), Pins: serverPinned,
+			Reads: serverMaybeDB, Allows: serverSureDBMaybe,
+			Only: []string{onServer + "TCP 80 · grant 1 · TCP 80"}, Says: []string{fromAlice + "100.64.0.0/10 on TCP 80."},
+		},
+		{
+			Name: "grant to every address, one device pinned", Policy: grants(aliceTo("0.0.0.0/0")), Pins: serverPinned,
+			Reads: serverMaybeDB, Allows: serverSureDBMaybe,
+			Only: []string{onServer + "TCP 80 · grant 1 · TCP 80"}, Says: []string{fromAlice + "0.0.0.0/0 on TCP 80."},
+		},
+		{
+			Name: "grant to a shorter range, one device pinned", Policy: grants(aliceTo("100.64.0.0/24")), Pins: serverPinned,
+			Reads: serverMaybeDB, Allows: serverSureDBMaybe,
+			Only: []string{onServer + "TCP 80 · grant 1 · TCP 80"}, Says: []string{fromAlice + "100.64.0.0/24 on TCP 80."},
+		},
+		{
+			Name: "grant to a host for the range, one device pinned", Pins: serverPinned,
+			Policy: `{"hosts": {"net": "100.64.0.0/10"}, ` + grants(aliceTo("net"))[1:],
+			Reads:  serverMaybeDB, Allows: serverSureDBMaybe,
+			Only: []string{onServer + "TCP 80 · grant 1 · TCP 80"}, Says: []string{fromAlice + "net on TCP 80."},
+		},
+		{
+			Name: "grant to a host's address, both devices pinned", Pins: map[string]string{"server": "100.64.0.10", "db": "100.64.0.11"},
+			Policy: `{"hosts": {"nas": "100.64.0.10"}, ` + grants(aliceTo("nas"))[1:],
+			Reads:  []string{"laptop>server grant 1 tcp 80-80"},
+			Allows: map[string]string{"server:80/tcp": "grant 1", "server:0/icmp": "grant 1"},
+			Only:   []string{onServer + "TCP 80 · grant 1 · TCP 80"}, Says: []string{fromAlice + "nas on TCP 80."},
+		},
+		{
+			Name: "grant to a host with another device's name", Pins: serverPinned,
+			Policy: `{"hosts": {"db": "100.64.0.10"}, ` + grants(aliceTo("db"))[1:],
+			Reads:  []string{"laptop>db grant 1 tcp 80-80 names", "laptop>server grant 1 tcp 80-80 names"},
+			Allows: eitherMaybe, Says: []string{fromAlice + "db on TCP 80."},
+		},
+		{
+			Name: "acl to the tailnet's range, one device pinned", Policy: acls(aclTo("tcp", `["100.64.0.0/10:80"]`)), Pins: serverPinned,
+			Reads:  []string{"laptop>db acl 1 tcp 80-80 names", "laptop>server acl 1 tcp 80-80"},
+			Allows: map[string]string{"server:80/tcp": "acl 1", "server:0/icmp": "acl 1", "db:80/tcp": "acl 1?", "db:0/icmp": "acl 1?"},
+			Only:   []string{onServer + "TCP 80 · acl 1 · TCP 80"}, Says: []string{fromAlice + "100.64.0.0/10:80 over TCP."},
+		},
+		{
+			Name: "grant from the tailnet's range, another source pinned", Pins: map[string]string{"db": "100.64.0.11"},
+			Policy: grants(toServer("100.64.0.0/10")),
+			Reads:  []string{"db>server grant 1 tcp 80-80", "laptop>server grant 1 tcp 80-80 names"},
+			Allows: serverMaybe,
+			Only:   []string{"db can connect to server on TCP 80 · grant 1 · TCP 80"},
+			Says:   []string{"100.64.0.0/10 can reach tag:prod on TCP 80."},
+		},
+		{
+			Name: "grant to a first-last range, one device pinned", Policy: grants(aliceTo("100.64.0.10-100.64.0.20")), Pins: serverPinned,
+			Reads:  []string{"laptop>db grant 1 tcp 80-80 names", "laptop>server grant 1 tcp 80-80 names"},
+			Allows: eitherMaybe, Says: []string{fromAlice + "100.64.0.10-100.64.0.20 on TCP 80."},
+		},
+		{
+			Name: "grant to the tailnet's IPv6 range, one device pinned", Policy: grants(aliceTo("fd7a:115c:a1e0::/48")), Pins: serverPinned,
+			Reads:  []string{"laptop>db grant 1 tcp 80-80 names", "laptop>server grant 1 tcp 80-80 names"},
+			Allows: eitherMaybe, Says: []string{fromAlice + "fd7a:115c:a1e0::/48 on TCP 80."},
+		},
+		{
+			// Exact, and no lab device's: this one is "No rule".
+			Name: "grant to addresses outside the tailnet", Policy: grants(aliceTo("192.0.2.0/24")), Pins: serverPinned,
+			Says: []string{fromAlice + "192.0.2.0/24 on TCP 80."},
+		},
+		{
+			Name: "grant from everyone in a domain", Policy: grants(toServer("user:*@example.com")), Pins: serverPinned,
+			Reads: anyoneMaybe, Allows: serverMaybe, Says: []string{"user:*@example.com can reach tag:prod on TCP 80."},
+		},
+		{
+			Name:   "acl from everyone in a domain",
+			Policy: acls(`{"action": "accept", "proto": "tcp", "src": ["user:*@example.com"], "dst": ["tag:prod:80"]}`),
+			Reads:  []string{"db>server acl 1 tcp 80-80 names", "laptop>server acl 1 tcp 80-80 names"},
+			Allows: map[string]string{"server:80/tcp": "acl 1?", "server:0/icmp": "acl 1?"},
+			Says:   []string{"user:*@example.com can reach tag:prod:80 over TCP."},
+		},
+		{
+			Name:   "grant from a group with everyone in a domain",
+			Policy: `{"groups": {"group:all": ["user:*@example.com"]}, ` + grants(toServer("group:all"))[1:],
+			Reads:  anyoneMaybe, Allows: serverMaybe, Says: []string{"group:all can reach tag:prod on TCP 80."},
+		},
+		{
+			Name: "grant from a localpart form", Policy: grants(toServer("localpart:*@example.com")),
+			Reads: anyoneMaybe, Allows: serverMaybe, Says: []string{"localpart:*@example.com can reach tag:prod on TCP 80."},
+		},
+		{
+			Name: "grant from a login in another case", Policy: grants(toServer("Alice@example.com")),
+			Reads:  []string{"laptop>server grant 1 tcp 80-80 names"},
+			Allows: serverMaybe, Says: []string{"Alice@example.com can reach tag:prod on TCP 80."},
+		},
+		{
+			// alice's roles aren't listed, and bob's are.
+			Name: "grant from a role, listed for some users", Policy: grants(toServer("autogroup:admin")),
+			Lab:    "  phone: { user: bob@example.com }\nusers:\n  bob@example.com: { roles: [admin] }\n",
+			Reads:  []string{"laptop>server grant 1 tcp 80-80 names", "phone>server grant 1 tcp 80-80"},
+			Allows: serverMaybe,
+			Only:   []string{"phone can connect to server on TCP 80 · grant 1 · TCP 80"},
+			Says:   []string{"autogroup:admin can reach tag:prod on TCP 80."},
+		},
+		{
+			Name: "grant from an autogroup tailsuite doesn't know", Policy: grants(toServer("autogroup:new")),
+			Reads: anyoneMaybe, Allows: serverMaybe, Says: []string{"autogroup:new can reach tag:prod on TCP 80."},
+		},
+		{
+			// Strict: another user's phone is never "can't say".
+			Name: "grant to autogroup:self", Policy: grants(`{"src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["tcp:80"]}`),
+			Lab:   "  phone: { user: bob@example.com }\n  tablet: { user: alice@example.com }\n",
+			Reads: []string{"laptop>tablet grant 1 tcp 80-80", "tablet>laptop grant 1 tcp 80-80"},
+			Only: []string{
+				"laptop can connect to tablet on TCP 80 · grant 1 · TCP 80", "tablet can connect to laptop on TCP 80 · grant 1 · TCP 80",
+			},
+			Says: []string{"autogroup:member can reach autogroup:self on TCP 80."},
+		},
+		{
+			Name: "grant to a service", Policy: grants(aliceTo("svc:web")), Pins: serverPinned,
+			Reads:  []string{"laptop>db grant 1 tcp 80-80 names", "laptop>server grant 1 tcp 80-80 names"},
+			Allows: eitherMaybe, Says: []string{fromAlice + "svc:web on TCP 80."},
+		},
+		{
+			Name: "grant to a name hosts doesn't define", Policy: grants(aliceTo("nas")),
+			Reads:  []string{"laptop>db grant 1 tcp 80-80 names", "laptop>server grant 1 tcp 80-80 names"},
+			Allows: eitherMaybe, Says: []string{fromAlice + "nas on TCP 80."},
+		},
+		{
+			// Main called it that. "IPV4" read as IP version 4.
+			Name: "grant for IP-in-IP", Policy: grants(grantIP(`["ip-in-ip:*"]`)),
+			Reads:  []string{"laptop>server grant 1 ip-in-ip 0-65535"},
+			Allows: map[string]string{"server:0/icmp": "grant 1"},
+			Only:   []string{onServer + "IP-in-IP every port · grant 1 · IP-in-IP all"},
+			Says:   []string{fromAlice + "tag:prod on IP-in-IP every port."},
+		},
+		{
+			Name: "acls for IP-in-IP by its other names", Policy: acls(aclTo("ipv4", `["tag:prod:*"]`), aclTo("4", `["tag:db:*"]`)),
+			Reads:  []string{"laptop>db acl 2 ip-in-ip 0-65535", "laptop>server acl 1 ip-in-ip 0-65535"},
+			Allows: map[string]string{"server:0/icmp": "acl 1", "db:0/icmp": "acl 2"},
+			Only: []string{
+				onDB + "IP-in-IP every port · acl 2 · IP-in-IP all", onServer + "IP-in-IP every port · acl 1 · IP-in-IP all",
+			},
+			Says: []string{fromAlice + "tag:prod:* over IP-in-IP.", fromAlice + "tag:db:* over IP-in-IP."},
+		},
+		{
+			// The null isn't in the rule, so the rule isn't blamed for it.
+			Name:   "a null defaultSrcPosture",
+			Policy: `{"defaultSrcPosture": null, ` + grants(grantIP(`["tcp:80"]`))[1:],
+			Reads:  []string{"laptop>server grant 1 any 0-65535 unread"},
+			Allows: anyPath("server", "grant 1?"),
+			Says: []string{"From alice@example.com to tag:prod: tailsuite can't read the policy's defaultSrcPosture, which is null, " +
+				"so it can't say what this allows."},
+		},
+		{
+			Name:   "grant with a null app",
+			Policy: grants(`{"src": ["alice@example.com"], "dst": ["tag:prod"], "app": null}`),
+			Reads:  []string{"laptop>server grant 1 any 0-65535 unread"},
+			Allows: anyPath("server", "grant 1?"),
+			Says:   []string{"From alice@example.com to tag:prod: tailsuite can't read a null in it, so it can't say what this allows."},
+		},
 		// ACLs.
 		{
 			Name: "acl *:*", Policy: acls(aclTo("", `["*:*"]`)),
@@ -420,14 +600,20 @@ func (c ruleCase) project(t *testing.T) *project.Project {
 	if err := os.Mkdir(filepath.Join(dir, "tofu"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	pin := func(device string) string {
+		if ip := c.Pins[device]; ip != "" {
+			return ", ip: " + ip
+		}
+		return ""
+	}
 	for name, body := range map[string]string{
 		"policy.hujson": c.Policy,
 		"lab.yaml": `version: 1
 devices:
-  laptop: { user: alice@example.com }
-  server: { os: linux }
-  db: { os: linux }
-`,
+  laptop: { user: alice@example.com` + pin("laptop") + ` }
+  server: { os: linux` + pin("server") + ` }
+  db: { os: linux` + pin("db") + ` }
+` + c.Lab,
 		"tofu/tailnet.auto.tfvars": `devices = {
   server = { tags = ["tag:prod"] }
   db     = { tags = ["tag:db"] }
@@ -488,6 +674,9 @@ func TestTheBaselineAndTheViewReadAlike(t *testing.T) {
 					t.Fatalf("the baseline reads %s, and the page doesn't list it", w.Rule)
 				}
 				rule := v.Rules[i]
+				if w.Cause == "" && p.Tailnet.Policy.Condition(w.Rule) == policy.CauseNull {
+					continue // the baseline leaves conditions to traffic (0053)
+				}
 				if (w.Cause != "") != (rule.Unread != "") {
 					t.Errorf("%s: the baseline's cause is %q, and the page can't read %q", w.Rule, w.Cause, rule.Unread)
 				}
@@ -541,5 +730,44 @@ func TestCutPortsOnThePage(t *testing.T) {
 	}
 	if host, ports := policy.CutPorts("[*]:*"); host != "[*]" || ports != "*" {
 		t.Errorf("[*]:* was read as %s and %s", host, ports)
+	}
+}
+
+// A rule's note says "names no lab device" only of an entry read exactly.
+func TestTheViewNotesWhatItCantMatch(t *testing.T) {
+	for _, c := range []struct {
+		id, missing, unclear string
+		pins                 map[string]string
+	}{
+		{id: "192.0.2.0/24", missing: "192.0.2.0/24 names no lab device"},
+		{id: "tag:none", missing: "tag:none names no lab device"},
+		{id: "autogroup:internet", missing: "autogroup:internet names no lab device"},
+		{id: "100.64.0.0/10", unclear: "which lab devices 100.64.0.0/10 names"},
+		{id: "100.64.0.0/10", unclear: "which lab devices 100.64.0.0/10 names", pins: map[string]string{"server": "100.64.0.10"}},
+		{id: "ipset:x", unclear: "which lab devices ipset:x names"},
+		{id: "tag:prod"},
+	} {
+		v := ruleCase{Policy: grants(aliceTo(c.id)), Pins: c.pins}.view(t)
+		if m, u := strings.Join(v.Rules[0].Missing, "; "), strings.Join(v.Rules[0].Unclear, "; "); m != c.missing || u != c.unclear {
+			t.Errorf("%s: missing %q, unclear %q; want %q and %q", c.id, m, u, c.missing, c.unclear)
+		}
+	}
+}
+
+// A null defaultSrcPosture is named as the policy's, and only for a rule that
+// falls back to it. A null of the rule's own is the rule's.
+func TestTheViewNamesTheNull(t *testing.T) {
+	rule := func(more string) string {
+		return `{"defaultSrcPosture": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]` + more + `}]}`
+	}
+	for more, want := range map[string]string{
+		``:                     "the policy's defaultSrcPosture, which is null",
+		`, "srcPosture": []`:   "",
+		`, "srcPosture": null`: "a null in it",
+		`, "app": null`:        "a null in it",
+	} {
+		if got := (ruleCase{Policy: rule(more)}).view(t).Rules[0].Unread; got != want {
+			t.Errorf("%q: unread %q, want %q", more, got, want)
+		}
 	}
 }

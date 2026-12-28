@@ -26,7 +26,8 @@ export const CAPABILITY = {
   "compiled-filter-dump": "a dump of each device's filter", "disable-ipv4": "disableIPv4", "policy-tests": "the policy's own tests",
 };
 
-export const up = (s) => String(s).toUpperCase();
+// up is a protocol as the page writes it.
+export const up = (s) => (s === "ip-in-ip" ? "IP-in-IP" : String(s).toUpperCase());
 export const unique = (xs) => [...new Set(xs)];
 export const andList = (xs) => (xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]);
 export const orList = (xs) => (xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " or " + xs[xs.length - 1]);

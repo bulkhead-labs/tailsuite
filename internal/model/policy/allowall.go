@@ -224,7 +224,7 @@ func readNumber(s string, most int) (int, bool) {
 
 // protocolNumbers are the protocols Tailscale's docs name, by IANA number.
 var protocolNumbers = map[string]string{
-	"1": "icmp", "2": "igmp", "4": "ipv4", "6": "tcp", "8": "egp", "9": "igp",
+	"1": "icmp", "2": "igmp", "4": "ip-in-ip", "6": "tcp", "8": "egp", "9": "igp",
 	"17": "udp", "47": "gre", "50": "esp", "51": "ah", "132": "sctp",
 }
 
@@ -235,10 +235,10 @@ var protocolNumbers = map[string]string{
 // lowercase, and their numbers have no leading zero.
 func ProtocolName(p string) (name string, ok bool) {
 	switch p {
-	case "", "tcp", "udp", "icmp", "igmp", "ipv4", "egp", "igp", "gre", "esp", "ah", "sctp":
+	case "", "tcp", "udp", "icmp", "igmp", "ip-in-ip", "egp", "igp", "gre", "esp", "ah", "sctp":
 		return p, true
-	case "ip-in-ip":
-		return "ipv4", true
+	case "ipv4":
+		return "ip-in-ip", true // the docs' other name for it, which reads as IP version 4
 	}
 	if _, ok := readNumber(p, 255); !ok {
 		return "", false

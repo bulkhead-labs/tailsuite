@@ -270,10 +270,10 @@ with sync_playwright() as p:
     rules_text = page.locator(".A-sec-rules").inner_text()
     for w in ("grant 1", "Engineers reach the web tier over HTTP.",
               "group:eng can reach tag:prod on TCP 80.",
-              "not in this lab: ipset:office names no lab device"):
+              "can't tell: which lab devices ipset:office names"):
         check(w.lower() in rules_text.lower(), "the policy's rules list lacks %r" % w)
     notest_text = page.locator(".A-sec-notest").inner_text().lower()
-    check("grant 3" in notest_text and "not in this lab: ipset:office names no lab device" in notest_text,
+    check("grant 3" in notest_text and "can't tell: which lab devices ipset:office names" in notest_text,
           "the no-test pile lacks an undrawn rule and its note")
     # A deny row never names an allow rule.
     for deny_test in (B, D, F, H, U, P):

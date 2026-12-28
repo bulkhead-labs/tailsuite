@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
@@ -43,8 +42,8 @@ func TestTheViewDrawsThePolicysPaths(t *testing.T) {
 	if g := v.Rules[0]; g.ID != "grant 1" || g.Pointer != "/grants/0" || g.Comment != "Engineers reach the web tier over HTTP." {
 		t.Errorf("grant 1 = %+v", g)
 	}
-	if g := v.Rules[2]; len(g.Missing) != 1 || !strings.Contains(g.Missing[0], "ipset:office") {
-		t.Errorf("grant 3's missing = %q, want the IP set the map can't draw", g.Missing)
+	if g := v.Rules[2]; len(g.Missing) != 0 || !slices.Equal(g.Unclear, []string{"which lab devices ipset:office names"}) {
+		t.Errorf("grant 3's missing = %q, unclear = %q, want the IP set as unclear", g.Missing, g.Unclear)
 	}
 }
 
@@ -130,10 +129,10 @@ func TestTheViewCarriesAnACLsProtocol(t *testing.T) {
 	}
 	write("policy.hujson", `{
 		"acls": [
-			{"action": "accept", "proto": "udp", "src": ["laptop"], "dst": ["db:5432"]},
-			{"action": "accept", "src": ["laptop"], "dst": ["db:22"]},
-			{"action": "accept", "proto": "6", "src": ["db"], "dst": ["laptop:80"]},
-			{"action": "accept", "proto": "quic", "src": ["db"], "dst": ["laptop:443"]}
+			{"action": "accept", "proto": "udp", "src": ["alice@example.com"], "dst": ["bob@example.com:5432"]},
+			{"action": "accept", "src": ["alice@example.com"], "dst": ["bob@example.com:22"]},
+			{"action": "accept", "proto": "6", "src": ["bob@example.com"], "dst": ["alice@example.com:80"]},
+			{"action": "accept", "proto": "quic", "src": ["bob@example.com"], "dst": ["alice@example.com:443"]}
 		]
 	}`)
 	write("lab.yaml", `version: 1

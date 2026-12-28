@@ -47,11 +47,33 @@ doesn't change. The page's view gains `reads`, below.
   leaves the whole rule unread: it draws nothing, and its words say what
   couldn't be read. A path that rule might allow says "tailsuite can't say
   whether these allow it", and never "No rule". A rule with a condition
-  (`srcPosture`, `defaultSrcPosture`, `via`) and one that names something that
-  could be either device, such as an IP set, get the same words.
+  (`srcPosture`, `defaultSrcPosture`, `via`) gets the same words.
+- **"No rule" needs every identity to be read exactly, device by device**
+  (`Resolver.Naming`). What's read exactly is a closed list; any other source or
+  destination could be any device, so its paths say "can't say". A new form
+  Tailscale adds is therefore unclear until someone adds it here. The list:
+  - `*`; `autogroup:danger-all` as a source;
+  - a tag, a plain login, and a group defined with plain logins. One that
+    differs from the device's only in case could be it;
+  - `autogroup:member` and `autogroup:tagged`; `autogroup:self` and
+    `autogroup:internet` as destinations. `autogroup:self` is only ever the
+    source's own user's devices, so another user's are "No rule";
+  - a role, for a user whose roles `lab.yaml` lists. An owner could be in
+    `autogroup:admin` ([0025](0025-headscale-engine.md));
+  - an IPv4 address or prefix, or a host for one, against a device's pinned
+    address. A device with no pin could have any address in the tailnet's range,
+    also when the range holds another device that has one. Addresses wholly
+    outside the tailnet's ranges are no device's.
+- **So these could be any device**: `user:*@example.com` and the like, IP sets,
+  services, a first-last range or IPv6 prefix that meets the tailnet's, other
+  autogroups, and any name the policy doesn't define.
+- **An entry like that is noted under its rule**: "Can't tell: which lab devices
+  ipset:office names". "Not in this lab" is only for one that surely names none.
 - **The page and the wildcard check agree on what can't be read.** A `null` in a
-  rule leaves it unread, and a `null` source or destination could be any
-  device. An ACL whose action is `null` is listed, since it may accept. The
+  rule leaves it unread, its `app` included, and a `null` source or destination
+  could be any device. A `null` inside an app capability is the app's own to
+  read. A `null` `defaultSrcPosture` leaves every rule that falls back to it
+  unread, and is named as that, not as the rule's. An ACL whose action is `null` is listed, since it may accept. The
   check still tries the ports it can read beside one it can't, because traffic
   can prove those; the page has only the file, so it says it can't tell.
 - **`autogroup:danger-all` as a source is every device**, as 0050 and 0053 read
@@ -143,11 +165,15 @@ picking it again closes it.
   template's two pages.
 - **`TestTheViewReadsRules` and `TestRuleWordsOnThePage`** share one table of
   policies: grants and ACLs with `*`, a port, a range, a list, protocols by
-  name, by number, in uppercase and unknown, SCTP, ICMP, conditions and an IP
-  set. The first checks what the view reads. The second checks, in the browser,
+  name, by number, in uppercase and unknown, SCTP, ICMP, IP-in-IP, conditions,
+  nulls, and sources and destinations of each kind, with devices pinned and not. The first checks what the view reads. The second checks, in the browser,
   every place the page names a rule, over 26 paths a policy, pings included. The page ignoring
   protocols, an unsure rule counted as allowing, and only the first port of a
   list being read were each planted, and caught.
+- **`TestNaming`** gives every form of source and destination to a tagged device
+  and to users' devices, pinned and not. Reading a range as naming only the
+  pinned devices, and `user:*@example.com` as one login, were planted, and
+  caught there and in the shared table.
 - **`TestTheBaselineAndTheViewReadAlike`** gives the same policies a `*` source,
   and compares what the wildcard check and the view read.
 - **The six faults planted** were each caught by that test: REFUSED shown as

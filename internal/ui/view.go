@@ -68,9 +68,12 @@ type Rule struct {
 	// Condition is the field that limits the rule beyond its source,
 	// destination and ports, such as srcPosture.
 	Condition string `json:"condition,omitempty"`
-	// Missing says, per entry, why the map can't draw it, such as an IP
-	// set that names no lab device.
+	// Missing says, per entry, that it names no lab device, such as
+	// autogroup:internet, so the map can't draw it.
 	Missing []string `json:"missing,omitempty"`
+	// Unclear are the entries tailsuite can't match to devices for certain,
+	// such as an IP set: "which lab devices ipset:office names".
+	Unclear []string `json:"unclear,omitempty"`
 }
 
 // Device is one lab device.
@@ -165,9 +168,12 @@ func NewView(p *project.Project) View {
 		rule := &Rule{ID: id, Pointer: ptr, Comment: f.Comment(file), Src: append([]string{}, src...), Dst: append([]string{}, dst...)}
 		cause := f.Condition(ptr)
 		rule.Condition = conditionField[cause]
-		if cause != "" && rule.Condition == "" || f.RuleHasNull(ptr) {
+		switch {
+		case f.RuleHasNull(ptr) || f.IsNull(ptr+"/srcPosture") || f.IsNull(ptr+"/via"):
 			rule.Unread = "a null in it"
 			rule.Src, rule.Dst = nullsNamed(src), nullsNamed(dst)
+		case cause == policy.CauseNull:
+			rule.Unread = "the policy's defaultSrcPosture, which is null"
 		}
 		for _, u := range f.Unknown {
 			if key, ok := strings.CutPrefix(u.Pointer, file+"/"); ok {
@@ -177,18 +183,22 @@ func NewView(p *project.Project) View {
 		}
 		return rule
 	}
-	resolve := func(rule *Rule, id string) (suite.Match, bool) {
-		m, err := r.Resolve(id)
-		if err != nil || len(m.Devices) == 0 {
-			if id == "" {
-				return suite.Match{}, false // a null, which the rule's Unread says
-			}
-			if why := id + " names no lab device"; !slices.Contains(rule.Missing, why) {
-				rule.Missing = append(rule.Missing, why)
-			}
-			return suite.Match{}, false
+	// note says what an entry of a rule names, when that isn't simply some of
+	// the lab's devices.
+	note := func(rule *Rule, id string, side suite.Side) {
+		if id == "" {
+			return // a null, which the rule's Unread says
 		}
-		return m, true
+		names := r.Naming(id, side)
+		list, why := &rule.Missing, id+" names no lab device"
+		if slices.Contains(names, suite.MayName) {
+			list, why = &rule.Unclear, "which lab devices "+id+" names"
+		} else if slices.Contains(names, suite.Names) {
+			return
+		}
+		if !slices.Contains(*list, why) {
+			*list = append(*list, why)
+		}
 	}
 	open := func(rule *Rule, pr suite.Pair, ports []policy.Ports, unsure string) {
 		read := reads[pr]
@@ -229,35 +239,20 @@ func NewView(p *project.Project) View {
 			unsure = UnsureCondition
 		}
 		if rule.Unread != "" {
-			unsure, ports = UnsureUnread, []policy.Ports{{Last: 65535}}
+			ports = []policy.Ports{{Last: 65535}}
 		}
-		to, toOK := resolve(rule, dst)
-		for _, s := range srcs {
-			from, fromOK := resolve(rule, source(s))
-			if fromOK && toOK {
-				for _, pr := range r.Pairs(from, to) {
-					open(rule, pr, ports, unsure)
-					if rule.Unread == "" {
-						draw(rule, pr, specs)
-					}
-				}
-				continue
-			}
-			could := func(m suite.Match, ok bool, id, device string) bool {
-				if ok {
-					return slices.Contains(m.Devices, device)
-				}
-				return r.CouldName(id, device)
-			}
-			why := UnsureNames
-			if rule.Unread != "" {
-				why = UnsureUnread
-			}
-			for _, a := range v.Devices {
-				for _, b := range v.Devices {
-					if a.Name != b.Name && could(from, fromOK, s, a.Name) && could(to, toOK, dst, b.Name) {
-						open(rule, suite.Pair{From: a.Name, To: b.Name}, ports, why)
-					}
+		note(rule, dst, suite.AsDestination)
+		for _, src := range srcs {
+			note(rule, src, suite.AsSource)
+			for _, j := range r.Joins(src, dst) {
+				switch {
+				case rule.Unread != "":
+					open(rule, j.Pair, ports, UnsureUnread)
+				case !j.Sure:
+					open(rule, j.Pair, ports, UnsureNames)
+				default:
+					open(rule, j.Pair, ports, unsure)
+					draw(rule, j.Pair, specs)
 				}
 			}
 		}
@@ -341,15 +336,6 @@ func NewView(p *project.Project) View {
 		return strings.Compare(a.To, b.To)
 	})
 	return v
-}
-
-// source is a rule's source as the resolver has it: autogroup:danger-all is
-// every device, as it is for the headline and the baseline checks (0053).
-func source(id string) string {
-	if policy.EverySource(id) {
-		return "*"
-	}
-	return id
 }
 
 // orNull is a rule's sources or destinations, with one more when a place

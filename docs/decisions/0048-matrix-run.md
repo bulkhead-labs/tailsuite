@@ -99,8 +99,8 @@ itself, not at something inside it.
 ### A run
 
 1. The tests run, and their results, the summary and the exit code are
-   settled, as before. Only the baseline pack, after the matrix, can still
-   change the exit code (0053).
+   settled, as before. No cell changes the exit code; the baseline pack, after
+   the matrix, can (0053).
 2. On `up`'s lab, `StillHolds` is asked. If another process replaced the
    policy, the tests' results are taken back as before, and no cell is
    probed.

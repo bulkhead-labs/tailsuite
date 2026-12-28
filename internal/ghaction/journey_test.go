@@ -123,7 +123,8 @@ func TestActionOnAWideningPR(t *testing.T) {
 }
 
 // The same change with the tests brought into line passes: what a change
-// opens never fails the job by itself.
+// opens doesn't fail the job by itself, and the baseline checks' findings don't
+// either, because lab.yaml doesn't say findings: fail.
 func TestActionPassesWhenOnlyTheDiffChanges(t *testing.T) {
 	install, bin := realInstall(t)
 	pr := openPR(t, "2", startup(t, bin), func(dir string) {

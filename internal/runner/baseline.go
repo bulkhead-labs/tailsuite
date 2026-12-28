@@ -520,9 +520,10 @@ func refuseBaseline(planned *suite.Baseline, o suite.Options, reason string) *Ba
 	return b
 }
 
-// settleExit works out the exit code (0015, 0053) from the tests, and then
-// from the pack, which changes nothing unless the profile says findings:
-// fail. A pack that's all a run picked has to prove something for itself.
+// settleExit works out the exit code (0015, 0053) from the tests, or, in a run
+// narrowed to the pack alone, from whether any check ended as a finding or
+// clean. Findings and unproven checks change that only when the profile says
+// findings: fail.
 func (run *Run) settleExit() {
 	run.Exit = exitCode(run.Summary, run.Strict)
 	b := run.Baseline

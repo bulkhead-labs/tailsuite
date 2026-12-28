@@ -107,12 +107,12 @@ type Run struct {
 	// without a matrix, and in a run saved before it existed.
 	Headline *Headline `json:"headline,omitempty"`
 	// Baseline is what tailsuite's own checks found (0053). It never counts
-	// in Summary, and in Exit only when Fails says so, or when it's all that
-	// ran. It's nil in a run saved before it existed.
+	// in Summary, and in Exit only when Fails says so, or when the run was
+	// narrowed to it alone. It's nil in a run saved before it existed.
 	Baseline *Baseline `json:"baseline,omitempty"`
 	// Exit is the exit code (0015): 0 fine, 1 a FAIL, or a baseline finding
 	// in a profile that fails on them; 2 no test proven (no check, in a run
-	// of the baseline pack alone), or unproven results under strict, where
+	// narrowed to the baseline pack alone), or unproven results under strict, where
 	// the pack's count only when Fails says so.
 	Exit int `json:"exit"`
 

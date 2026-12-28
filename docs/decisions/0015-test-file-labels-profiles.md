@@ -172,12 +172,13 @@ tests:
   - `needs:<capability>`, from 0016's matrix, for example `needs:posture`.
 - **Selection:**
   - `--only <label>` (repeatable) runs a test that has any of those labels.
-    One that matches no test is an error (exit 3), on the command line or
-    in a profile, because a typo there would silently run nothing.
+    One that matches no test and no baseline check (0053) is an error
+    (exit 3), on the command line or in a profile, because a typo there would
+    silently run nothing.
   - `--skip <label>` (repeatable) wins over `--only`. tailsuite warns when
-    it names a label no test has.
-  - `--run <regex>` matches test names, as `go test -run` does. One that
-    matches no test is an error (exit 3) too.
+    it names a label no test and no baseline check has.
+  - `--run <regex>` matches the names of tests and baseline checks, as
+    `go test -run` does. One that matches neither is an error (exit 3) too.
 
 ### Profiles
 
@@ -230,8 +231,11 @@ profiles:
   - 3: tailsuite couldn't run, for example an invalid test file, an
     `--only` or `--run` that matches nothing, or a lab that didn't start
     or didn't become ready (0016).
-  - These are about tests. The baseline checks change 0, 1 and 2 only under
-    `findings: fail`, or in a run narrowed to them alone (0053).
+  - These are about tests. The baseline checks change the code in two cases
+    only (0053). In a run that `--only` or `--run` narrowed to them alone, it
+    starts from 0 when any ended as a finding or clean, else from 2. Then, in
+    any run, under `findings: fail` alone, a finding makes it 1, and with none,
+    an unproven check turns a 0 into 2 under strict.
 - **Warnings:**
   - a test that no profile ever runs;
   - a test that every profile's engine refuses, so nothing ever proves it.

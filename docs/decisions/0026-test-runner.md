@@ -162,7 +162,8 @@ The needs become `needs:` labels.
 - **Exit codes** (0015): 1 for a FAIL; 2 when nothing was proven, or
   anything is unproven under strict; 0 otherwise. 3 is a suite that can't
   load, or a lab the runner can't drive. The baseline checks change it only
-  under `findings: fail`, or in a run narrowed to them alone (0053).
+  under `findings: fail`, or, between 0 and 2, in a run narrowed to them alone
+  (0053).
 
 ## Why
 

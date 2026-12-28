@@ -6,7 +6,8 @@ needed for the pack. Amends:
 
 - [0015](0015-test-file-labels-profiles.md) and
   [0026](0026-test-runner.md): profiles have `findings:`, and the pack can
-  change the exit code under it, or when it's all a run picked;
+  change the exit code under `findings: fail`, or, between 0 and 2, in a run
+  narrowed to it alone;
 - [0016](0016-engine-interface-capabilities.md): what the policy file says of
   Funnel is checked the same way on both engines;
 - [0048](0048-matrix-run.md) and [0050](0050-the-headline.md): paths to ports
@@ -163,9 +164,13 @@ And:
   | REFUSED or UNKNOWN otherwise | no change | no change |
 
 - **The pack never counts as a proven test** (0015). A project with no tests
-  still exits 2. The one exception is a run narrowed to checks of the pack and
-  none of the project's tests: it exits 0 when at least one ended `finding` or
-  `clean`, else 2, and findings still follow the profile.
+  still exits 2, or 1 when `findings: fail` meets a finding. The one exception
+  is a run that `--run` or `--only` (or a profile's `only:`) narrowed to checks
+  of the pack and none of the project's tests. It starts from 0 when at least
+  one ended `finding` or `clean`, else from 2, and the table above applies to
+  that. So with `findings: report`, findings alone exit 0 there too. Leaving
+  every test out with `--skip` isn't this case, and exits as if no test was
+  proven.
 - **It's chosen by label, with no new flag.** Each check has `source:baseline`
   and a label of its own: `baseline-admin-ports`, `baseline-wildcard-sources`,
   `baseline-funnel`. `--skip source:baseline` turns the pack off,

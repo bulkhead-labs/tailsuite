@@ -452,22 +452,31 @@ func badAnswers(ctx context.Context, ask Ask, bad []BadRule) []string {
 	ctx, cancel := context.WithTimeout(ctx, badBound)
 	defer cancel()
 	answers := make([]string, len(bad))
+	const workers = 4
+	next := make(chan int)
 	var wg sync.WaitGroup
-	slots := make(chan struct{}, 4)
-	for i, b := range bad {
+	for range workers {
 		wg.Go(func() {
-			slots <- struct{}{}
-			defer func() { <-slots }()
-			switch rejected, err := ask(ctx, b.Policy()); {
-			case err != nil:
-				answers[i] = "no answer: " + err.Error()
-			case rejected != "":
-				answers[i] = "rejected: " + strings.TrimSpace(rejected)
-			default:
-				answers[i] = "taken"
+			for i := range next {
+				// Its share, so that some that hang leave time for the rest.
+				actx, cancel := share(ctx, (len(bad)-i+workers-1)/workers, badBound)
+				rejected, err := ask(actx, bad[i].Policy())
+				cancel()
+				switch {
+				case err != nil:
+					answers[i] = "no answer: " + err.Error()
+				case rejected != "":
+					answers[i] = "rejected: " + strings.TrimSpace(rejected)
+				default:
+					answers[i] = "taken"
+				}
 			}
 		})
 	}
+	for i := range bad {
+		next <- i
+	}
+	close(next)
 	wg.Wait()
 	return answers
 }

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -363,31 +364,34 @@ func TestShare(t *testing.T) {
 	})
 }
 
-// The answers so far are kept when the control plane stops answering.
+// Requests that hang cost only their own answers, even the first ones.
 func TestBadAnswers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		bad := BadRules()
-		asked := 0
+		var asked atomic.Int32
 		answers := badAnswers(t.Context(), func(ctx context.Context, pol []byte) (string, error) {
-			asked++
+			asked.Add(1)
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
 			switch s := string(pol); {
 			case strings.Contains(s, `"ip": ["80,443"]`):
 				return "no lists\n", nil
-			case strings.Contains(s, `"acls"`):
+			case strings.Contains(s, `"grants"`):
 				<-ctx.Done()
 				return "", fmt.Errorf("gave up: %w", ctx.Err())
 			}
 			return "", nil
 		}, bad)
-		if asked != len(bad) {
-			t.Errorf("asked %d of %d", asked, len(bad))
+		if n := int(asked.Load()); n != len(bad) {
+			t.Errorf("asked %d of %d", n, len(bad))
 		}
 		for i, b := range bad {
 			want := "taken"
-			if b.Section == "acls" {
-				want = "no answer: gave up: context deadline exceeded"
-			} else if b.Fields == `"ip": ["80,443"]` {
+			if b.Fields == `"ip": ["80,443"]` {
 				want = "rejected: no lists"
+			} else if b.Section == "grants" {
+				want = "no answer: gave up: context deadline exceeded"
 			}
 			if answers[i] != want {
 				t.Errorf("%s {%s}: %q, want %q", b.Section, b.Fields, answers[i], want)

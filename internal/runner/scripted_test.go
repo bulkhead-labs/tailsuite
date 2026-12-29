@@ -49,11 +49,17 @@ type scripted struct {
 	// stops, if set, says whether a node's agent stops for good on being
 	// sent a request, and loses whether its session is lost there.
 	stops, loses func(node, op string) bool
+	// stalls, if set, says whether the session a request comes on answers
+	// nothing from then on, and doesn't end with its input. The agent goes on,
+	// so another session with it works.
+	stalls func(node, op string) bool
 
 	mu   sync.Mutex
 	sets map[string][][]agent.Listener // each set a node was asked for
 	log  []string
 	sent []sentProbe
+	// opened is how many sessions each node was asked for.
+	opened map[string]int
 	// wanted are the listeners each node was last told to have.
 	wanted map[string][]agent.Listener
 	gens   map[string]uint64
@@ -179,6 +185,13 @@ func (s *scripted) probes() []sentProbe {
 
 // Exec is a node's agent, for as long as its session lasts.
 func (s *scripted) Exec(ctx context.Context, node sandbox.Node, spec sandbox.ExecSpec) (int, error) {
+	s.mu.Lock()
+	if s.opened == nil {
+		s.opened = map[string]int{}
+	}
+	s.opened[node.Name]++
+	s.mu.Unlock()
+	stalled := false
 	over := make(chan struct{})
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -202,7 +215,10 @@ func (s *scripted) Exec(ctx context.Context, node sandbox.Node, spec sandbox.Exe
 		if s.stops != nil && s.stops(node.Name, req.Op) {
 			s.stop(node.Name)
 		}
-		if s.isStopped(node.Name) {
+		if s.stalls != nil && s.stalls(node.Name, req.Op) {
+			stalled = true
+		}
+		if stalled || s.isStopped(node.Name) {
 			continue
 		}
 		if s.loses != nil && s.loses(node.Name, req.Op) {
@@ -274,7 +290,7 @@ func (s *scripted) Exec(ctx context.Context, node sandbox.Node, spec sandbox.Exe
 		// reply: the client may be sending one, and not reading.
 		wg.Go(func() { answer(resp) })
 	}
-	if s.isStopped(node.Name) {
+	if stalled || s.isStopped(node.Name) {
 		<-ctx.Done()
 		return -1, fmt.Errorf("exec in node %s: %w", node.Name, ctx.Err())
 	}

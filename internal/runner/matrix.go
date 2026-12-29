@@ -43,8 +43,8 @@ const (
 	// the policy. An agent that never answers has a limit of its own (0061).
 	defaultMatrixChecks = time.Minute
 	// matrixSave is what the run still needs once the matrix is over: to close
-	// the stand-ins (standInClose), to end its sessions (5 seconds, when a node
-	// stopped answering), and for the caller to save the results.
+	// the stand-ins (standInClose, both tries), to end its sessions (5 seconds,
+	// when a node stopped answering), and for the caller to save the results.
 	matrixSave = 30 * time.Second
 )
 

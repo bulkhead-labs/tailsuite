@@ -397,7 +397,8 @@ func TestASilentNodeInTheBaselineChecks(t *testing.T) {
 }
 
 // Once everything has been checked, a node that goes silent changes nothing
-// but how long its session takes to end.
+// but how long its session takes to end. With the baseline checks, see
+// TestSilentWhenItsStandInsAreClosed.
 func TestSilentOnlyAtTheEnd(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		do := func(silent bool) (*Run, time.Duration) {
@@ -422,6 +423,50 @@ func TestSilentOnlyAtTheEnd(t *testing.T) {
 		}
 		if took != 5*time.Second {
 			t.Errorf("took %s, want 5s", took)
+		}
+	})
+}
+
+// A node that goes silent when its stand-ins are to be closed, the last thing
+// it's asked, is still tried on a new session. When only its first session
+// went silent, that closes them: on up's lab they'd outlive the run.
+func TestSilentWhenItsStandInsAreClosed(t *testing.T) {
+	p := loadTemplate(t, "startup", withoutIPSet)
+	closing := func() func(string, string) bool { return nth("db", agent.OpSetListeners, 3) } // after declaring its own, and opening them
+	synctest.Test(t, func(t *testing.T) {
+		do := func(script func(*scripted)) (*scripted, *Run, time.Duration) {
+			r := newPackRun(t, p, headscale.Name, suite.Options{}, startupPaths)
+			script(r.lab)
+			start := time.Now()
+			run := r.run(t)
+			return r.lab, run, time.Since(start)
+		}
+		_, healthy, took := do(func(*scripted) {})
+		if took != 0 {
+			t.Fatalf("a healthy run took %s", took)
+		}
+		for name, c := range map[string]struct {
+			script func(*scripted)
+			closed bool
+			took   time.Duration
+		}{
+			"its session alone": {func(s *scripted) { s.stalls = closing() }, true, 10 * time.Second},
+			"all of it":         {func(s *scripted) { s.stops = closing() }, false, 15 * time.Second},
+		} {
+			lab, run, took := do(c.script)
+			if diffs := Compare(healthy, run); diffs != nil {
+				t.Errorf("%s: %v", name, diffs)
+			}
+			if took != c.took {
+				t.Errorf("%s: took %s, want %s", name, took, c.took)
+			}
+			if n := lab.opened["db"]; n != 2 {
+				t.Errorf("%s: %d sessions, want 2", name, n)
+			}
+			sets := lab.sets["db"]
+			if closed := reflect.DeepEqual(sets[0], sets[len(sets)-1]); len(sets) < 2 || closed != c.closed {
+				t.Errorf("%s: db was told to listen on %+v", name, sets)
+			}
 		}
 	})
 }

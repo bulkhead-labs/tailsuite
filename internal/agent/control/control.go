@@ -43,6 +43,11 @@ const (
 	endWait = 5 * time.Second
 )
 
+// ErrCutOff is a session that Close cut off because it didn't end in time,
+// when that's all that went wrong: an error the exec itself ended with is
+// returned without it.
+var ErrCutOff = errors.New("the session was cut off")
+
 // errNoHello is why the wait for the first answer ended, when helloWait did
 // it and not the caller.
 var errNoHello = errors.New("no answer in time")
@@ -64,6 +69,30 @@ type Session struct {
 // cancelled; the agent and its listeners outlive it. When Start fails, nothing
 // of the session is left running.
 func Start(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node) (*Session, error) {
+	helloCtx, cancel := context.WithTimeoutCause(ctx, helloWait, errNoHello)
+	defer cancel()
+	return start(ctx, helloCtx, sb, node)
+}
+
+// Check is how a lab's start asks whether a node's agent answers as that node:
+// it opens a session and ends it. The answer may take as long as ctx allows,
+// and ctx must have a deadline. Once it has come, the node has proven itself,
+// so a session that's only slow to end is no error (0061). Any other failure
+// to end it is.
+func Check(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node) error {
+	s, err := start(ctx, ctx, sb, node)
+	if err != nil {
+		return err
+	}
+	if err := s.Close(); !errors.Is(err, ErrCutOff) {
+		return err
+	}
+	return nil
+}
+
+// start opens a session that lasts as long as ctx, and waits for its first
+// answer as long as helloCtx.
+func start(ctx, helloCtx context.Context, sb sandbox.Sandbox, node sandbox.Node) (*Session, error) {
 	toAgent, fromHost := io.Pipe()
 	fromAgent, toHost := io.Pipe()
 	execCtx, cut := context.WithCancel(ctx)
@@ -95,8 +124,6 @@ func Start(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node) (*Session
 		_ = toHost.Close()
 		close(s.exited)
 	}()
-	helloCtx, cancel := context.WithTimeoutCause(ctx, helloWait, errNoHello)
-	defer cancel()
 	hello, err := s.Hello(helloCtx)
 	if err != nil {
 		_ = s.Close()
@@ -114,7 +141,8 @@ func Start(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node) (*Session
 
 // Close ends the session and waits for its exec to finish, so nothing of it
 // uses the sandbox afterwards. A session that doesn't end by itself within
-// endWait is cut off, which is an error. The agent and its listeners go on.
+// endWait is cut off, which is an error: ErrCutOff, unless the exec ended with
+// one of its own. The agent and its listeners go on.
 func (s *Session) Close() error {
 	_ = s.Client.Close()
 	timer := time.NewTimer(endWait)
@@ -124,12 +152,15 @@ func (s *Session) Close() error {
 	case <-timer.C:
 		s.cut()
 		<-s.exited
-		late := fmt.Errorf("agent session in node %s didn't end within %s, and was cut off", s.Node.Name, endWait)
+		late := fmt.Sprintf("agent session in node %s didn't end within %s, and was cut off", s.Node.Name, endWait)
 		// Being cut off is all a cancelled exec says. Anything else is news.
-		if s.execErr != nil && !errors.Is(s.execErr, context.Canceled) {
-			return fmt.Errorf("%w: %w", late, s.execErr)
+		switch {
+		case s.execErr != nil && !errors.Is(s.execErr, context.Canceled):
+			return fmt.Errorf("%s: %w", late, s.execErr)
+		case s.execErr == nil && s.code != 0: // it ended by itself after all
+			return fmt.Errorf("%s: it exited %d%s", late, s.code, s.stderrNote())
 		}
-		return late
+		return &cutOffError{late}
 	}
 	if s.execErr != nil {
 		return fmt.Errorf("agent session in node %s: %w", s.Node.Name, s.execErr)
@@ -139,6 +170,12 @@ func (s *Session) Close() error {
 	}
 	return nil
 }
+
+// cutOffError is ErrCutOff, saying which session.
+type cutOffError struct{ msg string }
+
+func (e *cutOffError) Error() string { return e.msg }
+func (e *cutOffError) Unwrap() error { return ErrCutOff }
 
 func (s *Session) stderrNote() string {
 	if msg := strings.TrimSpace(s.stderr.String()); msg != "" {

@@ -389,11 +389,7 @@ func (l *Lab) join(ctx context.Context, i int, d engine.PlanDevice) error {
 	if err := sandbox.CheckKernelTUN(ctx, l.sb, node.Sandbox, engine.TailnetInterface); err != nil {
 		return fmt.Errorf("tailscale: %w", err)
 	}
-	s, err := control.Start(ctx, l.sb, node.Sandbox)
-	if err != nil {
-		return fmt.Errorf("tailscale: %w", err)
-	}
-	if err := s.Close(); err != nil {
+	if err := control.Check(ctx, l.sb, node.Sandbox); err != nil {
 		return fmt.Errorf("tailscale: %w", err)
 	}
 	nm, err := l.Netmap(ctx, node)

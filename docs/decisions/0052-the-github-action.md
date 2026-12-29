@@ -14,9 +14,9 @@ profile can make their findings fail the job. Amends:
 - [0051](0051-the-diff.md): what CI does when `diff` couldn't run, and which
   repository git reads the base from.
 
-**Not usable yet.** The Action installs v0.2.0, which was published on
-2026-12-29 with no files. So it fails at its first step, and nothing offers a
-workflow file to copy.
+**Not usable yet.** The Action installs v0.2.1, which doesn't exist until the
+maintainer releases it. Until then it fails at its first step, and nothing
+offers a workflow file to copy.
 
 ## Context
 
@@ -194,7 +194,7 @@ All from 2026-12-27, on synthetic projects.
 ## Given up
 
 - **Install and diff haven't run together from a release.** They can't before
-  v0.2.0. The `published` job runs the whole Action on that release, with
+  v0.2.1. The `published` job runs the whole Action on that release, with
   nothing replaced, and the synthetic pull request is repeated with the
   released `tailsuite-pr.yml` before M2 closes.
 - **The comparison doesn't say who can ping what**, and sees a UDP path only

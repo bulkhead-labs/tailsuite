@@ -39,6 +39,9 @@ jobs:
         run: nix develop .#ci --command go mod tidy -diff
       - name: Lint
         run: nix develop .#ci --command golangci-lint run
+      # No credentials: it type-checks and vets the tagged tests, never runs them.
+      - name: Vet every build tag
+        run: nix develop .#ci --command sh scripts/vet-tags.sh
       - name: Unit tests
         run: nix develop .#ci --command env CGO_ENABLED=1 go test -race ./...
       - name: Status page tests

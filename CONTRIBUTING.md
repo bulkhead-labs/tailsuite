@@ -55,7 +55,11 @@ in the dev shell:
 
 ```
 go mod tidy -diff && golangci-lint run && CGO_ENABLED=1 go test -race ./...
+scripts/vet-tags.sh
 ```
+
+`scripts/vet-tags.sh` vets the code under every build tag, without running
+the tagged tests. A new tag fails it until you add the tag there.
 
 The race detector needs cgo, which the dev shell turns off for static
 builds. When `go.sum` changes, update `vendorHash` in `flake.nix` to the

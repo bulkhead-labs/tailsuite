@@ -2,9 +2,12 @@
 version: "2"
 
 run:
-  # Lint the Docker integration tests too.
+  # Lint these tagged tests too, so a helper only they use isn't reported as
+  # unused. scripts/vet-tags.sh vets every tag, journey and ui included.
   build-tags:
     - integration
+    - tailscale
+    - tofu
 
 linters:
   # errcheck, govet, ineffassign, staticcheck, unused.

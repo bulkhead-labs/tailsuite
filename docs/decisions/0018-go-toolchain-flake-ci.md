@@ -8,7 +8,9 @@ commit on `main` keeps its run" means every push to `main`. Extended by
 [0040](0040-dco-check-in-ci.md): CI checks DCO sign-off on every PR
 commit. Amended by [0041](0041-status-page-plan-tests.md): the `ci` shell
 also has `nodejs` for the status page's unit tests, and "Lint and unit"
-runs `node --test tests/statuspage/plan.test.cjs`.
+runs `node --test tests/statuspage/plan.test.cjs`. Updated 2026-12-29
+(#150): "Lint and unit" vets every build tag
+([below](#every-build-tag-is-vetted-added-2026-12-29-150)).
 
 ## Context
 
@@ -113,8 +115,10 @@ runs `node --test tests/statuspage/plan.test.cjs`.
   - the runner, `ubuntu-24.04`.
 - **A newer push to a pull request cancels its older run.** Every commit
   on `main` keeps its run.
-- **No cache.** A run takes about a minute without one (below). Revisit
-  when a run passes five minutes.
+- **No cache.** Without one, "Lint and unit", the longest job, took 2 min
+  13 s to 3 min 20 s on `main` on 2026-12-28 and 2026-12-29, and vetting
+  every build tag adds about 55 s (below). Revisit when a run passes five
+  minutes.
 - **The checks aren't required by a ruleset.**
   - Rulesets are the maintainer's (0013).
   - 0013 leaves open whether a check posted by a branch workflow could
@@ -122,6 +126,28 @@ runs `node --test tests/statuspage/plan.test.cjs`.
     would be a convenience, not a gate.
   - The maintainer's review stays the gate. `pr-ready` won't mark a PR
     ready unless the run on its head commit passed.
+
+### Every build tag is vetted (added 2026-12-29, #150)
+
+- **Why:** the Tailscale round-trip test
+  ([0044](0044-tofu-export-and-roundtrip.md)) didn't compile for eight days
+  and CI stayed green, because nothing built it.
+- **`scripts/vet-tags.sh` runs after lint**, with no credentials. It runs no
+  tests:
+  - `go vet` for Linux with no tag, then with each of `integration`,
+    `tailscale`, `journey`, `tofu` and `ui`. One tag at a time, as the tests
+    are run: with all of them at once, a file that needs another tag's
+    helper would pass;
+  - `go vet` for macOS, which has releases;
+  - `go build` only for Windows, which has none
+    ([0045](0045-release-pipeline.md)): `internal/agent`'s tests use
+    `syscall.Kill`, which doesn't exist there.
+- **Then it lists the Go files in the repo that none of those built, and
+  fails if there are any.** So a new tag, a new combination of tags or a
+  Windows-only test fails CI until someone adds it to the script.
+- **golangci-lint sets `integration`, `tailscale` and `tofu`**, so it no
+  longer calls a helper unused when only those tests use it. `journey` and
+  `ui` aren't linted yet (#195).
 
 ## Why
 
@@ -211,6 +237,19 @@ runs `node --test tests/statuspage/plan.test.cjs`.
     14 s, lint 8 s, the race tests 13 s, `nix flake check` and
     `nix build` 15 s.
   - "Plain go build" took 30 s, 17 s of it pulling the image.
+- **Run times, read 2026-12-29:**
+  - "Lint and unit" on the last four pushes to `main`: 133 s, 163 s, 200 s
+    and 137 s (runs 52384419068, 52399675262, 52423275966 and
+    [52532471418](https://github.com/bulkhead-labs/tailsuite/actions/runs/52532471418)).
+  - With the vet step (#150,
+    [run 52536312028](https://github.com/bulkhead-labs/tailsuite/actions/runs/52536312028)):
+    205 s, of which the vet step 55 s, the race tests 49 s, `nix flake
+    check` and `nix build` 48 s, and lint 26 s.
+- **`scripts/vet-tags.sh` fails on a planted fault** (2026-12-29, one at a
+  time in a throwaway clone): the round-trip test and the journey harness as
+  they were on `main`, a file with a new tag, one with `integration &&
+  tailscale`, a `_windows_test.go` file, and a `tofu` test that uses a `ui`
+  test's helper.
 - **A job skipped by a condition reports success**: "It will not prevent
   a pull request from merging, even if it is a required check"
   ([Control jobs with conditions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)).
@@ -235,8 +274,9 @@ runs `node --test tests/statuspage/plan.test.cjs`.
   It gave every pull request a skipped, "successful" twin of each check.
 - **Checking external links on every push.** Other sites' outages would
   fail builds. A nightly check could do it later.
-- **A Nix cache** (Cachix, cache-nix-action). Not needed at a minute a
-  run. Pushing to Cachix needs a secret, which branch runs can't have.
+- **A Nix cache** (Cachix, cache-nix-action). Not needed while a
+  run stays under five minutes. Pushing to Cachix needs a secret, which
+  branch runs can't have.
 - **The Determinate Systems installer.** It installs Determinate's own
   Nix distribution by default; `install-nix-action` installs upstream Nix.
 

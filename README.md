@@ -159,8 +159,8 @@ not built yet. What isn't proven is said too.
   On `main`: `init --template wide-open`.
 
 - **The GitHub Action.**
-  On `main`, but not usable yet: it installs v0.2.0, which was published with no
-  files ([0052](docs/decisions/0052-the-github-action.md)). What isn't proven is under
+  On `main`, but not usable yet: it installs v0.2.1, which isn't released yet
+  ([0052](docs/decisions/0052-the-github-action.md)). What isn't proven is under
   [In your CI](#in-your-ci).
 
 - **SSH logins.**
@@ -186,6 +186,9 @@ multi-arch container image. The release artifacts are signed keyless with
 cosign and pinned to the release workflow's exact identity; the formula is
 pushed to the tap. Nothing here looks up "latest".
 
+v0.2.0 (2026-12-29) has no files, and an immutable release can't be given
+any. Use v0.1.0 until v0.2.1 is released.
+
 - **Homebrew:**
   `brew install bulkhead-labs/tap-tailsuite/tailsuite` (the formula installs the
   archive; it does not verify cosign by itself).
@@ -202,7 +205,7 @@ pushed to the tap. Nothing here looks up "latest".
 - **Verification:** every signed release file has a cosign
   `.sigstore.json` signature bundle: `checksums.txt`, the four archives and
   their SBOMs, `install.sh`, `provenance.json`, `digests.txt`,
-  `image.sbom.json` and `image.provenance.json`, and from v0.2.0
+  `image.sbom.json` and `image.provenance.json`, and from v0.2.1
   `tailsuite-pr.yml`. Attestations are bound to
   each archive (SLSA provenance and CycloneDX), `checksums.txt` (SLSA
   provenance), and the container image by digest (SLSA provenance and
@@ -221,8 +224,8 @@ More in the [architecture](docs/architecture.md) and the
 
 ## In your CI
 
-**Not usable yet: it installs v0.2.0, which was published with no files.** From
-the next release on, each one comes with `tailsuite-pr.yml`, a workflow file to copy
+**Not usable yet: it needs v0.2.1, which isn't released yet.** From
+v0.2.1 on, each release comes with `tailsuite-pr.yml`, a workflow file to copy
 into `.github/workflows/`. Then each pull request gets a job page with your
 tests' results, the headline, tailsuite's own checks of admin ports, wildcard
 sources and Funnel, and the paths the change opens or closes. It needs
@@ -262,8 +265,9 @@ The tiers are in [the plan](docs/plan.md#test-and-release-tiers) and
 [decision 0046](docs/decisions/0046-journey-suite-and-ci-triggers.md).
 
 - **Lint and unit:** `go test ./...` (or `nix develop .#ci --command go
-  test -race ./...`), plus `golangci-lint`, `lychee`, `actionlint`, `zizmor`,
-  `shellcheck`, `nixfmt` and the release scripts as CI runs them.
+  test -race ./...`), plus `golangci-lint`, `scripts/vet-tags.sh` (every build
+  tag), `lychee`, `actionlint`, `zizmor`, `shellcheck`, `nixfmt` and the
+  release scripts as CI runs them.
 - **Integration on headscale:** `nix develop .#ci --command sh -c 'go
   generate ./internal/agentbin && go test -count=1 -p 1 -tags integration ./...'`
   with Docker.

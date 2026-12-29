@@ -104,14 +104,14 @@ this list, and the `pr-ready` skill checks it before review
 
 | Tier | When | What |
 |---|---|---|
-| Lint and unit | Every push to a PR or to `main` | Go tests, linters, the release helper and install-script tests, shellcheck on the release and Action scripts, the status page tests (`node --test`), the docs link check, the workflow audit, the Nix build, the release snapshot build and its artifact checks; also a plain `go build` without Nix; the DCO sign-off check on PRs |
+| Lint and unit | Every push to a PR or to `main` | Go tests, linters, `go vet` under every build tag ([0018](decisions/0018-go-toolchain-flake-ci.md)), the release helper and install-script tests, shellcheck on the release and Action scripts, the status page tests (`node --test`), the docs link check, the workflow audit, the Nix build, the release snapshot build and its artifact checks; also a plain `go build` without Nix; the DCO sign-off check on PRs |
 | Integration | Every push to a ready PR, and on demand (`workflow_dispatch`) | The lab on headscale/Docker/OpenTofu: `go test -p 1 -count=1 -tags integration ./...` (serialized so integration packages don't see each other's Docker labs), including 0021's headscale bare-grants test |
 | **User journey** | When a PR is marked ready, on every push to a ready PR, on demand for any branch (`journey.yml`, no secrets) | Installs the binary **from the GoReleaser snapshot archive**, whose checksums, snapshot version and both embedded node agents are verified, and uses it as a user would, on headscale. The steps, in order, are `RequiredSteps` in [`internal/journey/journey.go`](../internal/journey/journey.go). Steps for what isn't built yet (import, `tofu plan`, deploy, re-import) are `PendingSteps` there: SKIPPED and unproven, and the journey fails if such a command appears before its step is promoted. The same workflow runs the Playwright UI smoke test ([0046](decisions/0046-journey-suite-and-ci-triggers.md)) |
 | GitHub Action | When a PR is marked ready, on every push to a ready PR, on demand for any branch (`journey.yml`, no secrets); on a release, in the `published` job | The steps of `action/action.yml` themselves, on synthetic pull requests with a real merge commit and real labs: one that widens the policy, one whose tests agree with the change, and a hostile one. The snapshot binary stands in for the release it would install, and apart from that its real install step installs v0.1.0. On a release nothing stands in. Its scripts' refusals run with the unit tests ([0052](decisions/0052-the-github-action.md)) |
 | Real Tailscale | Nightly on `main`, and on demand on a branch through `branch-run` with the maintainer's approval each run (`tailscale.yml`) | The same journey on throwaway Tailscale tailnets, which also re-records the sanitized API fixture (compared, never auto-committed), and the checks that [`tailscale.yml`](../.github/workflows/tailscale.yml) names, each even if the one before it failed. A branch run adds the whole `tailscale`-tagged engine suite. What each proved, when and in which run, is in the record that added it ([0043](decisions/0043-tailscale-engine-and-cleanup.md), [0046](decisions/0046-journey-suite-and-ci-triggers.md), [0049](decisions/0049-udp-and-icmp-probes.md), [0055](decisions/0055-port-and-protocol-forms.md)) |
 | Cleanup | Nightly on `main`, and by hand | Deletes leaked `tailsuite-<runID>` tailnets older than 6 h by default (`TS_CLEANUP_MIN_AGE` can raise it), never the explicitly protected original tailnet (`TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` required), with the nightly-only all-scope OAuth client (0043). Then proves real cleanup deletion with `TestCleanupDeletesCreatedTailnet` (passed 2026-12-25 in run 51834479298, #110 closed); a credential guard fails the job if any OAuth variable is missing. Age isn't a lab-lifetime bound: `up` can run longer; protect long-lived labs or raise the age. |
 | Upstream canary | Nightly | Latest headscale and Tailscale client images |
-| Release | On a tag | `release.yml` in the approved `release` environment builds, signs and publishes the release artifacts (binaries, install script, container image, SBOMs, provenance) and pushes the Homebrew formula; its secret-free `verify` job checks the published artifacts, container digest and image, install script and formula; its secret-free `published` matrix job installs from `install.sh` on Linux and macOS, runs `init` and `export tofu`, runs the headscale journey, the GitHub Action (from v0.2.0 on) and the container digest on Linux, and checks the Homebrew install on macOS when Homebrew is present. Exercised on **v0.1.0** (2026-12-26): release, verify and published (Linux + macOS) all passed (0045, 0046) |
+| Release | On a tag | `release.yml` in the approved `release` environment builds, signs and publishes the release artifacts (binaries, install script, container image, SBOMs, provenance) and pushes the Homebrew formula; its secret-free `verify` job checks the published artifacts, container digest and image, install script and formula; its secret-free `published` matrix job installs from `install.sh` on Linux and macOS, runs `init` and `export tofu`, runs the headscale journey, the GitHub Action (from v0.2.1 on) and the container digest on Linux, and checks the Homebrew install on macOS when Homebrew is present. Exercised on **v0.1.0** (2026-12-26): release, verify and published (Linux + macOS) all passed (0045, 0046) |
 
 **Running:** lint and unit, including the release snapshot build and
 checks, on every push to a PR or to `main`
@@ -132,7 +132,7 @@ signing, multi-arch container push, formula push to
 passed; `verify` (exact identity, checksums, provenance, registry digest,
 binary, `install.sh`, formula) and the secret-free `published` matrix
 (install from `install.sh` on Linux and macOS, headscale journey, container,
-Homebrew install) passed too. The next `v*` tag uses the same workflow. The real Tailscale
+Homebrew install) passed too. The next release, v0.2.1, uses the same workflow. The real Tailscale
 workflow (`.github/workflows/tailscale.yml`, 0046) has the test
 organization's `TAILSCALE_OAUTH_CLIENT_ID/SECRET` in `branch-run` and
 `nightly` (the `nightly` copy was set by the maintainer 2026-12-25; the
@@ -156,9 +156,12 @@ by the maintainer 2026-12-25; a manual run on `main` listed 0 candidates,
 run 51804509726; and run 51834479298 on 2026-12-25 ran `TestCleanupDeletesCreatedTailnet`
 PASS in 5.52 s — real cleanup deletion proven). It guards missing OAuth
 variables so the job fails rather than skip the test green.
-**Not running locally without credentials:** `tailscale`-tagged engine,
-round-trip and bare-grants tests skip without the test organization's
-credentials and run only in the nightly/branch-run workflow. Each job in
+**Not running locally without credentials:** `tailscale`-tagged engine and
+bare-grants tests skip without the test organization's credentials and run
+only in the nightly/branch-run workflow. The `tailscale`-tagged round-trip
+test skips too, and no workflow runs it: the journey's
+`export_tofu_roundtrip` step proves the round trip there
+([0044](decisions/0044-tofu-export-and-roundtrip.md)). Each job in
 `tailscale.yml` and the `cleanup` job now fail in their first step, naming
 only the missing variables, when a required OAuth credential is absent, so
 a skipped test cannot leave a job green (#126; 0001, 0046).
@@ -270,12 +273,13 @@ run by the maintainer.
      `tailsuite export tofu` writes the shipped module and
      `tailnet.auto.tfvars` from the declared model; structural tests prove
      the read-back, a headscale integration test rebuilds a fresh project
-     and compares structured results with `runner.Compare`, and the
-     `tailscale`-tagged round trip skips without credentials. The
+     and compares structured results with `runner.Compare`. The
      user-journey step is defined in 0044 and wired in #117
-     ([0046](decisions/0046-journey-suite-and-ci-triggers.md)); the real
-     Tailscale credential proof passed in #110; the scheduled nightly
-     Tailscale workflow passed on 2026-12-26 and 2026-12-27.
+     ([0046](decisions/0046-journey-suite-and-ci-triggers.md)), and is the
+     proof on real Tailscale: its `export_tofu_roundtrip` step passed in
+     runs 51834494559 (2026-12-25, #110) and 52526699626 (the nightly of
+     2026-12-29). The `tailscale`-tagged round-trip test compiles again
+     since #150, and has never run with credentials.
 4. **#6**, the Tailscale engine: done (2026-12-21,
    [0043](decisions/0043-tailscale-engine-and-cleanup.md)). One
    API-only tailnet per run named `tailsuite-<runID>`, users lowered to

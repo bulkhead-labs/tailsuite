@@ -217,7 +217,8 @@ without the maintainer; merges follow 0013 and its amendment
   recording uploads only a sanitized candidate for a PR, never raw API
   responses or logs, and never auto-commits. The release
   workflow's secret-free `published` job checks the installed channels on
-  Linux and macOS once a tag exists; it passed on v0.1.0 (2026-12-26).
+  Linux and macOS once a tag exists; it passed on v0.1.0 (2026-12-26) and
+  v0.2.1 (2026-12-29).
 - **A branch workflow can raise its `GITHUB_TOKEN`.** A release is trusted
   because of its tag, immutability and signature, never because of a
   token's scope.

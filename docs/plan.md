@@ -111,7 +111,7 @@ this list, and the `pr-ready` skill checks it before review
 | Real Tailscale | Nightly on `main`, and on demand on a branch through `branch-run` with the maintainer's approval each run (`tailscale.yml`) | The same journey on throwaway Tailscale tailnets, which also re-records the sanitized API fixture (compared, never auto-committed), and the checks that [`tailscale.yml`](../.github/workflows/tailscale.yml) names, each even if the one before it failed. A branch run adds the whole `tailscale`-tagged engine suite. What each proved, when and in which run, is in the record that added it ([0043](decisions/0043-tailscale-engine-and-cleanup.md), [0046](decisions/0046-journey-suite-and-ci-triggers.md), [0049](decisions/0049-udp-and-icmp-probes.md), [0055](decisions/0055-port-and-protocol-forms.md)) |
 | Cleanup | Nightly on `main`, and by hand | Deletes leaked `tailsuite-<runID>` tailnets older than 6 h by default (`TS_CLEANUP_MIN_AGE` can raise it), never the explicitly protected original tailnet (`TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` required), with the nightly-only all-scope OAuth client (0043). Then proves real cleanup deletion with `TestCleanupDeletesCreatedTailnet` (passed 2026-12-25 in run 51834479298, #110 closed); a credential guard fails the job if any OAuth variable is missing. Age isn't a lab-lifetime bound: `up` can run longer; protect long-lived labs or raise the age. |
 | Upstream canary | Nightly | Latest headscale and Tailscale client images |
-| Release | On a tag | `release.yml` in the approved `release` environment builds, signs and publishes the release artifacts (binaries, install script, container image, SBOMs, provenance) and pushes the Homebrew formula; its secret-free `verify` job checks the published artifacts, container digest and image, install script and formula; its secret-free `published` matrix job installs from `install.sh` on Linux and macOS, runs `init` and `export tofu`, runs the headscale journey, the GitHub Action (from v0.2.1 on) and the container digest on Linux, and checks the Homebrew install on macOS when Homebrew is present. Exercised on **v0.1.0** (2026-12-26): release, verify and published (Linux + macOS) all passed (0045, 0046) |
+| Release | On a tag | `release.yml` in the approved `release` environment builds, signs and publishes the release artifacts (binaries, install script, container image, SBOMs, provenance) and pushes the Homebrew formula; its secret-free `verify` job checks the published artifacts, container digest and image, install script and formula; its secret-free `published` matrix job installs from `install.sh` on Linux and macOS, runs `init` and `export tofu`, runs the headscale journey, the GitHub Action (from v0.2.1 on) and the container digest on Linux, and checks the Homebrew install on macOS when Homebrew is present. Exercised on **v0.1.0** (2026-12-26) and **v0.2.1** (2026-12-29, run 52551391099): release, verify and published (Linux + macOS) all passed (0045, 0046) |
 
 **Running:** lint and unit, including the release snapshot build and
 checks, on every push to a PR or to `main`
@@ -123,16 +123,19 @@ the user journey from the snapshot artifact, the Playwright UI smoke
 test and the GitHub Action, with no secrets (0046, 0052). A job skipped by its `if:` reports success,
 so none of these is ruleset-required yet; the reviewer and `pr-ready`
 treat a skipped twin as not run.
-**Released: v0.1.0 (2026-12-26).** The release workflow
-(`.github/workflows/release.yml`, 0045) runs only on a `v*` tag pushed by
-the maintainer and approved in the `release` environment. On v0.1.0
+**Released: v0.1.0 (2026-12-26) and v0.2.1 (2026-12-29).** The release workflow
+(`.github/workflows/release.yml`, 0045) runs only on a `v*` tag, and only once
+the maintainer approves it in the `release` environment. The maintainer pushes
+the tags. v0.2.1's was a one-off: the agent pushed it, on the maintainer's
+go-ahead and with a temporary ruleset bypass. On v0.1.0
 (run 51842885530) the App tap token, preflight, GoReleaser build/SBOM/cosign
 signing, multi-arch container push, formula push to
 `bulkhead-labs/homebrew-tap-tailsuite`, release upload and publish all
 passed; `verify` (exact identity, checksums, provenance, registry digest,
 binary, `install.sh`, formula) and the secret-free `published` matrix
 (install from `install.sh` on Linux and macOS, headscale journey, container,
-Homebrew install) passed too. The next release, v0.2.1, uses the same workflow. The real Tailscale
+Homebrew install) passed too. On v0.2.1 (run 52551391099) the same jobs
+passed, with the GitHub Action's own tests on Linux as well (0052). The real Tailscale
 workflow (`.github/workflows/tailscale.yml`, 0046) has the test
 organization's `TAILSCALE_OAUTH_CLIENT_ID/SECRET` in `branch-run` and
 `nightly` (the `nightly` copy was set by the maintainer 2026-12-25; the

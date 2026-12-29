@@ -8,7 +8,9 @@ and output) and [0032](0032-the-opentofu-module.md) (no change to the run
 directory; an exported project's module and values are checked and copied
 the same way). The "Runs in the user-journey suite" checkbox is wired by
 [0046](0046-journey-suite-and-ci-triggers.md) (#13); the real Tailscale
-proof remains with #110 and the nightly tier.
+proof remains with #110 and the nightly tier. Updated 2026-12-29 (#150):
+that proof has run, through the user journey and not through the tagged
+test (see [Evidence](#evidence-checked-2026-12-21-updated-2026-12-29)).
 
 ## Context
 
@@ -184,7 +186,9 @@ which comparing only the summary would miss.
   agent. It skips when credentials, OpenTofu or the agent are absent, and
   each run creates and tears down its own throwaway tailnet sequentially.
   No new secret or scope. This is the real credential acceptance proof;
-  the credentialed run remains #110/nightly (#13).
+  the credentialed run remains #110/nightly (#13). *Updated 2026-12-29
+  (#150): no workflow runs this test. The journey step below is the real
+  Tailscale proof; CI vets this file so it keeps compiling.*
 - **#13 user-journey step (defined here, wired later; no workflow or
   secret changes in this PR):** after the existing `test` baseline on the
   initialized project, copy `policy.hujson`, `lab.yaml` and `tests/` to a
@@ -218,7 +222,7 @@ which comparing only the summary would miss.
   structured `Cause` and `Refusals` keep a different UNKNOWN/REFUSED reason
   visible.
 
-## Evidence (checked 2026-12-21)
+## Evidence (checked 2026-12-21, updated 2026-12-29)
 
 - Local unit and structural checks:
   `gofmt -l .` clean, `go build ./...`, `go vet ./...` and
@@ -239,6 +243,21 @@ which comparing only the summary would miss.
   credentialed `branch-run` approval or the nightly tier (#110/#13). The
   structural tests prove our export/read-back code and request shapes, not
   Tailscale's or OpenTofu's service.
+- **Updated 2026-12-29 (#150): the round trip has run on real Tailscale.**
+  The journey's `export_tofu_roundtrip` step does it with the built binary.
+  Its `report.json` says engine `tailscale`, PASS, "ran 7 tests in fresh
+  project, runner.Compare agreed" (3 passed, 2 UNKNOWN and 2 REFUSED on both
+  sides) in the `branch-run`
+  [51834494559](https://github.com/bulkhead-labs/tailsuite/actions/runs/51834494559)
+  (2026-12-25) and the nightly
+  [52526699626](https://github.com/bulkhead-labs/tailsuite/actions/runs/52526699626)
+  (2026-12-29).
+- **`TestExportTofuTailscaleRoundTrip` has never run with credentials.** It
+  compiled when it was written (`fa08ae0`), and stopped compiling in the next
+  commit (`f9c504c`), which removed its `runCmdCtx` helper as unused: lint
+  didn't set the `tailscale` tag, and nothing vetted it. #150 puts the helper
+  back, and CI now vets every build tag
+  ([0018](0018-go-toolchain-flake-ci.md)).
 
 ## Alternatives
 
@@ -274,6 +293,9 @@ which comparing only the summary would miss.
 - **Source is the declared project model, not the live API** until M5.
 - **Real Tailscale provider apply remains unproven on this VM** until the
   credentialed run (#110/nightly); the journey checkbox waits for #13.
+  *Updated 2026-12-29 (#150): both are done, in the journey (Evidence). What
+  stays given up is running the tagged test with credentials: it would cost
+  two more throwaway tailnets to prove what the journey proves nightly.*
 
 ## Amends
 

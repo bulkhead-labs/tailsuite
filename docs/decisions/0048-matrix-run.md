@@ -133,8 +133,18 @@ itself, not at something inside it.
 
   With less than that left, no cell is probed. The reason on each cell
   names the limit that applied.
+
+  **Amended by [0061](0061-a-silent-node-never-holds-a-run.md):** a node that
+  doesn't answer the checks has a limit of its own, 10 seconds, and takes back
+  only the cells to it. The minute can now only run out on the check of the
+  policy, and that still takes back every cell.
+
 - **A node's filter is read, and a control probed, by one caller at a
   time**, so 64 cells don't all do the same work.
+
+  **Amended by [0061](0061-a-silent-node-never-holds-a-run.md):** a filter whose
+  read failed twice isn't read again in that run.
+
 - **`--run`, `--only`, a profile's `only:` and the page's one-test run
   leave the matrix out**, and the output says so. `--skip` doesn't: it
   names tests, not paths.

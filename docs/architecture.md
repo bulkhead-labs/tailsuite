@@ -266,6 +266,13 @@ channel (newline-delimited JSON), never over a network, so never the tailnet.
 - A probe names the interface it has to go through (`tailscale0`), and isn't
   sent when the node's route leads anywhere else.
 
+- **A node that stops answering never holds a run**
+  ([0061](decisions/0061-a-silent-node-never-holds-a-run.md)). A session's first
+  answer has 20 seconds, any other 10, and a probe 13: its own 3 first. A node
+  that missed a limit isn't asked again in that run. A session that doesn't end
+  within 5 seconds is cut off. Silent before anything is probed, a node ends the
+  run with exit 3.
+
 ### Tests
 
 YAML files in `tests/`, plus the policy's own `tests` and `sshTests`; the
@@ -530,7 +537,7 @@ pair is, with the listener's own protocol, and ends in one of four states:
 | `open` | The destination answered, by its own name |
 | `closed` | Proven blocked. All four hold: the probe was dropped or had no route; the destination's compiled filter was read, and nothing in it might admit the source on that port and protocol; a positive control reached the port, over the same protocol, in this run; the engine's copy of the policy is exact for the pair, and no name in it only may be one of the two devices |
 | `REFUSED` | The engine's copy of the policy isn't exact for the pair, or a name could be one of its devices and nobody can tell; and no traffic got through |
-| `UNKNOWN` | Anything else: a dead service or control, an unreadable filter, a filter that may admit the source, listeners or a policy that changed during the run, or no time left |
+| `UNKNOWN` | Anything else: a dead service or control, an unreadable filter, a filter that may admit the source, listeners or a policy that changed during the run, a device that stopped answering, or no time left |
 
 - **The positive control** is a lab device the destination's filter
   admits. When it admits no other device, or none of those it admits got
@@ -556,6 +563,12 @@ pair is, with the listener's own protocol, and ends in one of four states:
   its own 15 minutes, and the matrix stops probing a minute and a half
   before they end, so that the run can be checked and saved. A cell it had
   no time for isn't proven, and its `reason` names the limit.
+- **A device that stops answering costs only its own cells**
+  ([0061](decisions/0061-a-silent-node-never-holds-a-run.md)): those to it are
+  UNKNOWN (`moved`), and so are those from it that it hadn't answered yet
+  (`probe-error`). The tests and the baseline checks do the same. A cell whose
+  positive control came from it stands, because what the control proves is the
+  destination's own answer.
 - **`--run`, `--only`, a profile's `only:` and the page's "Run this test"
   leave the matrix out**, and the output says so. `--skip` doesn't.
 
@@ -597,10 +610,11 @@ What a reader of it can rely on:
   `outcome` is what the probe saw and decides nothing.
 - **`cause`** is on UNKNOWN and REFUSED cells only: `engine` (the copy of
   the policy), `unclear-name` (only a name that can't be told), `tofu` (the project's `tofu/` applies more than
-  tailsuite's module), `moved` (listeners changed during the run),
-  `unproved` (the policy was replaced during the run), `out-of-time`, or
-  a probe's own cause, as on a test's half. `reason` is the same in
-  words, for people. `refusals` comes with the causes `engine` and `unclear-name`;
+  tailsuite's module), `moved` (the destination's listeners changed during the
+  run, or nobody could say whether they did), `unproved` (the policy was replaced
+  during the run, or nobody could say after the tests that it wasn't),
+  `out-of-time`, or a probe's own cause, as on a test's half. `reason` is the
+  same in words, for people. `refusals` comes with the causes `engine` and `unclear-name`;
   one with the capability `unclear-name` has its own `reason` and no `engine`.
   `control` comes with `closed` and `control-dead`.
 - **`cells` is always a list.** A matrix that was left out is

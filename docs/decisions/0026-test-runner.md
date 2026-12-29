@@ -102,6 +102,12 @@ name nobody can tell has the cause `unclear-name`, not `engine`.
   entries, keeps the generation, and lasts the run. Every listener must
   open, or the run stops (exit 3). After the probes, a generation that
   moved, or a lost session, makes every pair to that node UNKNOWN (0020).
+
+  **Amended by [0061](0061-a-silent-node-never-holds-a-run.md):** every question
+  to a node has a limit. A node that misses one isn't asked again, and its pairs
+  are UNKNOWN. Silent before its listeners are declared, it stops the run
+  (exit 3).
+
 - **Probes** use the pair's protocol (`tcp`, or `http` with `/`), to the
   destination's tailnet IPv4, 3 s each, up to 8 in flight. **Amended by
   0049:** or `udp`, or `icmp`, and always through the tailnet's interface.

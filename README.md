@@ -103,9 +103,12 @@ not built yet. What isn't proven is said too.
   In v0.1.0: `init`, `up`, `test` and `down`, on headscale, and on throwaway
   Tailscale tailnets (`--engine tailscale`, or a profile that names it) with a
   test organization's OAuth client in `TAILSCALE_OAUTH_CLIENT_ID/SECRET`.
+  On real Tailscale, the checks only open the page: none starts a run from it.
 
 - **Export to OpenTofu.**
-  In v0.1.0: `export tofu`.
+  In v0.1.0: `export tofu`. On headscale and on real Tailscale, a lab made from the
+  exported files gives the same results as the project's own. Applying them to a
+  tailnet that's in use isn't proven.
 
 - **UDP and pings.**
   On `main`: `test` sends them ([0049](docs/decisions/0049-udp-and-icmp-probes.md)).
@@ -114,29 +117,38 @@ not built yet. What isn't proven is said too.
 
 - **Every pair of devices.**
   On `main`: `test` checks each pair on every declared port
-  ([0048](docs/decisions/0048-matrix-run.md)).
+  ([0048](docs/decisions/0048-matrix-run.md)). On real Tailscale it has run only
+  over TCP, on the two templates' devices.
 
 - **The headline.**
   On `main`: `test` starts with how many of those paths are open
-  ([0050](docs/decisions/0050-the-headline.md)).
+  ([0050](docs/decisions/0050-the-headline.md)). On real Tailscale, only the two
+  templates' headlines are checked, and they have no UDP paths.
 
 - **The matrix on the page.**
   On `main`: a table, with each cell's evidence and rules
-  ([0054](docs/decisions/0054-the-matrix-on-the-page.md)).
+  ([0054](docs/decisions/0054-the-matrix-on-the-page.md)). The browser tests use
+  made-up results. The record has one look at it with a headscale lab, and none
+  with real Tailscale.
 
 - **Baseline checks.**
   On `main`: `test` checks admin ports, wildcard sources and Funnel on its own
-  ([0053](docs/decisions/0053-the-baseline-pack.md)). They ran on real Tailscale in the
+  ([0053](docs/decisions/0053-the-baseline-pack.md)). On real Tailscale
+  they're checked only on the two templates, as in the
   [nightly of 2026-12-29](https://github.com/bulkhead-labs/tailsuite/actions/runs/52526699626).
+  A policy that allows Funnel, and a rule for UDP, have been tried only on
+  headscale.
 
 - **Ports and protocols.**
   On `main`: every form Tailscale documents, proven on headscale and on real
   Tailscale with TCP, UDP and pings
-  ([0055](docs/decisions/0055-port-and-protocol-forms.md)).
+  ([0055](docs/decisions/0055-port-and-protocol-forms.md)). No traffic is sent over
+  any other protocol, so a test over one is UNKNOWN.
 
 - **Names in rules.**
   On `main`: read from a closed list, and REFUSED when they can't be told
-  ([0056](docs/decisions/0056-names-in-rules.md)).
+  ([0056](docs/decisions/0056-names-in-rules.md)). The refusals ran in a headscale
+  lab. For Tailscale, only unit tests cover them, with no tailnet.
 
 - **The diff.**
   On `main`: `diff` says which declared paths a change opens or closes
@@ -147,8 +159,8 @@ not built yet. What isn't proven is said too.
   On `main`: `init --template wide-open`.
 
 - **The GitHub Action.**
-  On `main`, and usable from v0.2.0, the release it installs
-  ([0052](docs/decisions/0052-the-github-action.md)). What isn't proven is under
+  On `main`, but not usable yet: it installs v0.2.0, which was published with no
+  files ([0052](docs/decisions/0052-the-github-action.md)). What isn't proven is under
   [In your CI](#in-your-ci).
 
 - **SSH logins.**
@@ -209,8 +221,8 @@ More in the [architecture](docs/architecture.md) and the
 
 ## In your CI
 
-**Not usable yet: it needs v0.2.0, and the latest release is v0.1.0.** From
-v0.2.0 on, each release comes with `tailsuite-pr.yml`, a workflow file to copy
+**Not usable yet: it installs v0.2.0, which was published with no files.** From
+the next release on, each one comes with `tailsuite-pr.yml`, a workflow file to copy
 into `.github/workflows/`. Then each pull request gets a job page with your
 tests' results, the headline, tailsuite's own checks of admin ports, wildcard
 sources and Funnel, and the paths the change opens or closes. It needs

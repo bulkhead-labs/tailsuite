@@ -212,6 +212,11 @@ All on a real headscale 0.29.6 lab with the `startup` template, on
 - **Not run: the Tailscale engine.** The code and the states are the same
   on both, and the nightly journey checks the three open paths there.
 
+  **Run on real Tailscale (2026-12-29):** the journey in the
+  [nightly](https://github.com/bulkhead-labs/tailsuite/actions/runs/52526699626)
+  got `startup`'s counts, 3 open, 4 closed and 2 REFUSED, and `wide-open`'s nine
+  open. The rest of this section has only run on headscale.
+
 ## Alternatives
 
 - **Read what an IP set holds, instead of probing past the rule.** The one

@@ -796,7 +796,7 @@ Couldn't be compared (never counted as unchanged):
 
 `action/` is a composite Action that puts the tests and the diff on a pull
 request's job page ([0052](decisions/0052-the-github-action.md)). **It installs
-v0.2.0, which isn't released yet, so nobody can use it before then.**
+v0.2.0, which was published with no files, so nobody can use it yet.**
 
 | Step | Does |
 |---|---|
@@ -830,7 +830,7 @@ v0.2.0, which isn't released yet, so nobody can use it before then.**
 After the matrix, `tailsuite test` runs three checks of its own
 ([0053](decisions/0053-the-baseline-pack.md)). They're in
 `internal/suite/baseline.yaml`, in the format of `tests/*.yaml`. On real
-Tailscale, they first ran in the
+Tailscale, they ran on both templates in the
 [nightly of 2026-12-29](https://github.com/bulkhead-labs/tailsuite/actions/runs/52526699626).
 On `wide-open`:
 

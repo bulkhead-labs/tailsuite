@@ -289,6 +289,9 @@ engines:
   or a README, are ignored. Values passed on the command line aren't in
   the project, and `tailsuite deploy` (M6) passes none.
 
+  **Amended by [0032](0032-the-opentofu-module.md):** an `import` block may
+  target only the policy, and more sources are refused.
+
 ### Export and the round trip
 
 - **`tailsuite export tofu` writes `tofu/` from the model:** the shipped

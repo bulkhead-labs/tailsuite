@@ -71,6 +71,10 @@ the CI/dev shell has Node as a test runner only. Adds a step to the CI in
   It adds no action, secret, environment or permission, and follows 0013
   and 0018.
 
+  **Amended by [0057](0057-docs-two-prs-can-change.md):** the step runs
+  `tests/statuspage/*.test.cjs`. The second file, `layout.test.cjs`, tests the
+  docs' layout and needs `git`.
+
 ## Why
 
 - **Pure functions can be tested without a browser**, a new Go

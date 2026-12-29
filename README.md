@@ -5,35 +5,10 @@ local lab, on real Tailscale clients, sends real traffic between them, and
 shows what can actually reach what. Then it helps you lock it down, proves
 the lockdown works on every pull request, and deploys it through OpenTofu.
 
-> **Status: building the first milestone.** **v0.1.0 is released** (2026-12-26)
-> via the signed release pipeline: linux/darwin amd64/arm64 archives,
-> `install.sh`, the public container `ghcr.io/bulkhead-labs/tailsuite:v0.1.0`
-> (all signed keyless with cosign and verified by the release workflow)
-> and the Homebrew formula pushed to
-> `bulkhead-labs/homebrew-tap-tailsuite` (unsigned). M1's only open
-> issue is #113 (the Go 1.27.5 timing bump) ([0045](docs/decisions/0045-release-pipeline.md)).
-> Built from source, `init`, `up` (with its local UI), `test`, `down` and
-> `export tofu` work on headscale and, with the test organization's OAuth
-> client in `TAILSCALE_OAUTH_CLIENT_ID/SECRET`, on Tailscale throwaway
-> tailnets (`--engine tailscale` or a profile that names it). On `main`,
-> not yet in a release, `test` also sends UDP and pings
-> ([0049](docs/decisions/0049-udp-and-icmp-probes.md)), checks every device
-> pair on every declared port ([0048](docs/decisions/0048-matrix-run.md)) and
-> starts with how many of those paths are open
-> ([0050](docs/decisions/0050-the-headline.md)), the local UI's page shows
-> the same matrix as a table with each cell's evidence and rules
-> ([0054](docs/decisions/0054-the-matrix-on-the-page.md)), `test` checks
-> admin ports, wildcard sources and Funnel on its own
-> ([0053](docs/decisions/0053-the-baseline-pack.md)), not yet run on real
-> Tailscale, `diff` says which declared paths a change opens or closes
-> ([0051](docs/decisions/0051-the-diff.md)), and `init` has the `wide-open`
-> template. A GitHub Action
-> ([0052](docs/decisions/0052-the-github-action.md)) is built and waits for
-> v0.2.1, the release it installs. The user-journey suite and its CI
-> tiers are built
-> ([0046](docs/decisions/0046-journey-suite-and-ci-triggers.md)); its
-> import and deploy steps remain explicitly unproven stubs until those
-> milestones land. Follow along on the
+> **Status: early, and built in the open.**
+> [v0.1.0](https://github.com/bulkhead-labs/tailsuite/releases/tag/v0.1.0) is released (2026-12-26).
+> [What works today](#what-works-today) says what's in it, what's on `main`, and
+> what isn't built yet. Follow along on the
 > [status page](https://bulkhead-labs.github.io/tailsuite/), the
 > [plan](docs/plan.md) and the
 > [milestones](https://github.com/bulkhead-labs/tailsuite/milestones).
@@ -51,12 +26,18 @@ between what a policy says and what a network does.
 ```
 tailsuite init --template startup   # a project folder you own; --nix for a pinned dev shell
                                     # or --template wide-open: the same devices, with everything allowed
+
 tailsuite up                        # the lab plus a local UI in your browser, until Ctrl-C
                                     # press Run the tests on the page, or in another terminal:
+
 tailsuite test --profile pr         # (in another terminal) real HTTP, TCP, UDP and pings today; allow and deny, both proven
+
 tailsuite diff --base origin/main   # which paths to declared ports your change opens or closes, proven on two labs
+
 tailsuite export tofu [dest]        # write tofu/ from the declared model (the shipped module and tagged devices)
+
 tailsuite import tailscale          # read-only: your tailnet as a project, with OpenTofu
+
 tailsuite deploy                    # lab tests → tofu plan → blast-radius diff → apply
 ```
 
@@ -75,35 +56,127 @@ Then narrow the policy and watch paths close.
   plane: [headscale](https://github.com/juanfont/headscale), or a throwaway
   Tailscale tailnet. Anything the lab can't reproduce shows as UNKNOWN,
   never as a pass.
+
 - **Only what Tailscale documents.** A grant or an ACL with a port or protocol
   in no form Tailscale's docs give, such as `"ip": ["tcp:80,443"]`, stops the
   run before a lab starts, and tailsuite says how to write it. Protocols other
   than TCP, UDP and pings have no probe yet, so a test over one is UNKNOWN.
+
 - **Every deny has a positive control.** A dead service looks exactly like
   a blocked one, so each deny is paired with proof that the target is alive.
+
 - **Silence alone never proves a deny.** A dropped UDP packet looks like a
   lost one. A deny also needs the target's own packet filter to hold nothing
   that would let the traffic in, and proof over the same protocol that the
   target is alive.
+
 - **Every path, not only the ones you thought to test.** After your tests,
   `tailsuite test` tries every pair of devices on every port `lab.yaml`
   declares, and says which are open, which are closed, and which this lab
   can't prove. It starts with the count, any open path to an admin port such
   as SSH or Postgres, and whether the policy is allow-all. A path it couldn't
   prove is never counted as closed.
+
 - **The ports you forgot.** Unless you pick only some tests, a run also tries
   seven TCP admin ports, such as SSH, Docker and Redis, between every pair of
   devices, even where `lab.yaml` declares nothing. It flags a rule with `*` as
   its source that really lets every device in, and a policy that allows Funnel.
   A path your tests expect isn't flagged, and findings fail a run only if its
   profile says `findings: fail`.
+
 - **OpenTofu owns the config; tailsuite owns the machines.** The module that
   configures the lab is the one that configures production. On headscale,
   for now, tailsuite applies the module's values itself.
+
 - **Read-only by default.** Writing to your real tailnet is an explicit,
   gated step.
+
 - **Local first.** Your policy and your credentials stay on your machine or
   in your CI.
+
+## What works today
+
+Each item says where it works: in a release, on `main` (built from source), or
+not built yet. What isn't proven is said too.
+
+- **The lab, the tests and the local UI.**
+  In v0.1.0: `init`, `up`, `test` and `down`, on headscale, and on throwaway
+  Tailscale tailnets (`--engine tailscale`, or a profile that names it) with a
+  test organization's OAuth client in `TAILSCALE_OAUTH_CLIENT_ID/SECRET`.
+  On real Tailscale, the checks only open the page: none starts a run from it.
+
+- **Export to OpenTofu.**
+  In v0.1.0: `export tofu`. On headscale and on real Tailscale, a lab made from the
+  exported files gives the same results as the project's own. Applying them to a
+  tailnet that's in use isn't proven.
+
+- **UDP and pings.**
+  On `main`: `test` sends them ([0049](docs/decisions/0049-udp-and-icmp-probes.md)).
+  On real Tailscale, only the engine's own tests have sent them so far, not
+  `tailsuite test`.
+
+- **Every pair of devices.**
+  On `main`: `test` checks each pair on every declared port
+  ([0048](docs/decisions/0048-matrix-run.md)). On real Tailscale it has run only
+  over TCP, on the two templates' devices.
+
+- **The headline.**
+  On `main`: `test` starts with how many of those paths are open
+  ([0050](docs/decisions/0050-the-headline.md)). On real Tailscale, only the two
+  templates' headlines are checked, and they have no UDP paths.
+
+- **The matrix on the page.**
+  On `main`: a table, with each cell's evidence and rules
+  ([0054](docs/decisions/0054-the-matrix-on-the-page.md)). The browser tests use
+  made-up results. The record has one look at it with a headscale lab, and none
+  with real Tailscale.
+
+- **Baseline checks.**
+  On `main`: `test` checks admin ports, wildcard sources and Funnel on its own
+  ([0053](docs/decisions/0053-the-baseline-pack.md)). On real Tailscale
+  they're checked only on the two templates, as in the
+  [nightly of 2026-12-29](https://github.com/bulkhead-labs/tailsuite/actions/runs/52526699626).
+  A policy that allows Funnel, and a rule for UDP, have been tried only on
+  headscale.
+
+- **Ports and protocols.**
+  On `main`: every form Tailscale documents, proven on headscale and on real
+  Tailscale with TCP, UDP and pings
+  ([0055](docs/decisions/0055-port-and-protocol-forms.md)). No traffic is sent over
+  any other protocol, so a test over one is UNKNOWN.
+
+- **Names in rules.**
+  On `main`: read from a closed list, and REFUSED when they can't be told
+  ([0056](docs/decisions/0056-names-in-rules.md)). The refusals ran in a headscale
+  lab. For Tailscale, only unit tests cover them, with no tailnet.
+
+- **The diff.**
+  On `main`: `diff` says which declared paths a change opens or closes
+  ([0051](docs/decisions/0051-the-diff.md)). On real Tailscale it has compared
+  one change so far, over TCP.
+
+- **The `wide-open` template.**
+  On `main`: `init --template wide-open`.
+
+- **The GitHub Action.**
+  On `main`, but not usable yet: it installs v0.2.1, which isn't released yet
+  ([0052](docs/decisions/0052-the-github-action.md)). What isn't proven is under
+  [In your CI](#in-your-ci).
+
+- **SSH logins.**
+  Not built yet ([#59](https://github.com/bulkhead-labs/tailsuite/issues/59), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
+
+- **Subnet routers.**
+  Not built yet ([#171](https://github.com/bulkhead-labs/tailsuite/issues/171), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
+
+- **Exit nodes.**
+  Not built yet ([#172](https://github.com/bulkhead-labs/tailsuite/issues/172), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
+
+- **Import a tailnet.**
+  Not built yet ([M5](https://github.com/bulkhead-labs/tailsuite/milestone/5)).
+
+- **Deploy.**
+  Not built yet ([M6](https://github.com/bulkhead-labs/tailsuite/milestone/6)).
 
 ## Install
 
@@ -200,25 +273,24 @@ The tiers are in [the plan](docs/plan.md#test-and-release-tiers) and
   with Docker.
 - **User journey (headscale, no credentials):**
   `nix develop .#default --command sh scripts/journey.sh` builds and
-  verifies the GoReleaser snapshot archive, then drives the extracted
-  binary through init, `up --detach`, `test --json`, the UI link, `export
-  tofu` into a fresh project with `runner.Compare`, a scripted change that
-  must FAIL the deny test, `diff` on that change, and teardown. Pending
-  import/plan/deploy steps report `SKIPPED` and "not proven" until their issues land.
+  verifies the GoReleaser snapshot archive, then uses the extracted binary as
+  a user would. The steps are `RequiredSteps` in
+  [`internal/journey/journey.go`](internal/journey/journey.go). Its
+  `PendingSteps`, import and deploy among them, report `SKIPPED` and "not
+  proven" until their issues land.
 - **GitHub Action (headscale, no credentials):**
   `nix develop .#default --command sh scripts/journey.sh --action` runs the
   Action's own steps on synthetic pull requests, with the snapshot binary in
   place of the release it would install.
 - **Real Tailscale (nightly / branch-run):**
-  `scripts/journey.sh --engine tailscale --record-fixtures` and
-  `go test -count=1 -tags tailscale ./internal/engine/tailscale -v -timeout 20m
-  -run`, with `TestBareGrantsCompiledFilter` or `TestPortForms` (every port and
-  protocol form), need the test organization's
-  `TAILSCALE_OAUTH_CLIENT_ID/SECRET`; on a branch they run through
-  `.github/workflows/tailscale.yml` in `branch-run` with the maintainer's
-  approval each run, which also runs the full `tailscale`-tagged engine
-  integration suite (`go test -count=1 -tags tailscale
-  ./internal/engine/tailscale -v -timeout 20m`, #110). Each job fails before
+  [`tailscale.yml`](.github/workflows/tailscale.yml) names the checks and their
+  commands: the user journey, which also records the API fixture
+  (`scripts/journey.sh --engine tailscale --record-fixtures`), and tests of the
+  engine. They need the test organization's
+  `TAILSCALE_OAUTH_CLIENT_ID/SECRET`. On a branch they run in `branch-run`, with
+  the maintainer's approval each run, which adds the full `tailscale`-tagged
+  engine suite (`go test -count=1 -tags tailscale ./internal/engine/tailscale -v
+  -timeout 20m`, #110). Each job fails before
   running if either credential is missing, rather than letting the test skip
   green (#126). `cleanup.yml` runs nightly on `main` and also runs
   `TestCleanupDeletesCreatedTailnet` to prove real cleanup deletion (#110).

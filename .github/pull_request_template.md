@@ -16,7 +16,7 @@ Tick each, or write N/A with the reason. See [the plan](https://github.com/bulkh
 - [ ] **OpenTofu**: expressed in the module; the round trip still gives the same results
 - [ ] **Release**: ships in the binary; works when installed from the release artifacts
 - [ ] **Docs**: `docs/plan.md`, `docs/architecture.md` and the README are true after this merge
-- [ ] **Decision**: a record in `docs/decisions/` for any trade-off, added to its index
+- [ ] **Decision**: a record in `docs/decisions/` for any trade-off
 
 ## Safety (this repo is public)
 

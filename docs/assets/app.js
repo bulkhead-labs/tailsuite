@@ -1,5 +1,6 @@
 // tailsuite status page, served by GitHub Pages from docs/ on main. Renders the docs beside it,
-// and reads milestones and design questions live from the GitHub API. Holds no plan text of its own.
+// and reads milestones, design questions and the list of decision records live from the GitHub API.
+// Holds no plan text of its own.
 (function () {
   "use strict";
 
@@ -153,6 +154,19 @@
     });
   }
 
+  // Every record in docs/decisions/, as a table: GitHub lists the files, and each one is read from this
+  // site. A record that can't be read is still listed, by its file name.
+  function decisionList() {
+    return getJSON(API + "/contents/docs/decisions").then(function (files) {
+      return Promise.all(files.map(function (f) { return f.name; })
+        .filter(function (name) { return Plan.readRecord(name, ""); })
+        .map(function (name) {
+          return getText("decisions/" + name).catch(function () { return ""; })
+            .then(function (md) { return Plan.readRecord(name, md); });
+        }));
+    }).then(Plan.decisionTable);
+  }
+
   function start() {
     getJSON(API + "/commits/main").then(function (c) {
       var a = $("build-sha");
@@ -176,7 +190,20 @@
     });
 
     getText("decisions/README.md").then(function (md) {
-      renderDoc(md, "docs/decisions/README.md", $("decisions-doc"), "dec-");
+      var box = $("decisions-doc"), path = "docs/decisions/README.md";
+      renderDoc(md, path, box, "dec-");
+      return decisionList().then(function (table) {
+        // After the README's introduction, before how to add a record.
+        var cut = (md + "\n## ").indexOf("\n## ");
+        renderDoc(md.slice(0, cut) + "\n\n## Every decision\n\n" + table + "\n" + md.slice(cut), path, box, "dec-");
+      }).catch(function (err) {
+        // Not fallback(), which would wipe the README's text.
+        box.insertBefore(el("p", { class: "muted" }, [
+          document.createTextNode("The list of decisions is unavailable (" + err.message + "). See "),
+          el("a", { href: "https://github.com/" + REPO + "/tree/main/docs/decisions", text: "GitHub" }),
+          document.createTextNode(".")
+        ]), box.querySelector("h2"));
+      });
     }).catch(function (err) {
       $("decisions-doc").textContent = "Couldn't load the decisions (" + err.message + ").";
     });

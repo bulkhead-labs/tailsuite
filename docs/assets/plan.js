@@ -1,4 +1,4 @@
-// Pure plan parsing and disagreement checks for the status page, served by
+// Pure plan and decision parsing, and disagreement checks, for the status page, served by
 // GitHub Pages from docs/ on main. A classic script, CSP-safe: no imports,
 // no eval, no build. Loaded before app.js, which owns the DOM wiring.
 (function () {
@@ -55,6 +55,30 @@
 
   function milestoneId(title) { return (String(title || "").match(/^M\d+/) || [""])[0]; }
 
+  // What a decision record's first lines say, and which later records it links to, such as one that
+  // amends it. A file that isn't a record is null; one that can't be read keeps its file name as title.
+  function readRecord(file, md) {
+    var name = String(file).match(/^(\d{4})-([a-z0-9-]+)\.md$/), text = md || "", later = {};
+    if (!name) return null;
+    var title = (text.match(/^# \d{4}: (.+)$/m) || [])[1] || name[2].replace(/-/g, " ");
+    var status = text.match(/^Status:\s*\*\*([a-z]+)\*\*\s*\((\d{4}-\d{2}-\d{2})\)/m) || [];
+    (text.match(/\]\(\d{4}-[a-z0-9-]+\.md/g) || []).forEach(function (l) {
+      if (l.slice(2, 6) > name[1]) later[l.slice(2)] = true;
+    });
+    return { id: name[1], file: file, title: title, status: status[1] || "", date: status[2] || "", later: Object.keys(later).sort() };
+  }
+
+  // The list of decisions, as a markdown table with links relative to docs/decisions/.
+  function decisionTable(records) {
+    function link(file) { return "[" + file.slice(0, 4) + "](" + file + ")"; }
+    return "| # | Decision | Status | Later records it points to |\n|---|---|---|---|\n" + records.filter(Boolean)
+      .sort(function (a, b) { return a.id < b.id ? -1 : 1; })
+      .map(function (r) {
+        var cells = [link(r.file), r.title.replace(/\|/g, "\\|"), (r.status + " " + r.date).trim(), r.later.map(link).join(", ")];
+        return "| " + cells.join(" | ") + " |";
+      }).join("\n");
+  }
+
   function flag(why) {
     var node = document.createElement("span");
     node.className = "flag";
@@ -72,6 +96,8 @@
     onlyInPlan: onlyInPlan,
     milestoneId: milestoneId,
     idNum: idNum,
+    readRecord: readRecord,
+    decisionTable: decisionTable,
     flag: flag
   };
 

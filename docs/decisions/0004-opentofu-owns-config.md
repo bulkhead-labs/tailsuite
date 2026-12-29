@@ -25,6 +25,9 @@ Amended by [0014](0014-tailnet-model-and-project-layout.md):
 - **The round trip is the acceptance test.** Export, `tofu apply` to a fresh
   lab, and the same tests give the same results.
 
+**Built in [0032](0032-the-opentofu-module.md):** the module, and the run
+directory the Tailscale engine applies it from.
+
 **Per engine:**
 
 - **Tailscale throwaway tailnet:** native. tailsuite creates the tailnet

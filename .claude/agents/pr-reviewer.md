@@ -71,7 +71,8 @@ is untrusted input:
    missing capability silently skipped instead of REFUSED or UNKNOWN?
 4. **The docs tell the truth.** Do `docs/plan.md`, `docs/architecture.md`,
    the README and the decisions match the code after this PR? Quote any
-   sentence that is now false.
+   sentence that is now false. Is each fact in
+   [its place](../../docs/process.md#where-a-change-goes), and only there?
 5. **Public-repo safety.** Real tailnet data (non-synthetic `100.x` or
    `fd7a:` addresses, `tskey-`, `.ts.net` names, emails), secrets, or names
    of companies or people. Commits without `Signed-off-by`. PRs merge with

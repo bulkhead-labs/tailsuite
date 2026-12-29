@@ -49,6 +49,10 @@ runner only.
     hasn't traded its secret within a few seconds, `tailsuite up` prints
     the link and says why. `--no-redirect-file` opens the browser on the
     link directly. Both are covered by the race under Given up.
+
+  **Built and amended by [0031](0031-the-local-ui-built.md):** `up` prints the
+  link only when the browser can't be used or hasn't traded it.
+
 - **The UI is read-only in M1.** Editing the policy arrives with #34 (M6),
   behind 0007's gates.
 

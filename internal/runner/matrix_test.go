@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
@@ -369,12 +370,12 @@ func TestMatrixRunOrder(t *testing.T) {
 		t.Errorf("replaced during the cells: %+v", *run.Matrix.Summary)
 	}
 
-	// Listeners that moved take back the cells to that node, and those it
-	// is the control of. The server is db's control: the filter admits it and
-	// the tablet, and it comes first.
+	// Listeners that moved take back the cells to that node, and no others:
+	// the server is db's control, and what db answered it with is db's own
+	// (0061).
 	for node, want := range map[string]string{
 		"db":     "open , UNKNOWN moved, UNKNOWN target-refused, REFUSED engine",
-		"server": "UNKNOWN moved, UNKNOWN moved, UNKNOWN moved, open ",
+		"server": "UNKNOWN moved, closed , UNKNOWN moved, open ",
 		"laptop": "open , closed , UNKNOWN target-refused, open ",
 	} {
 		s = lab()
@@ -505,60 +506,67 @@ func TestMatrixLeavesTimeToSaveTheRun(t *testing.T) {
 	}
 }
 
-// The checks after the cells have a limit too: a node that never answers
-// them takes back the cells, and never holds up the tests' results.
+// The checks after the cells have a limit too, and never hold up the tests'
+// results. A policy nobody confirms takes back every cell. A node that no
+// longer says what it listens on takes back its own (0061).
 func TestMatrixChecksThatNeverFinish(t *testing.T) {
-	for name, stuck := range map[string]func(*scripted, *Config){
-		"the listeners": func(s *scripted, cfg *Config) {
-			cfg.afterTests = func() { s.muteListeners("db") }
+	for name, c := range map[string]struct {
+		stuck  func(*scripted, *Config)
+		cells  []string
+		reason string // of the cell to db
+		took   time.Duration
+	}{
+		"the listeners": {
+			stuck: func(s *scripted, cfg *Config) {
+				cfg.afterTests = func() { s.muteListeners("db") }
+			},
+			cells:  []string{"open ", "UNKNOWN moved", "UNKNOWN moved", "REFUSED engine"},
+			reason: "db's agent stopped answering (nothing came back within 10s), so its listeners can't be vouched for",
+			took:   10 * time.Second,
 		},
-		"the policy": func(_ *scripted, cfg *Config) {
-			asked := 0
-			cfg.Holds = func(ctx context.Context) error {
-				if asked++; asked == 1 {
-					return nil
+		"the policy": {
+			stuck: func(_ *scripted, cfg *Config) {
+				asked := 0
+				cfg.Holds = func(ctx context.Context) error {
+					if asked++; asked == 1 {
+						return nil
+					}
+					<-ctx.Done()
+					return ctx.Err()
 				}
-				<-ctx.Done()
-				return ctx.Err()
-			}
+			},
+			cells:  []string{"UNKNOWN out-of-time", "UNKNOWN out-of-time", "UNKNOWN target-refused", "REFUSED engine"},
+			reason: "the checks after the matrix didn't finish in 1m0s, so its cells can't be vouched for",
+			took:   time.Minute,
 		},
 	} {
-		s := &scripted{nodes: []string{"laptop", "server", "db"}, open: []string{"laptop>server:80", "server>db:5432"},
-			answer: func(_, _ string, port int) *agent.ProbeResult {
-				if port == 9 {
-					return &agent.ProbeResult{Outcome: agent.Refused}
-				}
-				return nil
-			}}
-		cfg := s.config(path("laptop>server:80"), path("laptop>db:5432"), path("laptop>db:9"), path("server>db:5432", ruleLeftOut))
-		cfg.matrixChecks = 100 * time.Millisecond
-		stuck(s, &cfg)
-		// Without the limit, only this ends the run.
-		ctx, cancel := context.WithCancel(t.Context())
-		giveUp := time.AfterFunc(10*time.Second, cancel)
-		run, err := Execute(ctx, cfg, []suite.Planned{plannedTest("allow", "laptop>server:80", suite.Allow)})
-		if !giveUp.Stop() {
-			t.Errorf("%s: the run never ended by itself", name)
-		}
-		cancel()
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if run.Exit != 0 || run.Summary.Pass != 1 {
-			t.Errorf("%s: exit %d %+v", name, run.Exit, run.Summary)
-		}
-		for i, want := range []string{"UNKNOWN out-of-time", "UNKNOWN out-of-time", "UNKNOWN target-refused", "REFUSED engine"} {
-			c := run.Matrix.Cells[i]
-			if got := string(c.State) + " " + c.Cause; got != want {
-				t.Errorf("%s: cell %d is %s (%s), want %s", name, i, got, c.Reason, want)
+		synctest.Test(t, func(t *testing.T) {
+			s := &scripted{nodes: []string{"laptop", "server", "db"}, open: []string{"laptop>server:80", "server>db:5432"},
+				answer: func(_, _ string, port int) *agent.ProbeResult {
+					if port == 9 {
+						return &agent.ProbeResult{Outcome: agent.Refused}
+					}
+					return nil
+				}}
+			cfg := s.config(path("laptop>server:80"), path("laptop>db:5432"), path("laptop>db:9"), path("server>db:5432", ruleLeftOut))
+			c.stuck(s, &cfg)
+			run, took := timed(t, cfg, plannedTest("allow", "laptop>server:80", suite.Allow))
+			if took != c.took {
+				t.Errorf("%s: took %s, want %s", name, took, c.took)
 			}
-		}
-		if r := run.Matrix.Cells[0].Reason; !strings.Contains(r, "checks") || !strings.Contains(r, "100ms") {
-			t.Errorf("%s: the reason doesn't name the limit: %q", name, r)
-		}
-		if want := (MatrixSummary{Unknown: 3, Refused: 1}); *run.Matrix.Summary != want {
-			t.Errorf("%s: %+v", name, *run.Matrix.Summary)
-		}
+			if run.Exit != 0 || run.Summary.Pass != 1 {
+				t.Errorf("%s: exit %d %+v", name, run.Exit, run.Summary)
+			}
+			for i, want := range c.cells {
+				cell := run.Matrix.Cells[i]
+				if got := string(cell.State) + " " + cell.Cause; got != want {
+					t.Errorf("%s: cell %d is %s (%s), want %s", name, i, got, cell.Reason, want)
+				}
+			}
+			if r := run.Matrix.Cells[1].Reason; r != c.reason {
+				t.Errorf("%s: %q, want %q", name, r, c.reason)
+			}
+		})
 	}
 }
 

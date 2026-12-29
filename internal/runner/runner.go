@@ -10,6 +10,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -69,7 +70,9 @@ type Config struct {
 	BaselineStarts func(paths int, limit time.Duration)
 	// Holds, if set, says whether the lab still holds this run's policy. A
 	// lab other processes can reach sets it (0030). It's asked after the
-	// tests, again after the matrix, and before and after the baseline pack.
+	// tests, again after the matrix, and before and after the baseline pack,
+	// for a minute at most each time (0061). It must return when its context
+	// ends.
 	Holds func(context.Context) error
 
 	// afterDeclare, for tests, runs once the listeners are declared, and
@@ -165,7 +168,9 @@ type PairResult struct {
 	Probe  string `json:"probe"`
 	Result Result `json:"result"`
 	// Cause is why a pair isn't PASS or FAIL: engine, unclear-name, moved, unproved,
-	// needs-ssh or halves. The Reason stays the runner's own text.
+	// needs-ssh or halves. moved says that the target's listeners changed, or
+	// that nobody could say whether they did (0061). The Reason stays the
+	// runner's own text.
 	Cause  string `json:"cause,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	// Refusals are a REFUSED pair's reasons as fields, for the UI.
@@ -220,8 +225,10 @@ type runner struct {
 	mu       sync.Mutex
 	controls map[string]*Control // by "to:port:probe"
 	filters  map[string]engine.Filter
-	holds    map[string]bool        // see holdsItsAddress
-	busy     map[string]*sync.Mutex // see turn
+	unread   map[string][]error       // each node's failed filter reads
+	missed   map[string]error         // who stopped answering: see ask
+	holds    map[string]bool          // see holdsItsAddress
+	busy     map[string]chan struct{} // see turn
 	// replaced is why the matrix's checks found the lab no longer holds this
 	// run's policy, or "".
 	replaced string
@@ -232,6 +239,9 @@ type runner struct {
 // change the exit code, when the options say so. A lab that can't be driven
 // (a session that won't open, listeners that can't be declared) is an
 // error: exit 3.
+//
+// It ends by itself, whatever the nodes do: each question to one has a limit,
+// and one that missed it isn't asked again (0061).
 func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, error) {
 	if cfg.ProbeTimeout == 0 {
 		cfg.ProbeTimeout = DefaultProbeTimeout
@@ -249,15 +259,12 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 		cfg.matrixChecks = defaultMatrixChecks
 	}
 	r := &runner{cfg: cfg, nodes: map[string]engine.Node{}, sessions: map[string]*control.Session{},
-		gens: map[string]uint64{}, silent: map[string]bool{}, controls: map[string]*Control{}, filters: map[string]engine.Filter{}, holds: map[string]bool{}, busy: map[string]*sync.Mutex{}}
+		gens: map[string]uint64{}, silent: map[string]bool{}, controls: map[string]*Control{}, filters: map[string]engine.Filter{},
+		unread: map[string][]error{}, missed: map[string]error{}, holds: map[string]bool{}, busy: map[string]chan struct{}{}}
 	for _, n := range cfg.Lab.Nodes() {
 		r.nodes[n.Name] = n
 	}
-	defer func() {
-		for _, s := range r.sessions {
-			_ = s.Close()
-		}
-	}()
+	defer r.end()
 	if err := r.declare(ctx); err != nil {
 		return nil, err
 	}
@@ -300,20 +307,16 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	wg.Wait()
 
 	// Listeners that changed under the probes make what they served
-	// UNKNOWN (0020): another process declared a different set.
+	// UNKNOWN (0020): another process declared a different set. So do those
+	// of a node that no longer says. Only the target's count: a positive
+	// control proves it by the target's own answer, which had arrived, so the
+	// control's source has nothing left to vouch for (0061).
 	moved := r.moved(ctx)
 	for ti := range results {
 		for pi := range results[ti].Pairs {
 			pr := &results[ti].Pairs[pi]
 			if why, ok := moved[pr.To]; ok && pr.Result != Refused {
 				pr.Result, pr.Reason, pr.Cause = Unknown, why, "moved"
-			}
-			for hi := range pr.Halves {
-				if c := pr.Halves[hi].Control; c != nil {
-					if why, ok := moved[c.From]; ok && pr.Result != Refused {
-						pr.Result, pr.Reason, pr.Cause = Unknown, why, "moved"
-					}
-				}
 			}
 		}
 	}
@@ -346,12 +349,9 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 
 	// Another process may have applied its own policy while the tests
 	// probed: then no result here was read under this run's policy.
-	unproved := ""
-	if cfg.Holds != nil {
-		if err := cfg.Holds(ctx); err != nil {
-			unproved = notUnderThisPolicy(err)
-			run.Unprove(unproved)
-		}
+	unproved := r.testsUnproved(ctx)
+	if unproved != "" {
+		run.Unprove(unproved)
 	}
 	if cfg.afterTests != nil {
 		cfg.afterTests()
@@ -371,6 +371,35 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	}
 	run.sumUp()
 	return run, nil
+}
+
+// testsUnproved says why nothing the tests read can be vouched for, or "". A
+// check of the policy that doesn't finish vouches for nothing either, but it
+// doesn't say that anybody replaced the policy.
+func (r *runner) testsUnproved(ctx context.Context) string {
+	if r.cfg.Holds == nil {
+		return ""
+	}
+	check, cancel := context.WithTimeout(ctx, r.cfg.matrixChecks)
+	defer cancel()
+	err := r.cfg.Holds(check)
+	switch {
+	case err == nil:
+		return ""
+	case check.Err() != nil && ctx.Err() == nil:
+		return "the check that the lab still holds this run's policy didn't finish in " + r.cfg.matrixChecks.String() + ", so nothing read on it can be vouched for"
+	}
+	return notUnderThisPolicy(err)
+}
+
+// end ends every session, all at once: a node that stopped answering holds
+// its own for the whole of Close's limit.
+func (r *runner) end() {
+	var wg sync.WaitGroup
+	for _, s := range r.sessions {
+		wg.Go(func() { _ = s.Close() })
+	}
+	wg.Wait()
 }
 
 // sumUp writes the headline from the matrix and the tests as they are now,
@@ -511,7 +540,7 @@ func (r *runner) declare(ctx context.Context) error {
 		}
 		r.sessions[name] = s
 		want := r.declared(name)
-		got, gen, err := s.SetListeners(ctx, want)
+		got, gen, err := r.setListeners(ctx, name, want)
 		if err != nil {
 			return fmt.Errorf("runner: declaring %s's listeners: %w", name, err)
 		}
@@ -534,22 +563,54 @@ func (r *runner) declared(name string) []agent.Listener {
 	return want
 }
 
+// setListeners makes a node's listeners exactly want, as the agent's client
+// does.
+func (r *runner) setListeners(ctx context.Context, name string, want []agent.Listener) (open []agent.Listener, gen uint64, err error) {
+	err = r.ask(ctx, agentOf(name), answerWait, func(ctx context.Context) error {
+		var err error
+		open, gen, err = r.sessions[name].SetListeners(ctx, want)
+		return err
+	})
+	return open, gen, err
+}
+
 // moved reads each node's generation again, on the session that declared
-// it. A changed generation, or a session that's gone, makes what that node
-// served UNKNOWN.
+// it, and says why a node's listeners can't be vouched for: a changed
+// generation, a session that's gone, or an agent that stopped answering. What
+// that node served is then UNKNOWN. It asks every node at once, so silent ones
+// cost one limit between them.
 func (r *runner) moved(ctx context.Context) map[string]string {
 	out := map[string]string{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
 	for name, s := range r.sessions {
-		_, gen, err := s.Listeners(ctx)
-		switch {
-		case err != nil:
-			out[name] = fmt.Sprintf("lost the session with %s's agent, so its listeners can't be vouched for: %v", name, err)
-		case gen != r.gens[name] && r.silent[name]:
-			out[name] = fmt.Sprintf("%s's agent didn't answer when tailsuite opened its own listeners there, so its listeners can't be vouched for", name)
-		case gen != r.gens[name]:
-			out[name] = fmt.Sprintf("%s's listeners changed during the run (another tailsuite process declared a different set)", name)
-		}
+		wg.Go(func() {
+			var gen uint64
+			err := r.ask(ctx, agentOf(name), answerWait, func(ctx context.Context) error {
+				var err error
+				_, gen, err = s.Listeners(ctx)
+				return err
+			})
+			var silent *silentError
+			why := ""
+			switch {
+			case errors.As(err, &silent):
+				why = silent.Error() + ", so its listeners can't be vouched for"
+			case err != nil:
+				why = fmt.Sprintf("lost the session with %s's agent, so its listeners can't be vouched for: %v", name, err)
+			case gen != r.gens[name] && r.silent[name]:
+				why = fmt.Sprintf("%s's agent didn't answer when tailsuite opened its own listeners there, so its listeners can't be vouched for", name)
+			case gen != r.gens[name]:
+				why = fmt.Sprintf("%s's listeners changed during the run (another tailsuite process declared a different set)", name)
+			default:
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			out[name] = why
+		})
 	}
+	wg.Wait()
 	return out
 }
 
@@ -646,7 +707,13 @@ func (r *runner) probe(ctx context.Context, from, to string, port int, probe str
 	case "icmp":
 		spec.Port = 0
 	}
-	return src.Probe(ctx, spec)
+	var res agent.ProbeResult
+	err := r.ask(ctx, agentOf(from), r.cfg.ProbeTimeout+answerWait, func(ctx context.Context) error {
+		var err error
+		res, err = src.Probe(ctx, spec)
+		return err
+	})
+	return res, err
 }
 
 // saw is read, and for a ping also who answered. A kernel's reply names no
@@ -669,7 +736,8 @@ func (r *runner) saw(ctx context.Context, probe string, res agent.ProbeResult, t
 
 // holdsItsAddress asks a node's own agent, through the sandbox and never the
 // network, whether the address the lab gives the node is on its tailnet
-// interface. It asks once per run; a question that failed is asked again.
+// interface. It asks once per run; a question that failed is asked again,
+// unless the agent stopped answering.
 func (r *runner) holdsItsAddress(ctx context.Context, name string) (bool, error) {
 	defer r.turn("address " + name)()
 	r.mu.Lock()
@@ -682,8 +750,12 @@ func (r *runner) holdsItsAddress(ctx context.Context, name string) (bool, error)
 	if !ok {
 		return false, fmt.Errorf("no session with %s", name)
 	}
-	hello, err := s.Hello(ctx)
-	if err != nil {
+	var hello agent.Hello
+	if err := r.ask(ctx, agentOf(name), answerWait, func(ctx context.Context) error {
+		var err error
+		hello, err = s.Hello(ctx)
+		return err
+	}); err != nil {
 		return false, err
 	}
 	holds = slices.Contains(hello.Addrs[engine.TailnetInterface], r.nodes[name].IPv4)
@@ -785,34 +857,45 @@ func (r *runner) admitted(ctx context.Context, to, proto string, port uint16) []
 // there, instead of every probe to a node reading its filter at once.
 func (r *runner) turn(key string) (done func()) {
 	r.mu.Lock()
-	m := r.busy[key]
-	if m == nil {
-		m = &sync.Mutex{}
-		r.busy[key] = m
+	t := r.busy[key]
+	if t == nil {
+		t = make(chan struct{}, 1)
+		r.busy[key] = t
 	}
 	r.mu.Unlock()
-	m.Lock()
-	return m.Unlock
+	t <- struct{}{}
+	return func() { <-t }
 }
 
-// filter reads a node's compiled filter, once per run. A read that failed
-// isn't kept: the next caller tries again.
+// filter reads a node's compiled filter, once per run. After a read that
+// failed the next caller tries again, up to filterTries reads; one that never
+// came back isn't tried again (0061).
 func (r *runner) filter(ctx context.Context, name string) (engine.Filter, error) {
 	defer r.turn("filter " + name)()
 	r.mu.Lock()
 	f, ok := r.filters[name]
+	unread := r.unread[name]
 	r.mu.Unlock()
 	if ok {
 		return f, nil
 	}
-	f, err := r.cfg.Lab.CompiledFilter(ctx, r.nodes[name])
-	if err != nil {
-		return f, err
+	if len(unread) >= filterTries {
+		return f, unread[len(unread)-1]
 	}
+	err := r.ask(ctx, tailscaledOf(name), filterWait, func(ctx context.Context) error {
+		var err error
+		f, err = r.cfg.Lab.CompiledFilter(ctx, r.nodes[name])
+		return err
+	})
 	r.mu.Lock()
-	r.filters[name] = f
-	r.mu.Unlock()
-	return f, nil
+	defer r.mu.Unlock()
+	switch {
+	case err == nil:
+		r.filters[name] = f
+	case ctx.Err() == nil: // a read cut short by the phase's end says nothing of the node
+		r.unread[name] = append(unread, err)
+	}
+	return f, err
 }
 
 // labsFault says why a blocked probe may be the lab's fault rather than

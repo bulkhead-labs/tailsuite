@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
@@ -41,6 +42,13 @@ type scripted struct {
 	hang []string
 	// unopened are the listeners a node can't open: "db:6379".
 	unopened []string
+	// slow, if set, is how long a node's agent takes over a request, and
+	// reading what a read of a node's filter does before it gives an answer.
+	slow    func(node, op string) time.Duration
+	reading func(ctx context.Context, node string) error
+	// stops, if set, says whether a node's agent stops for good on being
+	// sent a request, and loses whether its session is lost there.
+	stops, loses func(node, op string) bool
 
 	mu   sync.Mutex
 	sets map[string][][]agent.Listener // each set a node was asked for
@@ -50,6 +58,7 @@ type scripted struct {
 	wanted map[string][]agent.Listener
 	gens   map[string]uint64
 	mute   map[string]bool
+	halted map[string]bool
 }
 
 // sentProbe is one probe the runner asked for.
@@ -102,6 +111,11 @@ func (s *scripted) CompiledFilter(ctx context.Context, n engine.Node) (engine.Fi
 	s.note("filter %s", n.Name)
 	if err := ctx.Err(); err != nil {
 		return engine.Filter{}, err
+	}
+	if s.reading != nil {
+		if err := s.reading(ctx, n.Name); err != nil {
+			return engine.Filter{}, err
+		}
 	}
 	if s.filter != nil {
 		if f, err := s.filter(n.Name); f != nil || err != nil {
@@ -171,6 +185,9 @@ func (s *scripted) Exec(ctx context.Context, node sandbox.Node, spec sandbox.Exe
 	defer close(over)
 	var out sync.Mutex
 	send := func(r agent.Response) {
+		if s.isStopped(node.Name) {
+			return
+		}
 		b, _ := json.Marshal(r)
 		out.Lock()
 		defer out.Unlock()
@@ -181,6 +198,21 @@ func (s *scripted) Exec(ctx context.Context, node sandbox.Node, spec sandbox.Exe
 		var req agent.Request
 		if err := json.Unmarshal(in.Bytes(), &req); err != nil {
 			return -1, err
+		}
+		if s.stops != nil && s.stops(node.Name, req.Op) {
+			s.stop(node.Name)
+		}
+		if s.isStopped(node.Name) {
+			continue
+		}
+		if s.loses != nil && s.loses(node.Name, req.Op) {
+			return 137, nil
+		}
+		answer := func(r agent.Response) {
+			if s.slow != nil {
+				time.Sleep(s.slow(node.Name, req.Op))
+			}
+			send(r)
 		}
 		resp := agent.Response{ID: req.ID}
 		switch req.Op {
@@ -234,15 +266,37 @@ func (s *scripted) Exec(ctx context.Context, node sandbox.Node, spec sandbox.Exe
 				}
 				res := s.probe(node.Name, *req.Probe)
 				resp.Probe = &res
-				send(resp)
+				answer(resp)
 			})
 			continue
 		}
 		// Like the real agent, never keep the next request waiting on a
 		// reply: the client may be sending one, and not reading.
-		wg.Go(func() { send(resp) })
+		wg.Go(func() { answer(resp) })
+	}
+	if s.isStopped(node.Name) {
+		<-ctx.Done()
+		return -1, fmt.Errorf("exec in node %s: %w", node.Name, ctx.Err())
 	}
 	return 0, nil
+}
+
+// stop makes a node's agent answer nothing from now on, on any session, and
+// keep its sessions open when their input ends. It's what a real one does
+// under SIGSTOP (0061).
+func (s *scripted) stop(node string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.halted == nil {
+		s.halted = map[string]bool{}
+	}
+	s.halted[node] = true
+}
+
+func (s *scripted) isStopped(node string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.halted[node]
 }
 
 func (s *scripted) nameOf(host string) string {

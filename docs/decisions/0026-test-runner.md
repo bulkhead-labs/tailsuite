@@ -111,6 +111,11 @@ name nobody can tell has the cause `unclear-name`, not `engine`.
 - **Probes** use the pair's protocol (`tcp`, or `http` with `/`), to the
   destination's tailnet IPv4, 3 s each, up to 8 in flight. **Amended by
   0049:** or `udp`, or `icmp`, and always through the tailnet's interface.
+
+  **Amended by [0062](0062-one-end-sends-first.md):** when no probe has gone
+  between two devices for 30 s, one of them sends first. What goes the other way
+  can wait up to 1 s.
+
 - **What a probe saw:**
 
   | Agent outcome | Read as |

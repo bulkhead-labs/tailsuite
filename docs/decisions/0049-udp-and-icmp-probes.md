@@ -345,6 +345,12 @@ they assert:
   each two devices first (0051). A test's own probes and the positive controls
   can still meet it (#155), so the lab tests here that run a suite bring each
   tunnel up first, one end at a time.
+
+  **Amended by [0062](0062-one-end-sends-first.md):** a run's own tests and
+  controls no longer meet it, and no lab test here brings a tunnel up first.
+  When it does happen, it can last longer than 5 s. Two runs at once on one lab
+  can still cause it.
+
 - **Binding to the interface needs Linux 5.7**, or `NET_RAW` on an older
   kernel. Without either, probes are UNKNOWN.
 - **No IPv6.** The lab probes over IPv4, so there are no ICMPv6 pings.

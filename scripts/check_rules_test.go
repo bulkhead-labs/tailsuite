@@ -525,6 +525,9 @@ func TestLookAlikeOrigins(t *testing.T) {
 		"ssh://example.com%2f@github.com/bulkhead-labs/tailsuite.git",
 		"ssh://git@example.com/@ssh.github.com:443/bulkhead-labs/tailsuite.git",
 		"ssh://git@github.com.example.com/bulkhead-labs/tailsuite.git",
+		"ssh://[example.com]@github.com/bulkhead-labs/tailsuite.git",
+		"ssh://[example.com]@ssh.github.com:443/bulkhead-labs/tailsuite.git",
+		"[example.com]@github.com:bulkhead-labs/tailsuite.git",
 		"github@example.com:bulkhead-labs/tailsuite.git",
 		"git@example.com:x@github.com:bulkhead-labs/tailsuite.git",
 		"git@github.com:x:bulkhead-labs/tailsuite.git",
@@ -545,8 +548,8 @@ func TestLookAlikeOrigins(t *testing.T) {
 	}
 }
 
-// A clone without folder listings can't be compared without more fetches, which
-// have no time limit. So it isn't a pass.
+// When main moved, a clone made without folder listings can't be compared without
+// more fetches, which have no time limit. So it isn't a pass.
 func TestMissingObjects(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)

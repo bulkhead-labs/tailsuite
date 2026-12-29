@@ -105,9 +105,10 @@ checkout and `main` can differ, each failure, and what it may write.
   `main` and then edited again.
 - **An old checkout runs its old script**, with that version's idea of what to
   compare.
-- **A clone without folder listings (`--filter=tree:0`) is always "not
-  confirmed".** Comparing would make git fetch them, without a time limit. A clone
-  without file contents works, since the comparison doesn't need them.
+- **A clone made without folder listings (`--filter=tree:0`) is "not confirmed"
+  whenever the ones it needs are missing**, such as after `main` moved. Comparing
+  would make git fetch them, without a time limit. A clone without file contents
+  works, since the comparison doesn't need them.
 - **It speaks for the folder and the moment it names.** A session that moves to
   another worktree, or a desktop session whose hook runs in the main checkout,
   has to run it again. So does one that wants to know if `main` moved since.

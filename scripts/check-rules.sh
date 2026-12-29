@@ -114,16 +114,17 @@ check() {
 
   # A fork's main, or a local copy's, can be old itself. So what comes before an
   # "@" is taken off, but only if it's a user name or a token, and what's left has
-  # to be GitHub. In an ssh:// URL, git turns %2f into a "/".
+  # to be GitHub. In an ssh:// URL, git turns %2f into a "/". A host in [] before
+  # the "@" is the one git connects to.
   origin=$(quiet remote get-url origin | tr '[:upper:]' '[:lower:]')
   origin=${origin%/}
   origin=${origin%.git}
   case $origin in
     *@*)
       case ${origin%%@*} in
-        https://*[/?#\\]* | ssh://*[/?#%\\]*) ;;
+        https://*[/?#\\]* | ssh://*[[/?#%\\]*) ;;
         https://* | ssh://*) origin=${origin%%://*}://${origin#*@} ;;
-        *[/:]*) ;;
+        *[[/:]*) ;;
         *) origin=${origin#*@} ;;
       esac
       ;;

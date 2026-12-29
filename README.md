@@ -29,7 +29,7 @@ the lockdown works on every pull request, and deploys it through OpenTofu.
 > ([0051](docs/decisions/0051-the-diff.md)), and `init` has the `wide-open`
 > template. A GitHub Action
 > ([0052](docs/decisions/0052-the-github-action.md)) is built and waits for
-> v0.2.0, the release it installs. The user-journey suite and its CI
+> v0.2.1, the release it installs. The user-journey suite and its CI
 > tiers are built
 > ([0046](docs/decisions/0046-journey-suite-and-ci-triggers.md)); its
 > import and deploy steps remain explicitly unproven stubs until those
@@ -113,6 +113,9 @@ multi-arch container image. The release artifacts are signed keyless with
 cosign and pinned to the release workflow's exact identity; the formula is
 pushed to the tap. Nothing here looks up "latest".
 
+v0.2.0 (2026-12-29) has no files, and an immutable release can't be given
+any. Use v0.1.0 until v0.2.1 is released.
+
 - **Homebrew:**
   `brew install bulkhead-labs/tap-tailsuite/tailsuite` (the formula installs the
   archive; it does not verify cosign by itself).
@@ -129,7 +132,7 @@ pushed to the tap. Nothing here looks up "latest".
 - **Verification:** every signed release file has a cosign
   `.sigstore.json` signature bundle: `checksums.txt`, the four archives and
   their SBOMs, `install.sh`, `provenance.json`, `digests.txt`,
-  `image.sbom.json` and `image.provenance.json`, and from v0.2.0
+  `image.sbom.json` and `image.provenance.json`, and from v0.2.1
   `tailsuite-pr.yml`. Attestations are bound to
   each archive (SLSA provenance and CycloneDX), `checksums.txt` (SLSA
   provenance), and the container image by digest (SLSA provenance and
@@ -148,8 +151,8 @@ More in the [architecture](docs/architecture.md) and the
 
 ## In your CI
 
-**Not usable yet: it needs v0.2.0, and the latest release is v0.1.0.** From
-v0.2.0 on, each release comes with `tailsuite-pr.yml`, a workflow file to copy
+**Not usable yet: it needs v0.2.1, which isn't released yet.** From
+v0.2.1 on, each release comes with `tailsuite-pr.yml`, a workflow file to copy
 into `.github/workflows/`. Then each pull request gets a job page with your
 tests' results, the headline, tailsuite's own checks of admin ports, wildcard
 sources and Funnel, and the paths the change opens or closes. It needs

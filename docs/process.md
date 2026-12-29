@@ -190,7 +190,9 @@ without the maintainer; merges follow 0013 and its amendment
   token's scope.
 - **Every tag is the maintainer's.** Releases are immutable once
   published, and signatures are verified against the exact release-workflow
-  identity.
+  identity. Push the tag with git, and never publish from GitHub's release
+  page: that makes an immutable release with no files, which the workflow
+  then refuses, as happened with v0.2.0.
 - **Before asking for a tag, set `action/version` to it**, in a PR on `main`
   ([0052](decisions/0052-the-github-action.md)). The Action at the tag's commit
   installs that release, and `release-preflight.sh` refuses any other tag

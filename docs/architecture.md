@@ -554,7 +554,7 @@ Couldn't be compared (never counted as unchanged):
 
 `action/` is a composite Action that puts the tests and the diff on a pull
 request's job page ([0052](decisions/0052-the-github-action.md)). **It installs
-v0.2.0, which isn't released yet, so nobody can use it before then.**
+v0.2.1, which isn't released yet, so nobody can use it before then.**
 
 | Step | Does |
 |---|---|
@@ -755,7 +755,7 @@ One signed Go binary, built by GoReleaser ([0005](decisions/0005-go-single-binar
   `tailsuite`, `LICENSE` and `README.md`; `checksums.txt`; a CycloneDX
   `...tar.gz.sbom.json` per archive; `install.sh` (version-stamped, never a
   "latest" lookup); `tailsuite-pr.yml` (the workflow file users copy, which
-  names the tag's commit; from v0.2.0 on); `provenance.json` (SLSA v1 predicate naming the tag,
+  names the tag's commit; from v0.2.1 on); `provenance.json` (SLSA v1 predicate naming the tag,
   commit, run and subject hashes); `digests.txt` (the container's
   digest-only reference); `image.sbom.json` and `image.provenance.json`.
   Each signed release file — `checksums.txt`, each archive, each archive

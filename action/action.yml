@@ -2,7 +2,7 @@
 # tests, then say which paths the change opens or closes. It needs
 # contents: read and no secrets, and the lab always runs on headscale.
 #
-# Don't point `uses:` here yourself: each release from v0.2.0 on comes with
+# Don't point `uses:` here yourself: each release from v0.2.1 on comes with
 # tailsuite-pr.yml, a workflow that names that release's own commit.
 name: tailsuite
 description: Prove what a pull request changes on your tailnet, with real traffic in a local lab

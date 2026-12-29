@@ -6,7 +6,7 @@ shows what can actually reach what. Then it helps you lock it down, proves
 the lockdown works on every pull request, and deploys it through OpenTofu.
 
 > **Status: early, and built in the open.**
-> [v0.1.0](https://github.com/bulkhead-labs/tailsuite/releases/tag/v0.1.0) is released (2026-12-26).
+> [v0.2.1](https://github.com/bulkhead-labs/tailsuite/releases/tag/v0.2.1) is released (2026-12-29).
 > [What works today](#what-works-today) says what's in it, what's on `main`, and
 > what isn't built yet. Follow along on the
 > [status page](https://bulkhead-labs.github.io/tailsuite/), the
@@ -111,28 +111,28 @@ not built yet. What isn't proven is said too.
   tailnet that's in use isn't proven.
 
 - **UDP and pings.**
-  On `main`: `test` sends them ([0049](docs/decisions/0049-udp-and-icmp-probes.md)).
+  In v0.2.1: `test` sends them ([0049](docs/decisions/0049-udp-and-icmp-probes.md)).
   On real Tailscale, only the engine's own tests have sent them so far, not
   `tailsuite test`.
 
 - **Every pair of devices.**
-  On `main`: `test` checks each pair on every declared port
+  In v0.2.1: `test` checks each pair on every declared port
   ([0048](docs/decisions/0048-matrix-run.md)). On real Tailscale it has run only
   over TCP, on the two templates' devices.
 
 - **The headline.**
-  On `main`: `test` starts with how many of those paths are open
+  In v0.2.1: `test` starts with how many of those paths are open
   ([0050](docs/decisions/0050-the-headline.md)). On real Tailscale, only the two
   templates' headlines are checked, and they have no UDP paths.
 
 - **The matrix on the page.**
-  On `main`: a table, with each cell's evidence and rules
+  In v0.2.1: a table, with each cell's evidence and rules
   ([0054](docs/decisions/0054-the-matrix-on-the-page.md)). The browser tests use
   made-up results. The record has one look at it with a headscale lab, and none
   with real Tailscale.
 
 - **Baseline checks.**
-  On `main`: `test` checks admin ports, wildcard sources and Funnel on its own
+  In v0.2.1: `test` checks admin ports, wildcard sources and Funnel on its own
   ([0053](docs/decisions/0053-the-baseline-pack.md)). On real Tailscale
   they're checked only on the two templates, as in the
   [nightly of 2026-12-29](https://github.com/bulkhead-labs/tailsuite/actions/runs/52526699626).
@@ -140,28 +140,31 @@ not built yet. What isn't proven is said too.
   headscale.
 
 - **Ports and protocols.**
-  On `main`: every form Tailscale documents, proven on headscale and on real
+  In v0.2.1: every form Tailscale documents, proven on headscale and on real
   Tailscale with TCP, UDP and pings
   ([0055](docs/decisions/0055-port-and-protocol-forms.md)). No traffic is sent over
   any other protocol, so a test over one is UNKNOWN.
 
 - **Names in rules.**
-  On `main`: read from a closed list, and REFUSED when they can't be told
+  In v0.2.1: read from a closed list, and REFUSED when they can't be told
   ([0056](docs/decisions/0056-names-in-rules.md)). The refusals ran in a headscale
   lab. For Tailscale, only unit tests cover them, with no tailnet.
 
 - **The diff.**
-  On `main`: `diff` says which declared paths a change opens or closes
+  In v0.2.1: `diff` says which declared paths a change opens or closes
   ([0051](docs/decisions/0051-the-diff.md)). On real Tailscale it has compared
   one change so far, over TCP.
 
 - **The `wide-open` template.**
-  On `main`: `init --template wide-open`.
+  In v0.2.1: `init --template wide-open`.
 
 - **The GitHub Action.**
-  On `main`, but not usable yet: it installs v0.2.1, which isn't released yet
-  ([0052](docs/decisions/0052-the-github-action.md)). What isn't proven is under
-  [In your CI](#in-your-ci).
+  In v0.2.1: a workflow file to copy, which puts the tests and the diff on each
+  pull request's job page ([0052](docs/decisions/0052-the-github-action.md)). The
+  released file has run on GitHub on
+  [one synthetic pull request](https://github.com/bulkhead-labs/tailsuite/pull/203),
+  and named the path it opens. It hasn't been run from a fork yet
+  ([#184](https://github.com/bulkhead-labs/tailsuite/issues/184)).
 
 - **SSH logins.**
   Not built yet ([#59](https://github.com/bulkhead-labs/tailsuite/issues/59), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
@@ -180,20 +183,20 @@ not built yet. What isn't proven is said too.
 
 ## Install
 
-Release `v0.1.0` (2026-12-26) ships linux and darwin
+Release `v0.2.1` (2026-12-29) ships linux and darwin
 amd64/arm64 binaries, an install script, a Homebrew formula and a
 multi-arch container image. The release artifacts are signed keyless with
 cosign and pinned to the release workflow's exact identity; the formula is
 pushed to the tap. Nothing here looks up "latest".
 
-v0.2.0 (2026-12-29) has no files, and an immutable release can't be given
-any. Use v0.1.0 until v0.2.1 is released.
+Don't use v0.2.0 (2026-12-29): it has no files, and an immutable release can't
+be given any.
 
 - **Homebrew:**
   `brew install bulkhead-labs/tap-tailsuite/tailsuite` (the formula installs the
   archive; it does not verify cosign by itself).
 - **Install script:** download `install.sh` from the
-  [release page](https://github.com/bulkhead-labs/tailsuite/releases/tag/v0.1.0)
+  [release page](https://github.com/bulkhead-labs/tailsuite/releases/tag/v0.2.1)
   and run `sh install.sh`. It verifies the release's
   `checksums.txt` with cosign against the exact identity, verifies the
   archive, installs to `$HOME/.local/bin` (or `$TAILSUITE_INSTALL_DIR`),
@@ -224,9 +227,11 @@ More in the [architecture](docs/architecture.md) and the
 
 ## In your CI
 
-**Not usable yet: it needs v0.2.1, which isn't released yet.** From
-v0.2.1 on, each release comes with `tailsuite-pr.yml`, a workflow file to copy
-into `.github/workflows/`. Then each pull request gets a job page with your
+Each release from v0.2.1 on comes with `tailsuite-pr.yml`, a workflow file.
+Download it from the
+[release page](https://github.com/bulkhead-labs/tailsuite/releases/tag/v0.2.1),
+copy it into `.github/workflows/`, and set `project` to the folder with
+`policy.hujson` and `lab.yaml`. Then each pull request gets a job page with your
 tests' results, the headline, tailsuite's own checks of admin ports, wildcard
 sources and Funnel, and the paths the change opens or closes. It needs
 `contents: read` and no secrets, and the lab runs on headscale. It's made to

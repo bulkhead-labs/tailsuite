@@ -114,9 +114,10 @@ Checked on 2026-12-29.
 - **On a real headscale lab** (four devices, `startup`, tests and matrix),
   `TestAStoppedAgentIsUnknown` stops `db`'s agent with `SIGSTOP` once the
   listeners are declared. The run ended by itself in 22 s. Every result to `db`
-  was UNKNOWN (`moved`), every cell from it UNKNOWN (`probe-error`), `laptop` to
-  `server:80` passed and was `open`, and its blocked path to `server:9000` was
-  still `closed`.
+  was UNKNOWN (`moved`), but for the cell from `bobs-laptop`, which headscale's
+  copy of the policy makes REFUSED anyway. Every cell from `db` was UNKNOWN
+  (`probe-error`). `laptop` to `server:80` passed and was `open`, and its blocked
+  path to `server:9000` was still `closed`.
 - **Everything else runs on a scripted lab in fake time** (`testing/synctest`),
   with the real limits. A wait with no end fails such a test at once, and so does
   a goroutine left behind.
@@ -124,7 +125,7 @@ Checked on 2026-12-29.
   | One silent node | Extra time |
   |---|---|
   | The source or the target of a test (`TestSilentMidway`) | 15 to 18 s |
-  | Among 20 devices and 380 cells (`TestASilentNodeInTheMatrix`) | 15 to 31 s |
+  | Among 20 devices and 380 cells (`TestASilentNodeInTheMatrix`) | 31 s at most |
   | Three of 20, silent when asked for their listeners (`TestSeveralSilentNodes`) | 15 s |
   | In the baseline checks (`TestASilentNodeInTheBaselineChecks`) | 25 to 28 s |
   | Only at the end (`TestSilentOnlyAtTheEnd`) | 5 s |

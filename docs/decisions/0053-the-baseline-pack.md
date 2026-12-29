@@ -216,6 +216,11 @@ same on both engines, unit tests plan both templates with both engines' copies
 of the policy, and the nightly journey checks both templates there from the
 first night after the merge.
 
+**Run on real Tailscale (2026-12-29):** both templates gave the results in the
+first two rows below, in the
+[nightly](https://github.com/bulkhead-labs/tailsuite/actions/runs/52526699626)
+on `34e42da`. The rest of this section has still only run on headscale.
+
 | Policy | Admin ports | Wildcard sources | Funnel |
 |---|---|---|---|
 | `wide-open` | finding: 84 of 84 open, 1 expected | finding, allow-all | clean |

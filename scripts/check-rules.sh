@@ -112,16 +112,31 @@ check() {
   branch=$(quiet symbolic-ref --short HEAD) && on="branch $(plain "$branch")" || on="a detached HEAD"
   checked="Checked: $on at $head, $(date -u +%Y-%m-%dT%H:%M:%SZ).$nl"
 
-  # A fork's main, or a local copy's, can be old itself.
+  # A fork's main, or a local copy's, can be old itself. So what comes before an
+  # "@" is taken off, but only if it's a user name or a token, and what's left has
+  # to be GitHub. In an ssh:// URL, git turns %2f into a "/".
   origin=$(quiet remote get-url origin | tr '[:upper:]' '[:lower:]')
   origin=${origin%/}
-  case ${origin%.git} in
-    "https://github.com/$repo" | https://*"@github.com/$repo") ;;
-    "ssh://github.com/$repo" | ssh://*"@github.com/$repo" | ssh://*"@ssh.github.com:443/$repo") ;;
-    # An SSH alias too, such as github-work.
-    github*":$repo" | [!/.]*@github*":$repo") ;;
-    *) not_confirmed "origin isn't $repo on GitHub, so this can't tell whether these rules are current. The ones that count are on main at https://github.com/$repo" ;;
+  origin=${origin%.git}
+  case $origin in
+    *@*)
+      case ${origin%%@*} in
+        https://*[/?#\\]* | ssh://*[/?#%\\]*) ;;
+        https://* | ssh://*) origin=${origin%%://*}://${origin#*@} ;;
+        *[/:]*) ;;
+        *) origin=${origin#*@} ;;
+      esac
+      ;;
   esac
+  case $origin in
+    "https://github.com/$repo" | "ssh://github.com/$repo" | "ssh://ssh.github.com:443/$repo") ;;
+    github*[/:@]*":$repo") origin= ;;
+    # An SSH alias too, such as github-work.
+    github*":$repo") ;;
+    *) origin= ;;
+  esac
+  [ -n "$origin" ] ||
+    not_confirmed "origin isn't $repo on GitHub, so this can't tell whether these rules are current. The ones that count are on main at https://github.com/$repo"
 
   # An SSH command of the user's own stays, and may not prompt either.
   ssh=${GIT_SSH_COMMAND:-$(quiet config core.sshCommand)}

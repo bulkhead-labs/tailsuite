@@ -454,7 +454,6 @@ func TestUnknown(t *testing.T) {
 		}},
 		{name: "no merge base, same rules", do: unrelated, result: current, ssh: true},
 		{name: "other origin", do: from("https://github.com/synthetic-fork/tailsuite.git"), result: notConfirmed, says: elsewhere},
-		{name: "similar origin", do: from("https://example.com/github.com/bulkhead-labs/tailsuite.git"), result: notConfirmed, says: elsewhere},
 		{name: "no origin", do: func(l *lab, dir string) { l.git(dir, "remote", "remove", "origin") }, result: notConfirmed, says: elsewhere},
 		{name: "local origin", do: func(l *lab, dir string) {
 			from(filepath.Join(l.dir, "github", "bulkhead-labs", "tailsuite.git"))(l, dir)
@@ -502,6 +501,47 @@ func TestOrigins(t *testing.T) {
 			t.Errorf("%s: no fetch", url)
 		}
 		expect(t, out, code, notConfirmed, nil, "Fetching main failed.")
+	}
+}
+
+// Origins that look like GitHub's repository and are somewhere else.
+func TestLookAlikeOrigins(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	dir := l.clone()
+	for _, url := range []string{
+		"https://example.com/github.com/bulkhead-labs/tailsuite.git",
+		"https://example.com/@github.com/bulkhead-labs/tailsuite.git",
+		"https://me@example.com/@github.com/bulkhead-labs/tailsuite.git",
+		"https://example.com?@github.com/bulkhead-labs/tailsuite.git",
+		"https://example.com#@github.com/bulkhead-labs/tailsuite.git",
+		`https://example.com\@github.com/bulkhead-labs/tailsuite.git`,
+		"https://github.com@example.com/bulkhead-labs/tailsuite.git",
+		"https://github.com.example.com/bulkhead-labs/tailsuite.git",
+		"https://github.com:bulkhead-labs/tailsuite.git",
+		"http://github.com/bulkhead-labs/tailsuite.git",
+		"https://github.com/example/bulkhead-labs/tailsuite.git",
+		"ssh://git@example.com/@github.com/bulkhead-labs/tailsuite.git",
+		"ssh://example.com%2f@github.com/bulkhead-labs/tailsuite.git",
+		"ssh://git@example.com/@ssh.github.com:443/bulkhead-labs/tailsuite.git",
+		"ssh://git@github.com.example.com/bulkhead-labs/tailsuite.git",
+		"github@example.com:bulkhead-labs/tailsuite.git",
+		"git@example.com:x@github.com:bulkhead-labs/tailsuite.git",
+		"git@github.com:x:bulkhead-labs/tailsuite.git",
+		"git@example.com:bulkhead-labs/tailsuite.git",
+		// To git, these are folders here.
+		"github/copy:bulkhead-labs/tailsuite.git",
+		"copy/x@github.com:bulkhead-labs/tailsuite.git",
+	} {
+		l.git(dir, "remote", "set-url", "origin", url)
+		out, code := l.check(dir)
+		if calls := l.sshCalls(); calls[0] != "" {
+			t.Errorf("%s: it fetched: %q", url, calls)
+		}
+		expect(t, out, code, notConfirmed, nil, "origin isn't bulkhead-labs/tailsuite on GitHub")
+		if t.Failed() {
+			t.Fatalf("with origin %s", url)
+		}
 	}
 }
 

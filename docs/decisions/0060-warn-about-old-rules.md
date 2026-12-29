@@ -36,7 +36,9 @@ differ: `scripts/check-rules.sh`.
   date" when the last fetched copy already shows it.
 - **It asks only GitHub's `bulkhead-labs/tailsuite`.** A fork's `main`, or the
   one in a local copy, can be old too, so any other origin is "not confirmed". An
-  SSH alias whose name starts with `github` is trusted to be GitHub.
+  `https://` or `ssh://` URL must have GitHub's own host. In the
+  `git@host:path` form, a host whose name starts with `github` is trusted to be
+  an SSH alias for it.
 - **It changes `refs/remotes/origin/main` and nothing else** in the repository,
   besides adding objects. It calls no credential helper and never prompts. An
   SSH origin uses its key.

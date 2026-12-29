@@ -1,0 +1,32 @@
+# Test your tailnet on every pull request: https://github.com/bulkhead-labs/tailsuite
+#
+# Copy this file to .github/workflows/tailsuite-pr.yml, and set project to the
+# folder with policy.hujson and lab.yaml. It needs no secrets.
+#
+# A pull request can change this file, the tests and lab.yaml. So a green
+# check helps you review one. It doesn't stop its author: read changes to
+# .github/ and to the project as you read code.
+name: page copy (not the proof)
+on: pull_request
+permissions:
+  contents: read
+concurrency:
+  group: tailsuite-page-copy-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tailsuite:
+    name: tailsuite
+    runs-on: ubuntu-24.04
+    # Three labs start, one after the other. Raise this for a large one.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the merge commit and the base it's compared with
+          persist-credentials: false
+      - uses: bulkhead-labs/tailsuite/action@1fe46585fbd9218fa92d183eaa041b7f57520100 # v0.2.1
+        with:
+          project: .
+      - name: The page, in base64
+        if: always()
+        run: for f in test diff; do printf "%s=" "$f"; base64 -w0 "$RUNNER_TEMP/tailsuite-action/$f.md"; echo; done

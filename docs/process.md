@@ -24,14 +24,18 @@ the design questions.
 **`main`'s rules win over an old checkout's.** The rules are `CLAUDE.md`, this
 file and `.claude/`. A branch's own edits to them count once they're merged.
 
-`scripts/check-rules.sh` fetches `main` and names the rule files it has changed
-that the checkout lacks ([0060](decisions/0060-warn-about-old-rules.md)). Claude
-Code runs it when a session starts, resumes, or clears or compacts its context.
+`scripts/check-rules.sh` fetches `main` and compares its rule files with the
+ones on disk ([0060](decisions/0060-warn-about-old-rules.md)). Claude Code runs
+it when a session starts, resumes, or clears or compacts its context.
 Anyone can run it by hand: `sh scripts/check-rules.sh`. It says one of:
 
-- **`Rules check: current.`** The checkout has every rule change on `main`.
+- **`Rules check: current.`** Where `main` has changed a rule file since the
+  branch last took `main` in, the checkout has `main`'s copy. If it names files,
+  those differ from `main`'s: they're the checkout's own edits or old copies, and
+  it can't tell which. Until they're merged, `main`'s version counts.
 - **`Rules check: OUT OF DATE.`** Read `main`'s version of each file it names,
-  with the command it gives, before anything else.
+  with the command it gives, before anything else. Own edits and possible old
+  copies are listed after them.
 - **`Rules check: not confirmed.`** It couldn't fetch `main` or couldn't
   compare, and says why. Don't take the rules as current.
 

@@ -1,7 +1,9 @@
 #!/bin/sh
-# Names the rule files that main has changed and this checkout lacks
-# (decision 0060). A SessionStart hook runs it, and agents read what it prints
-# as instructions, so that stays short and exact.
+# Names the rule files that main has changed since this branch left it, where the
+# copy here isn't main's (decision 0060). It also names the others that differ
+# from main's: it can't tell a branch's own edits from old copies. A SessionStart
+# hook runs it, and agents read what it prints as instructions, so that stays
+# short and exact.
 #
 # By hand, from anywhere in a checkout: sh scripts/check-rules.sh
 # In a checkout from before this script:
@@ -9,8 +11,9 @@
 #
 # In the repository it writes objects and refs/remotes/origin/main, and nothing
 # else.
-# Exit status: 0 only when the rules are current, 3 for everything else it can
-# say. The hook takes any other status as a check that broke.
+# Exit status: 0 only for "current", 3 for everything else it can say. "Current"
+# can still name files that differ. The hook takes any other status as a check
+# that broke.
 set -uf
 
 repo=bulkhead-labs/tailsuite
@@ -30,40 +33,59 @@ not_confirmed() {
 # run something becomes "?".
 plain() { printf '%s' "$1" | LC_ALL=C tr -c 'A-Za-z0-9._/@+-' '[?*]'; }
 
-# Every git command but the fetch. Standard input may be this script.
-quiet() { git -c credential.helper= "$@" </dev/null 2>/dev/null; }
+# Every git command but the fetch. Standard input may be this script. In a clone
+# without all of its objects, a missing one is an error and not another fetch.
+quiet() { GIT_NO_LAZY_FETCH=1 git -c credential.helper= "$@" </dev/null 2>/dev/null; }
 
-# "git diff" refreshes the index, whatever GIT_OPTIONAL_LOCKS says. So it gets
-# a copy, with the same time: git compares that with the files' times.
-disk_diff() (
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/tailsuite-rules.XXXXXX" 2>/dev/null) || exit 1
-  trap 'rm -rf "$tmp"' EXIT
-  cp -p "$(quiet rev-parse --git-path index)" "$tmp/index" 2>/dev/null || exit 1
-  export GIT_INDEX_FILE="$tmp/index"
-  rules_diff "$1"
-)
-
+# The rule files that differ between the commits $1 and $2.
 rules_diff() {
-  quiet diff --name-status --no-renames --no-ext-diff --no-color --no-relative "$@" -- \
+  quiet diff --name-status --no-renames --no-ext-diff --no-color --no-relative "$1" "$2" -- \
     CLAUDE.md docs/process.md .claude
 }
 
-# Lists the files of the rules_diff output $1 that are in $2 as well. $3, $4
-# and $5 say it for one that's added, deleted or changed.
+# The rule files on disk that differ from the commit $1's, in the same form. The
+# checkout's own index can hide some: an untracked file, or one it was told to
+# take as unchanged. So this makes a temporary one, of $1's rule files.
+disk_diff() (
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/tailsuite-rules.XXXXXX" 2>/dev/null) || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  export GIT_INDEX_FILE="$tmp/index"
+  files=$(quiet ls-tree -r "$1" -- CLAUDE.md docs/process.md .claude) || exit 1
+  # A split index would put a file in the checkout's .git.
+  printf '%s\n' "$files" |
+    git -c core.splitIndex=false update-index --index-info >/dev/null 2>&1 || exit 1
+  # It fails when a file differs, which diff-files then says.
+  quiet -c core.splitIndex=false update-index -q --refresh >/dev/null
+  quiet diff-files --name-status --no-renames --no-ext-diff --no-color --no-relative || exit 1
+  # Not --exclude-standard: a user's own ignore file could hide an old copy.
+  files=$(quiet ls-files --others --exclude-per-directory=.gitignore -- \
+    CLAUDE.md docs/process.md .claude ':!.claude/settings.local.json' ':!.claude/worktrees') || exit 1
+  IFS=$nl
+  for path in $files; do printf 'A\t%s\n' "$path"; done
+)
+
+# The lines of $1 whose file is in $2 as well, or with $3, those whose file isn't.
+pick() {
+  IFS=$nl
+  for line in $1; do
+    case "$2$nl" in
+      *"$tab${line#*"$tab"}$nl"*) [ -n "${3:-}" ] || printf '%s\n' "$line" ;;
+      *) [ -z "${3:-}" ] || printf '%s\n' "$line" ;;
+    esac
+  done
+}
+
+# Prints the lines of $1 for people. $2, $3 and $4 say it for a file that's
+# added, deleted or changed.
 list() {
   IFS=$nl
   for line in $1; do
-    path=${line#*"$tab"}
-    case "$2$nl" in
-      *"$tab$path$nl"*) ;;
-      *) continue ;;
-    esac
     case $line in
-      A*) words=$3 ;;
-      D*) words=$4 ;;
-      *) words=$5 ;;
+      A*) words=$2 ;;
+      D*) words=$3 ;;
+      *) words=$4 ;;
     esac
-    printf -- '- %s (%s)\n' "$(plain "$path")" "$words"
+    printf -- '- %s (%s)\n' "$(plain "${line#*"$tab"}")" "$words"
   done
 }
 
@@ -142,22 +164,35 @@ check() {
   # Main's version against what's on disk, uncommitted edits included.
   differs=$(disk_diff "$tip") || not_confirmed "$broken"
 
-  if base=$(quiet merge-base HEAD "$tip"); then
-    # Main's own changes, less those the checkout has by another route.
-    changed=$(rules_diff "$base" "$tip") || not_confirmed "$broken"
-    files=$(list "$changed" "$differs" added "deleted: it no longer applies" changed)
-    if [ -n "$files" ]; then
-      say "OUT OF DATE. ${problem:+$problem There may be more changes than these. }$main has changes to these rule files that this checkout lacks. main's version wins: before anything else, read it with: git show $tip:<file>" "$files$nl"
-      exit 3
-    fi
-  elif [ -n "$differs" ]; then
-    not_confirmed "${problem:+$problem }This checkout and main have no commit in common here, so this can't tell whether these differences are main's or this branch's. Where they're main's, main's version wins. Read it with: git show $tip:<file>" \
-      "$(list "$differs" "$differs" "only in this checkout" "only on main" different)$nl"
+  if ! base=$(quiet merge-base HEAD "$tip"); then
+    [ -z "$differs" ] ||
+      not_confirmed "${problem:+$problem }This checkout and main have no commit in common here, so this can't tell whether these differences are main's or this branch's. Where they're main's, main's version wins. Read it with: git show $tip:<file>" \
+        "$(list "$differs" "only in this checkout" "only on main" different)$nl"
+    base=$tip
   fi
 
+  # Main's own changes, less those the checkout has by another route.
+  changed=$(rules_diff "$base" "$tip") || not_confirmed "$broken"
+  files=$(pick "$changed" "$differs")
+
+  # The rest: main hasn't changed them since the branch left it. After a "git
+  # reset --soft", or a merge that kept the old side, they're old all the same.
+  rest=$(pick "$differs" "$changed" not)
+  lacks="has no rule changes that this checkout lacks"
+  if [ -n "$rest" ]; then
+    lacks="$lacks, unless the files below are old copies"
+    rest="These differ from main's. They're this checkout's own edits or old copies, and this can't tell which. Until they're merged, main's version counts. Read it with: git show $tip:<file>
+$(list "$rest" "only in this checkout" "only on main" different)$nl"
+  fi
+
+  if [ -n "$files" ]; then
+    say "OUT OF DATE. ${problem:+$problem There may be more changes than these. }$main has changes to these rule files that this checkout lacks. main's version wins: before anything else, read it with: git show $tip:<file>" \
+      "$(list "$files" added "deleted: it no longer applies" changed)$nl$rest"
+    exit 3
+  fi
   [ -z "$problem" ] ||
-    not_confirmed "$problem $main has no rule changes that this checkout lacks, but main may have moved since, so it isn't known whether these rules are current. $again"
-  say "current. $main has no rule changes that this checkout lacks."
+    not_confirmed "$problem $main $lacks, but main may have moved since, so it isn't known whether these rules are current. $again" "$rest"
+  say "current. $main $lacks." "$rest"
 }
 
 check

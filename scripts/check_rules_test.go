@@ -227,11 +227,16 @@ func expect(t *testing.T, out string, code int, result string, files []string, s
 func TestCheckRules(t *testing.T) {
 	t.Parallel()
 	claude2 := map[string]string{"CLAUDE.md": "rules 2\n"}
+	mainMoves := func(l *lab) {
+		l.onMain(map[string]string{"CLAUDE.md": "rules 2\n", "docs/process.md": "", ".claude/new.md": "new 1\n"})
+	}
+	oldCopies := []string{".claude/new.md (only on main)", "CLAUDE.md (different)", "docs/process.md (only in this checkout)"}
 	tests := []struct {
 		name  string
 		clone []string
 		do    func(l *lab, dir string)
-		want  []string // the files named; none means current
+		want  []string // the files main changed; none means current
+		rest  []string // the others that differ from main's
 	}{
 		{name: "up to date", do: func(*lab, string) {}},
 		{name: "behind, rules unchanged", do: func(l *lab, _ string) {
@@ -243,11 +248,11 @@ func TestCheckRules(t *testing.T) {
 		{name: "own edits", do: func(l *lab, dir string) {
 			l.commit(dir, map[string]string{"CLAUDE.md": "mine\n", ".claude/mine.md": "mine\n", "docs/process.md": ""})
 			l.onMain(map[string]string{"README.md": "readme 2\n"})
-		}},
+		}, rest: []string{"CLAUDE.md (different)", "docs/process.md (only on main)", ".claude/mine.md (only in this checkout)"}},
 		{name: "own edits, main changed another", do: func(l *lab, dir string) {
 			l.commit(dir, map[string]string{"docs/process.md": "mine\n"})
 			l.onMain(claude2)
-		}, want: []string{"CLAUDE.md (changed)"}},
+		}, want: []string{"CLAUDE.md (changed)"}, rest: []string{"docs/process.md (different)"}},
 		{name: "both edited", do: func(l *lab, dir string) {
 			l.commit(dir, map[string]string{"CLAUDE.md": "mine\n"})
 			l.onMain(claude2)
@@ -257,7 +262,7 @@ func TestCheckRules(t *testing.T) {
 			l.onMain(claude2)
 			l.git(dir, "fetch", "-q", "origin")
 			l.git(dir, "merge", "-q", "--no-edit", "origin/main")
-		}},
+		}, rest: []string{"docs/process.md (different)"}},
 		{name: "merged into main", do: func(l *lab, dir string) {
 			l.commit(dir, claude2)
 			l.git(dir, "push", "-q", "origin", "topic")
@@ -290,7 +295,7 @@ func TestCheckRules(t *testing.T) {
 		}, want: []string{".claude/skills/check/SKILL.md (added)", ".claude/skills/review/SKILL.md (deleted: it no longer applies)"}},
 		{name: "uncommitted", do: func(l *lab, dir string) {
 			l.write(dir, "CLAUDE.md", "mine\n")
-		}},
+		}, rest: []string{"CLAUDE.md (different)"}},
 		{name: "uncommitted, main changed it", do: func(l *lab, dir string) {
 			l.write(dir, "CLAUDE.md", "mine\n")
 			l.onMain(claude2)
@@ -299,6 +304,55 @@ func TestCheckRules(t *testing.T) {
 			l.write(dir, "CLAUDE.md", "rules 2\n")
 			l.onMain(claude2)
 		}},
+		// main is in the history, and its rules aren't on disk.
+		{name: "soft reset", do: func(l *lab, dir string) {
+			mainMoves(l)
+			l.git(dir, "fetch", "-q", "origin")
+			l.git(dir, "reset", "-q", "--soft", "origin/main")
+		}, rest: oldCopies},
+		{name: "soft reset, committed", do: func(l *lab, dir string) {
+			mainMoves(l)
+			l.git(dir, "fetch", "-q", "origin")
+			l.git(dir, "reset", "-q", "--soft", "origin/main")
+			l.commit(dir, nil)
+		}, rest: oldCopies},
+		{name: "soft reset, main changed another", do: func(l *lab, dir string) {
+			mainMoves(l)
+			l.git(dir, "fetch", "-q", "origin")
+			l.git(dir, "reset", "-q", "--soft", "origin/main")
+			l.onMain(map[string]string{".claude/skills/review/SKILL.md": "review 2\n"})
+		}, want: []string{".claude/skills/review/SKILL.md (changed)"}, rest: oldCopies},
+		{name: "merge kept the old side", do: func(l *lab, dir string) {
+			l.commit(dir, map[string]string{"README.md": "mine\n"})
+			l.onMain(map[string]string{"CLAUDE.md": "rules 2\n", "docs/process.md": "process 2\n"})
+			l.git(dir, "fetch", "-q", "origin")
+			l.git(dir, "merge", "-q", "--no-commit", "origin/main")
+			l.git(dir, "checkout", "-q", "HEAD", "--", "CLAUDE.md")
+			l.commit(dir, nil)
+		}, rest: []string{"CLAUDE.md (different)"}},
+		// "git status" shows neither of the next two.
+		{name: "left behind and ignored", do: func(l *lab, dir string) {
+			l.onMain(map[string]string{".claude/skills/review/SKILL.md": ""})
+			l.write(dir, ".git/info/exclude", ".claude\n")
+			l.git(dir, "fetch", "-q", "origin")
+			l.git(dir, "reset", "-q", "origin/main")
+		}, rest: []string{".claude/skills/review/SKILL.md (only in this checkout)"}},
+		{name: "taken as unchanged", do: func(l *lab, dir string) {
+			l.git(dir, "update-index", "--assume-unchanged", "CLAUDE.md")
+			l.git(dir, "update-index", "--skip-worktree", "docs/process.md")
+			l.write(dir, "CLAUDE.md", "rules 0\n")
+			l.write(dir, "docs/process.md", "process 0\n")
+		}, rest: []string{"CLAUDE.md (different)", "docs/process.md (different)"}},
+		{name: "personal files", do: func(l *lab, dir string) {
+			l.write(dir, ".claude/settings.local.json", "{}\n")
+			l.git(dir, "worktree", "add", "-q", "--detach", ".claude/worktrees/other")
+		}},
+		{name: "same content, other times", do: func(l *lab, dir string) {
+			old := time.Now().Add(-time.Hour)
+			if err := os.Chtimes(filepath.Join(dir, "CLAUDE.md"), old, old); err != nil {
+				l.t.Fatal(err)
+			}
+		}},
 		{name: "detached HEAD", do: func(l *lab, dir string) {
 			l.git(dir, "checkout", "-q", "--detach")
 			l.onMain(claude2)
@@ -306,9 +360,10 @@ func TestCheckRules(t *testing.T) {
 		{name: "shallow", clone: []string{"--depth=1"}, do: func(l *lab, _ string) {
 			l.onMain(claude2)
 		}, want: []string{"CLAUDE.md (changed)"}},
-		{name: "without file contents", clone: []string{"--filter=blob:none"}, do: func(l *lab, _ string) {
+		{name: "without file contents", clone: []string{"--filter=blob:none"}, do: func(l *lab, dir string) {
+			l.write(dir, "docs/process.md", "mine\n")
 			l.onMain(claude2)
-		}, want: []string{"CLAUDE.md (changed)"}},
+		}, want: []string{"CLAUDE.md (changed)"}, rest: []string{"docs/process.md (different)"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -317,11 +372,21 @@ func TestCheckRules(t *testing.T) {
 			dir := l.clone(tt.clone...)
 			tt.do(l, dir)
 			out, code := l.check(dir)
+			tip := l.git(l.seed, "rev-parse", "--short=12", "HEAD")
+			named := slices.Concat(tt.want, tt.rest)
 			if tt.want == nil {
-				expect(t, out, code, current, nil)
+				end := "."
+				if tt.rest != nil {
+					end = ", unless the files below are old copies."
+				}
+				expect(t, out, code, current, named, current+" main (at "+tip+") has no rule changes that this checkout lacks"+end+"\n")
 			} else {
-				tip := l.git(l.seed, "rev-parse", "--short=12", "HEAD")
-				expect(t, out, code, outOfDate, tt.want, "main's version wins", "git show "+tip+":<file>")
+				expect(t, out, code, outOfDate, named, "main's version wins", "git show "+tip+":<file>")
+			}
+			const differ = "These differ from main's. They're this checkout's own edits or old copies, and this can't tell which. " +
+				"Until they're merged, main's version counts. Read it with: git show "
+			if got := strings.Contains(out, "\n"+differ+tip+":<file>\n- "); got != (tt.rest != nil) {
+				t.Errorf("says that files differ: %t, want %t, in:\n%s", got, tt.rest != nil, out)
 			}
 			// Its age has to show: what it checked, and when.
 			on := "branch topic"
@@ -331,6 +396,10 @@ func TestCheckRules(t *testing.T) {
 			stamp := regexp.MustCompile(`\nChecked: ` + on + ` at ` + l.git(dir, "rev-parse", "--short=12", "HEAD") + `, \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\.\n$`)
 			if !stamp.MatchString(out) {
 				t.Errorf("no match for %s in:\n%s", stamp, out)
+			}
+			// One fetch, of main. In a clone without file contents, git could make more.
+			if n := len(l.sshCalls()); n != 1 {
+				t.Errorf("%d fetches, want 1", n)
 			}
 			if tt.clone == nil && !slices.ContainsFunc(l.sshCalls(), func(c string) bool { return strings.Contains(c, "-oBatchMode=yes") }) {
 				t.Errorf("ssh may prompt: %q", l.sshCalls())
@@ -381,7 +450,7 @@ func TestUnknown(t *testing.T) {
 			l.commit(dir, map[string]string{".claude/mine.md": "mine\n", "docs/process.md": ""})
 			l.onMain(map[string]string{"CLAUDE.md": "rules 2\n"})
 		}, result: notConfirmed, says: "can't tell whether these differences are main's or this branch's", ssh: true, files: []string{
-			".claude/mine.md (only in this checkout)", "CLAUDE.md (different)", "docs/process.md (only on main)",
+			"CLAUDE.md (different)", "docs/process.md (only on main)", ".claude/mine.md (only in this checkout)",
 		}},
 		{name: "no merge base, same rules", do: unrelated, result: current, ssh: true},
 		{name: "other origin", do: from("https://github.com/synthetic-fork/tailsuite.git"), result: notConfirmed, says: elsewhere},
@@ -395,7 +464,7 @@ func TestUnknown(t *testing.T) {
 		}, result: notConfirmed, says: "no commit yet"},
 		{name: "broken index", do: func(l *lab, dir string) {
 			l.write(dir, ".git/index", "synthetic")
-		}, result: notConfirmed, says: "git couldn't compare this checkout with main", ssh: true},
+		}, result: current, ssh: true}, // it compares the files themselves
 		{name: "not a checkout", do: func(l *lab, dir string) {
 			if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
 				l.t.Fatal(err)
@@ -436,6 +505,20 @@ func TestOrigins(t *testing.T) {
 	}
 }
 
+// A clone without folder listings can't be compared without more fetches, which
+// have no time limit. So it isn't a pass.
+func TestMissingObjects(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	dir := l.clone("--filter=tree:0")
+	l.onMain(map[string]string{"CLAUDE.md": "rules 2\n"})
+	out, code := l.check(dir)
+	expect(t, out, code, notConfirmed, nil, "git couldn't compare this checkout with main")
+	if n := len(l.sshCalls()); n != 1 {
+		t.Errorf("%d fetches, want 1", n)
+	}
+}
+
 func TestNoNetwork(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)
@@ -443,6 +526,13 @@ func TestNoNetwork(t *testing.T) {
 	const offline = "FAKE_SSH=offline"
 	commit := l.git(dir, "rev-parse", "--short=12", "origin/main")
 
+	t.Run("own edit", func(t *testing.T) {
+		l.write(dir, "docs/process.md", "mine\n")
+		out, code := l.check(dir, offline)
+		expect(t, out, code, notConfirmed, []string{"docs/process.md (different)"}, "Fetching main failed.",
+			"unless the files below are old copies, but main may have moved since", "own edits or old copies, and this can't tell which")
+		l.write(dir, "docs/process.md", "process 1\n")
+	})
 	t.Run("nothing known", func(t *testing.T) {
 		// main moves, and the check can't see it.
 		l.onMain(map[string]string{"CLAUDE.md": "rules 2\n"})
@@ -554,6 +644,7 @@ func TestTouchesOnlyOriginMain(t *testing.T) {
 	// A config in which a plain fetch does a lot more.
 	for _, kv := range [][2]string{
 		{"fetch.prune", "true"}, {"fetch.pruneTags", "true"}, {"remote.origin.tagOpt", "--tags"}, {"gc.auto", "1"},
+		{"core.splitIndex", "true"},
 	} {
 		l.git(dir, "config", kv[0], kv[1])
 	}
@@ -576,7 +667,7 @@ func TestTouchesOnlyOriginMain(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, code := l.check(dir, "TMPDIR="+tmp)
-	expect(t, out, code, outOfDate, []string{"CLAUDE.md (changed)"})
+	expect(t, out, code, outOfDate, []string{"CLAUDE.md (changed)", "docs/process.md (different)"})
 	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
 		t.Errorf("it left temporary files: %v, %v", left, err)
 	}

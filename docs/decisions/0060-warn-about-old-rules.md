@@ -16,12 +16,21 @@ stricter one. The next one may not be.
 ([process](../process.md#which-rules-apply)), and a script says when they
 differ: `scripts/check-rules.sh`.
 
-- **It fetches `main` on every run**, and names a rule file only when both are
-  true:
+- **It fetches `main` on every run**, and says "out of date" only for a rule file
+  where both are true:
   - `main` changed it since the commit where the checkout's branch left `main`,
     so a branch's own edits don't count;
   - the file on disk differs from `main`'s, so a change the checkout has by
     another route doesn't count.
+- **It names every other rule file that differs from `main`'s too**, whatever the
+  result, and says that it's the checkout's own edit or an old copy. It can't
+  tell which: after a `git reset --soft origin/main`, or a merge that kept the
+  old side, `main`'s change is in the branch's history and the old file is on
+  disk. These don't change the result, or every branch that edits a rule would be
+  "out of date".
+- **It compares the files themselves**, not what the checkout's index says about
+  them. The index can hide an untracked file, or one that git was told to take as
+  unchanged.
 - **It says "current" only after a fetch that worked and a comparison that
   worked.** Everything else is "not confirmed", with the reason, or "out of
   date" when the last fetched copy already shows it.
@@ -58,8 +67,11 @@ git 2.47.3 and Claude Code 2.1.357, in throwaway repositories:
 - **Without the second try**, 175 of 200 checks failed to fetch, in 25 rounds of
   eight worktrees at once. With it, none did.
 - **`git diff` rewrites the index when only a file's time changed**, even with
-  `GIT_OPTIONAL_LOCKS=0`. So the script compares through a copy of the index.
-  `TestTouchesOnlyOriginMain` failed until it did.
+  `GIT_OPTIONAL_LOCKS=0`. So the script compares through a temporary index of its
+  own.
+- **An old checkout after `git reset --soft origin/main`** had five old rule files
+  on disk, and a first version said "current" without naming them. It did the
+  same for a deleted skill that was still on disk.
 - **Text from a hook that exits 0 reached the agent.** Text from one that exits 1,
   or times out, didn't. A session started in a subdirectory didn't run the hook.
 - **GitHub answers for this repository without credentials.**
@@ -81,8 +93,19 @@ checkout and `main` can differ, each failure, and what it may write.
 
 - **An agent can read the warning and carry on.** The next five finished
   workloads show whether it helps (#192).
-- **It errs towards naming too much**, for example a file that a branch took from
+- **"Current" doesn't prove that the files on disk are `main`'s.** They can be old
+  copies when it names some, and the agent has to look. With none named, they're
+  the same as `main`'s, except for the files in the next item.
+- **It doesn't name personal or ignored files:** `.claude/settings.local.json`,
+  `.claude/worktrees/`, and files that aren't on `main` and that a `.gitignore` in
+  the repository covers.
+- **"Out of date" can name too much**, for example a file that a branch took from
   `main` and then edited again.
+- **An old checkout runs its old script**, with that version's idea of what to
+  compare.
+- **A clone without folder listings (`--filter=tree:0`) is always "not
+  confirmed".** Comparing would make git fetch them, without a time limit. A clone
+  without file contents works, since the comparison doesn't need them.
 - **It speaks for the folder and the moment it names.** A session that moves to
   another worktree, or a desktop session whose hook runs in the main checkout,
   has to run it again. So does one that wants to know if `main` moved since.

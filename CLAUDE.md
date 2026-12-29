@@ -10,8 +10,8 @@ Read [`README.md`](README.md), [`docs/plan.md`](docs/plan.md),
 are in [`docs/decisions/`](docs/decisions/README.md).
 
 **These rules may be old.** With no line starting `Rules check:` in your
-context, run `sh scripts/check-rules.sh` before anything else. Where it says
-that `main` has changed a rule file, `main`'s version wins
+context, run `sh scripts/check-rules.sh` before anything else. Where it names
+a rule file, `main`'s version wins
 ([process](docs/process.md#which-rules-apply)).
 
 ## Rules

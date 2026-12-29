@@ -220,7 +220,7 @@ const refusedFeatures = `// Synthetic. Every feature a lab treats carefully.
 		{"src": ["fd7a:115c:a1e0::5"], "dst": ["tag:prod"], "ip": ["*"]},
 	],
 	"ssh": [
-		{"action": "accept", "src": ["group:eng"], "dst": ["tag:prod"], "users": ["root"], "recorder": ["tag:recorder"]},
+		{"action": "accept", "src": ["group:eng"], "dst": ["tag:prod"], "users": ["root"], "recorder": ["tag:recorder"], "enforceRecorder": true},
 		{"action": "check", "src": ["group:eng"], "dst": ["tag:prod"], "users": ["ubuntu"], "checkPeriod": "12h"},
 		{"action": "accept", "src": ["group:eng"], "dst": ["tag:prod"], "users": ["localpart:*@example.com"]},
 	],
@@ -270,7 +270,7 @@ func TestLowerRefusedFeatures(t *testing.T) {
 		t.Errorf("IPv4 kept: %+v", p.Grants[3])
 	}
 	// SSH: accept kept, check/localpart dropped, recorder removed.
-	if len(p.SSH) != 1 || p.SSH[0].Recorder != nil || !slices.Equal(p.SSH[0].Src, []string{alice}) {
+	if len(p.SSH) != 1 || p.SSH[0].Recorder != nil || p.SSH[0].EnforceRecorder || !slices.Equal(p.SSH[0].Src, []string{alice}) {
 		t.Errorf("ssh: %+v", p.SSH)
 	}
 	// Legacy ACL moved to src/dst.
@@ -293,6 +293,8 @@ func TestLowerRefusedFeatures(t *testing.T) {
 		"/externalTailnets":    engine.ExternalTailnets,
 		"/tests":               engine.PolicyTests,
 		"/sshTests":            engine.PolicyTests,
+
+		"/ssh/0/enforceRecorder": engine.SSHRecording,
 	} {
 		if ch[ptr].Capability != want {
 			t.Errorf("%s: change %+v, want %s", ptr, ch[ptr], want)

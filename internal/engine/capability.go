@@ -30,7 +30,7 @@ const (
 	RoleAutogroups   Capability = "role-autogroups"      // autogroup:admin, :owner, :it-admin, :network-admin, :billing-admin, :auditor
 	Posture          Capability = "posture"              // postures, srcPosture, defaultSrcPosture
 	IPSets           Capability = "ip-sets"              // ipsets and ipset: references
-	Routing          Capability = "routing"              // via, autogroup:internet, subnet routes, exit nodes
+	Routing          Capability = "routing"              // subnet routes, exit nodes and autogroup:internet (M3); and via (M4), which needs a capability of its own before this one is native
 	SSH              Capability = "ssh"                  // SSH accept and deny
 	SSHLocalpart     Capability = "ssh-localpart"        // SSH logins tied to the source's login
 	SSHCheck         Capability = "ssh-check"            // SSH check mode

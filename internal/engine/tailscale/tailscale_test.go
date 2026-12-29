@@ -354,7 +354,7 @@ func TestDefaultWaitAndCapabilities(t *testing.T) {
 			t.Errorf("%s is refused", c)
 		}
 	}
-	for _, c := range []engine.Capability{engine.Posture, engine.IPSets, engine.SSHCheck, engine.AttrConfig, engine.AutogroupMember} {
+	for _, c := range []engine.Capability{engine.Posture, engine.IPSets, engine.SSHCheck, engine.SSHRecording, engine.AttrConfig, engine.AutogroupMember} {
 		if got := caps.Support(c); got != engine.Refused {
 			t.Errorf("%s = %s, want refused", c, got)
 		}

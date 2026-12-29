@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && sh scripts/check-rules.sh 2>&1 || [ $? -eq 3 ] || echo 'Rules check: not confirmed. scripts/check-rules.sh is missing or broke, so it is not known whether these rules are current. The rules on main win: run git fetch origin main, then read git show origin/main:CLAUDE.md'",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

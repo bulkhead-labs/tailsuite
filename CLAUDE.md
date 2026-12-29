@@ -9,6 +9,11 @@ Read [`README.md`](README.md), [`docs/plan.md`](docs/plan.md),
 [`docs/process.md`](docs/process.md) before doing anything. The decisions
 are in [`docs/decisions/`](docs/decisions/README.md).
 
+**These rules may be old.** With no line starting `Rules check:` in your
+context, run `sh scripts/check-rules.sh` before anything else. Where it names
+a rule file, `main`'s version wins
+([process](docs/process.md#which-rules-apply)).
+
 ## Rules
 
 1. **This repo is public.** Never commit, or put in an issue, PR or comment:

@@ -49,6 +49,8 @@ A subagent starts with nothing. Its prompt must carry:
   `origin/main`. Never switch branches in `~/github/tailsuite`.
 - **The rules that bind it:** [CLAUDE.md](../../../CLAUDE.md) (public repo,
   sign-offs, pinning), and for a read-only agent, that it's read-only.
+  A subagent doesn't see your `Rules check:` line. If it named files, tell
+  the subagent to read `main`'s version of them, with the command it gave.
 - **Access:** load the GitHub token in the same command as any `gh` or
   push (`set -a; . ~/.config/tailsuite/agent.env; set +a`), and never
   print it. Credentials for the Tailscale test organization go only to

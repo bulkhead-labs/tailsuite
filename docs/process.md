@@ -19,6 +19,33 @@ the design questions.
   and post-merge done, and hands off through the PR body and the issue
   ([0034](decisions/0034-token-economy.md)).
 
+## Which rules apply
+
+**`main`'s rules win over an old checkout's.** The rules are `CLAUDE.md`, this
+file and `.claude/`. A branch's own edits to them count once they're merged.
+
+`scripts/check-rules.sh` fetches `main` and compares its rule files with the
+ones on disk ([0060](decisions/0060-warn-about-old-rules.md)). Claude Code runs
+it when a session starts, resumes, or clears or compacts its context.
+Anyone can run it by hand: `sh scripts/check-rules.sh`. It says one of:
+
+- **`Rules check: current.`** Where `main` has changed a rule file since the
+  branch last took `main` in, the checkout has `main`'s copy. If it names files,
+  those differ from `main`'s: they're the checkout's own edits or old copies, and
+  it can't tell which. Until they're merged, `main`'s version counts.
+- **`Rules check: OUT OF DATE.`** Read `main`'s version of each file it names,
+  with the command it gives, before anything else. Own edits and possible old
+  copies are listed after them.
+- **`Rules check: not confirmed.`** It couldn't fetch `main` or couldn't
+  compare, and says why. Don't take the rules as current.
+
+**No such line means that it didn't run,** and says nothing about the rules. Run
+it by hand. In a checkout that doesn't have the script yet, run `main`'s:
+
+```sh
+git fetch origin main && git show origin/main:scripts/check-rules.sh | sh
+```
+
 ## The docs stay true
 
 [`plan.md`](plan.md), [`architecture.md`](architecture.md), the

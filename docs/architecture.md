@@ -40,7 +40,8 @@
   applies the run directory, with `lab.tf` importing
   `tailscale_acl.policy` over its bootstrap policy (0043).
 - the round-trip check: `tailsuite export tofu`, structural read-back,
-  the headscale and Tailscale round-trip tests, and `runner.Compare`
+  the headscale round-trip test, the user journey's round-trip step (the
+  nightly proof on real Tailscale), and `runner.Compare`
   ([0044](decisions/0044-tofu-export-and-roundtrip.md)). Export writes
   only `tofu/`; a fresh project copies `policy.hujson`, `lab.yaml` and
   `tests/` unchanged. Both engines read the export back through their

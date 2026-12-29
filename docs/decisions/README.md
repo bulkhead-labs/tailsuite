@@ -24,7 +24,7 @@ table in the same PR.
 | [0015](0015-test-file-labels-profiles.md) | The test file, labels and profiles | Accepted 2026-10-25; amended by 0049, 0053 and 0056 |
 | [0016](0016-engine-interface-capabilities.md) | The engine interface and the capability matrix | Accepted 2026-10-25; amended by 0021, 0025, 0043, 0048, 0053, 0055 and 0056 |
 | [0017](0017-local-ui.md) | The local UI: the map first, localhost only, no build step | Accepted 2026-10-25; built and amended by 0031; amended by 0036, 0038 and 0041 |
-| [0018](0018-go-toolchain-flake-ci.md) | The Go toolchain, the flake, and CI for lint and unit tests | Accepted 2026-10-25; amended by 0024; extended by 0040; amended by 0041 and 0045 |
+| [0018](0018-go-toolchain-flake-ci.md) | The Go toolchain, the flake, and CI for lint and unit tests | Accepted 2026-10-25; amended by 0024; extended by 0040; amended by 0041 and 0045; updated 2026-12-29 (every build tag is vetted) |
 | [0019](0019-docker-sandbox.md) | The Docker sandbox, and agents controlled through it | Accepted 2026-10-25; amended by 0030, 0042 and 0043 |
 | [0020](0020-node-agent.md) | The node agent: it lives with the node, and sessions come and go | Accepted 2026-10-25; amended by 0030 and 0049 |
 | [0021](0021-empty-grants-and-the-marker-on-tailscale.md) | An empty `grants` section denies everything, and the marker holds on Tailscale | Accepted 2026-10-25; amended by 0043 |
@@ -50,7 +50,7 @@ table in the same PR.
 | [0041](0041-status-page-plan-tests.md) | Status page plan logic in `plan.js`, unit-tested with Node in CI | Accepted 2026-12-21; amends 0012, 0017, 0018 and 0031 |
 | [0042](0042-sandbox-isolated-gateway.md) | Isolated lab networks from the host gateway on Docker 28+, with a warning on older engines | Accepted 2026-12-21; amends 0019 |
 | [0043](0043-tailscale-engine-and-cleanup.md) | The Tailscale throwaway-tailnet engine and its cleanup job | Accepted 2026-12-21; amends 0016, 0021, 0030, 0032 and 0038; amended by 0048, 0055 and 0056 |
-| [0044](0044-tofu-export-and-roundtrip.md) | Exporting tofu and the round-trip check | Accepted 2026-12-21; amends 0014, 0030 and 0032 |
+| [0044](0044-tofu-export-and-roundtrip.md) | Exporting tofu and the round-trip check | Accepted 2026-12-21; amends 0014, 0030 and 0032; updated 2026-12-29 (what ran on real Tailscale) |
 | [0045](0045-release-pipeline.md) | The release pipeline: GoReleaser, a helper, install script, formula, container, signatures and verification | Accepted 2026-12-22; amends 0005, 0013, 0018, 0027 and 0032; amended by 0047 and 0052 |
 | [0046](0046-journey-suite-and-ci-triggers.md) | The user-journey suite, its CI triggers, sanitized fixtures, quarantine and the bare-grants compiled-filter check | Accepted 2026-12-22; amends 0043 and 0044; builds on 0001, 0008, 0013, 0018, 0021, 0045; updated 2026-12-27 (the `wide-open` and diff steps); amended by 0052 and 0055 |
 | [0047](0047-github-app-tap-token.md) | The tap token from a GitHub App, its private key in `release`; GHCR stays a classic PAT | Accepted 2026-12-23; revised 2026-12-25; amends 0013 and 0045 |

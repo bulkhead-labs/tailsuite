@@ -192,8 +192,9 @@ The tiers are in [the plan](docs/plan.md#test-and-release-tiers) and
 [decision 0046](docs/decisions/0046-journey-suite-and-ci-triggers.md).
 
 - **Lint and unit:** `go test ./...` (or `nix develop .#ci --command go
-  test -race ./...`), plus `golangci-lint`, `lychee`, `actionlint`, `zizmor`,
-  `shellcheck`, `nixfmt` and the release scripts as CI runs them.
+  test -race ./...`), plus `golangci-lint`, `scripts/vet-tags.sh` (every build
+  tag), `lychee`, `actionlint`, `zizmor`, `shellcheck`, `nixfmt` and the
+  release scripts as CI runs them.
 - **Integration on headscale:** `nix develop .#ci --command sh -c 'go
   generate ./internal/agentbin && go test -count=1 -p 1 -tags integration ./...'`
   with Docker.

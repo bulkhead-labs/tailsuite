@@ -102,7 +102,7 @@ this list, and the `pr-ready` skill checks it before review
 
 | Tier | When | What |
 |---|---|---|
-| Lint and unit | Every push to a PR or to `main` | Go tests, linters, the release helper and install-script tests, shellcheck on the release and Action scripts, the status page tests (`node --test`), the docs link check, the workflow audit, the Nix build, the release snapshot build and its artifact checks; also a plain `go build` without Nix; the DCO sign-off check on PRs |
+| Lint and unit | Every push to a PR or to `main` | Go tests, linters, `go vet` under every build tag ([0018](decisions/0018-go-toolchain-flake-ci.md)), the release helper and install-script tests, shellcheck on the release and Action scripts, the status page tests (`node --test`), the docs link check, the workflow audit, the Nix build, the release snapshot build and its artifact checks; also a plain `go build` without Nix; the DCO sign-off check on PRs |
 | Integration | Every push to a ready PR, and on demand (`workflow_dispatch`) | The lab on headscale/Docker/OpenTofu: `go test -p 1 -count=1 -tags integration ./...` (serialized so integration packages don't see each other's Docker labs), including 0021's headscale bare-grants test |
 | **User journey** | When a PR is marked ready, on every push to a ready PR, on demand for any branch (`journey.yml`, no secrets) | Installs the binary **from the GoReleaser snapshot archive**, whose checksums, snapshot version and both embedded node agents are verified: `init --template startup` → `up --detach` with the UI link answering → `test --json` (records the template's UNKNOWN/REFUSED, and checks its three open paths, its headline and its baseline checks) → `export tofu` into a fresh copy of the project → `test --json` there → `runner.Compare` agrees → a scripted change makes the deny test FAIL (exit 1) and opens one more path → `diff --base HEAD --json` on that change, uncommitted, reports it as the one path that opens, and the two unproven paths apart → `init --template wide-open` and `test --json --strict` on a lab of its own, with all nine declared paths open, the headline that says so, and baseline findings that don't fail it → `down` and no leftover labelled Docker resources. Pending steps (`import` #36/M5, `tofu plan` zero changes #36/#20, `deploy` #34/M6, re-import #36/M5) are explicit SKIPPED stubs marked unproven; a pending command appearing fails until promoted. Plus a Playwright UI smoke test in the same workflow (0046) |
 | GitHub Action | When a PR is marked ready, on every push to a ready PR, on demand for any branch (`journey.yml`, no secrets); on a release, in the `published` job | The steps of `action/action.yml` themselves, on synthetic pull requests with a real merge commit and real labs: one that widens the policy, one whose tests agree with the change, and a hostile one. The snapshot binary stands in for the release it would install, and apart from that its real install step installs v0.1.0. On a release nothing stands in. Its scripts' refusals run with the unit tests ([0052](decisions/0052-the-github-action.md)) |
@@ -154,9 +154,12 @@ by the maintainer 2026-12-25; a manual run on `main` listed 0 candidates,
 run 51804509726; and run 51834479298 on 2026-12-25 ran `TestCleanupDeletesCreatedTailnet`
 PASS in 5.52 s — real cleanup deletion proven). It guards missing OAuth
 variables so the job fails rather than skip the test green.
-**Not running locally without credentials:** `tailscale`-tagged engine,
-round-trip and bare-grants tests skip without the test organization's
-credentials and run only in the nightly/branch-run workflow. Each job in
+**Not running locally without credentials:** `tailscale`-tagged engine and
+bare-grants tests skip without the test organization's credentials and run
+only in the nightly/branch-run workflow. The `tailscale`-tagged round-trip
+test skips too, and no workflow runs it: the journey's
+`export_tofu_roundtrip` step proves the round trip there
+([0044](decisions/0044-tofu-export-and-roundtrip.md)). Each job in
 `tailscale.yml` and the `cleanup` job now fail in their first step, naming
 only the missing variables, when a required OAuth credential is absent, so
 a skipped test cannot leave a job green (#126; 0001, 0046).
@@ -271,12 +274,13 @@ run by the maintainer.
      `tailsuite export tofu` writes the shipped module and
      `tailnet.auto.tfvars` from the declared model; structural tests prove
      the read-back, a headscale integration test rebuilds a fresh project
-     and compares structured results with `runner.Compare`, and the
-     `tailscale`-tagged round trip skips without credentials. The
+     and compares structured results with `runner.Compare`. The
      user-journey step is defined in 0044 and wired in #117
-     ([0046](decisions/0046-journey-suite-and-ci-triggers.md)); the real
-     Tailscale credential proof passed in #110; the scheduled nightly
-     Tailscale workflow passed on 2026-12-26 and 2026-12-27.
+     ([0046](decisions/0046-journey-suite-and-ci-triggers.md)), and is the
+     proof on real Tailscale: its `export_tofu_roundtrip` step passed in
+     runs 51834494559 (2026-12-25, #110) and 52526699626 (the nightly of
+     2026-12-29). The `tailscale`-tagged round-trip test compiles again
+     since #150, and has never run with credentials.
 4. **#6**, the Tailscale engine: done (2026-12-21,
    [0043](decisions/0043-tailscale-engine-and-cleanup.md)). One
    API-only tailnet per run named `tailsuite-<runID>`, users lowered to

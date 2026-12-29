@@ -155,7 +155,8 @@ func TestUserJourney(t *testing.T) {
 	// Snapshot the runs that existed before this journey so local cleanup
 	// can remove only the labs this journey starts, never another project's.
 	baselineRuns := map[string]bool{}
-	if bctx, bcancel := context.WithTimeout(context.Background(), 30*time.Second); true {
+	{
+		bctx, bcancel := context.WithTimeout(context.Background(), 30*time.Second)
 		if cli, err := docker.Connect(bctx); err == nil {
 			if runs, err := docker.Runs(bctx, cli); err == nil {
 				for _, id := range runs {

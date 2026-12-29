@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -20,13 +21,22 @@ var (
 	realTailscaleOrgSecret = os.Getenv("TAILSCALE_OAUTH_CLIENT_SECRET")
 )
 
+// runCmdCtx is runCmd with a context, so the test can bound a whole lab run.
+func runCmdCtx(ctx context.Context, t *testing.T, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code = run(ctx, args, &out, &errOut)
+	return code, out.String(), errOut.String()
+}
+
 // TestExportTofuTailscaleRoundTrip is the real-credential Tailscale round
 // trip (#10, decision 0044): the same flow as the headscale round trip, with
 // OpenTofu applying the exported module in tailsuite's run directory on a
-// throwaway tailnet. It creates and tears down one tailnet per run, skips
-// when the test organization's credentials, OpenTofu or the embedded node
-// agent are absent, and uses no new secret or scope. The credentialed run
-// belongs to #110/the nightly tier (#13).
+// throwaway tailnet. It creates and tears down one tailnet per lab, two in
+// all, and skips when the test organization's credentials, OpenTofu or the
+// embedded node agent are absent. No workflow runs it: the nightly proves the
+// same round trip with the built binary, in the journey's
+// export_tofu_roundtrip step (decision 0046). CI only vets this file.
 func TestExportTofuTailscaleRoundTrip(t *testing.T) {
 	if realTailscaleOrgID == "" || realTailscaleOrgSecret == "" {
 		t.Skip("real Tailscale credentials not set (TAILSCALE_OAUTH_CLIENT_ID/SECRET); structural tests are the per-PR proof")

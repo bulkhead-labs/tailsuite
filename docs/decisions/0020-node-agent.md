@@ -17,6 +17,10 @@ sent.
   lab outlives both.** The user journey runs `up` headless, then `test`
   ([plan](../plan.md#test-and-release-tiers)). A user may also keep `up`
   open for the UI while running `test` in another terminal.
+
+  **Amended by [0030](0030-the-cli.md):** the lab outlives `test`, not `up`,
+  which holds it until Ctrl-C.
+
 - **Truth over mocks** ([0001](0001-truth-over-mocks.md)). A blocked path
   and a dead service look alike, and the benchmark produced two false
   denies: a stopped listener, and a client in userspace mode

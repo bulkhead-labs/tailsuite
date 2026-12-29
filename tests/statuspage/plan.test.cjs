@@ -16,7 +16,7 @@ test("plan.js exports the plan API for the browser and Node", () => {
   assert.equal(typeof Plan, "object");
   for (const name of [
     "readPlan", "isDone", "disagrees", "expectedCurrent", "currentProblem",
-    "onlyInPlan", "milestoneId", "idNum", "flag"
+    "onlyInPlan", "milestoneId", "idNum", "readRecord", "decisionTable", "flag"
   ]) {
     assert.equal(typeof Plan[name], "function", name + " is a function");
   }
@@ -283,10 +283,11 @@ test("index.html loads plan.js before app.js under the self-only CSP", () => {
 test("app.js uses TailsuitePlan instead of duplicating the pure logic", () => {
   const app = fs.readFileSync(path.join(ROOT, "docs/assets/app.js"), "utf8");
   assert.match(app, /window\.TailsuitePlan/);
-  for (const call of ["readPlan", "isDone", "disagrees", "currentProblem", "onlyInPlan", "milestoneId", "flag"]) {
+  for (const call of ["readPlan", "isDone", "disagrees", "currentProblem", "onlyInPlan", "milestoneId", "readRecord", "flag"]) {
     assert.match(app, new RegExp("\\." + call + "\\("), call);
   }
-  for (const name of ["readPlan", "isDone", "disagrees", "idNum", "flag"]) {
+  assert.match(app, /\.then\(Plan\.decisionTable\)/);
+  for (const name of ["readPlan", "isDone", "disagrees", "idNum", "readRecord", "decisionTable", "flag"]) {
     assert.doesNotMatch(app, new RegExp("function\\s+" + name + "\\b"));
   }
 });
@@ -339,4 +340,41 @@ test("saying that an issue is built or not built yet is caught", () => {
     assert.deepEqual(saysBuilt(row("Done (2026-12-21)", ships)), [], "a Done milestone isn't checked: " + ships);
   }
   assert.deepEqual(saysBuilt(row("In progress", "UDP and ICMP probes ([#56](https://example.invalid/56)); the diff (#140)")), []);
+});
+
+test("readRecord reads a record's first lines and the later records it links to", () => {
+  const md = [
+    "# 0004: One `name` | two parts",
+    "",
+    "Status: **accepted** (2026-10-24). Amends [0002](0002-older.md). Amended by",
+    "[0014](0014-newer-one.md).",
+    "",
+    "**Amended by [0032](0032-newest.md):** more. Again [0014](0014-newer-one.md#why).",
+    "See [research](../research/0009-notes.md) and [itself](0004-this-one.md)."
+  ].join("\n");
+  assert.deepEqual(Plan.readRecord("0004-this-one.md", md), {
+    id: "0004", file: "0004-this-one.md", title: "One `name` | two parts", status: "accepted", date: "2026-10-24",
+    later: ["0014-newer-one.md", "0032-newest.md"]
+  });
+});
+
+test("readRecord keeps the file name of a record it can't read, and skips other files", () => {
+  assert.deepEqual(Plan.readRecord("0004-this-one.md", ""), {
+    id: "0004", file: "0004-this-one.md", title: "this one", status: "", date: "", later: []
+  });
+  for (const name of ["README.md", "0004-x.txt", "notes-0004.md", "00041-x.md", undefined]) {
+    assert.equal(Plan.readRecord(name, "# 0004: Title"), null, String(name));
+  }
+});
+
+test("decisionTable lists the records in order, one row each", () => {
+  const table = Plan.decisionTable([
+    Plan.readRecord("0010-b.md", "# 0010: A | b\n\nStatus: **superseded** (2026-01-02) by [0011](0011-c.md)."),
+    null,
+    Plan.readRecord("0002-a.md", "")
+  ]);
+  assert.deepEqual(table.split("\n").slice(2), [
+    "| [0002](0002-a.md) | a |  |  |",
+    "| [0010](0010-b.md) | A \\| b | superseded 2026-01-02 | [0011](0011-c.md) |"
+  ]);
 });

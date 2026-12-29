@@ -271,7 +271,7 @@ channel (newline-delimited JSON), never over a network, so never the tailnet.
   answer has 20 seconds, any other 10, and a probe 13: its own 3 first. A node
   that missed a limit isn't asked again in that run. A session that doesn't end
   within 5 seconds is cut off. Silent before anything is probed, a node ends the
-  run with exit 3.
+  run with exit 3. A lab's start has none of these limits, only its own.
 
 ### Tests
 

@@ -78,8 +78,9 @@ sent.
     one, and checks the agent's hello: the protocol version, and that it's
     the right node.
 
-  **Amended by [0061](0061-a-silent-node-never-holds-a-run.md):** the hello has
-  20 s. A session that doesn't end within 5 s of its input closing is cut off.
+  **Amended by [0061](0061-a-silent-node-never-holds-a-run.md):** in a run, the
+  hello has 20 s. A session that doesn't end within 5 s of its input closing is
+  cut off. Neither fails a lab's start.
 
 - **Listeners belong to the agent, not to a session.** What `up` opens,
   `test` finds. They close when the agent exits, which is when the node

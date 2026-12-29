@@ -212,6 +212,10 @@ checks that run even if the one before them failed.
   cleanup secrets, which stay in `nightly`. The maintainer approves every run
   after reading the run's `headSha` diff against `main` (0013).
 
+**Amended by [0058](0058-check-a-branch-run-first.md):** a branch run is asked
+for with `cmd/tailsuite-branch-run`, which refuses one that isn't worth an
+approval. What the bare-grants check waits for is tested on every pull request.
+
 ### Release tier: `.github/workflows/release.yml` `published` job
 
 - A secret-free job with `needs: release`, no environment,

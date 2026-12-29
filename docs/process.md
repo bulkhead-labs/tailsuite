@@ -99,8 +99,11 @@ reviewer agent still check the run on the head commit
    tests and the DCO sign-off check only.
 2. **Need the heavy tests early?** Run `journey.yml` by hand on the
    branch (`workflow_dispatch`, no inputs). Real Tailscale on a branch
-   runs `tailscale.yml` by `workflow_dispatch` in `branch-run`, which
-   needs the maintainer's approval of the run's `headSha` each time.
+   runs in `branch-run`. Ask for it with
+   `go run ./cmd/tailsuite-branch-run <branch>`, never with
+   `gh workflow run`: it refuses, with the reason, a run that isn't worth
+   an approval ([0058](decisions/0058-check-a-branch-run-first.md)). The
+   maintainer still approves each run's `headSha`.
 3. **Before marking it ready, run the `pr-ready` skill**
    (`.claude/skills/pr-ready`). It walks the
    [definition of done](plan.md#definition-of-done) and updates the docs,

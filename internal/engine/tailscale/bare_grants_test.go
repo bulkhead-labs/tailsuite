@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -115,24 +117,13 @@ func TestBareGrantsCompiledFilter(t *testing.T) {
 		}
 	}
 	for _, n := range nodes {
-		deadline := time.Now().Add(30 * time.Second)
-		for {
-			nm, err := nodeNetmap(ctx, sb, n.node)
-			if err == nil {
-				for _, a := range nm.Self {
-					if a.Is4() {
-						n.ip = a.String()
-					}
-				}
-			}
-			if n.ip != "" {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("node %s never reported a tailnet IPv4 address: %v", n.name, err)
-			}
-			time.Sleep(250 * time.Millisecond)
+		nm, err := waitFor(ctx, hasIPv4, 30*time.Second, func(ctx context.Context) (engine.Netmap, error) {
+			return nodeNetmap(ctx, sb, n.node)
+		})
+		if err != nil {
+			t.Fatalf("node %s: %v", n.name, err)
 		}
+		n.ip = nm.Self[slices.IndexFunc(nm.Self, netip.Addr.Is4)].String()
 	}
 	nodesByName := map[string]*nodeState{}
 	for _, n := range nodes {
@@ -164,29 +155,20 @@ func TestBareGrantsCompiledFilter(t *testing.T) {
 	if err := client.SetPolicy(ctx, positive); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		f, err := compiledFilter(ctx, sb, b.node)
-		if err == nil && spikeRulesHeld(f) {
-			break
+	filterOf := func(n *nodeState) func(context.Context) (engine.Filter, error) {
+		return func(ctx context.Context) (engine.Filter, error) { return compiledFilter(ctx, sb, n.node) }
+	}
+	probe := func(proto string, port int) func(context.Context) (agent.ProbeResult, error) {
+		return func(ctx context.Context) (agent.ProbeResult, error) {
+			return probeOver(ctx, proto, sa, b.ip, port), nil
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("positive-control compile filter never allowed TCP 8080 and UDP 8082 on %s: %+v (err %v)", b.name, f.Rules, err)
-		}
-		time.Sleep(250 * time.Millisecond)
+	}
+	if _, err := waitFor(ctx, spikeRules, 30*time.Second, filterOf(b)); err != nil {
+		t.Fatalf("positive control, %s's filter: %v", b.name, err)
 	}
 	// Wait bounded for the positive control to reach real traffic.
-	deadline = time.Now().Add(30 * time.Second)
-	var posProbe agent.ProbeResult
-	for {
-		posProbe = probeOver(ctx, "tcp", sa, b.ip, 8080)
-		if posProbe.Outcome == agent.Success {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("positive control %s -> %s:8080 never succeeded: %+v", a.name, b.name, posProbe)
-		}
-		time.Sleep(250 * time.Millisecond)
+	if _, err := waitFor(ctx, answered, 30*time.Second, probe("tcp", 8080)); err != nil {
+		t.Fatalf("positive control %s -> %s:8080: %v", a.name, b.name, err)
 	}
 	if r := probeOver(ctx, "tcp", sa, b.ip, 8081); !blocked(r) {
 		t.Fatalf("positive control deny %s -> %s:8081 = %+v, want blocked (timeout or no route)", a.name, b.name, r)
@@ -218,22 +200,10 @@ func TestBareGrantsCompiledFilter(t *testing.T) {
 	if err := client.SetPolicy(ctx, []byte(`{"grants": []}`)); err != nil {
 		t.Fatal(err)
 	}
-	deadline = time.Now().Add(30 * time.Second)
-	var lastFilters [2]engine.Filter
-	for {
-		fa, ea := compiledFilter(ctx, sb, a.node)
-		fb, eb := compiledFilter(ctx, sb, b.node)
-		lastFilters = [2]engine.Filter{fa, fb}
-		if ea == nil && eb == nil && len(fa.Rules) == 0 && len(fb.Rules) == 0 {
-			break
+	for _, n := range nodes {
+		if _, err := waitFor(ctx, noRules, 30*time.Second, filterOf(n)); err != nil {
+			t.Fatalf("%s's filter after bare grants: %v", n.name, err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("compiled filter never became empty after bare grants: a=%+v (err %v), b=%+v (err %v)", fa.Rules, ea, fb.Rules, eb)
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
-	if len(lastFilters[0].Rules) != 0 || len(lastFilters[1].Rules) != 0 {
-		t.Fatalf("filter not empty: %+v %+v", lastFilters[0].Rules, lastFilters[1].Rules)
 	}
 	// What was open must now be closed. With no rule, the nodes may no
 	// longer be peers, so accept a timeout or no route, and nothing else.
@@ -241,16 +211,8 @@ func TestBareGrantsCompiledFilter(t *testing.T) {
 		proto string
 		port  int
 	}{{"tcp", 8080}, {"udp", 8082}, {"icmp", 0}} {
-		deadline = time.Now().Add(15 * time.Second)
-		for {
-			r := probeOver(ctx, was.proto, sa, b.ip, was.port)
-			if blocked(r) {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s %d never closed after bare grants: %+v", was.proto, was.port, r)
-			}
-			time.Sleep(250 * time.Millisecond)
+		if _, err := waitFor(ctx, closed, 15*time.Second, probe(was.proto, was.port)); err != nil {
+			t.Fatalf("%s %d after bare grants: %v", was.proto, was.port, err)
 		}
 		// spike-b is still up, so what closed is the way to it.
 		if r := probeOver(ctx, was.proto, sbctl, b.ip, was.port); r.Outcome != agent.Success {
@@ -299,10 +261,4 @@ func probeOver(ctx context.Context, proto string, s *control.Session, host strin
 		return agent.ProbeResult{Outcome: agent.Error, Detail: err.Error()}
 	}
 	return r
-}
-
-// blocked says whether a probe ended as a deny does: dropped in silence, or
-// never sent because the tailnet has no route.
-func blocked(r agent.ProbeResult) bool {
-	return (r.Outcome == agent.Timeout && !r.Connected) || (r.Outcome == agent.Error && r.NoRoute)
 }

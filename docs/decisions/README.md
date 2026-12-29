@@ -12,7 +12,7 @@ grep -hm1 '^# ' docs/decisions/0*.md
 ```
 
 This file keeps no list of its own: every pull request with a record would edit
-it, and they'd conflict.
+it, and they'd conflict ([0057](0057-docs-two-prs-can-change.md)).
 
 ## Adding a record
 

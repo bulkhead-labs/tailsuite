@@ -78,6 +78,12 @@ checks that run even if the one before them failed.
      (added 2026-12-27, #139);
   9. `down` exits 0, `.tailsuite/lab.json` is gone, and no containers or
      networks carry the run's Docker label.
+
+  **Amended by [0057](0057-docs-two-prs-can-change.md):** this list is as of
+  2026-12-29. `RequiredSteps` in `internal/journey/journey.go` is the current
+  one, and no document copies it. Steps 3 and 8 also check each template's
+  headline (0050) and baseline checks (0053).
+
 - **Pending steps are explicit stubs**, never PASS: `import` (#36, M5),
   `tofu_plan_zero_changes` (#36/#20, M5),
   `deploy_second_headscale` (#34, M6), and `reimport` (#36/#34, M5). Each

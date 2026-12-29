@@ -51,18 +51,36 @@ the reason for the rest.
 
 Read these against the diff, and edit them in this PR. Find the parts
 the diff touches with `grep -n` and read those by range; read a doc
-whole only when the PR restructures it:
+whole only when the PR restructures it. Each fact goes in one place, listed in
+[where a change goes](../../../docs/process.md#where-a-change-goes):
 
-- **`docs/plan.md`**: the milestone status, what ships, the tiers, and the
-  "Last checked" date. Bump it to today when you checked.
-- **`docs/architecture.md`**: layers, interfaces, commands, the project
-  layout.
-- **`README.md`**: the status line, and the commands shown.
+- **`README.md`**: the feature's item under "What works today", with what
+  isn't proven, and the commands shown.
+- **`docs/architecture.md`**: the feature's section. Also the layers,
+  interfaces, commands and project layout that the diff changes.
+- **`docs/plan.md`**: only when the plan itself changes, such as a milestone's
+  scope or a tier. Not what's built, and not the "Last checked" date, which is
+  `post-merge`'s.
 - **`docs/decisions/`**: a new record for any choice with trade-offs
-  (context, decision, evidence with dates, what's given up), added to
-  `docs/decisions/README.md`. Supersede old records, never rewrite them.
+  (context, decision, evidence with dates, what's given up), and a note in
+  each record it amends, as
+  [their README](../../../docs/decisions/README.md) says. Supersede old
+  records, never rewrite them.
 - **A settled design question**: close its `type:design` issue from the PR
   (`Closes #n`), and point it at the record.
+
+Then commit, and check the branch against every other open PR's:
+
+```sh
+git fetch -q origin
+for b in $(gh pr list --state open --json headRefName,isCrossRepository --jq '.[]|select(.isCrossRepository|not)|.headRefName'); do
+  out=$(git merge-tree --write-tree --name-only --no-messages HEAD "origin/$b") || echo "$b: $(echo "$out" | tail -n +2 | tr '\n' ' ')"
+done
+```
+
+It prints each branch that conflicts, and in which files. A conflict only in
+docs usually means that a fact isn't in its place: move it. Two PRs that change
+the same fact should conflict, since someone has to decide what's true.
 
 ## 4. Public-repo safety
 

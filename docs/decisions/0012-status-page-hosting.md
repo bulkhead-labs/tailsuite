@@ -20,6 +20,11 @@ and GitHub Pages can serve a folder on a branch directly.
 - **The page holds no plan text.** It renders `docs/plan.md` and
   `docs/decisions/README.md` beside it, and reads milestones, design
   questions and the latest commit live from the GitHub API.
+
+  **Amended by [0057](0057-docs-two-prs-can-change.md):** the page also builds
+  the list of decisions, from the files the GitHub API lists and each record's
+  own first lines.
+
 - **It shows where the plan and GitHub disagree:**
   - "not started" with closed issues;
   - "done" with open issues or an open milestone;
@@ -60,6 +65,10 @@ and GitHub Pages can serve a folder on a branch directly.
 - **GitHub's unauthenticated API limit is 60 requests an hour per IP.** A
   page load makes 3 calls, so about 20 loads an hour from one address, and
   fewer behind a shared NAT.
+
+  **Amended by [0057](0057-docs-two-prs-can-change.md):** 4 calls, so about 15
+  loads an hour.
+
 - **Checked by hand in Playwright Chromium:**
   - light, dark, and phone width with no horizontal scroll;
   - no console errors;

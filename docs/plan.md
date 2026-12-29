@@ -4,9 +4,9 @@
 progress.**
 
 This file is the plan of record. It changes in the pull request that changes
-the plan, not in every one, and is checked again after every merge
-([process](process.md)). If it disagrees with the code or the issues, it's a
-bug.
+the plan, not in every one
+([where a change goes](process.md#where-a-change-goes)), and is checked again
+after every merge. If it disagrees with the code or the issues, it's a bug.
 
 ## Goal
 

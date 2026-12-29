@@ -52,21 +52,25 @@ deleted that branch. Point it back before anything else:
     passed on a release built from it.
 
   When a milestone is Done, close the GitHub milestone too.
+- **"What ships" gives the scope and links to issues**, never what's built.
 - **"Current milestone"** at the top of `plan.md` is the lowest one that
   isn't Done.
 
 ## 3. The docs vs main
 
-Read each against the code on `main`:
+Read each against the code on `main`. Each fact has one place
+([where a change goes](../../../docs/process.md#where-a-change-goes)):
 
-- **`README.md`**: the status line; are the commands shown real yet, or
-  marked planned?
+- **`README.md`**: is the state of each item under "What works today" right?
+  After a release, "On `main`" becomes "In vX.Y.Z". Are the commands shown real
+  yet, or marked planned?
 - **`docs/architecture.md`**: do the layers, interfaces, commands and the
   project layout match the code?
-- **`docs/decisions/README.md`**: every record listed; statuses right.
+- **`docs/decisions/`**: does each record that a new one amends have its note?
 - **Open design questions**: every settled one has a record, and its issue
   is closed.
-- **Dates**: bump `plan.md`'s "Last checked" to today.
+- **Dates**: when step 5 opens a docs PR anyway, bump `plan.md`'s "Last
+  checked" to today in it. The date alone is no reason for a PR.
 
 ## 4. The status page
 
@@ -74,7 +78,7 @@ Read each against the code on `main`:
 - `gh api repos/bulkhead-labs/tailsuite/pages/builds/latest --jq '[.status, .commit] | @tsv'`:
   it must be `built` for the merge commit (Pages serves `docs/` from `main`).
 - Fetch https://bulkhead-labs.github.io/tailsuite/. Check that it loads and
-  shows the milestones and the plan.
+  shows the milestones, the plan and the list of decisions.
 
 ## 5. Fix the drift
 

@@ -33,13 +33,47 @@ not what was intended. Three things keep them that way:
 
 The [status page](https://bulkhead-labs.github.io/tailsuite/)
 (`docs/index.html`, served by GitHub Pages from `docs/` on `main`)
-renders `plan.md` and the decision index, and reads milestone progress
-and design questions live from GitHub, so it can't drift on its own.
+renders `plan.md`, lists the decision records from their own first lines,
+and reads milestone progress and design questions live from GitHub, so it
+can't drift on its own.
+
+### Where a change goes
+
+Two open pull requests must be able to change the docs without a conflict
+([0057](decisions/0057-docs-two-prs-can-change.md)). git reports one when both
+change the same line or neighbouring lines, or both add something at the same
+spot. So:
+
+1. **Each fact has one place.** What GitHub or a file already lists isn't
+   copied by hand.
+2. **Every planned feature has its place before anyone builds it.** The pull
+   request that builds it replaces "Not built yet" there.
+3. **An item or section starts with its name on a line of its own**, and a
+   blank line ends it.
+
+| Fact | Its place |
+|---|---|
+| What a milestone contains | Its row in [`plan.md`](plan.md#milestones), with links to its issues |
+| Whether an issue is done | GitHub |
+| Whether a feature works, and what isn't proven | Its item under [What works today](../README.md#what-works-today) in the README |
+| How it works | Its section in [`architecture.md`](architecture.md) |
+| Why, and what a run proved | Its [decision record](decisions/README.md) |
+| The user journey's steps | [`internal/journey/journey.go`](../internal/journey/journey.go) |
+| The checks on real Tailscale | [`.github/workflows/tailscale.yml`](../.github/workflows/tailscale.yml) |
+| When the plan was last checked | The top of `plan.md`; only a `post-merge` pull request changes it |
+
+- **The docs pull request that starts a milestone** gives every feature
+  planned in it an item in the README and a section in the architecture.
+- **A feature nobody planned** goes right after what it extends, never at the
+  end of a list, where the next one would go too.
+
+In CI, `tests/statuspage/layout.test.cjs` merges pairs of made-up feature
+branches that follow these rules.
 
 ## A pull request, start to finish
 
-Lint and unit tests (including the status page's Node-run plan tests,
-[0041](decisions/0041-status-page-plan-tests.md)), the release snapshot
+Lint and unit tests (including the Node tests of the status page and of the
+docs' layout, [0041](decisions/0041-status-page-plan-tests.md)), the release snapshot
 build and its artifact checks ([0045](decisions/0045-release-pipeline.md)),
 and the DCO sign-off check run on every push to a pull request
 ([0018](decisions/0018-go-toolchain-flake-ci.md),
@@ -47,9 +81,8 @@ and the DCO sign-off check run on every push to a pull request
 PRs and manual dispatch, `.github/workflows/journey.yml` runs integration
 on headscale, the built-artifact user journey, the Playwright UI smoke
 tier and the GitHub Action's own steps
-([0052](decisions/0052-the-github-action.md)) with no secrets; `.github/workflows/tailscale.yml` runs the real
-Tailscale journey/fixture recording, compiled-filter check and port and
-protocol forms ([0055](decisions/0055-port-and-protocol-forms.md)) nightly on
+([0052](decisions/0052-the-github-action.md)) with no secrets; `.github/workflows/tailscale.yml` runs the
+checks on real Tailscale nightly on
 `main`, and for a branch only in `branch-run` with the maintainer's
 approval each run (the branch job also runs the full `tailscale`-tagged
 engine integration suite, #110); `.github/workflows/cleanup.yml` deletes
@@ -138,9 +171,9 @@ build on another that hasn't merged yet:
   approval, and without it the maintainer may need to merge from the web.
 - **Fix a lower PR with a new commit.** The PRs above keep the same
   range, and merge with no push once it has, unless the fix conflicts
-  with one of them. git counts edits to neighbouring lines as a conflict,
-  as in the decision index, the plan's M1 list or the architecture's
-  status list; post-merge's `mergeable` check finds it. That PR then needs
+  with one of them. git counts edits to neighbouring lines as a conflict
+  ([where a change goes](#where-a-change-goes)); post-merge's `mergeable`
+  check finds it. That PR then needs
   a push and a fresh approval (or the standing bypass's checks): fix it
   with a signed-off merge of the branch below (`git merge --signoff`),
   which keeps the ranges above it, never a rebase. A rewrite of a lower
@@ -235,7 +268,8 @@ A choice with trade-offs gets a record in
 [`decisions/`](decisions/README.md): the context, the decision, the
 evidence, and what is given up. Prices, versions and vendor claims carry
 the date they were checked. A decision is changed by a new record that
-supersedes it, never by silently editing the old one.
+supersedes it, never by silently editing the old one. How to add a record,
+and how to amend one, is in [their README](decisions/README.md).
 
 ## What never goes in this repo
 

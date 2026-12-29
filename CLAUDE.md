@@ -29,9 +29,10 @@ are in [`docs/decisions/`](docs/decisions/README.md).
 4. **All work is a GitHub issue** in this repo
    ([0010](docs/decisions/0010-public-tracking-in-issues.md)), with a
    `type:` and `area:` label, and on a milestone when it belongs to one.
-5. **The docs stay true.** The PR that changes behaviour updates
-   `docs/plan.md`, `docs/architecture.md`, the README and the decision
-   records. A choice with trade-offs gets a new decision record, dated, with
+5. **The docs stay true.** The PR that changes behaviour updates the
+   README, `docs/architecture.md` and the decision records, each fact in
+   [its one place](docs/process.md#where-a-change-goes), and
+   `docs/plan.md` when the plan itself changes. A choice with trade-offs gets a new decision record, dated, with
    its evidence; versions, prices and vendor claims carry the date they were
    checked.
 6. **Every PR:**

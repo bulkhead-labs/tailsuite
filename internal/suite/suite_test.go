@@ -397,6 +397,41 @@ func TestWarnings(t *testing.T) {
 			t.Errorf("warnings with another implicit default engine = %v", w)
 		}
 	})
+	// A name nobody can tell isn't the engine's doing, and another engine
+	// wouldn't prove it (0056).
+	t.Run("a name nobody can tell warns whatever the engines are", func(t *testing.T) {
+		tst := byName(t, planned, "engineers reach the web tier")
+		two := Planned{Test: tst.Test, AllLabels: tst.AllLabels, Pairs: []PlannedPair{{}, {}}}
+		refuse := func(i int, c engine.Capability) {
+			two.Pairs[i].Needs = Needs{Refused: []string{"synthetic"}, Refusals: []Refusal{{Capability: c}}}
+		}
+		one := project.Lab{Profiles: map[string]project.Profile{"pr": {Engine: "headscale"}}}
+		both := project.Lab{Profiles: map[string]project.Profile{"nightly": {Engine: "tailscale"}}}
+		for _, c := range []struct {
+			caps      [2]engine.Capability
+			lab       project.Lab
+			want, not string
+		}{
+			{[2]engine.Capability{UnclearName, UnclearName}, one, "tailsuite can't tell who it, or a rule it depends on, is about", "headscale"},
+			{[2]engine.Capability{UnclearName, UnclearName}, both, "tailsuite can't tell who it, or a rule it depends on, is about", "headscale"},
+			{[2]engine.Capability{UnclearName, engine.IPSets}, one, "or for a name tailsuite can't tell", "refuses it"},
+			{[2]engine.Capability{UnclearName, engine.IPSets}, both, "", ""},
+			{[2]engine.Capability{engine.IPSets, engine.IPSets}, one, "every profile's engine (headscale) refuses it", "a name"},
+		} {
+			refuse(0, c.caps[0])
+			refuse(1, c.caps[1])
+			w := strings.Join(Warnings([]Planned{two}, c.lab, "headscale"), "; ")
+			if (w == "") != (c.want == "") || !strings.Contains(w, c.want) || c.not != "" && strings.Contains(w, c.not) {
+				t.Errorf("%v: %q, want %q and not %q", c.caps, w, c.want, c.not)
+			}
+		}
+		// The control: one pair that runs, and no warning.
+		refuse(0, UnclearName)
+		two.Pairs[1].Needs = Needs{}
+		if w := Warnings([]Planned{two}, one, "headscale"); len(w) != 0 {
+			t.Errorf("a test with a pair that runs warns: %v", w)
+		}
+	})
 }
 
 func TestNeedsOverApproximate(t *testing.T) {
@@ -440,7 +475,8 @@ func TestNeedsRefuseWhatTheLoweringChanged(t *testing.T) {
 		t.Errorf("%+v", n)
 	}
 	// The same reason as fields, for the UI.
-	if len(n.Refusals) != 1 || n.Refusals[0].Rule != low.Changes[0].Pointer || n.Refusals[0].Change != "leaves out" || n.Refusals[0].Engine != low.Engine {
+	if len(n.Refusals) != 1 || n.Refusals[0].Rule != low.Changes[0].Pointer || n.Refusals[0].Change != "leaves out" ||
+		n.Refusals[0].Capability != UnclearName || n.Refusals[0].Engine != "" || !strings.HasPrefix(n.Refusals[0].Reason, "names autogroup:admin, and lab.yaml doesn't list every user's roles") {
 		t.Errorf("refusals = %+v", n.Refusals)
 	}
 	// A pair the removed rule can't touch still runs.
@@ -744,6 +780,7 @@ func TestATestNeverCoversFewerDevicesThanItNames(t *testing.T) {
 		"user:*@example.com": "Tailscale reads it as the tailnet's members in that domain",
 		"group:case":         "it differs only in case from alice@example.com",
 		"fd7a:115c:a1e0::1":  "the lab's probes are IPv4",
+		"autogroup:Member":   "it isn't a form tailsuite can read",
 	} {
 		var le *LoadError
 		if _, err := plan(id, "server", SourceTests, nil); !errors.As(err, &le) || !strings.Contains(err.Error(), "from "+id+": names no device for sure") || !strings.Contains(err.Error(), why) {

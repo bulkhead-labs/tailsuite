@@ -122,7 +122,7 @@ func TestBaselineOnTheTemplates(t *testing.T) {
 			"No nodeAttrs entry allows Funnel.",
 		}},
 		"startup": {loadTemplate(t, "startup", nil), startupPaths, BaselineRefused, Clean, Clean, PathSummary{Open: 1, Expected: 1, Closed: 62, Refused: 21}, []string{
-			"Can't tell whether every admin port is closed: of the 84 paths to one, 21 can't be judged on this engine (REFUSED). 62 are closed. 1 is open, as your tests expect.",
+			"Can't tell whether every admin port is closed: of the 84 paths to one, 21 can't be judged (REFUSED). 62 are closed. 1 is open, as your tests expect.",
 			"No grant or accepting acl has * or autogroup:danger-all as a source. One can still cover every device another way, such as by an address range, and so can several together.",
 			"No nodeAttrs entry allows Funnel.",
 		}},
@@ -275,6 +275,10 @@ func TestBaselineWildcard(t *testing.T) {
 		// the same path, and that proves nothing of the first.
 		"left out, with a posture": {leftOut(`{"src": ["*"], "dst": ["ipset:office", "tag:db"], "ip": ["5432"], "srcPosture": ["posture:mac"]}, {"src": ["100.64.0.0/10"], "dst": ["tag:db"], "ip": ["5432"]}`),
 			toDB(""), BaselineRefused, "engine", false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
+		// Left out because nobody can tell who a role names isn't the engine's
+		// doing (0056). The lab's owner isn't listed as an admin.
+		"an unclear role": {grant(`{"src": ["*"], "dst": ["autogroup:admin", "tag:db"], "ip": ["5432"]}, {"src": ["100.64.0.0/10"], "dst": ["tag:db"], "ip": ["5432"]}`),
+			toDB(""), BaselineRefused, "unclear-name", false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
 		"left out, and allow-all in the file": {leftOut(`{"src": ["*"], "dst": ["*", "ipset:office"], "ip": ["*"]}, {"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}`),
 			everything, BaselineRefused, "engine", false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
 		"left out, beside one that isn't": {leftOut(`{"src": ["*"], "dst": ["ipset:office", "tag:db"], "ip": ["5432"]}, {"src": ["*"], "dst": ["tag:db"], "ip": ["5432"]}`),
@@ -282,6 +286,11 @@ func TestBaselineWildcard(t *testing.T) {
 				"Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
 	} {
 		p := loadTemplate(t, "wide-open", c.edit)
+		if name == "an unclear role" {
+			for i := range p.Tailnet.Users {
+				p.Tailnet.Users[i].Roles = []string{"owner"}
+			}
+		}
 		run := newPackRun(t, p, headscale.Name, suite.Options{}, c.open)
 		got := checkOf(t, run.run(t), "wildcard-sources")
 		if got.Result != c.result || got.Cause != c.cause || got.AllowAll != c.allowAll || got.Title != c.title {

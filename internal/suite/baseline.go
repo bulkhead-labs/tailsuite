@@ -68,6 +68,8 @@ type BaselineRule struct {
 	// "". The lab then never holds it, so no traffic can speak for it, and it
 	// has no targets: another rule may open the same paths.
 	LeftOut string
+	// LeftOutCause is the cause code for it: engine, or unclear-name.
+	LeftOutCause string
 	// Cause and Reason say what of the rule no path stands for: ports, null,
 	// no-device, no-listener or no-probe. They're empty when every destination has a
 	// target.
@@ -272,7 +274,7 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 		problem(r.Cause, "it has a null where a value belongs")
 		return out
 	}
-	if out.LeftOut = b.pl.whyLeftOut(r.Rule); out.LeftOut != "" {
+	if out.LeftOut, out.LeftOutCause = b.pl.whyLeftOut(r.Rule); out.LeftOut != "" {
 		return out
 	}
 	open := map[string][]policy.Opening{} // by device

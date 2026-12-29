@@ -422,18 +422,41 @@ func TestLowerNeverCallsAnOddLoginExact(t *testing.T) {
 		if l.Refused() {
 			t.Fatalf("%q in a rule refuses the run: %+v", id, l.Refusals)
 		}
-		if why := reason(l, id); !strings.Contains(why, "nobody can say whose devices it names") {
+		if why := reason(l, id); !strings.Contains(why, "nobody can say whose devices it names") || policy.LoginShaped(id) && strings.Contains(why, "isn't a login") {
 			t.Errorf("%q: %s", id, why)
 		}
 		if why := reason(l, "bob@example.com"); !strings.Contains(why, "every user becomes one tag") {
 			t.Errorf("a plain login: %s", why)
 		}
 		l = lower(t, `{"groups": {"group:eng": ["bob@example.com", "`+id+`"]}, "grants": [{"src": ["group:eng"], "dst": ["*"], "ip": ["*"]}]}`)
+		if policy.LoginShaped(id) {
+			// lab.yaml takes it as a login, so it doesn't stop the run.
+			if l.Refused() || !strings.Contains(reason(l, "group:eng"), "nobody can say whose devices it names") {
+				t.Errorf("%q in a group: %+v %+v", id, l.Refusals, l.Rewrites)
+			}
+			continue
+		}
 		if !l.Refused() || l.Refusals[0].Pointer != "/groups/group:eng" || !strings.Contains(l.Refusals[0].Reason, id) {
 			t.Errorf("%q in a group: %+v", id, l.Refusals)
 		}
 	}
 	if l := lower(t, `{"groups": {"group:eng": ["bob@example.com", "alice@github"]}, "grants": [{"src": ["group:eng"], "dst": ["*"], "ip": ["*"]}]}`); l.Refused() {
 		t.Errorf("a group of plain logins: %+v", l.Refusals)
+	} else if why := reason(l, "group:eng"); !strings.Contains(why, "a group becomes the tags of its member users") {
+		t.Errorf("a group of plain logins: %s", why)
+	}
+	// So is a group whose name could be another's.
+	if l := lower(t, `{"groups": {"group:eng ": ["bob@example.com"]}, "grants": [{"src": ["group:eng "], "dst": ["*"], "ip": ["*"]}]}`); l.Refused() || !strings.Contains(reason(l, "group:eng "), "nobody can say whose devices it names") {
+		t.Errorf("a group with a space in its name: %+v %+v", l.Refusals, l.Rewrites)
+	}
+	// A login lab.yaml has is that user's, whatever a guest's login looks like.
+	guest := model.Tailnet{Users: []model.User{{Login: "alice#ext#@example.com"}}}
+	var err error
+	if guest.Policy, err = policy.Parse([]byte(`{"groups": {"group:eng": ["alice#ext#@example.com"]}, "grants": [{"src": ["group:eng", "alice#ext#@example.com"], "dst": ["*"], "ip": ["*"]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	l, err := Lower(guest)
+	if err != nil || l.Refused() || !strings.Contains(reason(l, "alice#ext#@example.com"), "every user becomes one tag") || !strings.Contains(reason(l, "group:eng"), "a group becomes") {
+		t.Errorf("a login lab.yaml has: %+v, %v", l, err)
 	}
 }

@@ -405,7 +405,7 @@ func (l *lowerer) rewriteList(base string, rl ruleList) ([]string, bool) {
 			tag := TagForUser(name)
 			changed = true
 			out = append(out, tag+suffix)
-			l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: name, Now: tag, Reason: userReason(name)})
+			l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: name, Now: tag, Reason: l.userReason(name)})
 		case policy.Group:
 			tags, ok := l.expandGroup(name)
 			if !ok {
@@ -417,7 +417,7 @@ func (l *lowerer) rewriteList(base string, rl ruleList) ([]string, bool) {
 				out = append(out, tag+suffix)
 			}
 			l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: name, Now: strings.Join(tags, ", "),
-				Reason: "API-only tailnets have no groups; a group becomes the tags of its member users (#6)"})
+				Reason: l.groupReason(name)})
 		default:
 			out = append(out, v)
 		}
@@ -425,13 +425,25 @@ func (l *lowerer) rewriteList(base string, rl ruleList) ([]string, bool) {
 	return out, changed
 }
 
-// userReason is why a login became a tag. One that isn't a plain login could
-// be anybody, so its tag only holds its place, and is never called exact.
-func userReason(login string) string {
-	if policy.PlainLogin(login) {
+// placeholder is why a rewrite isn't exact: the pairs the name could touch
+// are REFUSED by the planner.
+const placeholder = "this only holds its place, and a test it could touch is REFUSED (0056)"
+
+// userReason is why a login became a tag. One that can't be read as one
+// person's could be anybody, so its tag is never called exact.
+func (l *lowerer) userReason(login string) string {
+	if l.model.OneLogin(login) {
 		return "API-only tailnets have no users; every user becomes one tag (#6)"
 	}
-	return "it isn't a login as Tailscale's docs write one, so nobody can say whose devices it names: this tag only holds its place, and a test it could touch is REFUSED (0056)"
+	return "tailsuite can't read it as one person's login, so nobody can say whose devices it names: " + placeholder
+}
+
+// groupReason is the same for a group.
+func (l *lowerer) groupReason(name string) string {
+	if policy.PlainGroup(name) && !slices.ContainsFunc(l.p.Groups[name], func(m string) bool { return !l.model.OneLogin(m) }) {
+		return "API-only tailnets have no groups; a group becomes the tags of its member users (#6)"
+	}
+	return "tailsuite can't read its name or one of its members exactly, so nobody can say whose devices it names: " + placeholder
 }
 
 // checkGroups refuses nested or unresolvable groups and user references
@@ -491,7 +503,7 @@ func (l *lowerer) expandGroup(name string) ([]string, bool) {
 	for _, m := range members {
 		switch policy.KindOf(m, l.p.Hosts) {
 		case policy.User:
-			if !policy.PlainLogin(m) {
+			if !policy.LoginShaped(m) {
 				return refuse("the group " + name + " contains " + m + ", which isn't a login as Tailscale's docs write one, so it can't be lowered to a tag; write the login in full, such as alice@example.com")
 			}
 			t := TagForUser(m)
@@ -711,7 +723,7 @@ func (l *lowerer) autoApprovers() {
 				tag := TagForUser(v)
 				out = append(out, tag)
 				changed = true
-				l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: v, Now: tag, Reason: userReason(v)})
+				l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: v, Now: tag, Reason: l.userReason(v)})
 			case policy.Group:
 				tags, ok := l.expandGroup(v)
 				if !ok {
@@ -719,7 +731,7 @@ func (l *lowerer) autoApprovers() {
 				}
 				out = append(out, tags...)
 				changed = true
-				l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: v, Now: strings.Join(tags, ", "), Reason: "API-only tailnets have no groups; a group becomes the tags of its member users (#6)"})
+				l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: v, Now: strings.Join(tags, ", "), Reason: l.groupReason(v)})
 			case policy.Autogroup:
 				if roleAutogroups[v] != "" || v == "autogroup:member" || v == "autogroup:self" || v == "autogroup:tagged" {
 					l.refuse(engine.RoleAutogroups, ptr, "route approvers name "+v+", which needs human users in an API-only tailnet")

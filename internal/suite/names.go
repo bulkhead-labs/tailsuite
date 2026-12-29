@@ -2,6 +2,7 @@ package suite
 
 import (
 	"fmt"
+	"maps"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -23,7 +24,7 @@ const (
 )
 
 // The spellings of a tag, and of a name in hosts, that are read exactly. A
-// login's is policy.PlainLogin.
+// login's is model.Tailnet.OneLogin, and a group's policy.PlainGroup.
 var (
 	exactTag  = regexp.MustCompile(`^tag:[A-Za-z0-9][A-Za-z0-9-]*$`)
 	exactHost = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -129,7 +130,7 @@ func (r *Resolver) names(id string, side Side, d model.Device) reading {
 	if r.t.Policy != nil {
 		pol = r.t.Policy.Policy
 	}
-	if _, ok := pol.Hosts[id]; ok && (!exactHost.MatchString(id) || policy.KindOf(id, nil) != policy.Other) {
+	if _, ok := pol.Hosts[id]; ok && oddHost(id) {
 		return cantTell("the policy's hosts define a host with that name, and it could be read as something else. Rename the host")
 	}
 	switch policy.KindOf(id, pol.Hosts) {
@@ -147,7 +148,7 @@ func (r *Resolver) names(id string, side Side, d model.Device) reading {
 		}
 		return surely(false)
 	case policy.User:
-		return namesUser(id, d)
+		return r.namesUser(id, d)
 	case policy.Group:
 		return r.inGroup(id, d)
 	case policy.Autogroup:
@@ -175,9 +176,12 @@ func (r *Resolver) names(id string, side Side, d model.Device) reading {
 		if r.misread("hosts") {
 			return cantTell("the policy's hosts section has a key written twice, or one tailsuite doesn't know")
 		}
+		if other, ok := lookalike(pol.Hosts, id); ok {
+			return alsoDefined(other)
+		}
 		a := r.namesAddress(pol.Hosts[id], d)
 		if a.Naming == MayName {
-			a.why = fmt.Sprintf("the policy's hosts say it's %q. %s", pol.Hosts[id], capFirst(a.why))
+			a.why = fmt.Sprintf("the policy's hosts say it's %q, and %s", pol.Hosts[id], a.why)
 		}
 		return a
 	case policy.Address:
@@ -187,6 +191,11 @@ func (r *Resolver) names(id string, side Side, d model.Device) reading {
 		return cantTell("the entry is empty or null, and Tailscale's docs give that no meaning. Name the devices, or remove it")
 	}
 	return unknownForm()
+}
+
+// oddHost says whether a host's name could be read as something else.
+func oddHost(name string) bool {
+	return !exactHost.MatchString(name) || policy.KindOf(name, nil) != policy.Other
 }
 
 // capFirst starts a sentence.
@@ -203,17 +212,38 @@ func onlyCase(have string) reading {
 	return cantTell("it differs only in case from %s, and Tailscale's docs don't say whether Tailscale tells them apart. Spell both the same way", have)
 }
 
+// lookalike finds another name a section defines that differs from id only in
+// case, or in the spaces around it.
+func lookalike[V any](defined map[string]V, id string) (string, bool) {
+	for _, k := range slices.Sorted(maps.Keys(defined)) {
+		if k != id && strings.EqualFold(strings.TrimSpace(k), strings.TrimSpace(id)) {
+			return k, true
+		}
+	}
+	return "", false
+}
+
+func alsoDefined(other string) reading {
+	return cantTell("the policy also defines %q, which differs only in case or spaces, and Tailscale's docs don't say whether Tailscale tells them apart. Rename one", other)
+}
+
 // namesUser reads a login. A device with tags is nobody's, whoever added it.
-func namesUser(id string, d model.Device) reading {
+// One that lab.yaml would take is never said not to be a login.
+func (r *Resolver) namesUser(id string, d model.Device) reading {
 	switch {
 	case everyLogin.MatchString(id):
 		return cantTell("Tailscale reads it as the tailnet's members in that domain, and lab.yaml doesn't say who they are. Name the people, or a group of them")
-	case !policy.PlainLogin(id) && (len(d.Tags) > 0 || id != d.User || strings.ContainsAny(id, ":*[] \t\r\n")):
-		return cantTell("it isn't a login as Tailscale's docs write one, such as alice@example.com, alice@github or alice@passkey. Write the login in full")
-	case len(d.Tags) > 0:
-		return surely(false)
+	case r.t.OneLogin(id):
+		if len(d.Tags) > 0 {
+			return surely(false)
+		}
+		return sameLogin(id, d.User)
+	case policy.OneWayLogin(id):
+		return cantTell("it has a character that no login in Tailscale's docs has, and lab.yaml has no such user. If it's one person's login, list it under users: in lab.yaml")
+	case policy.LoginShaped(id):
+		return cantTell("part of it could be read as something other than a login, as a * or a port could. Name the devices by tag or address, or write another login")
 	}
-	return sameLogin(id, d.User)
+	return cantTell("it isn't a login as Tailscale's docs write one, such as alice@example.com, alice@github or alice@passkey. Write the login in full")
 }
 
 // sameLogin says whether a login is a user's in lab.yaml. Two that differ
@@ -234,7 +264,7 @@ func sameUser(a, b model.Device) reading {
 	return sameLogin(a.User, b.User)
 }
 
-// inGroup reads a group whose members are all plain logins. Another member
+// inGroup reads a group. Each member should be one person's login: another
 // that isn't one could be anybody, but doesn't hide the ones that are.
 func (r *Resolver) inGroup(id string, d model.Device) reading {
 	var members []string
@@ -247,8 +277,13 @@ func (r *Resolver) inGroup(id string, d model.Device) reading {
 		return cantTell("its name has an @ in it, so it could be read as a login. Rename the group")
 	case !ok || members == nil: // null
 		return cantTell("the policy doesn't define it, so tailsuite can't tell who is in it. Define it in groups, or name the people")
+	case !policy.PlainGroup(id):
+		return cantTell("its name has a character, such as a space, that tailsuite can't be sure Tailscale reads the same way. Rename the group with letters, digits, dots, hyphens and underscores")
 	case r.misread("groups"):
 		return cantTell("the policy's groups section has a key written twice, or one tailsuite doesn't know")
+	}
+	if other, ok := lookalike(r.t.Policy.Policy.Groups, id); ok {
+		return alsoDefined(other)
 	}
 	out := surely(false)
 	for _, m := range members {
@@ -257,7 +292,7 @@ func (r *Resolver) inGroup(id string, d model.Device) reading {
 		case m == "":
 			in = cantTell("the entry is empty or null, and Tailscale's docs give that no meaning. Name the person, or remove it")
 		case policy.KindOf(m, nil) == policy.User:
-			in = namesUser(m, d)
+			in = r.namesUser(m, d)
 		}
 		if in.Naming == Names {
 			return in

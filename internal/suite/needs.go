@@ -33,7 +33,9 @@ type Needs struct {
 
 // Refusal is one reason a pair is REFUSED.
 type Refusal struct {
-	Engine     string            `json:"engine"`
+	// Engine is the engine that can't do it. It's empty with UnclearName,
+	// which no engine could prove.
+	Engine     string            `json:"engine,omitempty"`
 	Capability engine.Capability `json:"capability"`
 	// Rule is the place in the policy the reason comes from, as a pointer
 	// such as /grants/2 or /defaultSrcPosture, or "" when it's the test's
@@ -49,9 +51,30 @@ type Refusal struct {
 }
 
 // UnclearName is the capability a pair is REFUSED for when a name could be
-// one of its devices and tailsuite can't tell (decision 0056). No engine
-// supports it, so it's in no engine's table.
-const UnclearName engine.Capability = "unclear-name"
+// one of its devices and tailsuite can't tell (decision 0056).
+const UnclearName = engine.UnclearName
+
+// Why a pair is REFUSED, as a cause code in the results.
+const (
+	// CauseEngine: the engine can't do something the pair depends on. A name
+	// may be unclear too.
+	CauseEngine = "engine"
+	// CauseUnclearName: only that a name can't be told, on any engine.
+	CauseUnclearName = string(UnclearName)
+)
+
+// Cause is why the pair is REFUSED.
+func (n Needs) Cause() string {
+	if len(n.Refusals) > 0 && !slices.ContainsFunc(n.Refusals, func(r Refusal) bool { return r.Capability != UnclearName }) {
+		return CauseUnclearName
+	}
+	return CauseEngine
+}
+
+// unclear says whether a name is among the reasons.
+func (n Needs) unclear() bool {
+	return slices.ContainsFunc(n.Refusals, func(r Refusal) bool { return r.Capability == UnclearName })
+}
 
 var (
 	tailnetV4 = netip.MustParsePrefix("100.64.0.0/10")
@@ -166,9 +189,25 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 				add(c, why, r.pointer())
 			}
 			u := unread{rule: r}
-			for _, s := range []reading{src, dst} {
-				if s.Naming == MayName {
-					u.why = append(u.why, s.why)
+			for _, s := range []struct {
+				reading
+				entries
+				side   Side
+				device string
+			}{{src, r.src, AsSource, p.From}, {dst, r.dst, AsDestination, p.To}} {
+				why := s.why
+				if s.Naming != MayName {
+					why = pl.unknownForm(s.entries, s.side, s.device)
+				}
+				if why != "" {
+					u.why = append(u.why, why)
+				}
+			}
+			for _, v := range r.via {
+				c, ok := pl.entryNeed(v, AsDestination)
+				if ok && c == UnclearName || strings.HasPrefix(v, "tag:") && !exactTag.MatchString(v) {
+					u.why = append(u.why, fmt.Sprintf("routes via %s, and tailsuite can't tell what that is: %s", quoteOdd(v), unknownForm().why))
+					break
 				}
 			}
 			if len(u.why) > 0 {
@@ -192,6 +231,15 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 	var touched []string
 	for _, c := range pl.low.Changes {
 		if pl.changeTouches(c, p) {
+			if c.Capability == UnclearName {
+				// The name's own reason, below, says more.
+				if !slices.ContainsFunc(unclear, func(u unread) bool { return pl.filePointer(u.rule.pointer()) == c.Pointer }) {
+					n.OpenProvable = n.OpenProvable && pl.leftOutAt[c.Pointer]
+					n.Refused = append(n.Refused, pl.changed(c))
+					n.Refusals = append(n.Refusals, Refusal{Capability: UnclearName, Rule: c.Pointer, Change: verb(c.Kind), Reason: strings.TrimPrefix(c.Reason, "it ")})
+				}
+				continue
+			}
 			touched = append(touched, c.Pointer)
 			if c.Kind != engine.Removed || !pl.leftOutAt[c.Pointer] {
 				n.OpenProvable = false
@@ -225,7 +273,7 @@ func (pl *Planner) refuseUnclear(n *Needs, rule, why string) {
 		said = "rule " + rule + " " + why
 	}
 	n.Refused = append(n.Refused, said)
-	n.Refusals = append(n.Refusals, Refusal{Engine: pl.low.Engine, Capability: UnclearName, Rule: rule, Reason: why})
+	n.Refusals = append(n.Refusals, Refusal{Capability: UnclearName, Rule: rule, Reason: why})
 }
 
 // changed says what the engine's copy of the policy does to a rule, and why.
@@ -234,13 +282,17 @@ func (pl *Planner) changed(c engine.Change) string {
 }
 
 // whyLeftOut is why the engine's copy leaves out a whole rule, given by its
-// pointer in the file's own spelling, or "" when the lab holds it.
-func (pl *Planner) whyLeftOut(at string) string {
+// pointer in the file's own spelling, and the cause code for it. Both are ""
+// when the lab holds it.
+func (pl *Planner) whyLeftOut(at string) (why, cause string) {
 	if !pl.leftOutAt[at] {
-		return ""
+		return "", ""
 	}
 	i := slices.IndexFunc(pl.low.Changes, func(c engine.Change) bool { return c.Kind == engine.Removed && c.Pointer == at })
-	return pl.changed(pl.low.Changes[i])
+	if cause = CauseEngine; pl.low.Changes[i].Capability == UnclearName {
+		cause = CauseUnclearName
+	}
+	return pl.changed(pl.low.Changes[i]), cause
 }
 
 func verb(k engine.ChangeKind) string {
@@ -314,11 +366,16 @@ func (pl *Planner) ruleNeeds(r rule) map[engine.Capability]string {
 	if r.section == "ssh" {
 		out[engine.SSH] = "SSH rule " + where
 	}
-	for _, e := range slices.Concat(r.src.names, r.dst.names, r.via) {
-		if c, ok := pl.entryNeed(e); ok {
-			out[c] = fmt.Sprintf("rule %s names %s", where, e)
+	need := func(names []string, side Side) {
+		for _, e := range names {
+			// An unclear name isn't something an engine lacks.
+			if c, ok := pl.entryNeed(e, side); ok && c != UnclearName {
+				out[c] = fmt.Sprintf("rule %s names %s", where, e)
+			}
 		}
 	}
+	need(r.src.names, AsSource)
+	need(slices.Concat(r.dst.names, r.via), AsDestination)
 	if len(r.via) > 0 {
 		out[engine.Routing] = fmt.Sprintf("rule %s routes via %s", where, strings.Join(r.via, ", "))
 	}
@@ -338,8 +395,9 @@ func (pl *Planner) hosts() map[string]string {
 	return pl.t.Policy.Policy.Hosts
 }
 
-// entryNeed is the capability one rule entry needs, beyond the basics.
-func (pl *Planner) entryNeed(e string) (engine.Capability, bool) {
+// entryNeed is the capability one rule entry needs, beyond the basics. It's
+// UnclearName for a form that has no meaning on that side of a rule.
+func (pl *Planner) entryNeed(e string, side Side) (engine.Capability, bool) {
 	switch policy.KindOf(e, pl.hosts()) {
 	case policy.User, policy.Group:
 		return engine.UsersGroups, true
@@ -347,6 +405,8 @@ func (pl *Planner) entryNeed(e string) (engine.Capability, bool) {
 		return engine.IPSets, true
 	case policy.Autogroup:
 		switch {
+		case (e == "autogroup:self" || e == "autogroup:internet") && side == AsSource:
+			return UnclearName, true
 		case e == "autogroup:member" || e == "autogroup:self":
 			return engine.AutogroupMember, true
 		case e == "autogroup:tagged":
@@ -357,17 +417,22 @@ func (pl *Planner) entryNeed(e string) (engine.Capability, bool) {
 			return engine.Routing, true
 		case roleOf[e] != "":
 			return engine.RoleAutogroups, true
-		default:
+		case e == "autogroup:danger-all" && side == AsSource:
 			return engine.Capability("autogroup " + e), true // no row: refused everywhere
+		default:
+			return UnclearName, true
 		}
 	case policy.Host:
+		if oddHost(e) {
+			return UnclearName, true
+		}
 		return pl.addressNeed(pl.hosts()[e])
 	case policy.Address:
 		return pl.addressNeed(e)
 	case policy.Wildcard, policy.Tag:
 		return "", false
 	default:
-		return engine.Capability("selector " + e), true // unknown: no row, so refused
+		return UnclearName, true
 	}
 }
 
@@ -380,8 +445,8 @@ func (pl *Planner) addressNeed(a string) (engine.Capability, bool) {
 			p, ok = asPrefix(lo)
 		}
 	}
-	if !ok {
-		return engine.Capability("selector " + a), true
+	if !ok || strings.Contains(a, "%") || p.Overlaps(mappedV4) && p.Bits() >= mappedV4.Bits() {
+		return UnclearName, true
 	}
 	if p.Overlaps(tailnetV4) || p.Overlaps(tailnetV6) {
 		return "", false
@@ -402,16 +467,39 @@ func (pl *Planner) side(e entries, side Side, device string) reading {
 		who := map[Side]string{AsSource: "who it's for", AsDestination: "what it's to"}[side]
 		out = cantTell("has no %s, or a null one, and Tailscale's docs give that no meaning. Say %s, or remove the rule", e.missing, who)
 	}
-	as := map[Side]string{AsSource: "a source", AsDestination: "a destination"}[side]
 	for _, id := range e.names {
 		switch in := pl.r.names(id, side, d); {
 		case in.Naming == Names:
 			return in
 		case in.Naming == MayName && out.Naming == NamesNot:
-			out = cantTell("%s", whether(fmt.Sprintf("names %s as %s", quoteOdd(id), as), device, in.why))
+			out = cantTell("%s", whether(namesAs(id, side), device, in.why))
 		}
 	}
 	return out
+}
+
+// unknownForm says why an entry on one side of a rule has no meaning tailsuite
+// knows, for the first that hasn't, or "". It refuses a pair that another
+// entry surely names too, since nobody knows what the engine makes of it.
+func (pl *Planner) unknownForm(e entries, side Side, device string) string {
+	d, ok := pl.t.Device(device)
+	if !ok {
+		return ""
+	}
+	for _, id := range e.names {
+		if c, ok := pl.entryNeed(id, side); !ok || c != UnclearName {
+			continue
+		}
+		if in := pl.r.names(id, side, d); in.Naming == MayName {
+			return whether(namesAs(id, side), device, in.why)
+		}
+	}
+	return ""
+}
+
+// namesAs says that a rule has an entry on one side.
+func namesAs(id string, side Side) string {
+	return fmt.Sprintf("names %s as %s", quoteOdd(id), map[Side]string{AsSource: "a source", AsDestination: "a destination"}[side])
 }
 
 // quoteOdd puts quotes around a name that a sentence would hide the end of.

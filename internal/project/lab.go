@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 )
 
 // LabVersion is the lab.yaml version this tailsuite reads.
@@ -107,7 +109,6 @@ var (
 
 	dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	version  = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
-	login    = regexp.MustCompile(`^[^@:\s]+@[^@\s]+$`) // not group:… or tag:…
 	tagName  = regexp.MustCompile(`^tag:[A-Za-z0-9][A-Za-z0-9-]*$`)
 	cgnat    = netip.MustParsePrefix("100.64.0.0/10")
 )
@@ -143,7 +144,7 @@ func (lab Lab) check() error {
 		if !dnsLabel.MatchString(name) {
 			bad("device %q: a name is a MagicDNS label: lower-case letters, digits and hyphens", name)
 		}
-		if d.User != "" && !login.MatchString(d.User) {
+		if d.User != "" && !policy.LoginShaped(d.User) {
 			bad("device %s: user %q isn't a login, such as alice@example.com", name, d.User)
 		}
 		if d.OS != "" && !slices.Contains(osNames, d.OS) {
@@ -180,7 +181,7 @@ func (lab Lab) check() error {
 		}
 	}
 	for _, name := range sortedKeys(lab.Users) {
-		if !login.MatchString(name) {
+		if !policy.LoginShaped(name) {
 			bad("user %q isn't a login, such as alice@example.com", name)
 		}
 		seen := map[string]bool{}

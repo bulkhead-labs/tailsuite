@@ -244,7 +244,7 @@ function Legend() {
   return html`<dl class="legend">
     <div><dt><${Stamp} v="held" /></dt><dd>Real traffic did what the intent says. A block also needs proof the target was up. <${Cli} w="PASS" /></dd></div>
     <div><dt><${Stamp} v="failed" /></dt><dd>Real traffic did the opposite. <${Cli} w="FAIL" /></dd></div>
-    <div><dt><${Stamp} v="untested" /></dt><dd>Never counts as held: the lab couldn't set it up or prove it (<${Cli} w="UNKNOWN" />), the engine can't do it (<${Cli} w="REFUSED" />), or a filter left it out (<${Cli} w="skipped" />).</dd></div>
+    <div><dt><${Stamp} v="untested" /></dt><dd>Never counts as held: the lab couldn't set it up or prove it (<${Cli} w="UNKNOWN" />), the lab can't do it or a name in it isn't clear (<${Cli} w="REFUSED" />), or a filter left it out (<${Cli} w="skipped" />).</dd></div>
   </dl>`;
 }
 

@@ -271,7 +271,7 @@ func TestLowerRoleAutogroupsInRules(t *testing.T) {
 	t.Run("a user without roles", func(t *testing.T) {
 		l := lower(t, src, alice, model.User{Login: "dave@example.com"})
 		ch := changes(l)
-		if ch["/grants/0"].Capability != engine.RoleAutogroups || ch["/acls/0"].Capability != engine.RoleAutogroups {
+		if ch["/grants/0"].Capability != engine.UnclearName || ch["/acls/0"].Capability != engine.UnclearName {
 			t.Fatalf("changes %+v", l.Changes)
 		}
 		if p := typed(t, l.Policy); len(p.Grants) != 1 || len(p.ACLs) != 0 {
@@ -283,7 +283,7 @@ func TestLowerRoleAutogroupsInRules(t *testing.T) {
 	})
 	t.Run("an owner who isn't an admin", func(t *testing.T) {
 		l := lower(t, src, alice, model.User{Login: "olga@example.com", Roles: []string{"owner"}}, carol)
-		if changes(l)["/grants/0"].Capability != engine.RoleAutogroups {
+		if changes(l)["/grants/0"].Capability != engine.UnclearName {
 			t.Fatalf("autogroup:admin with an owner lowered: %+v", l.Rewrites)
 		}
 		// autogroup:it-admin isn't ambiguous.

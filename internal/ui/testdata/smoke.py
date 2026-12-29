@@ -371,7 +371,7 @@ with sync_playwright() as p:
     page.evaluate("document.activeElement && document.activeElement.blur()")
     # The legend's tags explain UNKNOWN, REFUSED and skipped too.
     legend_text = page.locator(".legend:visible").first.inner_text()
-    for w in ("couldn't set it up", "engine can't do it", "filter left it out"):
+    for w in ("couldn't set it up", "can't do it or a name in it isn't clear", "filter left it out"):
         check(w in legend_text, "legend lacks tag explanation %r" % w)
     # A held deny carries its positive control, over its own protocol; the
     # held allow says UDP wasn't probed.
@@ -709,6 +709,23 @@ with sync_playwright() as p:
             groupKeys: gs.map(g => g.key),
         };
     }""")
+    # REFUSED isn't always the engine's doing, and only an engine's reason says so.
+    refused = page.evaluate("""async () => {
+        const { MEANING } = await import('/words.mjs');
+        const { rows } = await import('/model.mjs');
+        const why = (cause, refusals) => rows({devices: [], rules: [], tests: [], paths: []}, {profile: 'default', tests: [{
+            name: 'n', from: 'user:*@example.com', to: 'b', port: 1, protocols: ['tcp'], expect: 'allow', source: 'tests', where: 't',
+            result: 'REFUSED', pairs: [{from: 'a', to: 'b', probe: 'tcp', result: 'REFUSED', cause, refusals}],
+        }]})[0].why;
+        const name = {capability: 'unclear-name', reason: "the test's from is user:*@example.com, and nobody can tell"};
+        return {meaning: MEANING.REFUSED, name: why('unclear-name', [name]),
+            both: why('engine', [name, {engine: 'headscale', capability: 'ip-sets'}])};
+    }""")
+    check("a name in the policy or the test" in refused["meaning"] and "engine" not in refused["meaning"],
+          "REFUSED's meaning: %s" % refused["meaning"])
+    check(refused["name"]["code"] == "unclear-name" and "engine" not in str(refused["name"]) and "nobody can tell" in refused["name"]["text"],
+          "a test refused for a name: %s" % refused["name"])
+    check("headscale" in refused["both"]["title"] and "nobody can tell" in refused["both"]["text"], "a test refused for both: %s" % refused["both"])
     check("acl 1 allows it" in edges["rangeSay"].lower(),
           "an ACL range failed deny didn't name its rule: %s" % edges["rangeSay"])
     check("acl 2 allows it" in edges["exactSay"].lower(),

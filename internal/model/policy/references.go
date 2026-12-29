@@ -230,6 +230,29 @@ var plainLogin = regexp.MustCompile(`^[A-Za-z0-9._%+'&=~-]+@[A-Za-z0-9-]+(\.[A-Z
 // could be anybody (decision 0056).
 func PlainLogin(v string) bool { return plainLogin.MatchString(v) }
 
+var (
+	loginShape = regexp.MustCompile(`^[^@:\s]+@[^@\s]+$`) // not group:… or tag:…
+	// oneWay adds to plainLogin what an email address may have and nothing in
+	// a policy uses: other letters, and # and the like, as in the logins some
+	// identity providers give guests.
+	oneWay = regexp.MustCompile("^[\\p{L}\\p{M}\\p{N}.!#$%&'+/=?^_`{|}~-]+@[\\p{L}\\p{M}\\p{N}_-]+(\\.[\\p{L}\\p{M}\\p{N}_-]+)*$")
+	// plainGroup is a group's name that's read exactly.
+	plainGroup = regexp.MustCompile(`^group:[A-Za-z0-9][A-Za-z0-9._-]*$`)
+)
+
+// LoginShaped says whether lab.yaml takes a name as a login. It's wider than
+// a login that's read exactly: *@example.com is one.
+func LoginShaped(v string) bool { return loginShape.MatchString(v) }
+
+// OneWayLogin says whether a name has nothing in it that a policy could mean
+// something else by, such as * or a port. That it's one person's login takes
+// lab.yaml's word too: see model.Tailnet.OneLogin.
+func OneWayLogin(v string) bool { return oneWay.MatchString(v) }
+
+// PlainGroup says whether a group's name is in a form that's read exactly.
+// One with a space at its end, say, could be another group's.
+func PlainGroup(v string) bool { return plainGroup.MatchString(v) }
+
 func isAddress(v string) bool {
 	if _, err := netip.ParseAddr(v); err == nil {
 		return true

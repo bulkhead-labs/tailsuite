@@ -178,7 +178,6 @@ func nameLab() model.Tailnet {
 func TestARuleNameTailsuiteCantReadIsRefused(t *testing.T) {
 	const (
 		unclear = "unclear" // refused for the name alone
-		routes  = "routes"  // and for routing, which an address outside the tailnet needs
 		change  = "change"  // refused by the engine's own change in the rule
 		leftOut = "left out"
 		run     = "run" // the whole run is refused
@@ -196,30 +195,35 @@ func TestARuleNameTailsuiteCantReadIsRefused(t *testing.T) {
 		{id: "user:*@example.com", why: "Tailscale reads it as the tailnet's members in that domain"},
 		{id: "group:eng", groups: `"group:eng": ["user:*@example.com"]`, why: `group:eng has the member "user:*@example.com": Tailscale reads it`, tailscale: run},
 		{id: "Alice@example.com", why: "it differs only in case from alice@example.com"},
-		{id: "autogroup:admin", why: "autogroup:admin includes the owner", headscale: leftOut, tailscale: run},
+		{id: "autogroup:admin", why: "autogroup:admin has the owner in it", headscale: leftOut, tailscale: run},
 		// Logins.
-		{id: "*@example.com", why: notALogin},
+		{id: "*@example.com", why: "part of it could be read as something other than a login"},
+		{id: "bob#ext#@example.com", why: "it has a character that no login in Tailscale's docs has, and lab.yaml has no such user"},
 		{id: "user:alice@example.com", why: notALogin},
 		{id: "localpart:*@example.com", why: notALogin},
 		{id: "alice@", why: notALogin},
 		{id: " alice@example.com", why: notALogin},
-		{id: "[alice@example.com]", why: notALogin},
+		{id: "[alice@example.com]", why: "part of it could be read as something other than a login"},
 		// Groups.
 		{id: "group:eng", groups: `"group:eng": ["Alice@example.com"]`, why: `group:eng has the member "Alice@example.com": it differs only in case`},
 		{id: "group:eng", groups: `"group:eng": ["bob@example.com", null]`, why: `group:eng has the member "": the entry is empty or null`, tailscale: run},
 		{id: "group:none", why: "the policy doesn't define it", tailscale: run},
+		{id: "group:eng", groups: `"group:eng": ["*@example.com"]`, why: `group:eng has the member "*@example.com": part of it`},
+		{id: "group:eng", groups: `"group:eng": ["bob@example.com"], "group:eng ": ["alice@example.com"]`, why: `the policy also defines "group:eng "`},
+		{id: "group:Eng", groups: `"group:Eng": ["bob@example.com"], "group:eng": ["alice@example.com"]`, why: `the policy also defines "group:eng"`},
+		{id: "group:a b", groups: `"group:a b": ["bob@example.com"]`, why: "its name has a character, such as a space"},
 		{id: "group:a@b", groups: `"group:a@b": ["bob@example.com"]`, why: "its name has an @ in it"},
 		// Addresses. headscale's own reason comes first for IPv4.
 		{id: "100.64.0.0/24", why: "lab.yaml gives laptop no ip:", headscale: change},
 		{id: "100.64.0.30", why: "lab.yaml gives laptop no ip:", headscale: change},
-		{id: "web", why: `the policy's hosts say it's "100.64.0.20". Lab.yaml gives laptop no ip:`, headscale: change},
+		{id: "web", why: `the policy's hosts say it's "100.64.0.20", and lab.yaml gives laptop no ip:`, headscale: change},
 		{id: "db", why: "the policy's hosts and lab.yaml both have db", headscale: change},
-		{id: "100.64.0.21", why: "the policy's hosts define a host with that name", headscale: routes, tailscale: routes},
+		{id: "100.64.0.21", why: "the policy's hosts define a host with that name"},
 		{id: "100.64.0.10/10", why: "its address isn't the first of its range"},
 		{id: "100.64.0.1-100.64.0.9", why: "Tailscale's docs take a first-last range only in an IP set", headscale: change},
 		{id: "fd7a:115c:a1e0::/48", why: "the lab's probes are IPv4"},
 		{id: "::/0", why: "the lab's probes are IPv4"},
-		{id: "::ffff:100.64.0.30", why: "the lab's probes are IPv4", headscale: routes, tailscale: routes},
+		{id: "::ffff:100.64.0.30", why: "the lab's probes are IPv4"},
 		{id: "fd7a:115c:a1e0::9", headscale: change, tailscale: change},
 		{id: "six", headscale: change, tailscale: change},
 	} {
@@ -255,12 +259,6 @@ func TestARuleNameTailsuiteCantReadIsRefused(t *testing.T) {
 					if refused != (want == run) {
 						t.Fatalf("the run is refused: %v, want %s", refused, want)
 					}
-					if want == routes {
-						if len(n.Refusals) != 2 || n.Refusals[0].Capability != engine.Routing {
-							t.Fatalf("refused %q, want routing and the name", n.Refused)
-						}
-						n.Refused, n.Refusals, want = n.Refused[1:], n.Refusals[1:], unclear
-					}
 					if len(n.Refused) != 1 && want != run && want != leftOut || len(n.Refusals) != len(n.Refused) || len(n.Refused) == 0 {
 						t.Fatalf("refused %q %+v, want one reason", n.Refused, n.Refusals)
 					}
@@ -270,17 +268,19 @@ func TestARuleNameTailsuiteCantReadIsRefused(t *testing.T) {
 					why, r := n.Refused[0], n.Refusals[0]
 					switch want {
 					case unclear:
-						if r.Capability != UnclearName || r.Rule != "/grants/0" || r.Change != "" || why != "rule /grants/0 "+r.Reason ||
+						if r.Capability != UnclearName || n.Cause() != CauseUnclearName || r.Engine != "" || r.Rule != "/grants/0" || r.Change != "" || why != "rule /grants/0 "+r.Reason ||
 							!strings.Contains(why, " names ") || !strings.Contains(why, strings.TrimSpace(c.id)) ||
 							!strings.Contains(why, " as "+side.as+", and tailsuite can't tell whether that's laptop: "+c.why) {
 							t.Errorf("the reason is %q (%+v)", why, r)
 						}
-					case change, leftOut:
-						if slices.ContainsFunc(n.Refusals, func(r Refusal) bool { return r.Capability == UnclearName }) || !strings.Contains(why, "'s copy of the policy ") {
-							t.Errorf("want only the engine's reason: %q", n.Refused)
+					case leftOut:
+						// headscale could copy it, if anybody knew who's an admin.
+						if r.Capability != UnclearName || n.Cause() != CauseUnclearName || r.Engine != "" || !strings.Contains(why, c.why) {
+							t.Errorf("the reason is %q (%+v)", why, r)
 						}
-						if want == leftOut && !strings.Contains(why, c.why) {
-							t.Errorf("the reason is %q", why)
+					case change:
+						if slices.ContainsFunc(n.Refusals, func(r Refusal) bool { return r.Capability == UnclearName }) || n.Cause() != CauseEngine || !strings.Contains(why, "'s copy of the policy ") {
+							t.Errorf("want only the engine's reason: %q", n.Refused)
 						}
 					}
 					// The controls, on the same pair.
@@ -320,6 +320,8 @@ func TestAnUnreadRuleIsRefusedWhereItCouldMatch(t *testing.T) {
 		"a plain name beside an odd one":     {policy: `"grants": [{"src": ["user:*@example.com", "alice@example.com"], "dst": ["tag:prod"], "ip": ["*"]}]`, pair: toServer},
 		"the internet as a source":           {policy: `"grants": [{"src": ["autogroup:internet"], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: "names autogroup:internet as a source"},
 		"a name nothing defines":             {policy: `"grants": [{"src": ["alice@example.com"], "dst": ["svc:web"], "ip": ["*"]}]`, pair: toServer, why: "names svc:web as a destination"},
+		"the same, beside a star":            {policy: `"grants": [{"src": ["alice@example.com"], "dst": ["*", "svc:web"], "ip": ["*"]}]`, pair: toServer, why: "names svc:web as a destination"},
+		"autogroup:self as a source":         {policy: `"grants": [{"src": ["autogroup:Self"], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: "names autogroup:Self as a source"},
 		"both sides":                         {policy: `"grants": [{"src": ["*@example.com"], "dst": ["user:*@example.com"], "ip": ["*"]}]`, pair: toBob, why: "names user:*@example.com as a destination"},
 		"a node attribute on an odd login":   {policy: `"grants": [` + kept + `], "nodeAttrs": [{"target": ["user:*@example.com"], "attr": ["x"]}]`, pair: toServer, why: "leaves out /nodeAttrs/0"},
 		"a node attribute with no target":    {policy: `"grants": [` + kept + `], "nodeAttrs": [{"attr": ["x"]}]`, pair: toServer, why: "leaves out /nodeAttrs/0"},
@@ -332,6 +334,12 @@ func TestAnUnreadRuleIsRefusedWhereItCouldMatch(t *testing.T) {
 				n, refused := onEngine(t, e, nameLab(), `{"tagOwners": {"tag:prod": [], "tag:db": []}, `+c.policy+"}", c.pair)
 				if refused {
 					t.Fatal("the run is refused")
+				}
+				for _, r := range n.Refusals {
+					// Nothing here is a name only an engine could take.
+					if r.Engine != "" && r.Change == "" {
+						t.Errorf("%s is blamed for %s: %q", r.Engine, r.Capability, n.Refused)
+					}
 				}
 				if all := strings.Join(n.Refused, "; "); (all == "") != (c.why == "") || !strings.Contains(all, c.why) || n.OpenProvable != (c.why == "") {
 					t.Errorf("refused for %q (open provable: %v), want %q", all, n.OpenProvable, c.why)
@@ -356,6 +364,20 @@ func TestAnUnreadRuleIsRefusedWhereItCouldMatch(t *testing.T) {
 	}
 	if n := pl.Needs(Test{Port: 80}, Pair{From: "bobs-laptop", To: "server"}); len(n.Refused) != 0 {
 		t.Errorf("a role bob doesn't have: %q", n.Refused)
+	}
+
+	// A name in via. Both engines leave such a rule out for its routing, which
+	// is then the only reason given, so the planner is asked alone here too.
+	for via, unclear := range map[string]bool{"tag:prod": false, "tag:prod ": true} {
+		lab := nameLab()
+		if lab.Policy, err = policy.Parse([]byte(`{"grants": [{"src": ["alice@example.com"], "dst": ["tag:prod"], "ip": ["*"], "via": ["` + via + `"]}]}`)); err != nil {
+			t.Fatal(err)
+		}
+		pl := NewPlanner(lab, headscale.New(headscale.Config{}).Capabilities(), engine.Lowering{Engine: headscale.Name})
+		n := pl.Needs(Test{Port: 80}, toServer)
+		if n.unclear() != unclear || strings.Contains(strings.Join(n.Refused, "; "), "routes via \"tag:prod \", and tailsuite can't tell what that is") != unclear {
+			t.Errorf("via %q: %q", via, n.Refused)
+		}
 	}
 }
 
@@ -382,6 +404,62 @@ func TestARangeCoversEveryDeviceItHolds(t *testing.T) {
 				n, run := onEngine(t, e, nameLab(), src, Pair{From: from, To: to})
 				if run || (len(n.Refused) > 0) != refused {
 					t.Errorf("%s to %s on %s: refused %q, want %v", id, to, e, n.Refused, refused)
+				}
+			}
+		}
+	}
+}
+
+// A login lab.yaml has is that user's in a rule and in a group, whatever is in
+// it: nobody else's pair is refused for it. One lab.yaml would take is never
+// said not to be a login, never refuses the run and is never "no device".
+func TestALoginInLabYAMLIsThatUsers(t *testing.T) {
+	const guest = "alice_example.org#ext#@example.com"
+	lab := func(login string) model.Tailnet {
+		l := nameLab()
+		for i := range l.Users {
+			if l.Users[i].Login == "alice@example.com" {
+				l.Users[i].Login = login
+			}
+		}
+		for i := range l.Devices {
+			if l.Devices[i].User == "alice@example.com" {
+				l.Devices[i].User = login
+			}
+		}
+		return l
+	}
+	laptop, bobs := Pair{From: "laptop", To: "server"}, Pair{From: "bobs-laptop", To: "server"}
+	for _, e := range bothEngines {
+		for _, c := range []struct {
+			login, name string
+			pair        Pair
+			refused     string
+		}{
+			{guest, guest, laptop, ""},
+			{guest, guest, bobs, ""},
+			{"\u00e5sa@example.com", "\u00e5sa@example.com", laptop, ""},
+			{"\u00e5sa@example.com", "\u00e5sa@example.com", bobs, ""},
+			{guest, "alice_example.org#EXT#@example.com", laptop, "it differs only in case from " + guest},
+			{guest, "alice_example.org#EXT#@example.com", bobs, ""},
+			// Nobody's in lab.yaml, so it could be anybody.
+			{guest, "carol#ext#@example.com", laptop, "If it's one person's login, list it under users:"},
+			{guest, "carol#ext#@example.com", bobs, "If it's one person's login, list it under users:"},
+			// Read as something else, it could name others too.
+			{"*@example.com", "*@example.com", laptop, "part of it could be read as something other than a login"},
+			{"*@example.com", "*@example.com", bobs, "part of it could be read as something other than a login"},
+			{"alice@example.com:80", "alice@example.com:80", laptop, "part of it could be read as something other than a login"},
+			{"alice@example.com.", "alice@example.com.", bobs, "part of it could be read as something other than a login"},
+			{"\u00a0alice@example.com", "\u00a0alice@example.com", bobs, "part of it could be read as something other than a login"},
+		} {
+			for how, src := range map[string]string{
+				"a rule":  fmt.Sprintf(`"grants": [{"src": [%q], "dst": ["tag:prod"], "ip": ["*"]}]`, c.name),
+				"a group": fmt.Sprintf(`"groups": {"group:eng": [%q]}, "grants": [{"src": ["group:eng"], "dst": ["tag:prod"], "ip": ["*"]}]`, c.name),
+			} {
+				n, run := onEngine(t, e, lab(c.login), `{"tagOwners": {"tag:prod": [], "tag:db": []}, `+src+"}", c.pair)
+				all := strings.Join(n.Refused, "; ")
+				if run || (all == "") != (c.refused == "") || !strings.Contains(all, c.refused) || n.OpenProvable != (c.refused == "") || strings.Contains(all, "isn't a login") {
+					t.Errorf("%q in %s, %s on %s: run refused %v, %q, want %q", c.name, how, c.pair.From, e, run, all, c.refused)
 				}
 			}
 		}

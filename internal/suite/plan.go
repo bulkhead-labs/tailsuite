@@ -427,7 +427,7 @@ func Select(tests []Planned, o Options) (warnings []string, err error) {
 // Warnings are 0015's: a test that no profile ever runs, and a test that
 // every profile's engine refuses, so nothing ever proves it. Needs were
 // computed for one engine, so the second is said only when every profile
-// uses that engine.
+// uses that engine. A name nobody can tell is the same on every engine (0056).
 func Warnings(tests []Planned, lab project.Lab, engineName string) []string {
 	profiles := profilesOf(lab)
 	sameEngine := true
@@ -452,7 +452,25 @@ func Warnings(tests []Planned, lab project.Lab, engineName string) []string {
 			out = append(out, fmt.Sprintf("test %q: no profile in lab.yaml runs it", t.Name))
 			continue
 		}
-		if sameEngine && len(t.Pairs) > 0 && !slices.ContainsFunc(t.Pairs, func(p PlannedPair) bool { return len(p.Needs.Refused) == 0 }) {
+		if len(t.Pairs) == 0 {
+			continue
+		}
+		pairs, unclear := 0, 0
+		for _, p := range t.Pairs {
+			if p.Needs.unclear() {
+				unclear++
+			}
+			if len(p.Needs.Refused) > 0 {
+				pairs++
+			}
+		}
+		switch {
+		case unclear == len(t.Pairs):
+			out = append(out, fmt.Sprintf("test %q: tailsuite can't tell who it, or a rule it depends on, is about, so no engine ever proves it", t.Name))
+		case !sameEngine || pairs < len(t.Pairs):
+		case unclear > 0:
+			out = append(out, fmt.Sprintf("test %q: every pair of devices in it is REFUSED, for what every profile's engine (%s) can't do or for a name tailsuite can't tell, so nothing ever proves it", t.Name, engineName))
+		default:
 			out = append(out, fmt.Sprintf("test %q: every profile's engine (%s) refuses it, so nothing ever proves it", t.Name, engineName))
 		}
 	}

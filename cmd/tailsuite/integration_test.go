@@ -502,8 +502,13 @@ func TestWideOpenTemplate(t *testing.T) {
 			t.Fatalf("%s: test started its own lab with up's running: %s", what, errOut)
 		}
 		r := results(t, out)
-		if r.Summary != want || len(r.Warnings) != 0 {
-			t.Errorf("%s: %+v, warnings %q; want %+v and none", what, r.Summary, r.Warnings, want)
+		// Only a test no engine can prove, for the rule it depends on, warns.
+		warned := len(r.Warnings) == 0
+		if what == nullDestination {
+			warned = len(r.Warnings) == 1 && strings.Contains(r.Warnings[0], "so no engine ever proves it")
+		}
+		if r.Summary != want || !warned {
+			t.Errorf("%s: %+v, warnings %q; want %+v", what, r.Summary, r.Warnings, want)
 		}
 		return r
 	}
@@ -658,6 +663,9 @@ func onlyDeclared(t *testing.T, st labState, dir string) {
 	}
 }
 
+// nullDestination is the one form below whose rule nobody can read.
+const nullDestination = "a null destination"
+
 // wideOpenPolicyForms rewrites the wide-open template's one rule in the forms
 // decision 0050 tells apart, and puts it back. What the file is called has to
 // fit what the lab lets through: nothing called allow-all may close a path.
@@ -710,7 +718,7 @@ func wideOpenPolicyForms(t *testing.T, dir string, open map[string]runner.CellSt
 		}, runner.Clean, runner.Clean, open81},
 		// Nobody says what the second rule opens, so nothing from server, its one
 		// source, can be proven: one of its paths is the matrix's (0056).
-		{"a null destination", `"grants": [{"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}, {"src": ["tag:prod"], "dst": null, "ip": ["5432"]}],`, 2, runner.Summary{Pass: 1, Refused: 1}, fromServerRefused, [3]string{
+		{nullDestination, `"grants": [{"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}, {"src": ["tag:prod"], "dst": null, "ip": ["5432"]}],`, 2, runner.Summary{Pass: 1, Refused: 1}, fromServerRefused, [3]string{
 			"8 of 9 paths are open, and 1 couldn't be proven.",
 			"4 devices. 2 of the open paths reach an admin port (Postgres, 5432). 1 more path to an admin port couldn't be proven.",
 			startupLines[2],

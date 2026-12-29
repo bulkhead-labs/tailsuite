@@ -151,13 +151,30 @@ func TestNaming(t *testing.T) {
 // Names are read by a list of what's known, never of what isn't: whatever a
 // character does to a name that names a device, the result names it still, or
 // is another well-formed name, or can't be told. It's never quietly nobody.
+// A group's or a host's name counts only when the policy defines it, so each
+// result is tried defined too, as somebody else's.
 func TestNamingIsAClosedList(t *testing.T) {
-	r := NewResolver(model.Tailnet{
+	lab := model.Tailnet{
 		Users: []model.User{{Login: "alice@example.com", Roles: []string{"admin"}}},
 		Devices: []model.Device{
 			{Name: "web", Tags: []string{"tag:prod"}, IPv4: "100.64.0.10"},
 			{Name: "laptop", User: "alice@example.com", IPv4: "100.64.0.11"},
-		}, Policy: &policy.File{Policy: policy.Policy{Groups: map[string][]string{"group:eng": {"alice@example.com"}}}}})
+		}}
+	// with is the lab's policy, and one more name somebody else has.
+	with := func(id string) *Resolver {
+		p := policy.Policy{Groups: map[string][]string{"group:eng": {"alice@example.com"}}, Hosts: map[string]string{"web1": "100.64.0.10"}}
+		// A group isn't also a host: that would be refused for the host.
+		if strings.HasPrefix(id, "group:") {
+			if _, ok := p.Groups[id]; !ok {
+				p.Groups[id] = []string{"bob@example.com"}
+			}
+		} else if _, ok := p.Hosts[id]; !ok {
+			p.Hosts[id] = "192.0.2.1"
+		}
+		lab.Policy = &policy.File{Policy: p}
+		return NewResolver(lab)
+	}
+	r := with("other")
 	var chars []string
 	for c := ' '; c <= '~'; c++ {
 		chars = append(chars, string(c))
@@ -166,6 +183,7 @@ func TestNamingIsAClosedList(t *testing.T) {
 	// What is another name, in the forms Tailscale's docs give: written here
 	// apart from the reader's own patterns.
 	const word, label = `[A-Za-z0-9._%+'&=~-]+`, `[A-Za-z0-9-]+`
+	defined := regexp.MustCompile(`^(?:group:)?[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	other := regexp.MustCompile(`^(?:tag:[A-Za-z0-9][A-Za-z0-9-]*|` + word + `@` + label + `(?:\.` + label + `)*)$`)
 	v4 := func(s string) bool {
 		if a, err := netip.ParseAddr(s); err == nil {
@@ -180,10 +198,11 @@ func TestNamingIsAClosedList(t *testing.T) {
 		}
 		return other.MatchString(s) || v4(s)
 	}
-	changed, told := 0, 0
+	changed, told, elsewhere := 0, 0, 0
 	for name, device := range map[string]int{
 		"tag:prod": 0, "alice@example.com": 1, "group:eng": 1, "autogroup:member": 1, "autogroup:tagged": 0, "autogroup:admin": 1,
 		"100.64.0.10": 0, "100.64.0.0/24": 0, "100.64.0.0/10": 1, "*": 0,
+		"web1": 0,
 	} {
 		for _, side := range []Side{AsSource, AsDestination} {
 			if got := r.Naming(name, side)[device]; got != Names {
@@ -203,13 +222,29 @@ func TestNamingIsAClosedList(t *testing.T) {
 								t.Errorf("%q, side %d: names nobody, and it isn't a name in a form the docs give", id, side)
 							}
 						}
+						// Defined as another's, in a policy that has both. An
+						// address or a login isn't a host's name.
+						group := strings.HasPrefix(name, "group:")
+						if !group && name != "web1" || group != strings.HasPrefix(id, "group:") || id == name {
+							continue
+						}
+						if got := with(id).Naming(id, side)[device]; got == NamesNot {
+							elsewhere++
+							if !defined.MatchString(id) || strings.EqualFold(id, name) {
+								t.Errorf("%q, side %d, defined beside %q: names nobody, and nobody says they're two names", id, side, name)
+							}
+						}
+						// And the plain name, beside one that looks like it.
+						if got := with(id).Naming(name, side)[device]; got == NamesNot || got == Names && strings.EqualFold(strings.TrimSpace(id), name) {
+							t.Errorf("%q, side %d, defined beside %q: %v", name, side, id, got)
+						}
 					}
 				}
 			}
 		}
 	}
-	if changed < 10000 || told == 0 {
-		t.Errorf("%d names tried, %d of them somebody else's", changed, told)
+	if changed < 10000 || told == 0 || elsewhere == 0 {
+		t.Errorf("%d names tried, %d of them somebody else's, and %d defined as such", changed, told, elsewhere)
 	}
 }
 

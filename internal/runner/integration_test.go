@@ -671,20 +671,20 @@ func TestANameTheLabCantReadIsNeverClosed(t *testing.T) {
 	],
 }`
 	const alice = "alice@example.com"
-	run := func(t *testing.T, policy string) *Run {
+	run := func(t *testing.T, login, policy string) *Run {
 		t.Helper()
 		dir := t.TempDir()
 		for name, body := range map[string]string{
 			"policy.hujson": policy,
-			"lab.yaml": `version: 1
+			"lab.yaml": strings.ReplaceAll(`version: 1
 devices:
-  laptop: { user: alice@example.com, listen: [{ tcp: 81 }] }
+  laptop: { user: "LOGIN", listen: [{ tcp: 81 }] }
   server: { os: linux, listen: [{ tcp: 80 }] }
   db: { os: linux, listen: [{ tcp: 80 }] }
   ctl: { os: linux, listen: [{ tcp: 80 }] }
 users:
-  alice@example.com: { roles: [owner] }
-`,
+  "LOGIN": { roles: [owner] }
+`, "LOGIN", login),
 			"tofu/tailnet.auto.tfvars": `devices = {
   server = { tags = ["tag:prod"] }
   db     = { tags = ["tag:db"] }
@@ -714,10 +714,10 @@ users:
 	}
 
 	t.Run("odd names", func(t *testing.T) {
-		odd := run(t, fmt.Sprintf(rules, "user:*@example.com", "user:*@example.com", "Alice@example.com", "autogroup:admin"))
+		odd := run(t, alice, fmt.Sprintf(rules, "user:*@example.com", "user:*@example.com", "Alice@example.com", "autogroup:admin"))
 		for p, rule := range paths {
 			c := cellAt(t, odd, p)
-			if c.State != CellRefused || c.Cause != "engine" || !slices.ContainsFunc(c.Refusals, func(r suite.Refusal) bool { return r.Rule == rule }) {
+			if c.State != CellRefused || c.Cause != suite.CauseUnclearName || !slices.ContainsFunc(c.Refusals, func(r suite.Refusal) bool { return r.Rule == rule }) {
 				t.Errorf("%s is %s (%s %s), want REFUSED for %s", p, c.State, c.Cause, c.Reason, rule)
 			}
 		}
@@ -730,12 +730,19 @@ users:
 			t.Errorf("db to laptop: %s (%s) %+v, want closed with a live control", c.State, c.Reason, c.Control)
 		}
 	})
-	t.Run("plain names", func(t *testing.T) {
-		plain := run(t, fmt.Sprintf(rules, alice, alice, alice, "autogroup:owner"))
-		for p := range paths {
-			if c := cellAt(t, plain, p); c.State != CellOpen {
-				t.Errorf("%s with the rule spelled plainly is %s (%s %s), want open", p, c.State, c.Cause, c.Reason)
+	// A guest's login has characters the docs don't show. lab.yaml has it, so
+	// it's read as that user's, and the lab does the same.
+	for name, login := range map[string]string{"plain names": alice, "a guest's login": "alice_example.org#ext#@example.com"} {
+		t.Run(name, func(t *testing.T) {
+			plain := run(t, login, fmt.Sprintf(rules, login, login, login, "autogroup:owner"))
+			for p := range paths {
+				if c := cellAt(t, plain, p); c.State != CellOpen {
+					t.Errorf("%s with the rule spelled plainly is %s (%s %s), want open", p, c.State, c.Cause, c.Reason)
+				}
 			}
-		}
-	})
+			if c := cellAt(t, plain, "db>laptop:81"); c.State != CellClosed || c.Control == nil || !c.Control.Alive {
+				t.Errorf("db to laptop: %s (%s) %+v, want closed with a live control", c.State, c.Reason, c.Control)
+			}
+		})
+	}
 }

@@ -99,9 +99,8 @@ func (r *Resolver) Resolve(id string, side Side) (Match, error) {
 			return Match{}, &ResolveError{Identity: id, Kind: ResolveNotAGroup, Reason: "isn't a group in the policy"}
 		}
 	case policy.Autogroup:
-		switch {
-		case id == "autogroup:member", id == "autogroup:tagged", id == "autogroup:self", roleOf[id] != "":
-		default:
+		// Another one isn't known, so it can't be said to name no device.
+		if slices.Contains([]string{"autogroup:internet", "autogroup:shared", "autogroup:danger-all"}, id) {
 			return Match{}, &ResolveError{Identity: id, Kind: ResolveUnbuildable, Reason: "names no device the lab can build"}
 		}
 	case policy.IPSet, policy.Other:

@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 )
@@ -53,6 +55,20 @@ type Tailnet struct {
 
 	// Users are the tailnet's users, by login, sorted.
 	Users []User `json:"users"`
+}
+
+// OneLogin says whether a name in the policy or a test is one person's login,
+// and can be read no other way: it's written as Tailscale's docs write one, or
+// lab.yaml has it and nothing in it could mean something else (decision 0056).
+// Whose it is stays with the caller: one that differs from a user's only in
+// case could be theirs.
+func (t Tailnet) OneLogin(v string) bool {
+	if policy.PlainLogin(v) {
+		return true
+	}
+	return policy.OneWayLogin(v) &&
+		(slices.ContainsFunc(t.Users, func(u User) bool { return strings.EqualFold(u.Login, v) }) ||
+			slices.ContainsFunc(t.Devices, func(d Device) bool { return strings.EqualFold(d.User, v) }))
 }
 
 // User is one user of the tailnet.

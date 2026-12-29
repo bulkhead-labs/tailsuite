@@ -115,8 +115,10 @@ runs `node --test tests/statuspage/plan.test.cjs`. Updated 2026-12-29
   - the runner, `ubuntu-24.04`.
 - **A newer push to a pull request cancels its older run.** Every commit
   on `main` keeps its run.
-- **No cache.** A run takes about a minute without one (below). Revisit
-  when a run passes five minutes.
+- **No cache.** Without one, "Lint and unit", the longest job, took 2 min
+  13 s to 3 min 20 s on `main` on 2026-12-28 and 2026-12-29, and vetting
+  every build tag adds about 55 s (below). Revisit when a run passes five
+  minutes.
 - **The checks aren't required by a ruleset.**
   - Rulesets are the maintainer's (0013).
   - 0013 leaves open whether a check posted by a branch workflow could
@@ -235,6 +237,19 @@ runs `node --test tests/statuspage/plan.test.cjs`. Updated 2026-12-29
     14 s, lint 8 s, the race tests 13 s, `nix flake check` and
     `nix build` 15 s.
   - "Plain go build" took 30 s, 17 s of it pulling the image.
+- **Run times, read 2026-12-29:**
+  - "Lint and unit" on the last four pushes to `main`: 133 s, 163 s, 200 s
+    and 137 s (runs 52384419068, 52399675262, 52423275966 and
+    [52532471418](https://github.com/bulkhead-labs/tailsuite/actions/runs/52532471418)).
+  - With the vet step (#150,
+    [run 52536312028](https://github.com/bulkhead-labs/tailsuite/actions/runs/52536312028)):
+    205 s, of which the vet step 55 s, the race tests 49 s, `nix flake
+    check` and `nix build` 48 s, and lint 26 s.
+- **`scripts/vet-tags.sh` fails on a planted fault** (2026-12-29, one at a
+  time in a throwaway clone): the round-trip test and the journey harness as
+  they were on `main`, a file with a new tag, one with `integration &&
+  tailscale`, a `_windows_test.go` file, and a `tofu` test that uses a `ui`
+  test's helper.
 - **A job skipped by a condition reports success**: "It will not prevent
   a pull request from merging, even if it is a required check"
   ([Control jobs with conditions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)).
@@ -259,8 +274,9 @@ runs `node --test tests/statuspage/plan.test.cjs`. Updated 2026-12-29
   It gave every pull request a skipped, "successful" twin of each check.
 - **Checking external links on every push.** Other sites' outages would
   fail builds. A nightly check could do it later.
-- **A Nix cache** (Cachix, cache-nix-action). Not needed at a minute a
-  run. Pushing to Cachix needs a secret, which branch runs can't have.
+- **A Nix cache** (Cachix, cache-nix-action). Not needed while a
+  run stays under five minutes. Pushing to Cachix needs a secret, which
+  branch runs can't have.
 - **The Determinate Systems installer.** It installs Determinate's own
   Nix distribution by default; `install-nix-action` installs upstream Nix.
 

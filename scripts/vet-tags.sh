@@ -30,10 +30,14 @@ echo "go build, Windows"
 GOOS=windows go build ./... || status=1
 GOOS=windows go list -f "$src" ./... >>"$tmp/built"
 
-# Every Go file here, new ones included. Go never builds testdata.
+# Every Go file here, new ones included, less those deleted or renamed but
+# not staged, which git still lists. Go never builds testdata.
 git ls-files --cached --others --exclude-standard '*.go' >"$tmp/files"
 [ -s "$tmp/files" ]
-grep -v '/testdata/' "$tmp/files" | sed "s|^|$PWD/|" | sort -u >"$tmp/all"
+git ls-files --deleted '*.go' >"$tmp/deleted"
+sort -u "$tmp/files" >"$tmp/listed"
+sort -u "$tmp/deleted" >"$tmp/gone"
+comm -23 "$tmp/listed" "$tmp/gone" | grep -v '/testdata/' | sed "s|^|$PWD/|" | sort -u >"$tmp/all"
 sort -u "$tmp/built" >"$tmp/seen"
 comm -23 "$tmp/all" "$tmp/seen" >"$tmp/missed"
 if [ -s "$tmp/missed" ]; then

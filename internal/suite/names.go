@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
@@ -176,7 +177,7 @@ func (r *Resolver) names(id string, side Side, d model.Device) reading {
 		if r.misread("hosts") {
 			return cantTell("the policy's hosts section has a key written twice, or one tailsuite doesn't know")
 		}
-		if other, ok := lookalike(pol.Hosts, id); ok {
+		if other, ok := r.hosts.of(id); ok {
 			return alsoDefined(other)
 		}
 		a := r.namesAddress(pol.Hosts[id], d)
@@ -212,15 +213,39 @@ func onlyCase(have string) reading {
 	return cantTell("it differs only in case from %s, and Tailscale's docs don't say whether Tailscale tells them apart. Spell both the same way", have)
 }
 
-// lookalike finds another name a section defines that differs from id only in
-// case, or in the spaces around it.
-func lookalike[V any](defined map[string]V, id string) (string, bool) {
+// lookalikes are the names a section defines, in order, by what they have in
+// common when they differ only in case, or in the spaces around them.
+type lookalikes map[string][]string
+
+func findLookalikes[V any](defined map[string]V) lookalikes {
+	out := lookalikes{}
 	for _, k := range slices.Sorted(maps.Keys(defined)) {
-		if k != id && strings.EqualFold(strings.TrimSpace(k), strings.TrimSpace(id)) {
+		out[folded(k)] = append(out[folded(k)], k)
+	}
+	return out
+}
+
+// of finds another name the section defines that looks like id.
+func (l lookalikes) of(id string) (string, bool) {
+	for _, k := range l[folded(id)] {
+		if k != id {
 			return k, true
 		}
 	}
 	return "", false
+}
+
+// folded is the same for two names exactly when strings.EqualFold says they're
+// equal without the spaces around them. strings.ToLower isn't: some letters
+// have more than two cases.
+func folded(name string) string {
+	return strings.Map(func(c rune) rune {
+		least := c
+		for f := unicode.SimpleFold(c); f != c; f = unicode.SimpleFold(f) {
+			least = min(least, f)
+		}
+		return least
+	}, strings.TrimSpace(name))
 }
 
 func alsoDefined(other string) reading {
@@ -282,7 +307,7 @@ func (r *Resolver) inGroup(id string, d model.Device) reading {
 	case r.misread("groups"):
 		return cantTell("the policy's groups section has a key written twice, or one tailsuite doesn't know")
 	}
-	if other, ok := lookalike(r.t.Policy.Policy.Groups, id); ok {
+	if other, ok := r.groups.of(id); ok {
 		return alsoDefined(other)
 	}
 	out := surely(false)

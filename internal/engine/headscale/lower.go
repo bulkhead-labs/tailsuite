@@ -109,7 +109,7 @@ func Lower(t model.Tailnet) (engine.Lowering, error) {
 	}
 	// Rules removed because they match no lab device leave the lab denying
 	// what production denies too. Rules removed because headscale can't do
-	// them don't: with none left, the lab would deny everything, which
+	// them, or a name in them can't be told, don't: with none left, the lab would deny everything, which
 	// isn't the policy (0016).
 	if before > 0 && removed == before && dropped > 0 {
 		l.refuse("", "", "every rule in acls and grants is left out of headscale's copy, some because it can't be exact about them; with none left, headscale would deny everything, which isn't the policy")
@@ -195,7 +195,7 @@ type ruleOutcome int
 const (
 	ruleKept    ruleOutcome = iota
 	ruleGone                // removed exactly: it matches no lab device
-	ruleDropped             // removed because headscale can't do it: its tests are REFUSED
+	ruleDropped             // removed because headscale can't do it, or a name can't be told: its tests are REFUSED
 )
 
 // rule lowers one rule. Rules are visited from the last to the first, so

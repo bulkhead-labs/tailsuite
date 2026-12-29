@@ -57,8 +57,8 @@ template:
   engine can't copy, in its author's words, and why that could make the
   result wrong. The runner's own text stays as it is, under "Technical
   detail". **Amended by [0056](0056-names-in-rules.md):** when the reason is a
-  name nobody can tell, no engine is named, and the page says which name and
-  what to write instead.
+  name nobody can tell, the page's own words name no engine, and say which name
+  and what to write instead.
 - **Locked by default.** The map starts locked: centered, no zoom or
   pan, devices fixed, so the wheel scrolls the page. A lock button
   unlocks zoom, pan and dragging; locking again centers it. Devices are

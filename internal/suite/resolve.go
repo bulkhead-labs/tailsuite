@@ -20,13 +20,22 @@ var roleOf = map[string]string{
 	"autogroup:auditor":       "auditor",
 }
 
-// Resolver turns a test's from and to into lab devices.
+// Resolver turns a test's from and to into lab devices. Only NewResolver makes
+// one: without its look-alikes, a name that can't be told would read as exact.
 type Resolver struct {
 	t model.Tailnet
+	// The policy's hosts and groups, by what their names look like.
+	hosts, groups lookalikes
 }
 
-// NewResolver resolves against a model.
-func NewResolver(t model.Tailnet) *Resolver { return &Resolver{t: t} }
+// NewResolver resolves against a model, whose policy mustn't change after.
+func NewResolver(t model.Tailnet) *Resolver {
+	r := &Resolver{t: t}
+	if t.Policy != nil {
+		r.hosts, r.groups = findLookalikes(t.Policy.Policy.Hosts), findLookalikes(t.Policy.Policy.Groups)
+	}
+	return r
+}
 
 // A Match is the devices an identity names. Self is set for
 // autogroup:self, which a destination may name: each source then pairs

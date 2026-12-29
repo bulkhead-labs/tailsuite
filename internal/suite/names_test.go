@@ -1,6 +1,7 @@
 package suite
 
 import (
+	"maps"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -245,6 +246,30 @@ func TestNamingIsAClosedList(t *testing.T) {
 	}
 	if changed < 10000 || told == 0 || elsewhere == 0 {
 		t.Errorf("%d names tried, %d of them somebody else's, and %d defined as such", changed, told, elsewhere)
+	}
+}
+
+// Names look alike exactly when strings.EqualFold says so without the spaces
+// around them, and the first other one is given.
+func TestLookalikes(t *testing.T) {
+	defined := map[string]int{}
+	for _, name := range []string{"k", "K", "\u212a", " k", "s", "\u017f", "\u00e9", "\u00c9", "i", "I", "\u0130", "\u0131", "\u03c3", "\u03c2", "\u03a3",
+		"\xff", "\xfe", "\ufffd", "\u00df", "ss", "group:eng", "group:Eng ", "group:en", "web", "web1", ""} {
+		defined[name] = 0
+	}
+	names := slices.Sorted(maps.Keys(defined))
+	l := findLookalikes(defined)
+	for _, id := range append(names, "WEB", "\tk", "nobody") {
+		var want string
+		i := slices.IndexFunc(names, func(k string) bool {
+			return k != id && strings.EqualFold(strings.TrimSpace(k), strings.TrimSpace(id))
+		})
+		if i >= 0 {
+			want = names[i]
+		}
+		if got, ok := l.of(id); got != want || ok != (i >= 0) {
+			t.Errorf("%q looks like %q, %v; want %q, %v", id, got, ok, want, i >= 0)
+		}
 	}
 }
 

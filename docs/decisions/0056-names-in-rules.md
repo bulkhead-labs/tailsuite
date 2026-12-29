@@ -50,10 +50,13 @@ use it. For one name and one device it says *names it*, *doesn't name it* or
   what to write instead. The refusal's capability is `unclear-name`, which is no
   engine's.
 - **No engine is blamed for it.** The result's `cause` is `unclear-name`, and
-  `engine` only when the engine also can't do something. The refusal names no
-  engine, and neither do the page, the text or the warnings. A rule headscale's
-  copy leaves out because nobody can tell who holds a role counts as this too:
-  headscale could have it.
+  `engine` only when the engine also can't do something. The refusal has no
+  `engine`, and the page's own words and the warnings name none.
+- **A rule headscale's copy leaves out because nobody can tell who holds a role**
+  counts as this too: headscale could have it. There the runner's text does name
+  headscale, since it says what happened to the rule: "headscale's copy of the
+  policy leaves out `/grants/0` (unclear-name): it names `autogroup:admin`, and …".
+  The reason it gives is still the name.
 
 ### What is read
 

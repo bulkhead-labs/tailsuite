@@ -230,6 +230,9 @@ func (r *runner) vouch(ctx context.Context, all []CellResult, what, cells string
 // UNKNOWN (#155). With one end sending first, the tunnel is up before the
 // other does, whether or not the policy lets the probe in.
 //
+// oneEndFirst orders any two probes of a run like that, whatever they're for
+// (0062). The waves need nothing remembered from one probe to the next.
+//
 // It's only an order: each cell is still probed once, and what proves it is
 // the same. A cell that won't be probed can't bring up a tunnel, so it never
 // stands for its pair.

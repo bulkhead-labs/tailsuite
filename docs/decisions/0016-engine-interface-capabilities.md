@@ -173,7 +173,7 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 
 | Capability | headscale | Tailscale engine |
 |---|---|---|
-| Grants, ACLs, ports, hosts, tags (**amended by 0055**) | native, in every port and protocol form Tailscale documents; proven with TCP, UDP and pings, and UNKNOWN for traffic over another protocol | the same forms, passed on as written; not yet proven on real Tailscale |
+| Grants, ACLs, ports, hosts, tags (**amended by 0055**) | native, in every port and protocol form Tailscale documents; proven with TCP, UDP and pings, and UNKNOWN for traffic over another protocol | the same forms, passed on as written; proven the same way on real Tailscale (2026-12-29) |
 | Users and groups | native (matched by email) | lowered: one user becomes one tag (#6, 0043). Rules whose meaning depends on the source's login are refused until #21 (rows below) |
 | `autogroup:member`, `autogroup:self` | native from M4 | refused; #21 (M3) decides |
 | `autogroup:tagged` | native from M4 | refused while users are lowered to tags, since every device is then tagged (#21) |

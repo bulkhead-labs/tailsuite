@@ -173,7 +173,7 @@ pointers, applying an RFC 6902 patch which keeps comments:
 
 The Tailscale engine declares the 0016 matrix, with a milestone and note
 on every row. Native in M1: `grants-acls` basics (**amended by 0055:**
-every documented port and protocol form, not yet proven there), `pinned-ipv4`,
+every documented port and protocol form, proven there 2026-12-29), `pinned-ipv4`,
 `compiled-filter-dump`. Lowered: `users-groups` (one user to one tag).
 Refused with targets: posture/attr-config (M4; #57 settles `attrConfig`
 in API-only tailnets), IP sets/app-grants/Funnel (M2; **amended by

@@ -396,7 +396,8 @@ panel, a test's row, a failed deny, the map and "In the policy, with no test".
 
 - **Only the forms Tailscale's docs give are read**
   ([0055](decisions/0055-port-and-protocol-forms.md)). `"ip": ["tcp:80,443"]`
-  isn't one, though headscale takes it, so both engines refuse the run and say
+  isn't one: headscale takes it and Tailscale doesn't. Tailscale takes some
+  others, such as `TCP:80`. Both engines refuse the run for any of them, and say
   how to write it.
 - **No protocol means TCP and UDP**, never SCTP or another one.
 - **A ping needs no rule of its own**: every rule that opens anything between

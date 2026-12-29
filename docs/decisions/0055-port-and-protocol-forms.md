@@ -5,8 +5,10 @@ Status: **accepted** (2026-12-28). Built in #141. Amends
 ports), [0025](0025-headscale-engine.md) and
 [0043](0043-tailscale-engine-and-cleanup.md) (what refuses a run),
 [0046](0046-journey-suite-and-ci-triggers.md) (what the nightly and branch jobs
-run), [0050](0050-the-headline.md) (a grant of `0-65535` is unclear) and
-[0054](0054-the-matrix-on-the-page.md) (what the one reader takes).
+run), [0050](0050-the-headline.md) (a grant of `0-65535` is unclear),
+[0054](0054-the-matrix-on-the-page.md) (what the one reader takes) and
+[0056](0056-names-in-rules.md) (a `null` in place of an ACL's `dst`, or in it,
+refuses the run).
 
 ## Context
 
@@ -96,9 +98,11 @@ headscale's answers are from `headscale policy check`, 0.29.6, 2026-12-28.
 | An ACL's ports | `0-90`, `0-65535`, `80--90`, `+80`, `080` | `0`, `80-`, `-80`, `90-80`, `65536`, `80,`, `,80`, `"80, 443"`, `*,80`, `80,*`, `http`, none |
 | Nothing there | An ACL with `"dst": null` | A grant with neither `ip` nor `app`: `"ip": []` or `"app": {}` alone; `"ip": null`; a `null` in a grant's `ip` or an ACL's `dst` |
 
-**Three rules with nothing in them aren't refused**: an ACL with no `dst`, one
-with `"dst": []`, and an ACL that is itself `null`. headscale takes all three.
-Such a rule opens nothing, and has no port or protocol to read.
+**Three rules with nothing in them don't refuse the run**: an ACL with no `dst`,
+one with `"dst": []`, and an ACL that is itself `null`. headscale takes all
+three, and there's no port or protocol in them to read. Only `"dst": []` names
+nobody: for the other two, every pair the rule could be about is REFUSED
+([0056](0056-names-in-rules.md)).
 
 **Some of these Tailscale may well take**: its parser lowercases a protocol, so
 `TCP:80` is one. A refusal says only that the docs give no such form, never

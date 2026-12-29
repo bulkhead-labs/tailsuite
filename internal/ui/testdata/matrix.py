@@ -51,6 +51,7 @@ WIDE_CELLS = {
 WORD = {"open": "open", "closed": "closed", "untested": "not tested", "self": "–"}
 CAUSE_TITLES = {
     "engine": ["headscale", "grant 3"],
+    "unclear-name": ["tailsuite can't tell who a name means"],
     "tofu": ["This project can't be stood in for"],
     "moved": ["Listeners changed during the run"],
     "unproved": ["The results were withdrawn"],
@@ -314,11 +315,42 @@ def cause_checks(page, template, base):
         check(page.locator(".mx-panel .mx-rules-label").count() == 0, "not tested lists rules: %r" % txt)
         page.locator('button[data-cell="%s"]' % key).click()
 
+    # A name that can't be told is tailsuite's to explain, not the engine's to
+    # support: the cell shows the refusal's own sentence.
+    says = ("names user:*@example.com as a source, and tailsuite can't tell whether that's laptop: "
+            "Tailscale reads it as the tailnet's members in that domain, and lab.yaml doesn't say who they are. "
+            "Name the people, or a group of them")
+    unclear = {"capability": "unclear-name", "rule": "/grants/0", "reason": says}
+    ipset = {"engine": "headscale", "capability": "ip-sets", "rule": "/grants/2", "change": "leaves out"}
+    in_test = {"capability": "unclear-name",
+               "reason": "the test's to is net, and tailsuite can't tell whether that's db"}
+    for refusals, want, never in (
+        ([unclear], ["tailsuite can't tell who a name means", "Grant 1 (", says + ".", "Do what it says about the name"],
+         ["needs an engine", "This lab runs on"]),
+        ([in_test], ["The test's to is net, and tailsuite can't tell whether that's db."], ["needs an engine", "This lab runs on"]),
+        ([ipset, unclear], ["can't copy grant 3", "an IP set", says + ".", "This needs an engine that takes an IP set.",
+                            "Do what it says about the name"], []),
+    ):
+        run = copy.deepcopy(base)
+        c = cell_in_run(run, "laptop>server:80/tcp")
+        c.update(state="REFUSED", cause="engine" if ipset in refusals else "unclear-name", reason="synthetic", refusals=refusals)
+        show(page, template, run)
+        cell = page.locator('[data-cell="laptop>server:80/tcp"]')
+        check(cell.get_attribute("data-state") == "untested", "an unclear name looks tested")
+        cell.click()
+        expect(page.locator(".mx-panel-in")).to_be_visible()
+        txt = page.locator(".mx-panel").inner_text()
+        for t in want:
+            check(t in txt, "%s unclear name: panel missing %r: %r" % (template, t, txt))
+        for t in never + ["unclear-name", "undefined", "headscale refused"]:
+            check(t not in txt, "%s unclear name: panel says %r: %r" % (template, t, txt))
+        cell.click()
+
     target = "laptop>server:80/tcp"
     for cause, titles in CAUSE_TITLES.items():
         run = copy.deepcopy(base)
         c = cell_in_run(run, target)
-        if cause in ("engine", "tofu"):
+        if cause in ("engine", "unclear-name", "tofu"):
             c["state"] = "REFUSED"
         else:
             c["state"] = "UNKNOWN"
@@ -326,6 +358,8 @@ def cause_checks(page, template, base):
         c["reason"] = "synthetic reason for " + cause
         if cause == "engine":
             c["refusals"] = [{"engine": "headscale", "capability": "ip-sets", "rule": "/grants/2", "change": "leaves out"}]
+        if cause == "unclear-name":
+            c["refusals"] = [{"capability": "unclear-name", "rule": "/grants/0", "reason": "names a@ as a source, and nobody can tell"}]
         if cause == "no-probe":
             c["probe"] = ""
             c["protocol"] = "sctp"
@@ -438,8 +472,8 @@ def evaluate_checks(page):
         {from: 'a', to: 'b', port: 53, protocol: 'tcp', probe: 'tcp', state: 'open'},
         {from: 'a', to: 'b', port: 53, protocol: 'udp', probe: 'udp', state: 'closed'},
       ]}});
-      const note = (ps) => m.cellSays(view, cell({state: 'open'}),
-        [{from: 'a', to: 'b', port: 80, causeCode: 'engine', protocols: ps}]).refusedTest;
+      const note = (ps, causeCode = 'engine') => m.cellSays(view, cell({state: 'open'}),
+        [{from: 'a', to: 'b', port: 80, causeCode, protocols: ps}]).refusedTest;
       return {
         open: m.cellSays(view, cell({state: 'open'}), []),
         openNoRule: m.cellSays(view, cell({state: 'open', port: 999}), []),
@@ -458,6 +492,7 @@ def evaluate_checks(page):
           noteUdp: note(['udp']),
           noteTcp: note(['tcp']),
           noteBoth: note(['tcp', 'udp']),
+          noteName: note(['tcp'], 'unclear-name'),
         },
       };
     }""")
@@ -487,6 +522,8 @@ def evaluate_checks(page):
     pr = res["note"]
     check(not pr["noteUdp"] and pr["noteTcp"] and pr["noteBoth"],
           "REFUSED test note matched across protocols: %r" % pr)
+    check("an exact copy of the policy" in pr["noteTcp"] and "tailsuite can't tell who a name" in pr["noteName"]
+          and "copy of the policy" not in pr["noteName"], "REFUSED test note for an unclear name: %r" % pr)
 
 
 # baseline is the pack's section (0053), as a run on the lab has it: its paths

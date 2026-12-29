@@ -134,6 +134,12 @@ func TestPairAndHalfCauses(t *testing.T) {
 	if pr := r.pair(t.Context(), pt, pp); pr.Cause != "engine" || pr.Result != Refused {
 		t.Errorf("engine pair: %+v", pr)
 	}
+	// One refused only for a name nobody can tell isn't (0056).
+	unclear := pp
+	unclear.Needs = suite.Needs{Refused: []string{"refused"}, Refusals: []suite.Refusal{{Capability: suite.UnclearName}}}
+	if pr := r.pair(t.Context(), pt, unclear); pr.Cause != "unclear-name" || pr.Result != Refused {
+		t.Errorf("a pair with an unclear name: %+v", pr)
+	}
 	// An SSH check the judge refuses is needs-ssh, and its half waits on #59.
 	pt.Expect = suite.Check
 	pp.Needs = suite.Needs{}

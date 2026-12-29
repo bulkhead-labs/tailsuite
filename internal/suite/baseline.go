@@ -2,6 +2,7 @@ package suite
 
 import (
 	_ "embed" // the pack
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -68,6 +69,8 @@ type BaselineRule struct {
 	// "". The lab then never holds it, so no traffic can speak for it, and it
 	// has no targets: another rule may open the same paths.
 	LeftOut string
+	// LeftOutCause is the cause code for it: engine, or unclear-name.
+	LeftOutCause string
 	// Cause and Reason say what of the rule no path stands for: ports, null,
 	// no-device, no-listener or no-probe. They're empty when every destination has a
 	// target.
@@ -187,14 +190,20 @@ func (b *baselineBuilder) expect(tests []Planned) {
 	}
 }
 
-// pairs are the lab's device pairs for a from and a to, or none.
+// pairs are the lab's device pairs that a from and a to surely name, or none.
 func (b *baselineBuilder) pairs(from, to string) []Pair {
-	f, err1 := b.r.Resolve(from)
-	t, err2 := b.r.Resolve(to)
+	f, err1 := b.r.Resolve(from, AsSource)
+	t, err2 := b.r.Resolve(to, AsDestination)
 	if err1 != nil || err2 != nil {
 		return nil
 	}
-	return b.r.Pairs(f, t)
+	var out []Pair
+	for _, j := range b.r.Pairs(f, t) {
+		if j.Sure {
+			out = append(out, j.Pair)
+		}
+	}
+	return out
 }
 
 // traffic plans every pair and port of a check, each a path over TCP.
@@ -266,16 +275,26 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 		problem(r.Cause, "it has a null where a value belongs")
 		return out
 	}
-	if out.LeftOut = b.pl.whyLeftOut(r.Rule); out.LeftOut != "" {
+	if out.LeftOut, out.LeftOutCause = b.pl.whyLeftOut(r.Rule); out.LeftOut != "" {
 		return out
 	}
 	open := map[string][]policy.Opening{} // by device
 	other := map[string]policy.Opening{}  // by device: opened, but over neither TCP nor UDP
 	for _, o := range r.Opens {
-		m, err := b.r.Resolve(o.Dst)
-		if err != nil || m.Self {
+		m, err := b.r.Resolve(o.Dst, AsDestination)
+		var unclear *ResolveError
+		switch {
+		case errors.As(err, &unclear) && unclear.Kind == ResolveUnclear:
+			problem("no-device", "its destination "+unclear.Error())
+			continue
+		case err != nil || m.Self:
 			problem("no-device", "tailsuite can't match one of its destinations to a device in the lab")
 			continue
+		}
+		// The devices it surely names are tried, and one it may name keeps the
+		// rule from ever being clean (0056).
+		if len(m.Unclear) > 0 {
+			problem("no-device", whether("it names "+quoteOdd(o.Dst)+" as a destination", m.Unclear[0].Device, m.Unclear[0].Why))
 		}
 		for _, d := range m.Devices {
 			if o.Protocol == "" || o.Protocol == "tcp" || o.Protocol == "udp" {

@@ -10,6 +10,9 @@ Amended by [0055](0055-port-and-protocol-forms.md): a grant whose ports are
 written `0-65535` can't be read, so the answer is `unclear`, and such a policy
 is refused before a lab starts.
 
+Amended by [0056](0056-names-in-rules.md): a name nobody can tell counts
+as REFUSED, and no engine is blamed for it.
+
 ## Context
 
 - **It's the first thing a new user reads**, so a false claim here is the
@@ -142,6 +145,10 @@ paths. The rows marked 0021 were measured on real Tailscale on 2026-10-25.
 | Two rules that add up to every TCP port | Rules add up [3] | 9 open | not checked | `not-found` |
 | `autogroup:member` and `autogroup:tagged` → `*` | Members' devices, and tagged ones [5] | 9 REFUSED | run refused, exit 3 | `not-found` |
 | `acls: []` or `grants: []` alone | "Deny all" for `acls` [2]. Nothing about `grants` | 9 closed | denies everything (0021) | `not-found` |
+
+**Amended by [0056](0056-names-in-rules.md):** a range such as `100.64.0.0/10` is
+every device too, for the tests and the matrix. This reading of allow-all is as
+it was: it looks for `*` and `autogroup:danger-all` only.
 
 \* A refused run has no results, so nobody sees this line yet. The code still
 needs a safe answer.

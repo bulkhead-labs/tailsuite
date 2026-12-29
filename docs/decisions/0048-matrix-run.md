@@ -22,7 +22,10 @@ Amended by:
 - [0053](0053-the-baseline-pack.md) (2026-12-27): after the matrix, the
   baseline pack probes ports nobody declared, with the same judge and outside
   the matrix. Under `findings: fail` it can change the exit code; a cell still
-  can't.
+  can't;
+- [0056](0056-names-in-rules.md) (2026-12-28): a cell is REFUSED too when a
+  name could be one of its two devices and nobody can tell. Its cause is then
+  `unclear-name`.
 
 Adds to [0015](0015-test-file-labels-profiles.md) (what a narrowed run
 leaves out, and that a cell never changes the exit code),
@@ -58,8 +61,8 @@ the listener's own protocol.
 | State | When |
 |---|---|
 | `open` | The destination answered, by its own name |
-| `closed` | All four hold: the probe was dropped or had no route; the destination's compiled filter was read, and nothing in it might admit the source on that port; the positive control answered in this run; the engine's copy of the policy is exact for the pair |
-| `REFUSED` | The copy isn't exact for the pair, and no traffic got through |
+| `closed` | All four hold: the probe was dropped or had no route; the destination's compiled filter was read, and nothing in it might admit the source on that port; the positive control answered in this run; the engine's copy of the policy is exact for the pair. **0056:** and no name in it only may be one of the two devices |
+| `REFUSED` | The copy isn't exact for the pair, and no traffic got through. **0056:** or a name could be one of its devices and nobody can tell |
 | `UNKNOWN` | Everything else, with its cause |
 
 **The positive control** is a deny test's (0026): a lab device the

@@ -3,7 +3,7 @@
 // the same thing. Verdicts are held, failed or untested (UNKNOWN, REFUSED,
 // skipped, waiting); nothing unproven ever becomes held (0001).
 import {
-  CAUSE, MEANING, PING_RULE, protocols, onWords, isPing, isPingPort, verb, up, unique, andList, stop, capFirst, lowFirst,
+  CAUSE, refusedCause, MEANING, PING_RULE, protocols, onWords, isPing, isPingPort, verb, up, unique, andList, stop, capFirst, lowFirst,
   orList, ruleAt, portLabel, untested, sideSelector,
 } from "./words.mjs";
 
@@ -272,14 +272,14 @@ function causeKey(row, code) {
     const b = row.test.skippedBy || {};
     return `skipped:${b.flag || ""}:${b.value || ""}:${row.test.skipped || ""}`;
   }
-  if (code === "engine") {
+  if (refusedCause(code)) {
     const r = row.refusal || {};
     const es = row.refusals && row.refusals.length
       ? row.refusals
       : [{ refusal: r, rule: row.rule }];
     const reasons = unique(es.map((e) =>
-      `${(e.refusal.rule || "").toLowerCase()}:${e.refusal.capability || ""}`)).sort();
-    return `engine:${r.engine || ""}:${reasons.join("|")}`;
+      `${(e.refusal.rule || "").toLowerCase()}:${e.refusal.capability || ""}:${e.refusal.reason || ""}`)).sort();
+    return `${code}:${r.engine || ""}:${reasons.join("|")}`;
   }
   if (code === "no-listener" && row.half) return `no-listener:${row.to}:${row.half.protocol}:${row.port}`;
   if (code === "no-probe") return `no-probe:${row.half.protocol}:${row.half.issue || ""}:${protocols(row.test).join("+")}`;
@@ -334,7 +334,7 @@ export function refusalOf(pair, view) {
   const seen = new Set();
   const refusals = [];
   for (const r of pair.refusals || []) {
-    const k = (r.rule || "").toLowerCase() + " " + (r.capability || "");
+    const k = (r.rule || "").toLowerCase() + " " + (r.capability || "") + " " + (r.reason || "");
     if (seen.has(k)) continue;
     seen.add(k);
     refusals.push({ refusal: r, rule: r.rule ? ruleAt(view, r.rule) || null : null });
@@ -347,6 +347,9 @@ export function refusalOf(pair, view) {
   };
 }
 
+// codeOf is the cause code of a pair's refusals, as the runner gives it.
+const codeOf = (refusals) => (refusals.every((r) => r.refusal.capability === "unclear-name") ? "unclear-name" : "engine");
+
 function causeOf(row, view) {
   let code = "", half = null, refusal = null, rule = null, refusals = [];
   const pair = row.pair, t = row.test;
@@ -356,9 +359,10 @@ function causeOf(row, view) {
   else if (row.state === "untested") {
     if (pair && pair.cause) {
       switch (pair.cause) {
-        case "engine": {
+        case "engine":
+        case "unclear-name": {
           const r = refusalOf(pair, view);
-          if (r.refusal) { code = "engine"; refusal = r.refusal; rule = r.rule; refusals = r.refusals; }
+          if (r.refusal) { code = codeOf(r.refusals); refusal = r.refusal; rule = r.rule; refusals = r.refusals; }
           break;
         }
         case "moved": code = "moved"; break;
@@ -379,7 +383,7 @@ function causeOf(row, view) {
       }
     } else if (pair && (pair.refusals || []).length) {
       const r = refusalOf(pair, view);
-      if (r.refusal) { code = "engine"; refusal = r.refusal; rule = r.rule; refusals = r.refusals; }
+      if (r.refusal) { code = codeOf(r.refusals); refusal = r.refusal; rule = r.rule; refusals = r.refusals; }
     } else if (pair && (pair.halves || []).some((h) => h.cause)) {
       half = pair.halves.find((h) => h.cause);
       code = half.cause;

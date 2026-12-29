@@ -11,6 +11,8 @@ Node runs the status page's unit tests in the dev/CI shell only; the
 local UI and its Playwright smoke test still use no Node. Amended by
 [0054](0054-the-matrix-on-the-page.md) (2026-12-28): the page shows the
 run's reachability matrix as a table with each cell's evidence and rules.
+Amended by [0056](0056-names-in-rules.md): the map's names are read from a
+closed list.
 Builds [0017](0017-local-ui.md) for
 #11, and amends its "It always prints the link": the foreground `up`
 prints it only when the browser can't be used or hasn't traded it.
@@ -34,7 +36,8 @@ Records the implementation choices 0017 left open.
 - **The map before any traffic** (`ui.NewView`) is the lab's devices and
   the paths the policy's grants and accept ACLs name, resolved to lab
   devices with the test suite's resolver, each labelled unverified. An
-  entry that resolves to no lab device (an IP set, `autogroup:internet`) isn't
+  entry that resolves to no lab device (an IP set, `autogroup:internet`,
+  or, by [0056](0056-names-in-rules.md), a name nobody can tell) isn't
   drawn, and the page lists it. Nothing here evaluates the policy beyond
   naming the devices a rule mentions.
 - **Results replace the map path by path.** Every pair a test probed is

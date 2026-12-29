@@ -10,6 +10,8 @@ can also run it after a crash" doesn't hold on the Tailscale engine until
 #6 settles how lost throwaway tailnets are deleted. Amended by
 [0025](0025-headscale-engine.md): on headscale, role autogroups are
 lowered from M1, and pinned IPv4 addresses are refused until #67.
+Amended by [0056](0056-names-in-rules.md): a rule that may name a pair's
+devices, when tailsuite can't tell, refuses the pair.
 Amended by [0048](0048-matrix-run.md): IP sets are M4 (#144), not M2.
 Amended by [0055](0055-port-and-protocol-forms.md): the row for grants, ACLs
 and ports, and what the lab can prove for each protocol.
@@ -125,7 +127,9 @@ Each capability an engine declares has one of three values:
   and the engine.
 
 **A feature with no row is refused on every engine.** That fails safe, the
-same way 0014's allow-list does.
+same way 0014's allow-list does. **Amended by [0056](0056-names-in-rules.md):**
+a name with no meaning tailsuite knows isn't a feature an engine lacks. It's
+REFUSED as `unclear-name`, and no engine is named.
 
 Some conditions no engine can reproduce, so a test that depends on them is
 UNKNOWN on both:
@@ -197,7 +201,9 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
    - the features of every rule that could match the test's source and
      destination, ignoring the rules' conditions. This comes from the typed
      copy in 0014;
-   - a selector the planner can't resolve counts as matching every device;
+   - a selector the planner can't resolve counts as matching every device.
+     **Amended by [0056](0056-names-in-rules.md):** one that may name a pair's
+     device, when nobody can tell, refuses the pair, on any engine;
    - the test's probe, such as SSH or a check;
    - its conditions, such as posture.
 2. **A need the engine refuses makes the test REFUSED on that engine**,

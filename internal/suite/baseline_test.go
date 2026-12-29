@@ -11,6 +11,7 @@ import (
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
+	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 )
 
@@ -341,6 +342,53 @@ func TestBaselineWildcardPaths(t *testing.T) {
 
 	if w := check(t, planBaseline(t, writeProject(t, `{`+tags+`"grants": [{"src": ["tag:prod"], "dst": ["*"], "ip": ["*"]}]}`, noTests), Options{}), "wildcard-sources"); len(w.Rules) != 0 || w.Unreadable != "" {
 		t.Errorf("no such rule: %+v", w)
+	}
+}
+
+// A range covers every device it holds, pinned or not, and one it only may
+// hold keeps the rule from ever being clean. Only server is pinned.
+func TestBaselineReachesEveryDeviceInARange(t *testing.T) {
+	plan := func(dst string) (BaselineRule, *Baseline) {
+		t.Helper()
+		p := writeProject(t, `{`+tags+`"grants": [{"src": ["*"], "dst": ["`+dst+`"], "ip": ["*"]}]}`, "version: 1\ntests:\n"+
+			"  - { name: meant, from: laptop, to: 100.64.0.0/24, port: 80, expect: allow }\n")
+		i := slices.IndexFunc(p.Tailnet.Devices, func(d model.Device) bool { return d.Name == "server" })
+		p.Tailnet.Devices[i].IPv4 = "100.64.0.10"
+		b := planBaseline(t, p, Options{})
+		w := check(t, b, "wildcard-sources")
+		if len(w.Rules) != 1 {
+			t.Fatalf("%s: %+v", dst, w)
+		}
+		return w.Rules[0], b
+	}
+	targets := func(r BaselineRule) string {
+		var to []string
+		for _, target := range r.Targets {
+			to = append(to, target.To)
+		}
+		return strings.Join(to, " ")
+	}
+	for _, dst := range []string{"*", "100.64.0.0/10", "0.0.0.0/0"} {
+		if r, _ := plan(dst); targets(r) != "bobs-laptop db laptop server" || r.Cause != "" {
+			t.Errorf("%s: tried on %q, %q %q; want every device, and nothing left over", dst, targets(r), r.Cause, r.Reason)
+		}
+	}
+	r, b := plan("100.64.0.0/24")
+	if targets(r) != "server" || r.Cause != "no-device" || !strings.Contains(r.Reason, "it names 100.64.0.0/24 as a destination, and tailsuite can't tell whether that's bobs-laptop") {
+		t.Errorf("a shorter range: tried on %q, %q %q", targets(r), r.Cause, r.Reason)
+	}
+	// The test in the project means only what it surely names to be open.
+	meant := ""
+	for _, path := range b.Paths {
+		if path.ExpectedBy != "" {
+			meant += path.From + ">" + path.To + " "
+		}
+	}
+	if meant != "laptop>server " {
+		t.Errorf("expected open: %q, want laptop to server alone", meant)
+	}
+	if r, _ := plan("user:*@example.com"); targets(r) != "" || r.Cause != "no-device" || !strings.Contains(r.Reason, "the tailnet's members in that domain") {
+		t.Errorf("a domain: tried on %q, %q %q", targets(r), r.Cause, r.Reason)
 	}
 }
 

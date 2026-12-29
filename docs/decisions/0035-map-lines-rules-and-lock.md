@@ -5,7 +5,8 @@ Status: **accepted** (2026-11-08). Amends [0031](0031-the-local-ui-built.md)'s
 direction between two devices, not one per test result. For #89. Amended
 in part by [0036](0036-intents-first-verdict-and-map.md): lines are keyed
 by direction and intent with chips per port and verdict, and the lock
-goes with zoom, pan and dragging (all dropped).
+goes with zoom, pan and dragging (all dropped). Amended by
+[0056](0056-names-in-rules.md): REFUSED isn't always the engine's doing.
 
 ## Context
 
@@ -55,7 +56,9 @@ template:
   how the engine's copy treats the rule). The page says which rule the
   engine can't copy, in its author's words, and why that could make the
   result wrong. The runner's own text stays as it is, under "Technical
-  detail".
+  detail". **Amended by [0056](0056-names-in-rules.md):** when the reason is a
+  name nobody can tell, the page's own words name no engine, and say which name
+  and what to write instead.
 - **Locked by default.** The map starts locked: centered, no zoom or
   pan, devices fixed, so the wheel scrolls the page. A lock button
   unlocks zoom, pan and dragging; locking again centers it. Devices are

@@ -333,10 +333,14 @@ func lowered(t *testing.T, p *project.Project) map[string]func() (engine.Capabil
 		if err == nil {
 			err = low.Err()
 		}
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
+		// Only the engine that's asked for has to take the policy.
+		out[name] = func() (engine.Capabilities, engine.Lowering) {
+			t.Helper()
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return e.Capabilities(), low
 		}
-		out[name] = func() (engine.Capabilities, engine.Lowering) { return e.Capabilities(), low }
 	}
 	return out
 }

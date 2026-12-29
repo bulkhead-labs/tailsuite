@@ -24,7 +24,7 @@ func adminTitle(s PathSummary) string {
 	unproven := func() string {
 		var out []string
 		if s.Refused > 0 {
-			out = append(out, fmt.Sprintf("%d can't be judged on this engine (REFUSED)", s.Refused))
+			out = append(out, fmt.Sprintf("%d can't be judged (REFUSED)", s.Refused))
 		}
 		if s.Unknown > 0 {
 			out = append(out, fmt.Sprintf("%d couldn't be proven", s.Unknown))

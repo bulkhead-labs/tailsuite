@@ -5,7 +5,9 @@ Status: **accepted** (2026-10-26); amended by
 port, and there a path can be proven open past a rule the engine's copy
 leaves out; and by [0049](0049-udp-and-icmp-probes.md): UDP and ICMP are read
 too, each protocol with its own filter check and control; and by
-[0053](0053-the-baseline-pack.md): the baseline checks can change the exit code.
+[0053](0053-the-baseline-pack.md): the baseline checks can change the exit code;
+and by [0056](0056-names-in-rules.md): who an identity in a test or a rule
+names is read from a closed list, and what can't be told is REFUSED.
 Built in #8. Implements
 [0015](0015-test-file-labels-profiles.md) (the test file, labels,
 profiles, results and exit codes) and the needs computation of
@@ -45,17 +47,22 @@ an allowed source or from itself".
 
 ### Identities become devices
 
+**Amended by [0056](0056-names-in-rules.md)**, which has the list of what's read
+exactly. A device that an identity only may name is a REFUSED pair, so the test
+can't pass. When it names none for sure, the test can't load, or is UNKNOWN when
+it's the policy's own.
+
 | A test names | It means |
 |---|---|
 | A device in lab.yaml | That device. If a host has the same name, its address must be the device's pinned one |
-| A login | That user's devices that aren't tagged |
-| `group:…` | Its members' untagged devices |
+| A login | That user's devices that aren't tagged. **0056:** one that differs only in case may be theirs |
+| `group:…` | Its members' untagged devices. **0056:** a member that can't be told could be anybody |
 | `tag:…` | The devices with that tag |
 | `autogroup:member` / `tagged` | Untagged / tagged devices |
 | `autogroup:self` (as `to`) | Each source's own user's devices |
-| A role autogroup | The devices of users lab.yaml gives that role |
+| A role autogroup | The devices of users lab.yaml gives that role. **0056:** a user with no roles listed may have it |
 | `*` | Every device |
-| A host, an address or a prefix | The devices whose pinned address is in it |
+| A host, an address or a prefix | The devices whose pinned address is in it. **0056:** one that covers `100.64.0.0/10` is every device, and a shorter one may be any with no `ip:` |
 
 - **A device is never paired with itself.** Its traffic to its own
   address never meets a filter.
@@ -72,7 +79,10 @@ test) that could match its source and its destination counts:
 - **over-approximated:** ports and conditions are ignored; a selector that
   can't be resolved, an IP set, an unknown group or a role a user's
   listed roles don't rule out matches; any address in the tailnet's range
-  could be any device's, since the engine assigns them;
+  could be any device's, since the engine assigns them. **Amended by 0056:**
+  names are read from a closed list. An address that's one device's `ip:` is no
+  other's, and a rule that only may name one of the pair's devices **refuses the
+  pair**: matching alone used to refuse nothing;
 - **each matching rule's features become needs:** users and groups, each
   autogroup's row, IP sets, `via`, routes to addresses outside the
   tailnet's range, posture conditions, app grants;
@@ -83,7 +93,8 @@ test) that could match its source and its destination counts:
 A need the engine refuses makes the pair REFUSED, naming the capability.
 **Every change in the engine's lowering that could touch the pair**
 refuses it too, whatever the capability's row says (0025's `Changes`).
-The needs become `needs:` labels.
+The needs become `needs:` labels. **Amended by 0056:** a pair refused only for a
+name nobody can tell has the cause `unclear-name`, not `engine`.
 
 ### A run
 
@@ -149,6 +160,8 @@ The needs become `needs:` labels.
   over `--only`.
 - **Warnings:** a test no profile runs; and, when every profile uses the
   engine the needs were computed for, a test it refuses on every pair.
+  **Amended by 0056:** and a test whose every pair has a name nobody can tell,
+  whatever engines the profiles use.
 
 ### Outputs
 

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sync"
@@ -46,8 +47,8 @@ const (
 	// Finding: traffic got through where the check says it shouldn't. For
 	// Funnel, the policy file says so.
 	Finding BaselineResult = "finding"
-	// BaselineRefused: no finding, and at least one path the engine can't
-	// judge.
+	// BaselineRefused: no finding, and at least one path that can't be judged,
+	// for the engine's sake or an unclear name's.
 	BaselineRefused BaselineResult = "REFUSED"
 	// BaselineUnknown: no finding, nothing refused, and something not proven.
 	BaselineUnknown BaselineResult = "UNKNOWN"
@@ -466,7 +467,7 @@ func (b *Baseline) judgeRule(r suite.BaselineRule) BaselineRule {
 	}
 	switch {
 	case r.LeftOut != "":
-		out.Result, out.Cause = BaselineRefused, "engine"
+		out.Result, out.Cause = BaselineRefused, cmp.Or(r.LeftOutCause, suite.CauseEngine)
 		out.Reason = "the lab never held this rule, so no traffic there can prove it: " + r.LeftOut
 	case len(out.reached) > 0:
 		out.Result = Finding

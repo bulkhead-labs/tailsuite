@@ -653,3 +653,96 @@ func TestBaselineClean(t *testing.T) {
 		t.Errorf("a dead stand-in: %s", c.Result)
 	}
 }
+
+// A path the policy may open is never reported closed because tailsuite
+// can't tell whose device a rule names (#187, decision 0056). headscale takes
+// each of these rules and opens nothing for it, so before 0056 the lab proved
+// all four paths closed. Spelled plainly, the same rules open them.
+func TestANameTheLabCantReadIsNeverClosed(t *testing.T) {
+	const rules = `{
+	"tagOwners": {"tag:prod": [], "tag:db": [], "tag:ctl": []},
+	"groups": {"group:eng": [%q]},
+	"grants": [
+		{"src": [%q], "dst": ["tag:prod"], "ip": ["tcp:80"]},
+		{"src": ["group:eng"], "dst": ["tag:db"], "ip": ["tcp:80"]},
+		{"src": ["tag:ctl"], "dst": [%q], "ip": ["tcp:81"]},
+		{"src": [%q], "dst": ["tag:ctl"], "ip": ["tcp:80"]},
+		{"src": ["tag:db"], "dst": ["tag:ctl"], "ip": ["tcp:80"]},
+	],
+}`
+	const alice = "alice@example.com"
+	run := func(t *testing.T, login, policy string) *Run {
+		t.Helper()
+		dir := t.TempDir()
+		for name, body := range map[string]string{
+			"policy.hujson": policy,
+			"lab.yaml": strings.ReplaceAll(`version: 1
+devices:
+  laptop: { user: "LOGIN", listen: [{ tcp: 81 }] }
+  server: { os: linux, listen: [{ tcp: 80 }] }
+  db: { os: linux, listen: [{ tcp: 80 }] }
+  ctl: { os: linux, listen: [{ tcp: 80 }] }
+users:
+  "LOGIN": { roles: [owner] }
+`, "LOGIN", login),
+			"tofu/tailnet.auto.tfvars": `devices = {
+  server = { tags = ["tag:prod"] }
+  db     = { tags = ["tag:db"] }
+  ctl    = { tags = ["tag:ctl"] }
+}
+`,
+		} {
+			at := filepath.Join(dir, name)
+			if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(at, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f := startProject(t, dir)
+		cfg := f.config()
+		cfg.Matrix = f.matrix()
+		out, err := Execute(context.Background(), cfg, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	paths := map[string]string{ // each with its rule
+		"laptop>server:80": "/grants/0", "laptop>db:80": "/grants/1", "ctl>laptop:81": "/grants/2", "laptop>ctl:80": "/grants/3",
+	}
+
+	t.Run("odd names", func(t *testing.T) {
+		odd := run(t, alice, fmt.Sprintf(rules, "user:*@example.com", "user:*@example.com", "Alice@example.com", "autogroup:admin"))
+		for p, rule := range paths {
+			c := cellAt(t, odd, p)
+			if c.State != CellRefused || c.Cause != suite.CauseUnclearName || !slices.ContainsFunc(c.Refusals, func(r suite.Refusal) bool { return r.Rule == rule }) {
+				t.Errorf("%s is %s (%s %s), want REFUSED for %s", p, c.State, c.Cause, c.Reason, rule)
+			}
+		}
+		// The controls: what the odd names can't touch is still proven, both
+		// ways.
+		if c := cellAt(t, odd, "db>ctl:80"); c.State != CellOpen || c.Outcome == nil || c.Outcome.Peer != "ctl" {
+			t.Errorf("db to ctl: %s (%s) %+v, want open", c.State, c.Reason, c.Outcome)
+		}
+		if c := cellAt(t, odd, "db>laptop:81"); c.State != CellClosed || c.Control == nil || !c.Control.Alive {
+			t.Errorf("db to laptop: %s (%s) %+v, want closed with a live control", c.State, c.Reason, c.Control)
+		}
+	})
+	// A guest's login has characters the docs don't show. lab.yaml has it, so
+	// it's read as that user's, and the lab does the same.
+	for name, login := range map[string]string{"plain names": alice, "a guest's login": "alice_example.org#ext#@example.com"} {
+		t.Run(name, func(t *testing.T) {
+			plain := run(t, login, fmt.Sprintf(rules, login, login, login, "autogroup:owner"))
+			for p := range paths {
+				if c := cellAt(t, plain, p); c.State != CellOpen {
+					t.Errorf("%s with the rule spelled plainly is %s (%s %s), want open", p, c.State, c.Cause, c.Reason)
+				}
+			}
+			if c := cellAt(t, plain, "db>laptop:81"); c.State != CellClosed || c.Control == nil || !c.Control.Alive {
+				t.Errorf("db to laptop: %s (%s) %+v, want closed with a live control", c.State, c.Reason, c.Control)
+			}
+		})
+	}
+}

@@ -119,7 +119,8 @@ picking it again closes it.
 - **Technical detail**, collapsed, is the cell's raw `state`, `reason`,
   `outcome` and `control`; the page parses none of it.
 - **An open cell whose own test is REFUSED** (same devices, port and
-  protocol) says a test needs an exact copy of the policy, and an open path
+  protocol) says a test needs an exact copy of the policy, or that nobody can
+  tell who a name it depends on means (0056), and an open path
   needs only the traffic that got through (0048). A test of another protocol
   isn't that test.
 - **The panel is always in the page** with the table, `aria-live="polite"`,

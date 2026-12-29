@@ -1,6 +1,8 @@
 # 0001: Truth over mocks
 
-Status: **accepted** (2026-10-23).
+Status: **accepted** (2026-10-23). Amended by
+[0056](0056-names-in-rules.md): a name in a rule that tailsuite
+can't read is REFUSED too, on any engine.
 
 ## Context
 
@@ -16,7 +18,9 @@ misreads, a route nobody approved, or a service that isn't listening.
   the screen while the lab starts, labelled unverified.
 - **Four results: PASS, FAIL, UNKNOWN, REFUSED.** UNKNOWN means the lab
   can't reproduce a condition the result depends on. REFUSED means the
-  engine lacks a feature the test needs. Neither is ever shown as a pass or
+  engine lacks a feature the test needs. **Amended by
+  [0056](0056-names-in-rules.md):** or that a name could be one of the test's
+  devices, and nobody can tell. Neither is ever shown as a pass or
   a deny.
 - **Every deny has a positive control**: proof, in the same run, that the
   target is alive and reachable from an allowed source or from itself.

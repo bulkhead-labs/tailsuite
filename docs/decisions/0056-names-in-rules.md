@@ -1,12 +1,24 @@
 # 0056: Names in rules: a closed list, and REFUSED for the rest
 
-Status: **accepted** (2026-12-28). Built in #187. Amends
-[0015](0015-test-file-labels-profiles.md),
-[0016](0016-engine-interface-capabilities.md),
-[0025](0025-headscale-engine.md),
-[0043](0043-tailscale-engine-and-cleanup.md),
-[0053](0053-the-baseline-pack.md) and
-[0054](0054-the-matrix-on-the-page.md).
+Status: **accepted** (2026-12-28). Built in #187. Amends:
+
+- who a name names, in
+  [0015](0015-test-file-labels-profiles.md),
+  [0016](0016-engine-interface-capabilities.md),
+  [0022](0022-reading-a-project.md),
+  [0025](0025-headscale-engine.md),
+  [0026](0026-test-runner.md),
+  [0031](0031-the-local-ui-built.md),
+  [0043](0043-tailscale-engine-and-cleanup.md),
+  [0050](0050-the-headline.md),
+  [0053](0053-the-baseline-pack.md) and
+  [0054](0054-the-matrix-on-the-page.md);
+- what REFUSED means, and that it isn't always the engine's doing, in
+  [0001](0001-truth-over-mocks.md),
+  [0035](0035-map-lines-rules-and-lock.md),
+  [0036](0036-intents-first-verdict-and-map.md),
+  [0048](0048-matrix-run.md) and
+  [0049](0049-udp-and-icmp-probes.md).
 
 ## Context
 
@@ -37,12 +49,23 @@ use it. For one name and one device it says *names it*, *doesn't name it* or
 - **"Can't tell" is REFUSED**, with a sentence that says which name, why, and
   what to write instead. The refusal's capability is `unclear-name`, which is no
   engine's.
+- **No engine is blamed for it.** The result's `cause` is `unclear-name`, and
+  `engine` only when the engine also can't do something. The refusal names no
+  engine, and neither do the page, the text or the warnings. A rule headscale's
+  copy leaves out because nobody can tell who holds a role counts as this too:
+  headscale could have it.
 
 ### What is read
 
 - `*`; `autogroup:danger-all` as a source;
 - a tag; a login written in full, such as `alice@example.com`, `alice@github` or
-  `alice@passkey`; a group defined with such logins;
+  `alice@passkey`;
+- any other login that `lab.yaml` has, such as a guest's
+  `alice_example.org#ext#@example.com`, when nothing in it could mean something
+  else in a policy, as `*` or a port does: letters of any alphabet, digits, and
+  the marks an email address may have;
+- a group defined with such logins, whose own name is letters, digits, dots,
+  hyphens and underscores after `group:`;
 - `autogroup:member` and `autogroup:tagged`; `autogroup:self` and
   `autogroup:internet` as destinations;
 - a role, for a user whose roles `lab.yaml` lists;
@@ -61,6 +84,10 @@ its capability.
 | Name | Why |
 |---|---|
 | `user:*@example.com` | Every member in that domain ([policy file][1]), and `lab.yaml` doesn't say who they are |
+| A login with a character the docs don't show, that isn't in `lab.yaml` | It may be one person's, and then listing it under `users:` settles it |
+| A login with something else in it, such as `*@example.com` or `alice@example.com:80`, also one that `lab.yaml` has | A policy could mean a domain or a port by it |
+| A group or host whose name has a space or another odd character in it | headscale trims a name's spaces, and says Tailscale does |
+| A group or host beside another that differs only in case or in the spaces around it | The docs don't say whether they're two |
 | Another login that isn't written in full, such as `alice@` or `localpart:*@example.com` | The docs give it no meaning in a rule. `localpart:` is "only valid as an SSH source" ([selectors][2]) |
 | A login or tag that differs from the device's only in case | The docs don't say whether Tailscale tells them apart |
 | A group that isn't defined, or with a member that can't be told | |
@@ -81,8 +108,8 @@ its capability.
 
 - **A rule** refuses each pair of devices it may name and doesn't surely name.
   Pairs it surely doesn't name are proven as before. When one of the engine's own
-  changes in that rule refuses the pair already, that is the only reason given:
-  it says more.
+  changes in that rule refuses the pair already, that is the only reason given
+  for that rule: it says more.
 - **Pairs, not the run.** For a port form nobody can read there is nothing smaller
   than the run to refuse (#141). For a name, which pairs it could touch is known,
   and one odd name in a large policy shouldn't stop the rest (0016).
@@ -97,8 +124,11 @@ its capability.
   keeps the rule from being clean. Only a pair a test surely names counts as
   expected open.
 - **On the Tailscale engine**, a login that isn't written in full is no longer
-  recorded as one user's tag, exactly. In a group it refuses the run, as other
-  members that aren't logins do.
+  recorded as one user's tag, exactly. In a group, one that `lab.yaml` wouldn't
+  take as a login refuses the run, as other members that aren't logins do. One
+  it would take doesn't: only the pairs are REFUSED.
+- **Route approvers** go through the same rewrite, and only approve routes, which
+  both engines refuse. #171 has to read them with this reader.
 
 ## Evidence
 
@@ -121,7 +151,12 @@ Checked 2026-12-28:
 - **`TestARuleNameTailsuiteCantReadIsRefused`** gives each form to both engines'
   real lowerings, with the same rule spelled plainly and for somebody else as
   controls. **`TestNamingIsAClosedList`** puts characters at every place in names
-  that name a device, and none of them quietly becomes nobody.
+  that name a device, and none of them quietly becomes nobody, also when the
+  policy defines the result as somebody else's group or host.
+- **headscale v0.29.6 trims a name in a rule**, and its source says Tailscale
+  does
+  ([types.go](https://github.com/juanfont/headscale/blob/v0.29.6/hscontrol/policy/v2/types.go#L1095-L1104)).
+  So `"group:eng "` in a rule may be `group:eng`.
 
 ## Refused
 
@@ -142,5 +177,7 @@ Checked 2026-12-28:
   touch, and it's the form an ordinary policy is likeliest to have.
 - **On Tailscale, a rule that names an address needs `ip:` on the devices** it
   could be. headscale refuses those pairs already (#67).
+- **A group's name with another character in it**, a space say, refuses the pairs
+  of every rule that uses it, until it's renamed.
 - **A test aimed at `100.64.0.0/10` needs a listener on every device**, as one
   aimed at `*` does.

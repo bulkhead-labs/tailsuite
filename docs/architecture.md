@@ -147,13 +147,14 @@ Every test ends in one of four results:
   example, a device the test names that isn't in the lab, a posture rule on
   the device's country (`ip:country`), or completing an SSH check, which
   needs a person.
-- **REFUSED**: not run, because the engine can't do something the test
-  depends on: copy a rule of the policy, such as posture or an IP set on
-  headscale, or a feature the test itself uses, such as an SSH check; a
-  result could be wrong. Also when a name in a rule or in the test could be one
-  of the two devices and tailsuite can't tell, such as `user:*@example.com`
-  ([0056](decisions/0056-names-in-rules.md)). The reason says which name, why,
-  and what to write instead.
+- **REFUSED**: not run, because a result could be wrong. Either:
+  - the engine can't do something the test depends on: copy a rule of the
+    policy, such as posture or an IP set on headscale, or a feature the test
+    itself uses, such as an SSH check; or
+  - a name in a rule or in the test could be one of the two devices and
+    tailsuite can't tell, such as `user:*@example.com`
+    ([0056](decisions/0056-names-in-rules.md)). No engine could prove that one.
+    The reason says which name, why, and what to write instead.
 
 UNKNOWN and REFUSED are never shown as a pass or a deny. A test that a
 profile or flag leaves out is counted as skipped, never dropped silently.
@@ -283,8 +284,8 @@ pair is, with the listener's own protocol, and ends in one of four states:
 | State | Means |
 |---|---|
 | `open` | The destination answered, by its own name |
-| `closed` | Proven blocked. All four hold: the probe was dropped or had no route; the destination's compiled filter was read, and nothing in it might admit the source on that port and protocol; a positive control reached the port, over the same protocol, in this run; and the engine's copy of the policy is exact for the pair |
-| `REFUSED` | The engine's copy of the policy isn't exact for the pair, and no traffic got through |
+| `closed` | Proven blocked. All four hold: the probe was dropped or had no route; the destination's compiled filter was read, and nothing in it might admit the source on that port and protocol; a positive control reached the port, over the same protocol, in this run; the engine's copy of the policy is exact for the pair, and no name in it only may be one of the two devices |
+| `REFUSED` | The engine's copy of the policy isn't exact for the pair, or a name could be one of its devices and nobody can tell; and no traffic got through |
 | `UNKNOWN` | Anything else: a dead service or control, an unreadable filter, a filter that may admit the source, listeners or a policy that changed during the run, or no time left |
 
 - **The positive control** is a lab device the destination's filter
@@ -351,13 +352,13 @@ What a reader of it can rely on:
 - **`state` is the only verdict.** On an UNKNOWN or REFUSED cell,
   `outcome` is what the probe saw and decides nothing.
 - **`cause`** is on UNKNOWN and REFUSED cells only: `engine` (the copy of
-  the policy, or a name that can't be told), `tofu` (the project's `tofu/` applies more than
+  the policy), `unclear-name` (only a name that can't be told), `tofu` (the project's `tofu/` applies more than
   tailsuite's module), `moved` (listeners changed during the run),
   `unproved` (the policy was replaced during the run), `out-of-time`, or
   a probe's own cause, as on a test's half. `reason` is the same in
-  words, for people. `refusals` comes with the cause `engine` (one with the
-  capability `unclear-name` has its own `reason`), and
-  `control` with `closed` and `control-dead`.
+  words, for people. `refusals` comes with the causes `engine` and `unclear-name`;
+  one with the capability `unclear-name` has its own `reason` and no `engine`.
+  `control` comes with `closed` and `control-dead`.
 - **`cells` is always a list.** A matrix that was left out is
   `{"cells": [], "skipped": "--run web", "skippedBy": {"flag": "run", "value": "web"}}`
   with no `summary`, so it can't be read as "nothing is open". A results
@@ -602,8 +603,9 @@ Baseline checks (findings don't fail this run):
 - **`REFUSED` and `UNKNOWN`** mean what they do in the matrix, and win over
   `clean`. A finding wins over both.
 - **A path is judged as a cell of the matrix is**, by the same code.
-- **A `*` rule the engine leaves out of its copy is REFUSED**, never a finding:
-  the lab didn't hold it, so what got through came by another rule.
+- **A `*` rule the engine's copy leaves out is REFUSED**, never a finding: the
+  lab didn't hold it, so what got through came by another rule. The cause is
+  `unclear-name` when it's left out for a name.
 - **Where `lab.yaml` declares no listener, tailsuite listens itself**, on that
   device's tailnet address, from after the matrix's closing checks until the
   phase ends. These **stand-ins** never enter the loaded `lab.yaml`, the

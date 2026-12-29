@@ -128,9 +128,13 @@ pointers, applying an RFC 6902 patch which keeps comments:
   added to `tagOwners` with `[]` if missing. Every rule, group expansion,
   `tagOwners` owner and `autoApprovers` user/group is rewritten; every
   rewrite is a `Rewrite` naming the pointer, old and new value, and why.
+  **Amended by [0056](0056-names-in-rules.md):** a login that can't be read as
+  one person's keeps a tag, but the rewrite says it only holds its place, and
+  the tests it could touch are REFUSED.
 - **Groups become tags of their member users.** Nested or unresolvable
   groups are `REFUSED` (#21); every `groups` definition is removed after
-  its references are expanded.
+  its references are expanded. **Amended by 0056:** a member that isn't a login
+  at all refuses the run too, and one that `lab.yaml` would take doesn't.
 - **Tag owners** that are users, groups or role autogroups become `[]`
   (exact for the lab: tags come from `tofu/` and the engine, and the
   all-scope client owns them). Every tag the lab's devices or policy

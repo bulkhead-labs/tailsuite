@@ -177,7 +177,9 @@ common policy can't run on headscale without them: headscale rejects
     [have] the role of Admin", and don't say whether that includes the
     owner (policy syntax reference, checked 2026-10-26).
 
-  Otherwise the rule is removed, and its tests are REFUSED.
+  Otherwise the rule is removed, and its tests are REFUSED. **Amended by
+  [0056](0056-names-in-rules.md):** for an unclear name, not for something
+  headscale can't do.
 - **A role no lab user holds** matches no lab device. A rule whose
   source or destination is left empty by that matches nothing in the
   lab, and is removed, exactly.

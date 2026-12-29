@@ -382,10 +382,11 @@ export const CAUSE = {
     },
   },
   moved: {
-    // They changed, or the device stopped saying: only the reason knows which.
+    // They changed, the device stopped answering, or its session was lost: only
+    // the reason knows which, so the advice has to fit them all.
     title: () => "The device's listeners can't be vouched for",
     text: (row) => (row.detail ? capFirst(stop(row.detail)) + "." : "The device's listeners can't be vouched for."),
-    prove: () => "Run the tests again, with nothing else changing the lab's listeners.",
+    prove: () => "Run the tests again, with nothing else changing the lab's listeners. If the device has stopped answering, start a new lab first: tailsuite down, then tailsuite up.",
   },
   "out-of-time": {
     title: () => "There was no time left for this path",

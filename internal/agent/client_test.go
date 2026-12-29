@@ -68,15 +68,19 @@ func TestAnAbandonedRequestIsWrittenWhole(t *testing.T) {
 		fromAgent, toHost := io.Pipe()
 		toAgent, fromHost := io.Pipe()
 		c := NewClient(fromAgent, fromHost)
-		half := make([]byte, 5)
-		go func() { _, _ = io.ReadFull(toAgent, half) }()
+		half := make(chan []byte, 1)
+		go func() {
+			b := make([]byte, 5)
+			_, _ = io.ReadFull(toAgent, b)
+			half <- b
+		}()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		if _, err := c.Hello(ctx); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal(err)
 		}
 		go func() {
-			lines := bufio.NewReader(io.MultiReader(bytes.NewReader(half), toAgent))
+			lines := bufio.NewReader(io.MultiReader(bytes.NewReader(<-half), toAgent))
 			for _, op := range []string{OpHello, OpListeners} {
 				var req Request
 				line, _ := lines.ReadBytes('\n')

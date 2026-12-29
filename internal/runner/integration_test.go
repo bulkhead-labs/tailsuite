@@ -296,6 +296,65 @@ func TestChangedListenersAreUnknown(t *testing.T) {
 	}
 }
 
+// A node whose agent stops answering never holds the run, and costs nobody
+// else a result (0061). db's agent is stopped by a signal once the listeners
+// are declared: its kernel still takes connections and its sessions stay open,
+// as on a node that hangs.
+func TestAStoppedAgentIsUnknown(t *testing.T) {
+	f := startLab(t)
+	cfg := f.config()
+	cfg.Matrix = f.matrix()
+	cfg.afterDeclare = func() { f.sh(t, "db", "pkill -STOP -f '^/opt/tailsuite/tailsuite-agent run '") }
+	// Only a run that would never end gets this far.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	start := time.Now()
+	run, err := Execute(ctx, cfg, f.planned())
+	if err != nil {
+		t.Fatal(err)
+	}
+	took := time.Since(start)
+	t.Logf("the run took %s", took.Round(time.Second))
+	if ctx.Err() != nil || took > time.Minute {
+		t.Error("it didn't end by itself in good time")
+	}
+	const silent = "db's agent stopped answering (nothing came back within "
+	for _, name := range []string{"laptops can't reach the database", "the web tier reaches the database"} {
+		if r := test(t, run, name); r.Result != Unknown || r.Pairs[0].Cause != "moved" || !strings.Contains(r.Reason, silent) {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+	if p := pair(t, test(t, run, "engineers reach the web tier"), "laptop"); p.Result != Pass {
+		t.Errorf("laptop to server:80: %+v", p)
+	}
+	if p := pair(t, test(t, run, "the web tier's admin port is closed to engineers"), "laptop"); p.Result != Pass {
+		t.Errorf("laptop to server:9000: %+v", p)
+	}
+	for _, c := range run.Matrix.Cells {
+		is, want := string(c.State)+" "+c.Cause, ""
+		switch p := fmt.Sprintf("%s>%s:%d", c.From, c.To, c.Port); {
+		case c.From == "bobs-laptop" && c.To == "db":
+			want = "REFUSED engine" // the engine's copy isn't exact for it, whatever db does
+		case c.To == "db":
+			want = "UNKNOWN moved"
+		case c.From == "db":
+			want = "UNKNOWN probe-error"
+		case p == "laptop>server:80":
+			want = "open "
+		case p == "laptop>server:9000":
+			want = "closed "
+		default: // from bobs-laptop to the server
+			continue
+		}
+		if is != want {
+			t.Errorf("%s to %s:%d is %s (%s), want %s", c.From, c.To, c.Port, is, c.Reason, want)
+		}
+	}
+	if run.Exit != 0 || run.Summary.Fail != 0 {
+		t.Errorf("exit %d %+v", run.Exit, run.Summary)
+	}
+}
+
 func node(t *testing.T, f *fixture, name string) engine.Node {
 	t.Helper()
 	for _, n := range f.lab.Nodes() {

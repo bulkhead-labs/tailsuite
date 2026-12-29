@@ -77,6 +77,11 @@ sent.
   - **Each tailsuite process opens its own sessions.** `control.Start` opens
     one, and checks the agent's hello: the protocol version, and that it's
     the right node.
+
+  **Amended by [0061](0061-a-silent-node-never-holds-a-run.md):** in a run, the
+  hello has 20 s. A session that doesn't end within 5 s of its input closing is
+  cut off. Neither fails a lab's start.
+
 - **Listeners belong to the agent, not to a session.** What `up` opens,
   `test` finds. They close when the agent exits, which is when the node
   stops.
@@ -97,6 +102,11 @@ sent.
   probes, on one session. If it moved, another process changed the
   listeners in between, and those results are UNKNOWN. The generation
   restarts with the agent, so a lost session makes them UNKNOWN too.
+
+  **Amended by [0061](0061-a-silent-node-never-holds-a-run.md):** so does an
+  agent that doesn't answer in time. "Those results" are the ones to that node:
+  a positive control sent from it still stands.
+
 - **A listener can't go stale.** If `lab.yaml` drops one, the next
   declaration closes it, so a probe can't succeed against a service the
   lab no longer has.

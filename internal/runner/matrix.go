@@ -39,10 +39,12 @@ const (
 	// leave them less: see phaseTime.
 	defaultMatrixTimeout = 5 * time.Minute
 	// defaultMatrixChecks bounds the checks after the cells, which ask every
-	// node twice. An agent that never answers would hold the run for good.
+	// node for its listeners and the lab for its policy, and each other check of
+	// the policy. An agent that never answers has a limit of its own (0061).
 	defaultMatrixChecks = time.Minute
-	// matrixSave is what the run still needs once the matrix is over: to end
-	// its sessions, and for the caller to save the results.
+	// matrixSave is what the run still needs once the matrix is over: to close
+	// the stand-ins (standInClose, both tries), to end its sessions (5 seconds,
+	// when a node stopped answering), and for the caller to save the results.
 	matrixSave = 30 * time.Second
 )
 
@@ -81,7 +83,8 @@ type CellResult struct {
 	// REFUSED cell it decides nothing.
 	State CellState `json:"state"`
 	// Cause is why a cell is UNKNOWN or REFUSED: engine, unclear-name, tofu, moved,
-	// unproved, out-of-time, or one of a half's causes.
+	// unproved, out-of-time, or one of a half's causes. moved is as on a
+	// PairResult.
 	Cause  string `json:"cause,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	// Refusals are a REFUSED cell's reasons as fields.
@@ -196,7 +199,8 @@ func (r *runner) probeCells(ctx context.Context, all []CellResult, limit time.Du
 }
 
 // vouch checks the lab once a phase's cells are probed, as for the tests
-// (0020, 0030): listeners that changed take back what was read off them. It
+// (0020, 0030): listeners that changed, or that their node no longer says
+// anything of, take back what was read off them, and nothing else (0061). It
 // returns why the policy isn't this run's any more, for the caller to take
 // back the rest. Checks that don't finish vouch for nothing. what and cells
 // are the phase's names, in a reason.
@@ -212,13 +216,8 @@ func (r *runner) vouch(ctx context.Context, all []CellResult, what, cells string
 		return nil
 	}
 	for i := range all {
-		c := &all[i]
-		why, ok := moved[c.To]
-		if !ok && c.Control != nil {
-			why, ok = moved[c.Control.From]
-		}
-		if ok {
-			c.notProven("moved", why)
+		if why, ok := moved[all[i].To]; ok {
+			all[i].notProven("moved", why)
 		}
 	}
 	return replaced

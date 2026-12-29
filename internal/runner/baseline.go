@@ -126,8 +126,12 @@ type BaselineRule struct {
 	reached []suite.BaselineTarget // what every other device got through to
 }
 
-// standInClose bounds closing the stand-ins, on a context of its own.
-const standInClose = 10 * time.Second
+// standInClose bounds closing the stand-ins, on a context of its own, and
+// standInFirst the first of its two tries, so the second always has time left.
+const (
+	standInClose = 10 * time.Second
+	standInFirst = standInClose / 2
+)
 
 func newBaseline(planned *suite.Baseline, o suite.Options, reading policy.AllowAll) *Baseline {
 	b := &Baseline{Fails: o.Findings == "fail", planned: planned, reading: reading, paths: make([]CellResult, len(planned.Paths))}
@@ -255,7 +259,7 @@ func (r *runner) openStandIns(ctx context.Context, paths []suite.BaselinePath, l
 					want = append(want, agent.Listener{Proto: agent.ProtoTCP, Port: port, Addr: addr.String()})
 				}
 				var err error
-				if open, gen, err = s.SetListeners(ctx, want); err != nil {
+				if open, gen, err = r.setListeners(ctx, node, want); err != nil {
 					why += ": " + err.Error()
 				}
 			} else {
@@ -284,7 +288,9 @@ func (r *runner) openStandIns(ctx context.Context, paths []suite.BaselinePath, l
 
 // closeStandIns puts back the listeners lab.yaml declares, and those alone,
 // even when the run was stopped: its sessions are then gone, so it opens
-// others.
+// others. It tries that once on a node that stopped answering too, even one that
+// did so just now, in case only its session did: a stand-in left open on up's
+// lab outlives the run.
 func (r *runner) closeStandIns(ctx context.Context, paths []suite.BaselinePath) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), standInClose)
 	defer cancel()
@@ -292,7 +298,10 @@ func (r *runner) closeStandIns(ctx context.Context, paths []suite.BaselinePath) 
 	for node := range standIns(paths) {
 		wg.Go(func() {
 			if s := r.sessions[node]; s != nil {
-				if _, _, err := s.SetListeners(ctx, r.declared(node)); err == nil {
+				first, cancel := context.WithTimeout(ctx, standInFirst)
+				_, _, err := r.setListeners(first, node, r.declared(node))
+				cancel()
+				if err == nil {
 					return
 				}
 			}

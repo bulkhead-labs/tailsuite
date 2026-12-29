@@ -16,9 +16,10 @@ var ErrClosed = errors.New("agent session closed")
 // Client is the host's side of one agent session. Its methods are safe to
 // call concurrently.
 type Client struct {
-	w io.WriteCloser
+	w    io.WriteCloser
+	turn chan struct{} // one place, held while a request is written
 
-	mu      sync.Mutex
+	mu      sync.Mutex // never held while writing: see send
 	nextID  uint64
 	pending map[uint64]chan Response
 	err     error // why the session ended, once it has
@@ -29,7 +30,7 @@ type Client struct {
 // NewClient starts a client that writes requests to w and reads responses
 // from r. Close closes w, which ends the session; the agent goes on.
 func NewClient(r io.Reader, w io.WriteCloser) *Client {
-	c := &Client{w: w, pending: map[uint64]chan Response{}, done: make(chan struct{})}
+	c := &Client{w: w, turn: make(chan struct{}, 1), pending: map[uint64]chan Response{}, done: make(chan struct{})}
 	go c.read(r)
 	return c
 }
@@ -70,8 +71,9 @@ func (c *Client) read(r io.Reader) {
 	close(c.done)
 }
 
-// call sends one request and waits for its response. An error the agent
-// reports comes back with the response, which may still carry a result.
+// call sends one request and waits for its response, or until ctx ends,
+// whether or not the agent still reads what it's sent (0061). An error the
+// agent reports comes back with the response, which may still carry a result.
 func (c *Client) call(ctx context.Context, req Request) (Response, error) {
 	ch := make(chan Response, 1)
 	c.mu.Lock()
@@ -83,33 +85,61 @@ func (c *Client) call(ctx context.Context, req Request) (Response, error) {
 	c.nextID++
 	req.ID = c.nextID
 	c.pending[req.ID] = ch
-	line, err := json.Marshal(req)
-	if err == nil {
-		// Whole lines, under the lock, so writes never interleave.
-		_, err = c.w.Write(append(line, '\n'))
-	}
-	if err != nil {
-		delete(c.pending, req.ID)
-		c.mu.Unlock()
-		return Response{}, fmt.Errorf("sending to the agent: %w", err)
-	}
 	c.mu.Unlock()
-
-	select {
-	case resp, ok := <-ch:
-		if !ok {
-			return Response{}, c.Err()
-		}
-		if resp.Error != "" {
-			return resp, fmt.Errorf("agent: %s", resp.Error)
-		}
-		return resp, nil
-	case <-ctx.Done():
+	defer func() {
 		c.mu.Lock()
 		delete(c.pending, req.ID)
 		c.mu.Unlock()
-		return Response{}, ctx.Err()
+	}()
+
+	line, err := json.Marshal(req)
+	if err != nil {
+		return Response{}, fmt.Errorf("sending to the agent: %w", err)
 	}
+	sent, err := c.send(ctx, append(line, '\n'))
+	if err != nil {
+		return Response{}, err
+	}
+	for {
+		select {
+		case err := <-sent:
+			if err != nil {
+				return Response{}, fmt.Errorf("sending to the agent: %w", err)
+			}
+			sent = nil // written: only the answer is left to wait for
+		case resp, ok := <-ch:
+			if !ok {
+				return Response{}, c.Err()
+			}
+			if resp.Error != "" {
+				return resp, fmt.Errorf("agent: %s", resp.Error)
+			}
+			return resp, nil
+		case <-ctx.Done():
+			return Response{}, ctx.Err()
+		}
+	}
+}
+
+// send waits for its turn, then writes one line, and says on sent how that
+// went. The line is always written whole, even when its caller has stopped
+// waiting, so lines never interleave. An agent that doesn't read keeps the
+// turn until the session closes, which ends the write.
+func (c *Client) send(ctx context.Context, line []byte) (sent <-chan error, err error) {
+	select {
+	case c.turn <- struct{}{}:
+	case <-c.done:
+		return nil, c.Err()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	written := make(chan error, 1)
+	go func() {
+		_, err := c.w.Write(line)
+		<-c.turn
+		written <- err
+	}()
+	return written, nil
 }
 
 // Hello checks the agent's protocol version, and returns its node's name.
@@ -154,7 +184,8 @@ func (c *Client) Probe(ctx context.Context, spec ProbeSpec) (ProbeResult, error)
 	return *resp.Probe, nil
 }
 
-// Close ends the session. The agent, and its listeners, go on.
+// Close ends the session, and any request still being written. The agent,
+// and its listeners, go on.
 func (c *Client) Close() error { return c.w.Close() }
 
 // Done is closed when the session has ended.

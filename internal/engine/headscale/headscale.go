@@ -490,11 +490,7 @@ func (l *Lab) join(ctx context.Context, i int, d engine.PlanDevice, userID uint6
 	if err := sandbox.CheckKernelTUN(ctx, l.sb, n.Sandbox, engine.TailnetInterface); err != nil {
 		return fmt.Errorf("headscale: %w", err)
 	}
-	s, err := control.Start(ctx, l.sb, n.Sandbox)
-	if err != nil {
-		return fmt.Errorf("headscale: %w", err)
-	}
-	if err := s.Close(); err != nil {
+	if err := control.Check(ctx, l.sb, n.Sandbox); err != nil {
 		return fmt.Errorf("headscale: %w", err)
 	}
 	nm, err := l.Netmap(ctx, n)

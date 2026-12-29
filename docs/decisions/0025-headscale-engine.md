@@ -9,7 +9,9 @@ Status: **accepted** (2026-10-26). Built in #5. Builds on
 - **Pinned IPv4 addresses are refused on headscale** until #67, not
   native.
 
-Amended by [0048](0048-matrix-run.md): #67 is on M4, not M2.
+Amended by [0048](0048-matrix-run.md): #67 is on M4, not M2. Amended by
+[0056](0056-names-in-rules.md): an owner's pairs are refused when an
+`autogroup:admin` rule is left out, since the owner may be in it.
 
 It also settles 0021's open point: the readiness marker's source is
 `192.0.2.77/32`, outside the tailnet's range.
@@ -175,7 +177,9 @@ common policy can't run on headscale without them: headscale rejects
     [have] the role of Admin", and don't say whether that includes the
     owner (policy syntax reference, checked 2026-10-26).
 
-  Otherwise the rule is removed, and its tests are REFUSED.
+  Otherwise the rule is removed, and its tests are REFUSED. **Amended by
+  [0056](0056-names-in-rules.md):** for an unclear name, not for something
+  headscale can't do.
 - **A role no lab user holds** matches no lab device. A rule whose
   source or destination is left empty by that matches nothing in the
   lab, and is removed, exactly.

@@ -109,10 +109,10 @@ func Lower(t model.Tailnet) (engine.Lowering, error) {
 	}
 	// Rules removed because they match no lab device leave the lab denying
 	// what production denies too. Rules removed because headscale can't do
-	// them don't: with none left, the lab would deny everything, which
+	// them, or a name in them can't be told, don't: with none left, the lab would deny everything, which
 	// isn't the policy (0016).
 	if before > 0 && removed == before && dropped > 0 {
-		l.refuse("", "", "every rule in acls and grants is left out of headscale's copy, some because they need what headscale can't do; with none left, headscale would deny everything, which isn't the policy")
+		l.refuse("", "", "every rule in acls and grants is left out of headscale's copy, some because it can't be exact about them; with none left, headscale would deny everything, which isn't the policy")
 	}
 
 	for _, d := range t.Devices {
@@ -195,7 +195,7 @@ type ruleOutcome int
 const (
 	ruleKept    ruleOutcome = iota
 	ruleGone                // removed exactly: it matches no lab device
-	ruleDropped             // removed because headscale can't do it: its tests are REFUSED
+	ruleDropped             // removed because headscale can't do it, or a name can't be told: its tests are REFUSED
 )
 
 // rule lowers one rule. Rules are visited from the last to the first, so
@@ -255,7 +255,8 @@ func (l *lowerer) rule(section string, i int) ruleOutcome {
 	for _, rl := range lists {
 		out, changed, reason := l.lowerRoles(base+"/"+rl.field, rl.values, rl.hostPort)
 		if reason != "" {
-			return drop(engine.RoleAutogroups, reason)
+			// headscale's copy can have roles: what's missing is who holds one.
+			return drop(engine.UnclearName, reason)
 		}
 		if changed {
 			edits = append(edits, edit{rl.field, out})
@@ -467,9 +468,9 @@ func (l *lowerer) lowerRoles(canonical string, values []string, hostPort bool) (
 		changed = true
 		switch {
 		case !l.roles.complete:
-			return nil, false, "it names " + name + ", and lab.yaml doesn't list every user's roles, so the lab can't tell who holds that role"
+			return nil, false, "it names " + name + ", and lab.yaml doesn't list every user's roles, so the lab can't tell who holds that role. List them under users:, or name the people instead"
 		case name == "autogroup:admin" && l.roles.owners:
-			return nil, false, "it names autogroup:admin, and a lab user is an owner: Tailscale's docs don't say whether autogroup:admin includes the owner"
+			return nil, false, "it names autogroup:admin, and a lab user is an owner: Tailscale's docs don't say whether autogroup:admin includes the owner. Name the people instead"
 		}
 		for _, u := range l.roles.users[role] {
 			out = append(out, u+port)
@@ -573,12 +574,16 @@ func (l *lowerer) sections() {
 	}
 	if l.has("/nodeAttrs") {
 		for i, a := range l.p.NodeAttrs {
+			targets := a.Target
+			if targets == nil {
+				targets = []string{"*"} // missing or null: nobody says whose devices it's for
+			}
 			c := engine.NodeAttrs
 			if slices.Contains(a.Attr, "funnel") {
 				c = engine.Funnel
 			}
 			l.out.Changes = append(l.out.Changes, engine.Change{Pointer: l.ptr("/nodeAttrs/" + strconv.Itoa(i)), Kind: engine.Removed, Capability: c,
-				Reason: "node attributes aren't built yet on headscale", Targets: a.Target})
+				Reason: "node attributes aren't built yet on headscale", Targets: targets})
 		}
 		l.remove("/nodeAttrs", "node attributes aren't built yet on headscale")
 	}

@@ -164,7 +164,7 @@ type PairResult struct {
 	// its own.
 	Probe  string `json:"probe"`
 	Result Result `json:"result"`
-	// Cause is why a pair isn't PASS or FAIL: engine, moved, unproved,
+	// Cause is why a pair isn't PASS or FAIL: engine, unclear-name, moved, unproved,
 	// needs-ssh or halves. The Reason stays the runner's own text.
 	Cause  string `json:"cause,omitempty"`
 	Reason string `json:"reason,omitempty"`
@@ -556,7 +556,7 @@ func (r *runner) moved(ctx context.Context) map[string]string {
 func (r *runner) pair(ctx context.Context, pt suite.Planned, pp suite.PlannedPair) PairResult {
 	pr := PairResult{From: pp.From, To: pp.To, Probe: pp.Probe}
 	if len(pp.Needs.Refused) > 0 {
-		pr.Result, pr.Reason, pr.Refusals, pr.Cause = Refused, strings.Join(pp.Needs.Refused, "; "), pp.Needs.Refusals, "engine"
+		pr.Result, pr.Reason, pr.Refusals, pr.Cause = Refused, strings.Join(pp.Needs.Refused, "; "), pp.Needs.Refusals, pp.Needs.Cause()
 		return pr
 	}
 	for _, proto := range pt.Protocols {

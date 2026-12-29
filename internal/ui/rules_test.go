@@ -89,6 +89,9 @@ func toServer(src string) string {
 }
 
 func ruleCases() []ruleCase {
+	// Every device's address is in the tailnet's range, pinned or not.
+	serverAndDB := []string{"laptop>db grant 1 tcp 80-80", "laptop>server grant 1 tcp 80-80"}
+	serverAndDBSure := map[string]string{"server:80/tcp": "grant 1", "server:0/icmp": "grant 1", "db:80/tcp": "grant 1", "db:0/icmp": "grant 1"}
 	serverPinned := map[string]string{"server": "100.64.0.10"}
 	serverMaybeDB := []string{"laptop>db grant 1 tcp 80-80 names", "laptop>server grant 1 tcp 80-80"}
 	serverSureDBMaybe := map[string]string{
@@ -283,13 +286,13 @@ func ruleCases() []ruleCase {
 		// some devices, says nothing of the others: round 3's "No rule".
 		{
 			Name: "grant to the tailnet's range, one device pinned", Policy: grants(aliceTo("100.64.0.0/10")), Pins: serverPinned,
-			Reads: serverMaybeDB, Allows: serverSureDBMaybe,
-			Only: []string{onServer + "TCP 80 · grant 1 · TCP 80"}, Says: []string{fromAlice + "100.64.0.0/10 on TCP 80."},
+			Reads: serverAndDB, Allows: serverAndDBSure,
+			Only: []string{"laptop can connect to db on TCP 80 · grant 1 · TCP 80", onServer + "TCP 80 · grant 1 · TCP 80"}, Says: []string{fromAlice + "100.64.0.0/10 on TCP 80."},
 		},
 		{
 			Name: "grant to every address, one device pinned", Policy: grants(aliceTo("0.0.0.0/0")), Pins: serverPinned,
-			Reads: serverMaybeDB, Allows: serverSureDBMaybe,
-			Only: []string{onServer + "TCP 80 · grant 1 · TCP 80"}, Says: []string{fromAlice + "0.0.0.0/0 on TCP 80."},
+			Reads: serverAndDB, Allows: serverAndDBSure,
+			Only: []string{"laptop can connect to db on TCP 80 · grant 1 · TCP 80", onServer + "TCP 80 · grant 1 · TCP 80"}, Says: []string{fromAlice + "0.0.0.0/0 on TCP 80."},
 		},
 		{
 			Name: "grant to a shorter range, one device pinned", Policy: grants(aliceTo("100.64.0.0/24")), Pins: serverPinned,
@@ -299,8 +302,8 @@ func ruleCases() []ruleCase {
 		{
 			Name: "grant to a host for the range, one device pinned", Pins: serverPinned,
 			Policy: `{"hosts": {"net": "100.64.0.0/10"}, ` + grants(aliceTo("net"))[1:],
-			Reads:  serverMaybeDB, Allows: serverSureDBMaybe,
-			Only: []string{onServer + "TCP 80 · grant 1 · TCP 80"}, Says: []string{fromAlice + "net on TCP 80."},
+			Reads:  serverAndDB, Allows: serverAndDBSure,
+			Only: []string{"laptop can connect to db on TCP 80 · grant 1 · TCP 80", onServer + "TCP 80 · grant 1 · TCP 80"}, Says: []string{fromAlice + "net on TCP 80."},
 		},
 		{
 			Name: "grant to a host's address, both devices pinned", Pins: map[string]string{"server": "100.64.0.10", "db": "100.64.0.11"},
@@ -317,16 +320,16 @@ func ruleCases() []ruleCase {
 		},
 		{
 			Name: "acl to the tailnet's range, one device pinned", Policy: acls(aclTo("tcp", `["100.64.0.0/10:80"]`)), Pins: serverPinned,
-			Reads:  []string{"laptop>db acl 1 tcp 80-80 names", "laptop>server acl 1 tcp 80-80"},
-			Allows: map[string]string{"server:80/tcp": "acl 1", "server:0/icmp": "acl 1", "db:80/tcp": "acl 1?", "db:0/icmp": "acl 1?"},
-			Only:   []string{onServer + "TCP 80 · acl 1 · TCP 80"}, Says: []string{fromAlice + "100.64.0.0/10:80 over TCP."},
+			Reads:  []string{"laptop>db acl 1 tcp 80-80", "laptop>server acl 1 tcp 80-80"},
+			Allows: map[string]string{"server:80/tcp": "acl 1", "server:0/icmp": "acl 1", "db:80/tcp": "acl 1", "db:0/icmp": "acl 1"},
+			Only:   []string{"laptop can connect to db on TCP 80 · acl 1 · TCP 80", onServer + "TCP 80 · acl 1 · TCP 80"}, Says: []string{fromAlice + "100.64.0.0/10:80 over TCP."},
 		},
 		{
 			Name: "grant from the tailnet's range, another source pinned", Pins: map[string]string{"db": "100.64.0.11"},
 			Policy: grants(toServer("100.64.0.0/10")),
-			Reads:  []string{"db>server grant 1 tcp 80-80", "laptop>server grant 1 tcp 80-80 names"},
-			Allows: serverMaybe,
-			Only:   []string{"db can connect to server on TCP 80 · grant 1 · TCP 80"},
+			Reads:  []string{"db>server grant 1 tcp 80-80", "laptop>server grant 1 tcp 80-80"},
+			Allows: map[string]string{"server:80/tcp": "grant 1", "server:0/icmp": "grant 1"},
+			Only:   []string{"db can connect to server on TCP 80 · grant 1 · TCP 80", "laptop can connect to server on TCP 80 · grant 1 · TCP 80"},
 			Says:   []string{"100.64.0.0/10 can reach tag:prod on TCP 80."},
 		},
 		{
@@ -679,7 +682,7 @@ func TestTheBaselineAndTheViewReadAlike(t *testing.T) {
 				}
 				var want, got []string
 				for _, o := range w.Opens {
-					m, err := r.Resolve(o.Dst)
+					m, err := r.Resolve(o.Dst, suite.AsDestination)
 					if err != nil {
 						continue
 					}
@@ -736,8 +739,9 @@ func TestTheViewNotesWhatItCantMatch(t *testing.T) {
 		{id: "192.0.2.0/24", missing: "192.0.2.0/24 names no lab device"},
 		{id: "tag:none", missing: "tag:none names no lab device"},
 		{id: "autogroup:internet", missing: "autogroup:internet names no lab device"},
-		{id: "100.64.0.0/10", unclear: "which lab devices 100.64.0.0/10 names"},
-		{id: "100.64.0.0/10", unclear: "which lab devices 100.64.0.0/10 names", pins: map[string]string{"server": "100.64.0.10"}},
+		{id: "100.64.0.0/10"},
+		{id: "100.64.0.0/24", unclear: "which lab devices 100.64.0.0/24 names"},
+		{id: "100.64.0.0/24", unclear: "which lab devices 100.64.0.0/24 names", pins: map[string]string{"server": "100.64.0.10"}},
 		{id: "ipset:x", unclear: "which lab devices ipset:x names"},
 		{id: "tag:prod"},
 	} {

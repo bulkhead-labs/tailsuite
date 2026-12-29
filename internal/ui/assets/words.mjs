@@ -7,7 +7,7 @@ export const MEANING = {
   PASS: "Passed: the traffic did what the test expects, whether that's getting through or being blocked.",
   FAIL: "Failed: the traffic didn't do what the test expects. The policy and the test disagree.",
   UNKNOWN: "Unknown: the lab couldn't set up something the test depends on, such as a device it names, so the result can't be trusted either way.",
-  REFUSED: "Not run: the lab's engine can't do something this test depends on, such as copy a rule of the policy or run an SSH check, so a result here could be wrong. It's neither a pass nor a fail.",
+  REFUSED: "Not run, because a result here could be wrong: the lab can't do something this depends on, such as copy a rule of the policy or run an SSH check, or tailsuite can't tell who a name in the policy or the test means. It's neither a pass nor a fail.",
   skipped: "Skipped: a profile or flag left this test out of the run. It's still counted, so nothing goes missing.",
   unverified: "From the policy only: its rules allow this, but no test has sent traffic to prove it.",
 };
@@ -203,6 +203,22 @@ function refusalList(row) {
 // sentence ends with who to whom.
 export const PING_RULE = "Tailscale lets a ping through when any rule opens anything from";
 
+// UNCLEAR is the capability of a refusal that isn't the engine's: a name in
+// the policy or the test could be one of the pair's devices, and tailsuite
+// can't tell. Its reason is the sentence to show, and the rule its subject.
+const UNCLEAR = "unclear-name";
+
+const unclearSays = ({ refusal, rule }) => {
+  const subject = rule ? ruleRef(rule) + " " : refusal.rule ? `rule ${refusal.rule} ` : "";
+  return `${capFirst(subject + stop(refusal.reason))}.`;
+};
+
+const FIX_NAME = "Do what it says about the name, then run the tests again.";
+
+// refusedCause says whether a cause code is one whose reasons are refusals:
+// what the engine can't do, or only a name nobody can tell.
+export const refusedCause = (code) => code === "engine" || code === UNCLEAR;
+
 // CAUSE says, for each cause code, the group's headline, why it stopped
 // the row, and what would prove it. A code with no entry falls back to the
 // runner's free text in the model. A row with `cell` set is a path of the
@@ -241,6 +257,7 @@ export const CAUSE = {
       if (kind === "not-a-group") return `${id} isn't a group in the policy`;
       if (kind === "unbuildable") return `No lab device can stand in for ${id}`;
       if (kind === "conflict") return `${id} is both a device and a host`;
+      if (kind === "unclear") return `tailsuite can't tell who ${id} names`;
       return `${id} names nobody in this lab`;
     },
     text: (row) => {
@@ -250,9 +267,10 @@ export const CAUSE = {
           ? `lab.yaml gives ${id} no device, so there's nowhere for this traffic to go on that side.`
           : `lab.yaml gives ${id} no device, so there's nothing to send this traffic from on that side.`;
       }
-      if (kind === "not-a-group") return `The policy has no group named ${id}, so the test names nobody.`;
+      if (kind === "not-a-group") return `The policy has no group named ${id}, so tailsuite can't tell who the test means.`;
       if (kind === "unbuildable") return `${id} isn't something the lab builds, such as an IP set or autogroup:internet.`;
       if (kind === "conflict") return `${id} names a lab device and a policy host whose address isn't the device's, so it's ambiguous.`;
+      if (kind === "unclear") return row.detail ? capFirst(stop(row.detail)) + "." : `${id} names no lab device for sure, and may name one.`;
       return `lab.yaml has no device ${id}, and the policy doesn't use it as a user, group, tag or host.`;
     },
     prove: (row) => {
@@ -261,6 +279,7 @@ export const CAUSE = {
       if (kind === "not-a-group") return `Add a group for ${id} to the policy, or fix the test's ${side}.`;
       if (kind === "unbuildable") return "Test a device, user, group or tag this lab has.";
       if (kind === "conflict") return "Make the host's address the device's, or rename one of them.";
+      if (kind === "unclear") return `Write the test's ${side} another way, such as a device's name, then run the tests again.`;
       return `Add a device for ${id} to lab.yaml, or fix the test's ${side}.`;
     },
   },
@@ -301,9 +320,17 @@ export const CAUSE = {
     text: () => "The lab couldn't vouch for this run's results, so they're marked UNKNOWN rather than trusted.",
     prove: () => "Run the tests again.",
   },
+  // Only names: no engine could prove it, so none is spoken of. With a reason
+  // of the engine's too, the code is engine, which says both.
+  [UNCLEAR]: {
+    title: () => "tailsuite can't tell who a name means",
+    text: (row) => unique(refusalList(row).map(unclearSays)).join(" "),
+    prove: () => FIX_NAME,
+  },
   engine: {
     title: (row) => {
-      const es = refusalList(row), r = (es[0] && es[0].refusal) || row.refusal || {};
+      const all = refusalList(row), es = all.filter((e) => e.refusal.capability !== UNCLEAR);
+      const r = (es[0] && es[0].refusal) || row.refusal || {};
       const rules = unique(es.map((e) => e.rule && e.rule.id).filter(Boolean));
       const caps = unique(es.filter((e) => !e.rule)
         .map((e) => CAPABILITY[e.refusal.capability] || e.refusal.capability).filter(Boolean));
@@ -314,7 +341,10 @@ export const CAUSE = {
       return `${r.engine} ${parts.join(" and ")}`;
     },
     text: (row) => {
-      const es = refusalList(row), r = (es[0] && es[0].refusal) || row.refusal || {};
+      const all = refusalList(row), es = all.filter((e) => e.refusal.capability !== UNCLEAR);
+      const names = unique(all.filter((e) => e.refusal.capability === UNCLEAR).map(unclearSays)).join(" ");
+      const also = names && ` ${names}`;
+      const r = (es[0] && es[0].refusal) || row.refusal || {};
       const phrases = es.map(({ refusal: x, rule }) => {
         const what = CAPABILITY[x.capability] || x.capability;
         if (rule) {
@@ -328,9 +358,9 @@ export const CAUSE = {
         if (p.rule) {
           const rule = es[0].rule, x = es[0].refusal;
           const how = x.change === "can't reproduce" ? `can only copy ${ruleRef(rule)} approximately` : `can't copy ${ruleRef(rule)}`;
-          return `This lab runs on ${r.engine}, which ${how}, because it uses ${CAPABILITY[x.capability] || x.capability}. That rule could change what ${row.from} can reach on ${row.to}, so the lab's answer might not match your real tailnet.`;
+          return `This lab runs on ${r.engine}, which ${how}, because it uses ${CAPABILITY[x.capability] || x.capability}. That rule could change what ${row.from} can reach on ${row.to}, so the lab's answer might not match your real tailnet.${also}`;
         }
-        return `This lab runs on ${r.engine}. It ${p.s}, which this needs.`;
+        return `This lab runs on ${r.engine}. It ${p.s}, which this needs.${also}`;
       }
       const rulesCount = phrases.filter((p) => p.rule).length;
       const saying = phrases.map((p, i) => (i === 0 ? p.s : `it also ${p.s}`)).join("; ");
@@ -340,13 +370,15 @@ export const CAUSE = {
       } else {
         text += " This needs them.";
       }
-      return text;
+      return text + also;
     },
     prove: (row) => {
-      const es = refusalList(row), r = (es[0] && es[0].refusal) || row.refusal || {};
+      const all = refusalList(row), es = all.filter((e) => e.refusal.capability !== UNCLEAR);
+      const fix = es.length < all.length ? FIX_NAME : "";
+      const r = (es[0] && es[0].refusal) || row.refusal || {};
       const caps = unique(es.map((e) => CAPABILITY[e.refusal.capability] || e.refusal.capability).filter(Boolean));
       const what = caps.length ? andList(caps) : CAPABILITY[r.capability] || r.capability;
-      return `This needs an engine that takes ${what}. tailsuite capabilities lists what each one takes.`;
+      return `This needs an engine that takes ${what}. tailsuite capabilities lists what each one takes.${fix && ` ${fix}`}`;
     },
   },
   moved: {

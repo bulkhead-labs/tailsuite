@@ -405,8 +405,7 @@ func (l *lowerer) rewriteList(base string, rl ruleList) ([]string, bool) {
 			tag := TagForUser(name)
 			changed = true
 			out = append(out, tag+suffix)
-			l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: name, Now: tag,
-				Reason: "API-only tailnets have no users; every user becomes one tag (#6)"})
+			l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: name, Now: tag, Reason: l.userReason(name)})
 		case policy.Group:
 			tags, ok := l.expandGroup(name)
 			if !ok {
@@ -418,12 +417,33 @@ func (l *lowerer) rewriteList(base string, rl ruleList) ([]string, bool) {
 				out = append(out, tag+suffix)
 			}
 			l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: name, Now: strings.Join(tags, ", "),
-				Reason: "API-only tailnets have no groups; a group becomes the tags of its member users (#6)"})
+				Reason: l.groupReason(name)})
 		default:
 			out = append(out, v)
 		}
 	}
 	return out, changed
+}
+
+// placeholder is why a rewrite isn't exact: the pairs the name could touch
+// are REFUSED by the planner.
+const placeholder = "this only holds its place, and a test it could touch is REFUSED (0056)"
+
+// userReason is why a login became a tag. One that can't be read as one
+// person's could be anybody, so its tag is never called exact.
+func (l *lowerer) userReason(login string) string {
+	if l.model.OneLogin(login) {
+		return "API-only tailnets have no users; every user becomes one tag (#6)"
+	}
+	return "tailsuite can't read it as one person's login, so nobody can say whose devices it names: " + placeholder
+}
+
+// groupReason is the same for a group.
+func (l *lowerer) groupReason(name string) string {
+	if policy.PlainGroup(name) && !slices.ContainsFunc(l.p.Groups[name], func(m string) bool { return !l.model.OneLogin(m) }) {
+		return "API-only tailnets have no groups; a group becomes the tags of its member users (#6)"
+	}
+	return "tailsuite can't read its name or one of its members exactly, so nobody can say whose devices it names: " + placeholder
 }
 
 // checkGroups refuses nested or unresolvable groups and user references
@@ -483,6 +503,9 @@ func (l *lowerer) expandGroup(name string) ([]string, bool) {
 	for _, m := range members {
 		switch policy.KindOf(m, l.p.Hosts) {
 		case policy.User:
+			if !policy.LoginShaped(m) {
+				return refuse("the group " + name + " contains " + m + ", which isn't a login as Tailscale's docs write one, so it can't be lowered to a tag; write the login in full, such as alice@example.com")
+			}
 			t := TagForUser(m)
 			if !seen[t] {
 				out = append(out, t)
@@ -700,7 +723,7 @@ func (l *lowerer) autoApprovers() {
 				tag := TagForUser(v)
 				out = append(out, tag)
 				changed = true
-				l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: v, Now: tag, Reason: "API-only tailnets have no users; every user becomes one tag (#6)"})
+				l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: v, Now: tag, Reason: l.userReason(v)})
 			case policy.Group:
 				tags, ok := l.expandGroup(v)
 				if !ok {
@@ -708,7 +731,7 @@ func (l *lowerer) autoApprovers() {
 				}
 				out = append(out, tags...)
 				changed = true
-				l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: v, Now: strings.Join(tags, ", "), Reason: "API-only tailnets have no groups; a group becomes the tags of its member users (#6)"})
+				l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: v, Now: strings.Join(tags, ", "), Reason: l.groupReason(v)})
 			case policy.Autogroup:
 				if roleAutogroups[v] != "" || v == "autogroup:member" || v == "autogroup:self" || v == "autogroup:tagged" {
 					l.refuse(engine.RoleAutogroups, ptr, "route approvers name "+v+", which needs human users in an API-only tailnet")
@@ -774,6 +797,10 @@ func (l *lowerer) sections() {
 	}
 	if l.has("/nodeAttrs") {
 		for i, a := range l.p.NodeAttrs {
+			targets := a.Target
+			if targets == nil {
+				targets = []string{"*"} // missing or null: nobody says whose devices it's for
+			}
 			c := engine.NodeAttrs
 			if slices.Contains(a.Attr, "funnel") {
 				c = engine.Funnel
@@ -782,7 +809,7 @@ func (l *lowerer) sections() {
 			if c == engine.Funnel {
 				reason = "the baseline check reads Funnel from the policy file (0053); #57 settles nodeAttrs in API-only tailnets"
 			}
-			l.out.Changes = append(l.out.Changes, engine.Change{Pointer: l.ptr("/nodeAttrs/" + strconv.Itoa(i)), Kind: engine.Removed, Capability: c, Reason: reason, Targets: a.Target})
+			l.out.Changes = append(l.out.Changes, engine.Change{Pointer: l.ptr("/nodeAttrs/" + strconv.Itoa(i)), Kind: engine.Removed, Capability: c, Reason: reason, Targets: targets})
 		}
 		l.remove("/nodeAttrs", "node attributes are refused until a later milestone")
 	}

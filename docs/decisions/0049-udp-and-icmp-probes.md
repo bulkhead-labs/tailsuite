@@ -14,6 +14,9 @@ Status: **accepted** (2026-12-27). Built in #56. Amends:
   from the protocol that decided it, and a ping has no port;
 - [0048](0048-matrix-run.md): a declared UDP port has cells.
 
+Amended by [0056](0056-names-in-rules.md): a pair is also REFUSED for a name
+nobody can tell.
+
 ## Context
 
 - **A policy test that names no protocol is about TCP and UDP.** With no UDP
@@ -59,7 +62,8 @@ back, so it wasn't silence, and only silence can be read as a drop.
   packets lead only to UNKNOWN: the filter still admits the source, or the
   control isn't answered either.
 - **REFUSED never comes from UDP or ICMP themselves.** It still means that
-  the engine's copy of the policy isn't exact for the pair (0016).
+  the engine's copy of the policy isn't exact for the pair (0016), or, since
+  [0056](0056-names-in-rules.md), that a name can't be told.
 
 ### A policy test's two halves
 

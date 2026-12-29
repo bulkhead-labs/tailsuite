@@ -8,7 +8,7 @@ import { h } from "./vendor/preact.mjs";
 import { useEffect, useRef } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
 import { rulesFor, mayAllow, whyFor, refusalOf } from "./model.mjs";
-import { up, ruleSays, protocols } from "./words.mjs";
+import { up, ruleSays, protocols, refusedCause } from "./words.mjs";
 
 const html = htm.bind(h);
 
@@ -132,7 +132,7 @@ export function matrixOf(view, run, older) {
 }
 
 // cellRow builds the model row a not-tested cell's cause is read from,
-// then calls whyFor. A cell that isn't in the run, or engine with no
+// then calls whyFor. A cell that isn't in the run, or one REFUSED with no
 // refusals, has no cause code of its own and falls back to the reason.
 function causeOfCell(cell, view) {
   const from = cell.from, to = cell.to;
@@ -140,7 +140,7 @@ function causeOfCell(cell, view) {
   const protocol = protoOf(cell);
   let causeCode = cell.cause || "";
   if (cell.missing) causeCode = "";
-  if (causeCode === "engine" && !(cell.refusals && cell.refusals.length)) causeCode = "";
+  if (refusedCause(causeCode) && !(cell.refusals && cell.refusals.length)) causeCode = "";
   const detail = cell.reason || (cell.missing ? "The run has no result for this path." : "The run doesn't say why.");
   const row = {
     cell: true,
@@ -149,7 +149,7 @@ function causeOfCell(cell, view) {
     causeCode,
     ...refusalOf(cell, view),
   };
-  if (["engine", "tofu", "moved", "unproved", "out-of-time"].includes(causeCode)) {
+  if (["engine", "unclear-name", "tofu", "moved", "unproved", "out-of-time"].includes(causeCode)) {
     row.half = null;
     row.pair = { halves: [] };
   } else {
@@ -182,7 +182,7 @@ export function cellSays(view, cell, rows, older) {
   let why = null;
   let rules = null;
   let otherRules = null;
-  let refusedTest = false;
+  let refusedTest = "";
 
   const asked = { port, protocols: [protocol] };
   const covering = rulesFor(view, from, to, asked);
@@ -197,10 +197,15 @@ export function cellSays(view, cell, rows, older) {
     rules = covering.length
       ? { label: "Rules that allow it:", rules: covering }
       : none("No rule on the page explains it.");
-    refusedTest = (rows || []).some((r) => {
-      if (!r || r.from !== from || r.to !== to || Number(r.port) !== port || r.causeCode !== "engine") return false;
+    const test = (rows || []).find((r) => {
+      if (!r || r.from !== from || r.to !== to || Number(r.port) !== port || !refusedCause(r.causeCode)) return false;
       return (Array.isArray(r.protocols) && r.protocols.length ? r.protocols : protocols(r.test || {})).includes(protocol);
     });
+    if (test) {
+      refusedTest = "A test of this path isn't proven: "
+        + (test.causeCode === "engine" ? "a test needs an exact copy of the policy" : "tailsuite can't tell who a name it depends on means")
+        + ", and an open path needs only the traffic that got through.";
+    }
   } else if (state === "closed") {
     const ctl = cell.control && cell.control.alive ? cell.control : null;
     // The filter was read for this protocol alone: the port can be open over
@@ -285,7 +290,7 @@ function PanelBody({ says }) {
       <p class="mx-rules-label">${says.otherRules.label}</p>
       <${RuleItems} list=${says.otherRules} />
     </div>`}
-    ${says.refusedTest && html`<p class="mx-refused-test">A test of this path isn't proven: a test needs an exact copy of the policy, and an open path needs only the traffic that got through.</p>`}
+    ${says.refusedTest && html`<p class="mx-refused-test">${says.refusedTest}</p>`}
     <details class="tech mx-tech"><summary>Technical detail</summary><pre>${JSON.stringify(says.tech, null, 2)}</pre></details>
   </div>`;
 }

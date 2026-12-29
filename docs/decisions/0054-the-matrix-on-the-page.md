@@ -4,7 +4,9 @@ Status: **accepted** (2026-12-28). Built in #142. Amends
 [0031](0031-the-local-ui-built.md) and
 [0036](0036-intents-first-verdict-and-map.md): the page gains a matrix
 section. Points [0050](0050-the-headline.md) at it. Reads [0048](0048-matrix-run.md):
-`state` is the only verdict.
+`state` is the only verdict. Amended by [0056](0056-names-in-rules.md): the list
+of names read exactly is there now, it decides results too, and a range that
+covers the tailnet's names every device.
 
 ## Context
 
@@ -49,22 +51,9 @@ doesn't change. The page's view gains `reads`, below.
 - **"No rule" needs every identity to be read exactly, device by device**
   (`Resolver.Naming`). What's read exactly is a closed list; any other source or
   destination could be any device, so its paths say "can't say". A new form
-  Tailscale adds is therefore unclear until someone adds it here. The list:
-  - `*`; `autogroup:danger-all` as a source;
-  - a tag, a plain login, and a group defined with plain logins. One that
-    differs from the device's only in case could be it;
-  - `autogroup:member` and `autogroup:tagged`; `autogroup:self` and
-    `autogroup:internet` as destinations. `autogroup:self` is only ever the
-    source's own user's devices, so another user's are "No rule";
-  - a role, for a user whose roles `lab.yaml` lists. An owner could be in
-    `autogroup:admin` ([0025](0025-headscale-engine.md));
-  - an IPv4 address or prefix, or a host for one, against a device's pinned
-    address. A device with no pin could have any address in the tailnet's range,
-    also when the range holds another device that has one. Addresses wholly
-    outside the tailnet's ranges are no device's.
-- **So these could be any device**: `user:*@example.com` and the like, IP sets,
-  services, a first-last range or IPv6 prefix that meets the tailnet's, other
-  autogroups, and any name the policy doesn't define.
+  Tailscale adds is therefore unclear until someone adds it. The list is in
+  [0056](0056-names-in-rules.md#what-is-read). `autogroup:self` is only ever the
+  source's own user's devices, so another user's are "No rule".
 - **An entry like that is noted under its rule**: "Can't tell: which lab devices
   ipset:office names". "Not in this lab" is only for one that surely names none.
 - **The page and the wildcard check agree on what can't be read.** A `null` in a
@@ -130,7 +119,8 @@ picking it again closes it.
 - **Technical detail**, collapsed, is the cell's raw `state`, `reason`,
   `outcome` and `control`; the page parses none of it.
 - **An open cell whose own test is REFUSED** (same devices, port and
-  protocol) says a test needs an exact copy of the policy, and an open path
+  protocol) says a test needs an exact copy of the policy, or that nobody can
+  tell who a name it depends on means (0056), and an open path
   needs only the traffic that got through (0048). A test of another protocol
   isn't that test.
 - **The panel is always in the page** with the table, `aria-live="polite"`,

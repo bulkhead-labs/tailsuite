@@ -5,7 +5,8 @@ amends [0016](0016-engine-interface-capabilities.md),
 [0021](0021-empty-grants-and-the-marker-on-tailscale.md),
 [0030](0030-the-cli.md), [0032](0032-the-opentofu-module.md) and
 [0038](0038-page-runs.md). Amended by [0048](0048-matrix-run.md): IP sets
-and app grants are M4 (#144). Builds on
+and app grants are M4 (#144). Amended by [0056](0056-names-in-rules.md): a
+login that isn't written in full never becomes one user's tag exactly. Builds on
 [research 0006](../research/0006-throwaway-tailnets-spike.md).
 
 ## Context
@@ -127,9 +128,13 @@ pointers, applying an RFC 6902 patch which keeps comments:
   added to `tagOwners` with `[]` if missing. Every rule, group expansion,
   `tagOwners` owner and `autoApprovers` user/group is rewritten; every
   rewrite is a `Rewrite` naming the pointer, old and new value, and why.
+  **Amended by [0056](0056-names-in-rules.md):** a login that can't be read as
+  one person's keeps a tag, but the rewrite says it only holds its place, and
+  the tests it could touch are REFUSED.
 - **Groups become tags of their member users.** Nested or unresolvable
   groups are `REFUSED` (#21); every `groups` definition is removed after
-  its references are expanded.
+  its references are expanded. **Amended by 0056:** a member that isn't a login
+  at all refuses the run too, and one that `lab.yaml` would take doesn't.
 - **Tag owners** that are users, groups or role autogroups become `[]`
   (exact for the lab: tags come from `tofu/` and the engine, and the
   all-scope client owns them). Every tag the lab's devices or policy

@@ -36,6 +36,8 @@ func TestCellState(t *testing.T) {
 		"reached past a rule left out":           {HalfResult{Saw: sawReached}, ruleLeftOut, CellOpen, ""},
 		"blocked, with all it takes":             {blocked, suite.Needs{}, CellClosed, ""},
 		"blocked past a rule left out":           {blocked, ruleLeftOut, CellRefused, "engine"},
+		"blocked past an unclear name":           {blocked, suite.Needs{Refused: []string{"a name"}, Refusals: []suite.Refusal{{Capability: suite.UnclearName}}}, CellRefused, "unclear-name"},
+		"blocked past both":                      {blocked, suite.Needs{Refused: []string{"a name", "a rule"}, Refusals: []suite.Refusal{{Capability: suite.UnclearName}, {Capability: engine.IPSets}}}, CellRefused, "engine"},
 		"blocked, with no control":               {HalfResult{Saw: sawBlocked, Outcome: timeout}, suite.Needs{}, CellUnknown, "control-dead"},
 		"blocked, with a dead control":           {HalfResult{Saw: sawBlocked, Outcome: timeout, Control: dead}, suite.Needs{}, CellUnknown, "control-dead"},
 		"no probe yet":                           {HalfResult{Saw: sawUnknown, Cause: "no-probe", Issue: 59}, suite.Needs{}, CellUnknown, "no-probe"},

@@ -271,7 +271,7 @@ func TestLowerRoleAutogroupsInRules(t *testing.T) {
 	t.Run("a user without roles", func(t *testing.T) {
 		l := lower(t, src, alice, model.User{Login: "dave@example.com"})
 		ch := changes(l)
-		if ch["/grants/0"].Capability != engine.RoleAutogroups || ch["/acls/0"].Capability != engine.RoleAutogroups {
+		if ch["/grants/0"].Capability != engine.UnclearName || ch["/acls/0"].Capability != engine.UnclearName {
 			t.Fatalf("changes %+v", l.Changes)
 		}
 		if p := typed(t, l.Policy); len(p.Grants) != 1 || len(p.ACLs) != 0 {
@@ -283,7 +283,7 @@ func TestLowerRoleAutogroupsInRules(t *testing.T) {
 	})
 	t.Run("an owner who isn't an admin", func(t *testing.T) {
 		l := lower(t, src, alice, model.User{Login: "olga@example.com", Roles: []string{"owner"}}, carol)
-		if changes(l)["/grants/0"].Capability != engine.RoleAutogroups {
+		if changes(l)["/grants/0"].Capability != engine.UnclearName {
 			t.Fatalf("autogroup:admin with an owner lowered: %+v", l.Rewrites)
 		}
 		// autogroup:it-admin isn't ambiguous.
@@ -517,4 +517,17 @@ func FuzzLower(f *testing.F) {
 			}
 		}
 	})
+}
+
+// A nodeAttrs entry that doesn't say whose devices it's for could be about
+// any of them. An empty list is about none.
+func TestLowerNodeAttrsWithNoTarget(t *testing.T) {
+	l := lower(t, `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}], "nodeAttrs": [
+		{"attr": ["funnel"]}, {"target": null, "attr": ["x"]}, {"target": [], "attr": ["x"]}, {"target": ["tag:prod"], "attr": ["x"]}]}`)
+	ch := changes(l)
+	for at, want := range map[string][]string{"/nodeAttrs/0": {"*"}, "/nodeAttrs/1": {"*"}, "/nodeAttrs/2": {}, "/nodeAttrs/3": {"tag:prod"}} {
+		if c, ok := ch[at]; !ok || !slices.Equal(c.Targets, want) {
+			t.Errorf("%s: %+v, want the targets %v", at, c, want)
+		}
+	}
 }

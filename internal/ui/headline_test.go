@@ -169,7 +169,7 @@ func filledIn(t *testing.T, p *project.Project, o suite.Options, open func(path 
 			cell.State = runner.CellOpen
 			run.Matrix.Summary.Open++
 		case len(c.Needs.Refused) > 0:
-			cell.State, cell.Cause, cell.Refusals = runner.CellRefused, "engine", c.Needs.Refusals
+			cell.State, cell.Cause, cell.Refusals = runner.CellRefused, c.Needs.Cause(), c.Needs.Refusals
 			run.Matrix.Summary.Refused++
 		default:
 			cell.State, cell.Control = runner.CellClosed, &runner.Control{From: c.To, Alive: true}
@@ -197,7 +197,7 @@ func filledIn(t *testing.T, p *project.Project, o suite.Options, open func(path 
 			pr.Halves = []runner.HalfResult{{Protocol: "tcp", Saw: saw, Control: &runner.Control{From: pp.To, Alive: true}}}
 			switch {
 			case len(pp.Needs.Refused) > 0:
-				pr.Result, pr.Cause, pr.Refusals, pr.Halves = runner.Refused, "engine", pp.Needs.Refusals, nil
+				pr.Result, pr.Cause, pr.Refusals, pr.Halves = runner.Refused, pp.Needs.Cause(), pp.Needs.Refusals, nil
 			case (saw == "reached") != (pt.Expect == suite.Allow):
 				pr.Result = runner.Fail
 			}

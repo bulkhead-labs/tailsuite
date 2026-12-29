@@ -16,6 +16,8 @@ lines on open paths, written in Go, go above the headline when no test
 failed. Amended by [0054](0054-the-matrix-on-the-page.md) (2026-12-28): the
 page shows the run's reachability matrix as a table. For #93, carrying #91's
 commits.
+Amended by [0056](0056-names-in-rules.md): the cause `unclear-name`, for a
+REFUSED that is about a name and not the engine.
 
 ## Context
 
@@ -99,7 +101,7 @@ The design rounds on #93, against the synthetic startup template:
   `no-port`, `same-device`, `no-listener`) and what left it out
   (`skippedBy`: `run`, `only` or `skip`). The runner copies those and
   adds `tofu` for `RefuseAll` and `unproved` for `Unprove`; a pair says
-  its cause (`engine`, `moved`, `unproved`, `needs-ssh`, `halves`); a
+  its cause (`engine`, `unclear-name` since [0056](0056-names-in-rules.md), `moved`, `unproved`, `needs-ssh`, `halves`); a
   half says its cause and issue (`no-probe` with 56 for UDP or 59 for
   SSH (**since 0049** UDP is probed, and a half can be `no-listener`),
   `probe-error`, `other-peer`, `silent`, `target-refused`,

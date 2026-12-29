@@ -9,7 +9,9 @@ record's. Refines the `profiles` sketch in
 the two halves of a policy test are proven. Amended by
 [0053](0053-the-baseline-pack.md) (2026-12-27), which settles this record's last
 part of the decision, the baseline pack, adds `findings:` to profiles, and says
-when the pack changes the exit code.
+when the pack changes the exit code. Amended by
+[0056](0056-names-in-rules.md): a device an identity only may mean is a REFUSED
+pair, and a range covers every device it holds, pinned or not.
 
 ## Context
 

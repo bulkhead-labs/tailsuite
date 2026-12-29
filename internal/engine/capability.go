@@ -48,6 +48,11 @@ const (
 	PolicyTests      Capability = "policy-tests"         // the policy's own tests, which tailsuite runs itself (0015)
 )
 
+// UnclearName is what a pair is REFUSED for when a name could be one of its
+// devices and nobody can tell (decision 0056). It's about the policy or the
+// test, not about an engine, so it's in no engine's table.
+const UnclearName Capability = "unclear-name"
+
 // Entry is one capability's row for one engine.
 type Entry struct {
 	Capability Capability `json:"capability"`

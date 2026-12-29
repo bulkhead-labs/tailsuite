@@ -18,6 +18,10 @@ needed for the pack. Amends:
 - [0052](0052-the-github-action.md): the Action's page counts the checks, and
   its title says when findings failed the job.
 
+Amended by [0056](0056-names-in-rules.md): a `*` rule to an address range is
+tried on every device the range holds, and one it only may hold keeps the rule
+from being clean.
+
 ## Context
 
 - **A user's tests check what they thought of.** Nobody writes a test for the
@@ -48,7 +52,7 @@ binary, and read by the parser that reads `tests/*.yaml`.
 | Result | Means |
 |---|---|
 | `finding` | Traffic got through where the check says it shouldn't. For Funnel, the file says so |
-| `REFUSED` | No finding, and at least one path or rule the engine can't judge |
+| `REFUSED` | No finding, and at least one path or rule that can't be judged, for the engine's sake or, since 0056, an unclear name's |
 | `UNKNOWN` | No finding, nothing refused, and something not proven. Also a lab with no path to check |
 | `clean` | Admin ports: every path is proven closed, or is open and expected. The other two: the file has no such entry, which says nothing about traffic |
 
@@ -103,11 +107,12 @@ turn `findings: fail` on.
   names the rule by its number.
 - **A rule the engine left out of its copy is REFUSED**, for example one that
   names an IP set. The lab never held it, so whatever got through, another rule
-  let in. It's never probed or named in a finding.
+  let in. It's never probed or named in a finding. Its cause is `engine`, or
+  `unclear-name` for a role nobody can tell the holders of (0056).
 - **Allow-all is the widest case, not a fourth check.** When 0050's reading of
   the file says `found` for that rule, and the run proved no path closed, the
   finding says "This policy is allow-all".
-- **Not proven**: a destination that can't be resolved, a posture, a rule that
+- **Not proven**: a destination that can't be resolved or told (0056), a posture, a rule that
   opens no port the lab can listen on. The reason says which.
 - **A rule with a `null` in it** is UNKNOWN whatever its source is, and the
   sentence says only that. Tailscale doesn't document what a `null` means there.

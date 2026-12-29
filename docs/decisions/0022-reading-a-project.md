@@ -2,7 +2,9 @@
 
 Status: **accepted** (2026-10-25). Built in #58. Fills in the details
 [0014](0014-tailnet-model-and-project-layout.md) left to the code. Amended
-by [0049](0049-udp-and-icmp-probes.md): `listen` takes `udp`.
+by [0049](0049-udp-and-icmp-probes.md): `listen` takes `udp`; and by
+[0056](0056-names-in-rules.md): who a name in a rule names is read from a closed
+list.
 
 ## Context
 
@@ -44,6 +46,9 @@ Building it raised cases 0014 doesn't name.
   - Two keys are the same key when they land on one key of the typed
     copy. For a field, that's ignoring case (`acls`, `ACLs`). Map keys
     are case-sensitive, so `group:Eng` and `group:eng` are two groups.
+    **Amended by [0056](0056-names-in-rules.md):** they're two in the typed
+    copy. Nobody says Tailscale tells them apart, so a rule that names either
+    beside the other can't be told.
 - **Places under a name written twice exactly aren't addressable.** An
   RFC 6901 pointer can't tell two members of the same name apart, so no
   pointer is recorded there, and no reference is reported. The duplicate
@@ -82,7 +87,8 @@ Building it raised cases 0014 doesn't name.
 - **Logins and tags are checked by shape:** a login is `local@domain`,
   with no `:` before the `@` (so not `group:…` or `tag:…`), and a tag is
   `tag:` and a name of letters, digits and hyphens. A tag or a role given
-  twice is an error.
+  twice is an error. **Amended by [0056](0056-names-in-rules.md):** a login of
+  that shape is a user here, and which rules name them is 0056's to say.
 - **`listen` takes only what the node agent serves:** `tcp` and `http`
   (decision 0020, in #53). Others fail to load, naming #56, rather than
   giving a test a port nothing can listen on. **Amended by 0049:** `udp`

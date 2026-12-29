@@ -19,12 +19,14 @@ const (
 	CellOpen CellState = "open"
 	// CellClosed: the traffic was blocked, the destination's compiled filter
 	// admits nothing that could have let it in, the positive control
-	// answered, and the engine's copy of the policy is exact for the pair.
+	// answered, the engine's copy of the policy is exact for the pair, and
+	// every name that could be one of its devices is clear (0056).
 	CellClosed CellState = "closed"
 	// CellUnknown: the lab couldn't show either.
 	CellUnknown CellState = "UNKNOWN"
 	// CellRefused: the engine's copy of the policy isn't exact for the pair,
-	// and no traffic got through.
+	// or a name could be one of its devices and nobody can tell (0056), and
+	// no traffic got through.
 	CellRefused CellState = "REFUSED"
 )
 
@@ -78,7 +80,7 @@ type CellResult struct {
 	// State is the only verdict. Outcome is evidence, and on an UNKNOWN or
 	// REFUSED cell it decides nothing.
 	State CellState `json:"state"`
-	// Cause is why a cell is UNKNOWN or REFUSED: engine, tofu, moved,
+	// Cause is why a cell is UNKNOWN or REFUSED: engine, unclear-name, tofu, moved,
 	// unproved, out-of-time, or one of a half's causes.
 	Cause  string `json:"cause,omitempty"`
 	Reason string `json:"reason,omitempty"`
@@ -300,9 +302,9 @@ func (c *CellResult) settle(h HalfResult, late string) {
 }
 
 // refuse makes the cell REFUSED: the engine's copy of the policy isn't
-// exact for the pair. saw leads the reason, with what a probe saw.
+// exact for the pair, or a name can't be told. saw leads the reason, with what a probe saw.
 func (c *CellResult) refuse(saw string) {
-	c.State, c.Cause, c.Reason, c.Refusals = CellRefused, "engine", saw+strings.Join(c.needs.Refused, "; "), c.needs.Refusals
+	c.State, c.Cause, c.Reason, c.Refusals = CellRefused, c.needs.Cause(), saw+strings.Join(c.needs.Refused, "; "), c.needs.Refusals
 	c.Issue, c.Control = 0, nil
 }
 

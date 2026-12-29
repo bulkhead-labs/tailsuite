@@ -584,7 +584,7 @@ func (r *runner) half(ctx context.Context, pp suite.PlannedPair, port int, proto
 		return h
 	}
 	if h.Probe = pp.ProbeFor(proto); h.Probe == "" {
-		h.Saw, h.Reason, h.Cause = sawUnknown, "tailsuite sends TCP, UDP and pings, and has no "+proto+" probe", "no-probe"
+		h.Saw, h.Reason, h.Cause = sawUnknown, "tailsuite sends TCP, UDP and pings, and has "+suite.NoProbe(proto), "no-probe"
 		return h
 	}
 	res, err := r.probe(ctx, pp.From, pp.To, port, h.Probe)

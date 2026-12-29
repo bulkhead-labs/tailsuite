@@ -6,7 +6,7 @@ import "github.com/bulkhead-labs/tailsuite/internal/engine"
 // capability is refused until the milestone that builds it ships; Target
 // and Milestone say where it's going.
 var capabilities = engine.Capabilities{
-	{Capability: engine.GrantsACLs, Support: engine.Native, Note: "M1's basics: TCP ports between tags, hosts, users and groups, *, and \"ip\": [\"*\"]; every port and protocol form in M2"},
+	{Capability: engine.GrantsACLs, Support: engine.Native, Note: "between tags, hosts, users and groups, and *, in every port and protocol form Tailscale's docs give; any other spelling refuses the run. Traffic is TCP, UDP and pings: what only another protocol could show is UNKNOWN (decision 0055)"},
 	{Capability: engine.UsersGroups, Support: engine.Native, Note: "matched by login, as the user's email"},
 	{Capability: engine.AutogroupMember, Support: engine.Refused, Target: engine.Native, Milestone: "M4"},
 	{Capability: engine.AutogroupTagged, Support: engine.Refused, Target: engine.Native, Milestone: "M4"},

@@ -81,13 +81,13 @@ func (f *File) WildcardRules() (rules []WildcardRule, cause string) {
 		var r WildcardRule
 		for _, d := range slices.Concat(a.Dst, a.Ports) {
 			host, ports := CutPorts(d)
+			if _, ok := ACLPorts(a.Proto, ports); !ok {
+				r.Cause = CausePorts
+			}
 			// One at a time, so that a port that can't be read doesn't hide
 			// what the others open: traffic can still show it.
 			for one := range strings.SplitSeq(ports, ",") {
-				ps, ok := ACLPorts(a.Proto, one)
-				if !ok {
-					r.Cause = CausePorts
-				}
+				ps, _ := ACLPorts(a.Proto, one)
 				for _, p := range ps {
 					r.Opens = append(r.Opens, opening(host, p))
 				}

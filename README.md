@@ -75,6 +75,10 @@ Then narrow the policy and watch paths close.
   plane: [headscale](https://github.com/juanfont/headscale), or a throwaway
   Tailscale tailnet. Anything the lab can't reproduce shows as UNKNOWN,
   never as a pass.
+- **Only what Tailscale documents.** A grant or an ACL with a port or protocol
+  in no form Tailscale's docs give, such as `"ip": ["tcp:80,443"]`, stops the
+  run before a lab starts, and tailsuite says how to write it. Protocols other
+  than TCP, UDP and pings have no probe yet, so a test over one is UNKNOWN.
 - **Every deny has a positive control.** A dead service looks exactly like
   a blocked one, so each deny is paired with proof that the target is alive.
 - **Silence alone never proves a deny.** A dropped UDP packet looks like a
@@ -203,15 +207,16 @@ The tiers are in [the plan](docs/plan.md#test-and-release-tiers) and
   place of the release it would install.
 - **Real Tailscale (nightly / branch-run):**
   `scripts/journey.sh --engine tailscale --record-fixtures` and
-  `go test -count=1 -tags tailscale ./internal/engine/tailscale -run
-  TestBareGrantsCompiledFilter -v` need the test organization's
+  `go test -count=1 -tags tailscale ./internal/engine/tailscale -v -timeout 20m
+  -run`, with `TestBareGrantsCompiledFilter` or `TestPortForms` (every port and
+  protocol form), need the test organization's
   `TAILSCALE_OAUTH_CLIENT_ID/SECRET`; on a branch they run through
   `.github/workflows/tailscale.yml` in `branch-run` with the maintainer's
   approval each run, which also runs the full `tailscale`-tagged engine
   integration suite (`go test -count=1 -tags tailscale
-  ./internal/engine/tailscale -v`, #110). Each job fails before running if
-  either credential is missing, rather than letting the test skip green
-  (#126). `cleanup.yml` runs nightly on `main` and also runs
+  ./internal/engine/tailscale -v -timeout 20m`, #110). Each job fails before
+  running if either credential is missing, rather than letting the test skip
+  green (#126). `cleanup.yml` runs nightly on `main` and also runs
   `TestCleanupDeletesCreatedTailnet` to prove real cleanup deletion (#110).
   Fixtures are sanitized and compared, never auto-committed.
 - **UI smoke:** `nix develop .#default --command go test -count=1 -tags ui

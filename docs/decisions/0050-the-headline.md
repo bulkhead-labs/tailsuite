@@ -6,6 +6,9 @@ shows are written in Go, not in `words.mjs`, and go above its headline when
 no test failed. Adds to [0048](0048-matrix-run.md) (what a finished matrix
 adds up to), [0015](0015-test-file-labels-profiles.md) (what the text prints
 first) and [0044](0044-tofu-export-and-roundtrip.md) (`Compare` covers it).
+Amended by [0055](0055-port-and-protocol-forms.md): a grant whose ports are
+written `0-65535` can't be read, so the answer is `unclear`, and such a policy
+is refused before a lab starts.
 
 Amended by [0056](0056-names-in-rules.md): a name nobody can tell counts
 as REFUSED, and no engine is blamed for it.

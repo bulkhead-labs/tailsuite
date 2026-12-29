@@ -22,7 +22,7 @@ type Capability string
 
 // The capabilities. A feature with no row is refused on every engine.
 const (
-	GrantsACLs       Capability = "grants-acls"          // grants and ACLs on TCP ports between tags, hosts, users and groups; *; "ip": ["*"]
+	GrantsACLs       Capability = "grants-acls"          // grants and ACLs, in every port and protocol form the docs give (0055), between tags, hosts, users and groups
 	UsersGroups      Capability = "users-groups"         // users and groups as sources and destinations
 	AutogroupMember  Capability = "autogroup-member"     // autogroup:member and autogroup:self
 	AutogroupTagged  Capability = "autogroup-tagged"     // autogroup:tagged

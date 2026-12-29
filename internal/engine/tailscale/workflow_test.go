@@ -13,8 +13,9 @@ import (
 
 // TestTailscaleWorkflowRequiresCredentials proves the guard added for #126:
 // every job in .github/workflows/tailscale.yml fails before running the
-// journey or TestBareGrantsCompiledFilter when either OAuth credential is
-// missing, instead of letting the test skip and report a green job (0001).
+// journey, TestBareGrantsCompiledFilter or TestPortForms when either OAuth
+// credential is missing, instead of letting the test skip and report a green
+// job (0001).
 // It also runs the guard script with synthetic values to check that errors
 // name only the variables and never print credential values.
 func TestTailscaleWorkflowRequiresCredentials(t *testing.T) {
@@ -26,6 +27,7 @@ func TestTailscaleWorkflowRequiresCredentials(t *testing.T) {
 	var wf struct {
 		Jobs map[string]struct {
 			Steps []struct {
+				ID   string            `yaml:"id"`
 				Name string            `yaml:"name"`
 				If   string            `yaml:"if"`
 				Run  string            `yaml:"run"`
@@ -50,8 +52,8 @@ func TestTailscaleWorkflowRequiresCredentials(t *testing.T) {
 		requiredRuns []string
 	}{
 		{name: "nightly-journey", requiredRuns: []string{"scripts/journey.sh"}},
-		{name: "nightly-bare-grants", requiredRuns: []string{"TestBareGrantsCompiledFilter"}},
-		{name: "branch-run", requiredRuns: []string{"scripts/journey.sh", "TestBareGrantsCompiledFilter", "-command go test -count=1 -tags tailscale ./internal/engine/tailscale -v"}},
+		{name: "nightly-bare-grants", requiredRuns: []string{"TestBareGrantsCompiledFilter", "-run TestPortForms -v -timeout 20m"}},
+		{name: "branch-run", requiredRuns: []string{"scripts/journey.sh", "TestBareGrantsCompiledFilter", "-command go test -count=1 -tags tailscale ./internal/engine/tailscale -v -timeout 20m"}},
 	}
 
 	for _, jobCase := range jobs {
@@ -80,6 +82,18 @@ func TestTailscaleWorkflowRequiresCredentials(t *testing.T) {
 			}
 			if !strings.Contains(guardRun, "exit 1") {
 				t.Errorf("credential guard in %s never exits non-zero", jobCase.name)
+			}
+			// A check after another runs even when that one failed, and still
+			// never without credentials.
+			ran := false
+			for _, step := range job.Steps[guardIndex+1:] {
+				if !strings.Contains(step.Run, "go test") && !strings.Contains(step.Run, "scripts/journey.sh") {
+					continue
+				}
+				if ran && (step.If != "${{ !cancelled() && steps.credentials.outcome == 'success' }}" || job.Steps[guardIndex].ID != "credentials") {
+					t.Errorf("%s: %q has if: %q, so a failure before it would lose its answers", jobCase.name, step.Name, step.If)
+				}
+				ran = true
 			}
 			for _, want := range jobCase.requiredRuns {
 				found := false
@@ -194,7 +208,7 @@ func TestTailscaleBranchRunRunsEngineIntegrationSuite(t *testing.T) {
 	if !ok {
 		t.Fatal("workflow has no branch-run job")
 	}
-	const wantRun = "nix develop .#default --command go test -count=1 -tags tailscale ./internal/engine/tailscale -v"
+	const wantRun = "nix develop .#default --command go test -count=1 -tags tailscale ./internal/engine/tailscale -v -timeout 20m"
 	found := false
 	for _, step := range job.Steps {
 		if step.Run != wantRun {

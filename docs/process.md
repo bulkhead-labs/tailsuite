@@ -48,7 +48,8 @@ PRs and manual dispatch, `.github/workflows/journey.yml` runs integration
 on headscale, the built-artifact user journey, the Playwright UI smoke
 tier and the GitHub Action's own steps
 ([0052](decisions/0052-the-github-action.md)) with no secrets; `.github/workflows/tailscale.yml` runs the real
-Tailscale journey/fixture recording and compiled-filter check nightly on
+Tailscale journey/fixture recording, compiled-filter check and port and
+protocol forms ([0055](decisions/0055-port-and-protocol-forms.md)) nightly on
 `main`, and for a branch only in `branch-run` with the maintainer's
 approval each run (the branch job also runs the full `tailscale`-tagged
 engine integration suite, #110); `.github/workflows/cleanup.yml` deletes

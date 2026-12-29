@@ -20,6 +20,9 @@ Status: **accepted** (2026-12-28). Built in #187. Amends:
   [0048](0048-matrix-run.md) and
   [0049](0049-udp-and-icmp-probes.md).
 
+Amended by [0055](0055-port-and-protocol-forms.md): a `null` in place of an
+ACL's `dst`, or in it, refuses the run.
+
 ## Context
 
 - **The planner decided by itself who a rule names, by comparing text.** What it
@@ -100,7 +103,7 @@ its capability.
 | IPv6 that meets the tailnet's range, `::/0` and `::ffff:` included | The lab's probes are IPv4, so they can't show what it opens |
 | A first-last range that meets the tailnet's | The docs take one only in an IP set ([selectors][2]) |
 | A prefix with a host's address in it, such as `100.64.0.10/10` | It could be the address or the range |
-| A `src` or `dst` that's missing or `null`, or a `null` in one | The docs give it no meaning. An empty list is nobody |
+| A `src` or `dst` that's missing or `null`, or a `null` in one | The docs give it no meaning. An empty list is nobody. A `null` in place of an ACL's `dst`, or in it, refuses the run instead ([0055](0055-port-and-protocol-forms.md)) |
 | A host with a lab device's name and another address, or a name that reads as something else | |
 | Anything else | |
 

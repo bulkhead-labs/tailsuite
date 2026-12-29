@@ -51,6 +51,8 @@ func TestWildcardRules(t *testing.T) {
 		{"a null inside an app capability", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["22"], "app": {"example.com/cap/x": null}}]}`, []WildcardRule{{Rule: "/grants/0", Opens: []Opening{port("*", "", 22)}}}, ""},
 		{"a null for an ACL", `{"acls": [null]}`, []WildcardRule{{Rule: "/acls/0", Cause: CauseNull}}, ""},
 		{"a list with a port we can't read, beside one we can", `{"acls": [{"action": "accept", "src": ["*"], "dst": ["tag:a:22,http"]}]}`, []WildcardRule{{Rule: "/acls/0", Opens: []Opening{port("tag:a", "", 22)}, Cause: CausePorts}}, ""},
+		{"* in a list, which goes alone", `{"acls": [{"action": "accept", "src": ["*"], "dst": ["tag:a:*,22"]}]}`, []WildcardRule{{Rule: "/acls/0", Opens: []Opening{every("tag:a", ""), port("tag:a", "", 22)}, Cause: CausePorts}}, ""},
+		{"a port on a protocol that has none", grant(`["gre:80"]`), []WildcardRule{{Rule: "/grants/0", Cause: CausePorts}}, ""},
 		{"a protocol in capitals", `{"acls": [{"action": "accept", "proto": "TCP", "src": ["*"], "dst": ["*:22"]}]}`, []WildcardRule{{Rule: "/acls/0", Cause: CausePorts}}, ""},
 
 		// Nothing in the file can be vouched for.

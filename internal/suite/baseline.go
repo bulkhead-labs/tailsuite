@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
@@ -340,7 +341,16 @@ func notTried(device, protocol string) string {
 	if ping(protocol) {
 		return "it opens only pings on " + device + ", and a ping can't show what this rule does: Tailscale lets one through when any rule opens anything between two devices"
 	}
-	return "it opens no TCP or UDP port on " + device + ", and tailsuite has no " + protocol + " probe"
+	return "it opens no TCP or UDP port on " + device + ", and tailsuite has " + NoProbe(protocol)
+}
+
+// NoProbe says that tailsuite can't send a protocol, which a rule or a policy
+// test may give by number.
+func NoProbe(protocol string) string {
+	if _, err := strconv.Atoi(protocol); err == nil {
+		protocol = "protocol " + protocol
+	}
+	return "no probe for " + protocol
 }
 
 // ping says whether a rule's protocol is ICMP, by name or by number.

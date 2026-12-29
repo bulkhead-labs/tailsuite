@@ -11,7 +11,9 @@ Status: **accepted** (2026-12-22). Implements #13. Builds on
 journey also runs the `wide-open` template. Updated 2026-12-27 (#140): the
 blast-radius diff is a required step, so 9 are implemented and 4 pending.
 Amended by [0052](0052-the-github-action.md): a fourth job, and
-`scripts/journey.sh --action`.
+`scripts/journey.sh --action`. Amended by
+[0055](0055-port-and-protocol-forms.md): the port and protocol forms check, and
+checks that run even if the one before them failed.
 
 ## Context
 
@@ -176,7 +178,8 @@ Amended by [0052](0052-the-github-action.md): a fourth job, and
      steps on throwaway tailnets (engine creates/deletes
      `tailsuite-<runID>`; `tailsuite-cleanup` is the backstop); the
      sanitized candidate/diff and report upload for 7 days.
-  2. **Bare-grants compiled-filter check** (15 min):
+  2. **Bare-grants compiled-filter check, and port and protocol forms**
+     (30 min). First the bare-grants check:
      `go test -count=1 -tags tailscale ./internal/engine/tailscale -run
      TestBareGrantsCompiledFilter -v` with the same two credentials.
      The test creates one throwaway tailnet, two pinned-image nodes with
@@ -187,14 +190,20 @@ Amended by [0052](0052-the-github-action.md): a fourth job, and
      `{"grants": []}` with no `acls` directly through the API (no
      marker), polls bounded ≤30 s until the compiled filter is empty, and
      asserts 8080 is closed. The tailnet and containers are always torn
-     down; logs never print credentials or auth keys.
+     down; logs never print credentials or auth keys. Then, even if that
+     failed, every port and protocol form with real traffic, and what
+     Tailscale answers to the rules tailsuite refuses (0055):
+     `go test -count=1 -tags tailscale ./internal/engine/tailscale -run
+     TestPortForms -v -timeout 20m`, with the same two credentials.
 - **Branch/manual job** (`environment: branch-run`, only for
   `workflow_dispatch`, no inputs, no event text in `run:`): runs the same
   journey/recorder and bare-grants check, then the full `tailscale`-tagged
   engine integration suite (`go test -count=1 -tags tailscale
-  ./internal/engine/tailscale -v`, #110) with only the test organization's
-  OAuth client; the cleanup test in that suite skips without the cleanup
-  secrets, which stay in `nightly`. The maintainer approves every run
+  ./internal/engine/tailscale -v -timeout 20m`, #110), which includes the port
+  and protocol forms (0055), with only the test organization's OAuth client.
+  Each check runs even if the one before it failed, and the journey step has
+  35 of the job's 75 minutes. The cleanup test in that suite skips without the
+  cleanup secrets, which stay in `nightly`. The maintainer approves every run
   after reading the run's `headSha` diff against `main` (0013).
 
 ### Release tier: `.github/workflows/release.yml` `published` job

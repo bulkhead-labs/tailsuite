@@ -87,6 +87,12 @@ func Lower(t model.Tailnet) (engine.Lowering, error) {
 	for _, u := range l.f.Unknown {
 		l.refuse("", u.Pointer, fmt.Sprintf("tailscale's copy can't carry a policy key it doesn't know, and this one is %s", u.Reason))
 	}
+	// A protocol or port the docs give no form for refuses the run, whatever
+	// the engine makes of it: a lab would answer for a policy Tailscale may
+	// read another way, or not at all (0055).
+	for _, u := range l.f.UnreadablePorts() {
+		l.refuse(engine.GrantsACLs, u.Pointer, u.Reason)
+	}
 	switch {
 	case len(l.p.DefaultSrcPosture) > 0:
 		l.refuse(engine.Posture, l.ptr("/defaultSrcPosture"), "defaultSrcPosture applies to every rule, and posture is refused until M4")

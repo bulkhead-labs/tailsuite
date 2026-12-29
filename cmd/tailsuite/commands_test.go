@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agentbin"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
@@ -832,5 +833,50 @@ func TestWarnHolderGap(t *testing.T) {
 	warnHolderGap(labState{Token: "ffffffff", Warning: warning}, token, &warned, &out)
 	if out.Len() != 0 || warned {
 		t.Errorf("another holder's warning: %q, warned %v", out.String(), warned)
+	}
+}
+
+// A port in no form Tailscale's docs give stops up, test and diff with how to
+// write it, on either engine, before a lab is started or a test has a result
+// (0055). headscale itself takes this one, and opens both ports.
+func TestAPortNoFormIsGivenForStopsTheRun(t *testing.T) {
+	refused := func(what string, code int, out, errOut string) {
+		t.Helper()
+		if code != exitCouldNotRun || out != "" {
+			t.Errorf("%s: exit %d, want %d and no result\n%s", what, code, exitCouldNotRun, out)
+		}
+		for _, want := range []string{"REFUSED on ", `"tcp:80,443"`, "give each port or range an entry of its own", "(at /grants/0/ip/0)"} {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("%s doesn't say %q:\n%s", what, want, errOut)
+			}
+		}
+		if strings.Contains(errOut, "starting one") {
+			t.Errorf("%s started a lab:\n%s", what, errOut)
+		}
+	}
+	dir := committed(t, "wide-open", nil)
+	rewrite(t, filepath.Join(dir, project.PolicyFile), `"ip": ["*"]`, `"ip": ["tcp:80,443"]`)
+	for _, engine := range []string{"headscale", "tailscale"} {
+		code, out, errOut := runCmd(t, "test", "--dir", dir, "--engine", engine)
+		refused("test on "+engine, code, out, errOut)
+		// up gets there only in a build with the node agent in it.
+		if len(agentbin.Embedded()) > 0 {
+			// Were it not refused, up would hold its lab until it's stopped.
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			var o, e bytes.Buffer
+			code = run(ctx, []string{"up", "--dir", dir, "--engine", engine}, &o, &e)
+			cancel()
+			refused("up on "+engine, code, o.String(), e.String())
+		}
+	}
+	f := &fakeLabs{t: t}
+	code, out, errOut := f.diff(t.Context(), dir, "--base", "HEAD")
+	refused("diff", code, out, errOut)
+	commitAll(t, dir)
+	rewrite(t, filepath.Join(dir, project.PolicyFile), `"tcp:80,443"`, `"tcp:80", "tcp:443"`)
+	code, out, errOut = f.diff(t.Context(), dir, "--base", "HEAD")
+	refused("diff, against a version with one", code, out, errOut)
+	if len(f.ran) != 0 {
+		t.Errorf("diff ran %d labs", len(f.ran))
 	}
 }

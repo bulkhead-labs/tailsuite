@@ -53,7 +53,7 @@ CAUSE_TITLES = {
     "engine": ["headscale", "grant 3"],
     "unclear-name": ["tailsuite can't tell who a name means"],
     "tofu": ["This project can't be stood in for"],
-    "moved": ["Listeners changed during the run"],
+    "moved": ["The device's listeners can't be vouched for"],
     "unproved": ["The results were withdrawn"],
     "out-of-time": ["There was no time left for this path"],
     "probe-error": ["The probe couldn't run"],
@@ -378,8 +378,10 @@ def cause_checks(page, template, base):
               "%s %s: shows undefined: %r" % (template, cause, txt))
         check(not re.search(r"\b(the|a) (policy's )?test\b", txt, re.I),
               "%s %s: a cell speaks of a test: %r" % (template, cause, txt))
-        if cause == "out-of-time":
-            check("Synthetic reason for out-of-time." in txt, "%s out-of-time reason: %r" % (template, txt))
+        # Only the runner knows what ran out, and whether listeners changed or
+        # nobody could say.
+        if cause in ("out-of-time", "moved"):
+            check("Synthetic reason for %s." % cause in txt, "%s %s reason: %r" % (template, cause, txt))
         page.locator('[data-cell="%s"]' % key).click()
 
     # An unknown state, the wrong case, and a missing cell are "not tested".

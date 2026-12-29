@@ -382,8 +382,9 @@ export const CAUSE = {
     },
   },
   moved: {
-    title: () => "Listeners changed during the run",
-    text: () => "A listener moved under the probes, so the result can't be vouched for.",
+    // They changed, or the device stopped saying: only the reason knows which.
+    title: () => "The device's listeners can't be vouched for",
+    text: (row) => (row.detail ? capFirst(stop(row.detail)) + "." : "The device's listeners can't be vouched for."),
     prove: () => "Run the tests again, with nothing else changing the lab's listeners.",
   },
   "out-of-time": {

@@ -298,3 +298,45 @@ test("plan.js is a classic CSP-safe script with browser and module exports", () 
   assert.match(src, /window\.TailsuitePlan\s*=/);
   assert.match(src, /module\.exports\s*=/);
 });
+
+// Words that say how far a feature has got, and a link to a record, which
+// only comes with the pull request that builds it.
+const BUILT = /\b(?:un)?built\b|\byet\b|\b(?:un)?proven\b|\busable\b|\bdone\b|\bmerged\b|\bpassed\b|\bso far\b|\bwait(?:s|ing)? for\b|\]\(decisions\//i;
+
+// Every milestone row, as its ID, its status and the whole line without the
+// status cell.
+function milestoneRows(md) {
+  return md.split("\n").filter((l) => /^\|\s*\*\*M\d+\*\*\s*\|/.test(l)).map((l) => {
+    const cells = l.split(/(?<!\\)\|/);
+    return { id: cells[1].replace(/\W/g, ""), status: cells[3].trim(), rest: cells.filter((_, i) => i !== 3).join("|") };
+  });
+}
+
+// The rows of open milestones that say what's built, which is GitHub's to say
+// (docs/process.md, "Where a change goes").
+function saysBuilt(md) {
+  return milestoneRows(md).filter((r) => !Plan.isDone(r.status) && BUILT.test(r.rest)).map((r) => r.id);
+}
+
+test("a row of an open milestone gives its scope, and never says what's built", () => {
+  const md = fs.readFileSync(path.join(ROOT, "docs/plan.md"), "utf8");
+  assert.deepEqual(milestoneRows(md).map((r) => r.id), Object.keys(Plan.readPlan(md).status), "every row is read");
+  assert.ok(milestoneRows(md).length >= 7, "docs/plan.md has its milestone rows");
+  assert.deepEqual(saysBuilt(md), []);
+});
+
+test("saying that an issue is built or not built yet is caught", () => {
+  const row = (status, ships) => "| **M9** | [Name](https://example.invalid/milestone/9) | " + status + " | " + ships + " | Start |";
+  for (const ships of [
+    "the diff (#140): built",
+    "SSH (#59): not built yet",
+    "the baseline pack (#32): built, not yet run on real Tailscale",
+    "the Action (#143), usable from v0.2.0",
+    "names in rules (#187, [0056](decisions/0056-names-in-rules.md))"
+  ]) {
+    assert.deepEqual(saysBuilt(row("In progress", ships)), ["M9"], ships);
+    assert.deepEqual(saysBuilt(row("Not started", ships)), ["M9"], ships);
+    assert.deepEqual(saysBuilt(row("Done (2026-12-21)", ships)), [], "a Done milestone isn't checked: " + ships);
+  }
+  assert.deepEqual(saysBuilt(row("In progress", "UDP and ICMP probes ([#56](https://example.invalid/56)); the diff (#140)")), []);
+});

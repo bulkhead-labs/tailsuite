@@ -47,6 +47,8 @@ Two things about git decide what layout helps (tested with 2.47.3):
 - **An earlier record is amended by a note right after the passage that
   changed**, on lines of its own, and no longer in its Status paragraph, which
   every amendment edited. Records up to 0056 keep theirs.
+  **Amended by [0059](0059-what-m3-covers.md):** a table is amended in its
+  cells, marked in the row.
 - **`plan.md`'s "Last checked" date is changed only by a `post-merge` pull
   request.**
 - **Tests hold the layout.** `tests/statuspage/plan.test.cjs` fails when an open

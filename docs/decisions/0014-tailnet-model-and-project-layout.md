@@ -335,6 +335,9 @@ engines:
   - Differential fuzzing generates tailnets, runs them on both engines,
     and compares compiled filters and results (#42, on M3, before
     scorecard #1).
+    **Amended by [0059](0059-what-m3-covers.md):** #42 is on M4, for scorecard
+    #2. Before scorecard #1, both engines' filters are compared on a fixed
+    set of policies (#176, on M3).
 - **Deploy never changes a byte the user didn't change.** Re-encoding a
   typed copy would lose comments, key order and unknown keys.
 - **The ownership rule gives every new key one home** without a new

@@ -916,6 +916,10 @@ its paths. In the JSON it's the run's `baseline`, here shortened:
 - **A check that was left out** has `skipped` and `skippedBy`, and no `result`.
 - **A results file from before 0053 has no `baseline`.**
 
+### `autogroup:member` and `autogroup:self`
+
+Not built yet ([#169](https://github.com/bulkhead-labs/tailsuite/issues/169), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)), and planned for headscale only.
+
 ### SSH logins
 
 Not built yet ([#59](https://github.com/bulkhead-labs/tailsuite/issues/59), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
@@ -927,6 +931,12 @@ Not built yet ([#171](https://github.com/bulkhead-labs/tailsuite/issues/171), [M
 ### Exit nodes
 
 Not built yet ([#172](https://github.com/bulkhead-labs/tailsuite/issues/172), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
+
+### The filter comparison
+
+Not built yet ([#176](https://github.com/bulkhead-labs/tailsuite/issues/176), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
+It's for finding where headscale and Tailscale read the same policy
+differently.
 
 ## A user's project
 

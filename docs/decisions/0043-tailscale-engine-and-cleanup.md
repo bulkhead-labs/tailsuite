@@ -154,11 +154,15 @@ pointers, applying an RFC 6902 patch which keeps comments:
   capability rows are refused until M3, so tests needing them are
   `REFUSED`. An IPv6 address in the tailnet's range is an inexact
   `Change` (PinnedIPv6); IPv4 addresses are native.
+  **Amended by [0059](0059-what-m3-covers.md):** `via` is refused until M4 (#178).
 - **Hard cases are `REFUSED` for #21 (M3):** `autogroup:member`,
   `autogroup:self`, `autogroup:tagged`, role autogroups in rules or
   approvers, nested/unresolvable groups, and users inside application
   payloads the rewrite can't reach. `autogroup:shared` rules are removed
   as a `Change` (AutogroupShared).
+  **Amended by [0059](0059-what-m3-covers.md):** #21 is on M4. #169 builds
+  `autogroup:member` and `autogroup:self` on headscale only, so they stay
+  `REFUSED` on this engine.
 - **Refused like headscale:** unknown or duplicate keys, any known
   section written as null (e.g. `acls`, `grants`, `tagOwners`), a rule
   whose source is the readiness marker's address, a port or protocol in
@@ -182,6 +186,10 @@ recording/node-attrs (M3). Refused for M1 hard cases: `autogroup:member`/
 `self`/`tagged`, `autogroup:shared`, role autogroups, SSH `localpart` and
 check, services, external tailnets, pinned IPv6, `disableIPv4` and the
 policy's own tests. A capability with no row is refused.
+
+**Amended by [0059](0059-what-m3-covers.md):** routing's M3 is subnet routes and
+exit nodes, and `via` is M4. Recording isn't planned, and no milestone has the
+other node attributes, so neither has a target.
 
 ### API/OAuth
 

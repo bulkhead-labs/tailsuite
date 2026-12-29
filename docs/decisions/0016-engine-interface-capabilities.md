@@ -168,6 +168,10 @@ table shows each one's target, and its milestone where that's after M1:
 - **M4** completes users and groups (`autogroup:member`, `self` and
   `tagged`, and role autogroups), and adds posture and `attrConfig`.
 
+**Amended by [0059](0059-what-m3-covers.md):** session recording isn't planned on
+either engine, `via` is M4 (#178), and `autogroup:member` and `autogroup:self`
+are M3 on headscale (#169).
+
 Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 2026-10-25):
 
@@ -175,17 +179,19 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 |---|---|---|
 | Grants, ACLs, ports, hosts, tags (**amended by 0055**) | native, in every port and protocol form Tailscale documents; proven with TCP, UDP and pings, and UNKNOWN for traffic over another protocol | the same forms, passed on as written; proven the same way on real Tailscale (2026-12-29) |
 | Users and groups | native (matched by email) | lowered: one user becomes one tag (#6, 0043). Rules whose meaning depends on the source's login are refused until #21 (rows below) |
-| `autogroup:member`, `autogroup:self` | native from M4 | refused; #21 (M3) decides |
+| `autogroup:member`, `autogroup:self` (**amended by 0059**) | planned for M3 (#169), refused until then | refused: no human users; #21 (M4) has the hard cases |
 | `autogroup:tagged` | native from M4 | refused while users are lowered to tags, since every device is then tagged (#21) |
 | `autogroup:shared`, groups synced from an identity provider | refused | refused |
 | Role autogroups (`autogroup:admin`…) | lowered from M4: as tag owners, to the lab's admin, which can't change who reaches what because tags come from `tofu/`; in rules, to the users with that role in `lab.yaml`, else refused | refused: no human users (Tailscale says users are coming) |
 | Posture (`postures`, `srcPosture`, `defaultSrcPosture`) | refused; declined upstream ([headscale#2458](https://github.com/juanfont/headscale/issues/2458)) | native from M4, with `node:os` mimicked |
 | IP sets (**amended by 0048:** M4, not M2) | lowered from M2: expanded to addresses; refused when a set includes an autogroup or a host | native from M2 |
-| `via`, `autogroup:internet`, subnet routes, exit nodes | native from M3 | native from M3 |
-| SSH accept and deny | native from M3 | native from M3 |
+| Subnet routes | native from M3 (#171) | native from M3 (#171) |
+| `via` (**amended by 0059:** M4, not M3) | native from M4 (#178) | native from M4 (#178) |
+| Exit nodes, `autogroup:internet` (**amended by 0059**) | native from M3 (#172) | native from M3 (#172), only if a test shows that the exit node reaches nothing but the lab's stand-in internet; otherwise refused |
+| SSH session recording (**amended by 0059**) | refused, not planned | refused, not planned: Tailscale has deprecated it (checked 2026-12-29) |
+| SSH accept and deny | native from M3 (#59) | native from M3 (#59) |
 | SSH logins tied to the source's login (`localpart:*@<domain>`) | refused; headscale's support isn't verified | refused: a tagged device has no login (#21) |
-| SSH check | native from M3: the demand is proven, completing it is UNKNOWN | refused: "an SSH access rule from a tagged device cannot be in check mode" |
-| SSH session recording | refused | native from M3, with a recorder node |
+| SSH check | native from M3 (#170): the demand is proven, completing it is UNKNOWN | refused: "an SSH access rule from a tagged device cannot be in check mode" |
 | Funnel (`nodeAttrs`) (**amended by 0053**) | refused in the copy of the policy; the baseline check reads the entry from the user's file | the same; #57 settles `nodeAttrs` in API-only tailnets; traffic from the internet is UNKNOWN |
 | `attrConfig` | refused | native from M4; not permitted in the test organization's API-only tailnets until #57 (research 0006, 0043) |
 | Services (`svc:`) | refused | refused until a milestone adds them |
@@ -322,5 +328,7 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
   there could send a test to the wrong engine. Over-approximation, erring
   toward more access, the nightly Tailscale run and the conformance check
   (#42) bound the damage.
+  **Amended by [0059](0059-what-m3-covers.md):** the check on a fixed set of
+  policies is #176, on M3. #42 keeps the random policies, on M4.
 - **Each new Tailscale feature is refused until it has a capability
   entry.** That's 0014's forcing function again.

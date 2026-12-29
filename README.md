@@ -158,6 +158,9 @@ not built yet. What isn't proven is said too.
 - **The `wide-open` template.**
   In v0.2.1: `init --template wide-open`.
 
+- **A template with SSH, an office network and an exit node.**
+  Not built yet ([#175](https://github.com/bulkhead-labs/tailsuite/issues/175), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
+
 - **The GitHub Action.**
   In v0.2.1: a workflow file to copy, which puts the tests and the diff on each
   pull request's job page ([0052](docs/decisions/0052-the-github-action.md)). The
@@ -165,6 +168,9 @@ not built yet. What isn't proven is said too.
   [one synthetic pull request](https://github.com/bulkhead-labs/tailsuite/pull/203),
   and named the path it opens. It hasn't been run from a fork yet
   ([#184](https://github.com/bulkhead-labs/tailsuite/issues/184)).
+
+- **`autogroup:member` and `autogroup:self`.**
+  Not built yet ([#169](https://github.com/bulkhead-labs/tailsuite/issues/169), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)), and planned for headscale only.
 
 - **SSH logins.**
   Not built yet ([#59](https://github.com/bulkhead-labs/tailsuite/issues/59), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
@@ -174,6 +180,11 @@ not built yet. What isn't proven is said too.
 
 - **Exit nodes.**
   Not built yet ([#172](https://github.com/bulkhead-labs/tailsuite/issues/172), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
+
+- **The filter comparison.**
+  Not built yet ([#176](https://github.com/bulkhead-labs/tailsuite/issues/176), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
+  It's for finding where headscale and Tailscale read the same policy
+  differently.
 
 - **Import a tailnet.**
   Not built yet ([M5](https://github.com/bulkhead-labs/tailsuite/milestone/5)).

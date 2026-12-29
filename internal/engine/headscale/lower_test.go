@@ -184,6 +184,8 @@ func TestLowerEverything(t *testing.T) {
 		"/nodeAttrs/0":         engine.Funnel,
 		"/attrConfig":          engine.AttrConfig,
 		"/sshTests":            engine.PolicyTests,
+
+		"/ssh/0/enforceRecorder": engine.SSHRecording,
 	}
 	for ptr, c := range want {
 		if ch[ptr].Capability != c {

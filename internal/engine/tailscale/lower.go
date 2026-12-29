@@ -327,12 +327,12 @@ func (l *lowerer) rule(section string, i int) ruleOutcome {
 		r := l.p.SSH[i]
 		l.srcPosture(base, len(r.SrcPosture), change)
 		if l.has(base + "/enforceRecorder") {
-			change(engine.Removed, engine.SSHRecording, base+"/enforceRecorder", "SSH session recording is refused until M3")
-			l.remove(base+"/enforceRecorder", "SSH session recording is refused until M3")
+			change(engine.Removed, engine.SSHRecording, base+"/enforceRecorder", "SSH session recording is refused: Tailscale has deprecated it")
+			l.remove(base+"/enforceRecorder", "SSH session recording is refused: Tailscale has deprecated it")
 		}
 		if l.has(base + "/recorder") {
-			change(engine.Removed, engine.SSHRecording, base+"/recorder", "SSH session recording is refused until M3")
-			l.remove(base+"/recorder", "SSH session recording is refused until M3")
+			change(engine.Removed, engine.SSHRecording, base+"/recorder", "SSH session recording is refused: Tailscale has deprecated it")
+			l.remove(base+"/recorder", "SSH session recording is refused: Tailscale has deprecated it")
 		}
 	}
 
@@ -811,13 +811,13 @@ func (l *lowerer) sections() {
 			if slices.Contains(a.Attr, "funnel") {
 				c = engine.Funnel
 			}
-			reason := "node attributes are refused until M3; #57 settles them in API-only tailnets"
+			reason := "node attributes are refused; #57 settles them in API-only tailnets"
 			if c == engine.Funnel {
 				reason = "the baseline check reads Funnel from the policy file (0053); #57 settles nodeAttrs in API-only tailnets"
 			}
 			l.out.Changes = append(l.out.Changes, engine.Change{Pointer: l.ptr("/nodeAttrs/" + strconv.Itoa(i)), Kind: engine.Removed, Capability: c, Reason: reason, Targets: targets})
 		}
-		l.remove("/nodeAttrs", "node attributes are refused until a later milestone")
+		l.remove("/nodeAttrs", "node attributes are refused")
 	}
 }
 

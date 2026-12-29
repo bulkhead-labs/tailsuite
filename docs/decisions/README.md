@@ -44,6 +44,9 @@ that changed:
 - **Leave the passage as it is**, and leave the record's Status paragraph
   alone. Every record that amends the same one would edit it. Records up to
   0056 have their amendments there, and keep them.
+- **A table is amended in its cells**, marked `**amended by NNNN**` in the row,
+  since a note can't go between two rows
+  ([0059](0059-what-m3-covers.md)).
 - **Later evidence** goes the same way: a note with its date, after the
   passage it's about.
 - **A record that is replaced** says `Status: **superseded** (YYYY-MM-DD) by`

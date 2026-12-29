@@ -8,7 +8,9 @@ commit on `main` keeps its run" means every push to `main`. Extended by
 [0040](0040-dco-check-in-ci.md): CI checks DCO sign-off on every PR
 commit. Amended by [0041](0041-status-page-plan-tests.md): the `ci` shell
 also has `nodejs` for the status page's unit tests, and "Lint and unit"
-runs `node --test tests/statuspage/plan.test.cjs`.
+runs `node --test tests/statuspage/plan.test.cjs`. Updated 2026-12-29
+(#150): "Lint and unit" vets every build tag
+([below](#every-build-tag-is-vetted-added-2026-12-29-150)).
 
 ## Context
 
@@ -122,6 +124,28 @@ runs `node --test tests/statuspage/plan.test.cjs`.
     would be a convenience, not a gate.
   - The maintainer's review stays the gate. `pr-ready` won't mark a PR
     ready unless the run on its head commit passed.
+
+### Every build tag is vetted (added 2026-12-29, #150)
+
+- **Why:** the Tailscale round-trip test
+  ([0044](0044-tofu-export-and-roundtrip.md)) didn't compile for eight days
+  and CI stayed green, because nothing built it.
+- **`scripts/vet-tags.sh` runs after lint**, with no credentials. It runs no
+  tests:
+  - `go vet` for Linux with no tag, then with each of `integration`,
+    `tailscale`, `journey`, `tofu` and `ui`. One tag at a time, as the tests
+    are run: with all of them at once, a file that needs another tag's
+    helper would pass;
+  - `go vet` for macOS, which has releases;
+  - `go build` only for Windows, which has none
+    ([0045](0045-release-pipeline.md)): `internal/agent`'s tests use
+    `syscall.Kill`, which doesn't exist there.
+- **Then it lists the Go files in the repo that none of those built, and
+  fails if there are any.** So a new tag, a new combination of tags or a
+  Windows-only test fails CI until someone adds it to the script.
+- **golangci-lint sets `integration`, `tailscale` and `tofu`**, so it no
+  longer calls a helper unused when only those tests use it. `journey` and
+  `ui` aren't linted yet (#195).
 
 ## Why
 

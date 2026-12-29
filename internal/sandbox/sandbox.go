@@ -63,7 +63,9 @@ type Sandbox interface {
 	// Exec runs a command in a node through the sandbox's API, never over
 	// a network, and waits for it to exit. It returns the command's exit
 	// code. A non-nil error means the sandbox couldn't run the command or
-	// lost track of it, not that the command failed.
+	// lost track of it, not that the command failed. It must return as soon
+	// as ctx ends, whether or not the command does: that's how a session with
+	// a node that stopped answering is ended (decision 0061).
 	Exec(ctx context.Context, node Node, spec ExecSpec) (int, error)
 
 	// Teardown removes everything this run created, found by its labels.

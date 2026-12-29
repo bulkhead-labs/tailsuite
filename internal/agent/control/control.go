@@ -4,10 +4,12 @@ package control
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
@@ -32,28 +34,44 @@ func Entrypoint(node string, command ...string) []string {
 	return e
 }
 
+// A session's own limits, for a node that stops answering (0061).
+const (
+	// helloWait bounds a session's first answer. Inside the node, connect may
+	// first wait 10 seconds for the agent to start.
+	helloWait = 20 * time.Second
+	// endWait bounds how long a session may take to end by itself.
+	endWait = 5 * time.Second
+)
+
+// errNoHello is why the wait for the first answer ended, when helloWait did
+// it and not the caller.
+var errNoHello = errors.New("no answer in time")
+
 // Session is one session with a node's agent.
 type Session struct {
 	*agent.Client
 	Node sandbox.Node
 
 	stderr  *limitedBuffer
+	cut     context.CancelFunc // ends the exec, whatever the node does
 	exited  chan struct{}
 	code    int
 	execErr error
 }
 
 // Start opens a session with a node's agent and checks that it answers as
-// that node. It waits for the agent to start listening, briefly. The
-// session lasts until Close, or until ctx is cancelled; the agent and its
-// listeners outlive it.
+// that node, within helloWait. The session lasts until Close, or until ctx is
+// cancelled; the agent and its listeners outlive it. When Start fails, nothing
+// of the session is left running.
 func Start(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node) (*Session, error) {
 	toAgent, fromHost := io.Pipe()
 	fromAgent, toHost := io.Pipe()
+	execCtx, cut := context.WithCancel(ctx)
 	s := &Session{
 		Client: agent.NewClient(fromAgent, fromHost),
 		Node:   node,
 		stderr: &limitedBuffer{max: 64 << 10},
+		cut:    cut,
 		exited: make(chan struct{}),
 	}
 	// If the client stops reading (a bad line, or one too long), nothing
@@ -64,7 +82,8 @@ func Start(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node) (*Session
 		_ = fromAgent.CloseWithError(agent.ErrClosed)
 	}()
 	go func() {
-		s.code, s.execErr = sb.Exec(ctx, node, sandbox.ExecSpec{
+		defer cut()
+		s.code, s.execErr = sb.Exec(execCtx, node, sandbox.ExecSpec{
 			Cmd:    []string{AgentPath, "connect"},
 			Stdin:  toAgent,
 			Stdout: toHost,
@@ -76,9 +95,14 @@ func Start(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node) (*Session
 		_ = toHost.Close()
 		close(s.exited)
 	}()
-	hello, err := s.Hello(ctx)
+	helloCtx, cancel := context.WithTimeoutCause(ctx, helloWait, errNoHello)
+	defer cancel()
+	hello, err := s.Hello(helloCtx)
 	if err != nil {
 		_ = s.Close()
+		if errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(helloCtx), errNoHello) {
+			return nil, fmt.Errorf("the agent in node %s didn't answer within %s%s", node.Name, helloWait, s.stderrNote())
+		}
 		return nil, fmt.Errorf("agent in node %s: %w%s", node.Name, err, s.stderrNote())
 	}
 	if hello.Node != node.Name {
@@ -88,11 +112,25 @@ func Start(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node) (*Session
 	return s, nil
 }
 
-// Close ends the session and waits for its exec to finish. The agent and
-// its listeners go on.
+// Close ends the session and waits for its exec to finish, so nothing of it
+// uses the sandbox afterwards. A session that doesn't end by itself within
+// endWait is cut off, which is an error. The agent and its listeners go on.
 func (s *Session) Close() error {
 	_ = s.Client.Close()
-	<-s.exited
+	timer := time.NewTimer(endWait)
+	defer timer.Stop()
+	select {
+	case <-s.exited:
+	case <-timer.C:
+		s.cut()
+		<-s.exited
+		late := fmt.Errorf("agent session in node %s didn't end within %s, and was cut off", s.Node.Name, endWait)
+		// Being cut off is all a cancelled exec says. Anything else is news.
+		if s.execErr != nil && !errors.Is(s.execErr, context.Canceled) {
+			return fmt.Errorf("%w: %w", late, s.execErr)
+		}
+		return late
+	}
 	if s.execErr != nil {
 		return fmt.Errorf("agent session in node %s: %w", s.Node.Name, s.execErr)
 	}

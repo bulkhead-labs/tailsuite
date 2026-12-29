@@ -11,14 +11,9 @@ a disclosure date with you, and credit you unless you'd rather not be named.
 
 ## In scope today
 
-tailsuite has no releases yet. What exists:
-
-- this repository, its code and its CI;
-- its docs;
-- the [status page](https://bulkhead-labs.github.io/tailsuite/).
-
-## In scope once there is a release (#2)
-
+- **This repository**, its code and its CI.
+- **Its docs.**
+- **The [status page](https://bulkhead-labs.github.io/tailsuite/).**
 - **The tailsuite binary, its releases and its signatures.**
 - **Anything that could make tailsuite:**
   - leak a credential;

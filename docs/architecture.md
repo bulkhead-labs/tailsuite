@@ -63,7 +63,7 @@
   `scripts/install.sh.in` and the release scripts, `Dockerfile`, the
   `snapshot` job in `ci.yml`, and the tag-only `release.yml` with its
   secret-free `verify` job and `published` matrix job (the latter passed
-  on v0.1.0, 2026-12-26, [0046](decisions/0046-journey-suite-and-ci-triggers.md)).
+  on v0.1.0, 2026-12-26, and v0.2.1, 2026-12-29, [0046](decisions/0046-journey-suite-and-ci-triggers.md)).
   Snapshots build on every PR and main push; a maintainer's `v*` tag in
   the approved `release` environment builds, signs, publishes and
   verifies the release.
@@ -796,8 +796,8 @@ Couldn't be compared (never counted as unchanged):
 ### The GitHub Action
 
 `action/` is a composite Action that puts the tests and the diff on a pull
-request's job page ([0052](decisions/0052-the-github-action.md)). **It installs
-v0.2.1, which isn't released yet, so nobody can use it before then.**
+request's job page ([0052](decisions/0052-the-github-action.md)). It installs
+the release that `action/version` names, v0.2.1 today.
 
 | Step | Does |
 |---|---|

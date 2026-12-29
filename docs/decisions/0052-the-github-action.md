@@ -18,6 +18,9 @@ profile can make their findings fail the job. Amends:
 maintainer releases it. Until then it fails at its first step, and nothing
 offers a workflow file to copy.
 
+**Since 2026-12-29:** v0.2.1 is released, and the Action installs it. What has
+run from that release, and what hasn't, is under [Given up](#given-up).
+
 ## Context
 
 - **M2 is done when** someone can add tailsuite to their repository's CI, open
@@ -197,6 +200,23 @@ All from 2026-12-27, on synthetic projects.
   v0.2.1. The `published` job runs the whole Action on that release, with
   nothing replaced, and the synthetic pull request is repeated with the
   released `tailsuite-pr.yml` before M2 closes.
+
+  **Since 2026-12-29 they have**, in two places:
+
+  - **In the release's
+    [`published` job](https://github.com/bulkhead-labs/tailsuite/actions/runs/52551391099/job/162600486287).**
+    Three tests installed v0.2.1 with the Action's own install step, then ran
+    its test and diff on real labs, with none of the Action's files replaced. The
+    test harness stood in for GitHub's runner, so the job didn't use
+    `tailsuite-pr.yml`, `actions/checkout` or GitHub's download of the Action.
+  - **On [a synthetic pull request](https://github.com/bulkhead-labs/tailsuite/pull/203)**,
+    with the released `tailsuite-pr.yml`, byte for byte.
+    [The job](https://github.com/bulkhead-labs/tailsuite/actions/runs/52561632157/job/162630085342)
+    installed v0.2.1, and its log names the path,
+    `OPENS   laptop -> db on TCP 5432 (admin port: Postgres)`. It failed, because
+    the deny test does. The API doesn't return a job's page, so the page's text
+    was read from a second job, which ran a copy of the file with a step that
+    prints it. The branch wasn't from a fork. It was closed unmerged.
 - **The comparison doesn't say who can ping what**, and sees a UDP path only
   where `lab.yaml` declares the port over UDP ([0051](0051-the-diff.md)).
 - **The Action's own lab tests send no UDP and no ping.** Their projects are

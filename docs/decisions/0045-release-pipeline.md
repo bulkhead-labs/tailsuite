@@ -388,6 +388,11 @@ Checked locally (no tag or release created, no secrets touched):
   owned by the wrong account; replacing it with a classic `write:packages`
   PAT owned by the tag pusher fixed the rerun.
 
+  **Since 2026-12-29:** v0.2.1 went through the same workflow
+  ([run 52551391099](https://github.com/bulkhead-labs/tailsuite/actions/runs/52551391099)).
+  The release, `verify` and `published` jobs passed, and the release has 39
+  assets.
+
 ## Why
 
 - **One trusted publisher, verified by exact identity.** GoReleaser does

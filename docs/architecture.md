@@ -300,8 +300,8 @@ records are [0015](decisions/0015-test-file-labels-profiles.md),
 
 ### Outputs
 
-Reporters and writers. What a feature adds to them is in its own section under
-[Results](#results).
+Reporters and writers ([0015](decisions/0015-test-file-labels-profiles.md)). What
+a feature adds to them is in its own section under [Results](#results).
 
 - **Built:** text, JSON, JUnit and Markdown (`internal/runner`), through
   `tailsuite test --json`, `--junit` and `--markdown`. JUnit has the tests.

@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -137,10 +138,11 @@ func (e *Engine) Start(ctx context.Context, plan engine.LabPlan, l engine.Loweri
 
 // Attach returns a lab that's already running in the engine's sandbox,
 // such as one `tailsuite up` started in another process. nodes are the
-// sandbox's nodes; devices are the ones the lab was started with, in the
-// plan's order, and each must be among them and answer with its netmap. The
-// lab keeps the policy it holds until the next Apply.
-func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, devices []engine.PlanDevice) (*Lab, error) {
+// sandbox's nodes; plan is what the lab was started with, but for the routes that
+// are to be on, which the next Apply sees to. Each of its devices must be among
+// the nodes and answer with its netmap, and so must each LAN's machines. The lab
+// keeps the policy it holds until the next Apply.
+func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, plan engine.LabPlan) (*Lab, error) {
 	if e.cfg.Sandbox == nil {
 		return nil, errors.New("headscale: the engine needs a sandbox")
 	}
@@ -152,6 +154,7 @@ func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, devices []eng
 	if !ok {
 		return nil, fmt.Errorf("headscale: run %s has no control plane", e.cfg.Sandbox.RunID())
 	}
+	devices := plan.Devices
 	lab := &Lab{sb: e.cfg.Sandbox, wait: e.cfg.Wait, control: control, servers: sshServers(devices)}
 	if _, err := lab.headscale(ctx, nil, "health"); err != nil {
 		return nil, fmt.Errorf("headscale: run %s's control plane isn't healthy: %w", e.cfg.Sandbox.RunID(), err)
@@ -184,6 +187,16 @@ func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, devices []eng
 			return nil, fmt.Errorf("headscale: run %s has a node %s the plan doesn't", e.cfg.Sandbox.RunID(), n.Name)
 		}
 	}
+	lans, err := engine.PlanLANs(plan.LANs)
+	if err != nil {
+		return nil, fmt.Errorf("headscale: %w", err)
+	}
+	if err := lab.withLANs(plan, lans, nodes); err != nil {
+		return nil, fmt.Errorf("headscale: run %s: %w", e.cfg.Sandbox.RunID(), err)
+	}
+	if err := lab.checkGuards(ctx); err != nil {
+		return nil, err
+	}
 	return lab, nil
 }
 
@@ -207,6 +220,11 @@ func checkPlan(plan engine.LabPlan) error {
 		}
 		seen[d.Name] = true
 	}
+	for _, l := range plan.LANs {
+		if !seen[l.Router] {
+			errs = append(errs, fmt.Errorf("headscale: the router of the LAN %s, %s, isn't in the plan", l.Name, l.Router))
+		}
+	}
 	return errors.Join(errs...)
 }
 
@@ -217,12 +235,18 @@ type Lab struct {
 	net     sandbox.Network
 	control sandbox.Node
 	nodes   []engine.Node
-	servers []string // the SSH servers' identities, for their marker
+	servers []string            // the SSH servers' identities, for their marker
+	routes  []engine.PlanDevice // the devices that advertise IPv4 routes
+	lans    []engine.LAN
+	// machines are the LANs' machines, and served those with a route that's on.
+	machines []engine.LANNode
+	served   []engine.Served
 
 	mu      sync.Mutex
 	applied []byte
 	marker  []engine.PatchOp
 	port    uint16 // the last Apply's marker port
+	machine uint16 // the port of its markers for machines, or zero
 }
 
 var _ engine.Lab = (*Lab)(nil)
@@ -246,6 +270,18 @@ func (l *Lab) Applied() ([]byte, []engine.PatchOp) {
 func (l *Lab) Teardown(ctx context.Context) error { return l.sb.Teardown(ctx) }
 
 func (l *Lab) start(ctx context.Context, plan engine.LabPlan, agentBinary []byte) error {
+	lans, err := engine.PlanLANs(plan.LANs)
+	if err != nil {
+		return fmt.Errorf("headscale: %w", err)
+	}
+	// Before the lab's own network, which makes room for them (0068).
+	started, err := engine.StartLANs(ctx, l.sb, lans, TailscaleImage, agentBinary)
+	if err != nil {
+		return fmt.Errorf("headscale: %w", err)
+	}
+	if err := l.withLANs(plan, lans, started.Machines()); err != nil {
+		return fmt.Errorf("headscale: %w", err)
+	}
 	net, err := l.sb.CreateNetwork(ctx, sandbox.NetworkSpec{Name: "tailnet"})
 	if err != nil {
 		return fmt.Errorf("headscale: %w", err)
@@ -283,7 +319,7 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, agentBinary []byte
 	l.nodes = make([]engine.Node, len(plan.Devices))
 	l.servers = sshServers(plan.Devices)
 	for i, d := range plan.Devices {
-		n, err := l.sb.StartNode(ctx, sandbox.NodeSpec{
+		n, err := l.sb.StartNode(ctx, started.Join(sandbox.NodeSpec{
 			Name:       d.Name,
 			Image:      TailscaleImage,
 			Networks:   []sandbox.Network{net},
@@ -293,9 +329,13 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, agentBinary []byte
 				control.AgentFile(agentBinary),
 				{Path: caPath, Mode: 0o644, Content: tlsFiles.CA},
 			},
-		})
+		}))
 		if err != nil {
 			return fmt.Errorf("headscale: starting node %s: %w", d.Name, err)
+		}
+		// Before any device joins, so that nothing ever goes past a LAN.
+		if err := engine.Guard(ctx, l.sb, n, lans); err != nil {
+			return fmt.Errorf("headscale: %w", err)
 		}
 		l.nodes[i] = engine.Node{Name: d.Name, Sandbox: n, SSH: d.SSH}
 	}
@@ -304,13 +344,13 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, agentBinary []byte
 	errs := make([]error, len(plan.Devices))
 	var wg sync.WaitGroup
 	for i, d := range plan.Devices {
-		wg.Go(func() { errs[i] = l.join(ctx, i, d, users[d.User]) })
+		wg.Go(func() { errs[i] = l.join(ctx, i, d, users[d.User], plan.HasRoutes()) })
 	}
 	wg.Wait()
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	return nil
+	return l.checkGuards(ctx)
 }
 
 // entrypoint is what a node runs: the node agent, and real tailscaled under it
@@ -327,16 +367,20 @@ func entrypoint(d engine.PlanDevice) []string {
 
 // joinArgs is the command that joins a node. Its key travels on stdin only. An SSH
 // server is one from here on: once a node has a network map, its client refuses to
-// become one unless the tailnet lets it.
-func joinArgs(d engine.PlanDevice) []string {
+// become one unless the tailnet lets it. In a lab with routes, every device takes
+// the ones that the policy gives it.
+func joinArgs(d engine.PlanDevice, routes bool) []string {
 	args := []string{
 		"tailscale", "up",
 		"--login-server=https://" + ControlName,
 		"--auth-key=file:/dev/stdin",
 		"--hostname=" + d.Name,
 		"--accept-dns=false",
-		"--accept-routes=false",
+		"--accept-routes=" + strconv.FormatBool(routes),
 		"--timeout=" + joinTimeout.String(),
+	}
+	if own := engine.IPv4Routes(d.Routes.Advertised); len(own) > 0 {
+		args = append(args, "--advertise-routes="+joinRoutes(own))
 	}
 	if d.SSH {
 		args = append(args, "--ssh")
@@ -507,7 +551,7 @@ func (l *Lab) createUsers(ctx context.Context, plan engine.LabPlan) (map[string]
 // join registers a node with a single-use key of its own, sent on stdin,
 // then checks that its tailscaled runs a kernel TUN device and that its
 // agent answers.
-func (l *Lab) join(ctx context.Context, i int, d engine.PlanDevice, userID uint64) error {
+func (l *Lab) join(ctx context.Context, i int, d engine.PlanDevice, userID uint64, routes bool) error {
 	n := l.nodes[i]
 	ctx, cancel := context.WithTimeout(ctx, joinTimeout)
 	defer cancel()
@@ -527,7 +571,7 @@ func (l *Lab) join(ctx context.Context, i int, d engine.PlanDevice, userID uint6
 	if err := json.Unmarshal(out, &key); err != nil || key.Key == "" {
 		return fmt.Errorf("headscale: reading the key for %s", d.Name)
 	}
-	if _, err := l.run(ctx, n.Sandbox, []byte(key.Key), joinArgs(d)...); err != nil {
+	if _, err := l.run(ctx, n.Sandbox, []byte(key.Key), joinArgs(d, routes)...); err != nil {
 		return fmt.Errorf("headscale: joining %s: %w", d.Name, err)
 	}
 	if err := sandbox.CheckKernelTUN(ctx, l.sb, n.Sandbox, engine.TailnetInterface); err != nil {
@@ -594,9 +638,12 @@ func (l *Lab) SSHServer(ctx context.Context, n engine.Node) (engine.SSHServer, e
 }
 
 // Apply applies an engine's copy of the policy with fresh readiness markers,
-// one for the filter and one for the SSH servers, and waits until every node
-// shows them. It returns the policy as applied. A policy headscale rejects is a
-// *engine.Refusal.
+// for the filters, the SSH servers and each machine behind a router, and waits
+// until every node shows them. It returns the policy as applied. A policy
+// headscale rejects is a *engine.Refusal.
+//
+// The routes are turned on and off first, so that a machine's marker comes with
+// the policy's own rules for it.
 func (l *Lab) Apply(ctx context.Context, pol []byte) ([]byte, error) {
 	current := make([]engine.Netmap, len(l.nodes))
 	for i, n := range l.nodes {
@@ -619,11 +666,25 @@ func (l *Lab) Apply(ctx context.Context, pol []byte) ([]byte, error) {
 		return nil, fmt.Errorf("headscale: %w", err)
 	}
 	ops = append(ops, sshOps...)
+	var machine uint16
+	if len(l.served) > 0 {
+		if machine, err = engine.NewMarkerPort(current, port); err != nil {
+			return nil, fmt.Errorf("headscale: %w", err)
+		}
+		var lanOps []engine.PatchOp
+		if withMarker, lanOps, err = engine.WithMachineMarkers(withMarker, machine, l.served); err != nil {
+			return nil, fmt.Errorf("headscale: %w", err)
+		}
+		ops = append(ops, lanOps...)
+	}
+	if err := l.setRoutes(ctx); err != nil {
+		return nil, err
+	}
 	if err := l.SetPolicy(ctx, withMarker); err != nil {
 		return nil, err
 	}
 	l.mu.Lock()
-	l.applied, l.marker, l.port = withMarker, ops, port
+	l.applied, l.marker, l.port, l.machine = withMarker, ops, port, machine
 	l.mu.Unlock()
 	if err := l.WaitReady(ctx, port); err != nil {
 		return nil, err
@@ -633,15 +694,17 @@ func (l *Lab) Apply(ctx context.Context, pol []byte) ([]byte, error) {
 
 // StillHolds checks that every node still holds the policy this lab's
 // last Apply set, by its readiness markers. Another process applying a
-// policy to the same lab changes them: results read while it did
-// weren't read under this run's policy.
+// policy to the same lab, or turning a route off, changes them: results read
+// while it did weren't read under this run's policy. It also asks each machine's
+// router whether it still forwards.
 func (l *Lab) StillHolds(ctx context.Context) error {
 	l.mu.Lock()
-	port := l.port
+	port, machine := l.port, l.machine
 	l.mu.Unlock()
 	if port == 0 {
 		return errors.New("headscale: nothing was applied through this lab")
 	}
+	asked := map[string]bool{}
 	for _, n := range l.nodes {
 		nm, err := l.Netmap(ctx, n)
 		if err != nil {
@@ -653,16 +716,39 @@ func (l *Lab) StillHolds(ctx context.Context) error {
 		if nm.Lacks(n, port) != "" {
 			return fmt.Errorf("node %s no longer holds this run's policy: another process applied one to the lab", n.Name)
 		}
+		for _, m := range l.served {
+			switch {
+			case m.Router != n.Name:
+				continue
+			case !nm.Filter.HasMachineMarker(machine, m.IPv4):
+				return fmt.Errorf("node %s no longer serves %s under this run's policy: another process turned its route off", n.Name, m.Name)
+			case !asked[n.Name]:
+				asked[n.Name] = true
+				if err := l.Forwards(ctx, m.LANNode); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	return nil
 }
 
 // WaitReady waits, bounded, for every node to show the apply whose marker
-// is on port and for every expected peer to be reachable.
+// is on port and for every expected peer to be reachable, and in a lab with LANs,
+// for each machine too.
 func (l *Lab) WaitReady(ctx context.Context, port uint16) error {
-	return engine.WaitReady(ctx, l.nodes, func(ctx context.Context, i int) (engine.Netmap, error) {
+	read := func(ctx context.Context, i int) (engine.Netmap, error) {
 		return l.Netmap(ctx, l.nodes[i])
-	}, port, l.wait)
+	}
+	if len(l.served) == 0 {
+		return engine.WaitReady(ctx, l.nodes, read, port, l.wait)
+	}
+	l.mu.Lock()
+	machine := l.machine
+	l.mu.Unlock()
+	return engine.WaitRoutes(ctx, l.nodes, read, port, machine, l.wait, l.served, func(ctx context.Context, n engine.Node, to []netip.Addr) (netip.Addr, error) {
+		return engine.Unsent(ctx, l.sb, n.Sandbox, to)
+	})
 }
 
 // SetPolicy sets headscale's policy exactly as given, with no marker and

@@ -20,7 +20,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox/docker"
 )
 
-// lanSandbox adds LANs to a lab, as the engine itself will (#233), and a way out
+// lanSandbox adds LANs to a lab, as the engine itself does, and a way out
 // to each of its devices, as those of the Tailscale engine have one: a default
 // route. Here it ends in a sink, which counts what arrives and drops it.
 type lanSandbox struct {

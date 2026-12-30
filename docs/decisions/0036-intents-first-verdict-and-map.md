@@ -126,6 +126,9 @@ The design rounds on #93, against the synthetic startup template:
   more causes: `no-account`, `check-demanded`, `ssh-may-accept`, `ssh-unreadable` and
   `ssh-rules-differ`. SSH has a probe, so none is `no-probe` with 59.
 
+  **Amended by [0069](0069-what-proves-a-path-behind-a-router.md):** or `route-down`, when
+  the router wasn't carrying traffic to a machine behind it.
+
 - **The page's words have one home**: `internal/ui/assets/words.mjs`
   holds the outcomes, the capability names (the only copy), the rule
   sentences, the policy port labels and a cause table keyed by cause

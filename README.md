@@ -196,9 +196,23 @@ not built yet. What isn't proven is said too.
   ([0065](docs/decisions/0065-ssh-rules-change-only-logins.md)).
 
 - **Subnet routers.**
-  Not built yet ([#171](https://github.com/bulkhead-labs/tailsuite/issues/171), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
-  On `main`, `lab.yaml` can describe the network behind one, and a test of a
-  machine there is REFUSED.
+  On `main`, on headscale: `lab.yaml` describes the network behind one, with its real
+  IPv4 range and the machines on it, and `test` proves which devices reach a machine
+  there and which don't
+  ([0069](docs/decisions/0069-what-proves-a-path-behind-a-router.md)). A route that
+  `tofu/` doesn't turn on is never read as a deny. A mistyped route approver in the
+  policy is a warning, on both engines.
+  The lab's devices accept routes. A real Linux device does only after
+  `tailscale set --accept-routes`.
+  Docker has to be able to make `macvlan` networks. Docker Desktop and rootless Docker
+  weren't tried ([#244](https://github.com/bulkhead-labs/tailsuite/issues/244)), and
+  Podman can't hold such a network. Without it the run stops and says so. One lab at a
+  time can have a range, and your computer may be on that network itself.
+  Still REFUSED: every such path on the Tailscale engine
+  ([#234](https://github.com/bulkhead-labs/tailsuite/issues/234)), IPv6 routes, and a
+  machine that two devices route to. The matrix, the baseline checks and the diff don't
+  cover these machines yet
+  ([#173](https://github.com/bulkhead-labs/tailsuite/issues/173)).
 
 - **Exit nodes.**
   Not built yet ([#172](https://github.com/bulkhead-labs/tailsuite/issues/172), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).

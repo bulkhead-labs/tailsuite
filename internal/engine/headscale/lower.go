@@ -558,35 +558,26 @@ func (l *lowerer) hosts() {
 	}
 }
 
-// autoApprovers lowers role autogroups among route approvers to users,
-// drops the services headscale doesn't have, and drops the approvers of a
-// first-last range, which headscale rejects a whole policy over here too. These
-// only keep headscale's copy valid. An approver that's left out changes no
-// test's path: a route is on only when tofu/ lists it, whoever approves it
-// (0066).
+// autoApprovers takes the route approvers out of the copy: a route is on only when
+// tofu/ lists it, whoever approves it (0066), and headscale would turn one back on
+// by itself that tofu/ no longer lists (0069). So that touches no test. It lowers
+// role autogroups among the exit node's approvers to users, and drops the services
+// headscale doesn't have.
 func (l *lowerer) autoApprovers() {
-	lower := func(canonical string, values []string, c engine.Capability) {
-		out, changed, cant := l.lowerRoles(canonical, values, false)
+	if l.has("/autoApprovers/routes") {
+		const why = "the lab turns on the routes that tofu/ lists, and no others, so nobody approves one here"
+		l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: l.ptr("/autoApprovers/routes"), Was: strings.Join(sortedKeys(l.p.AutoApprovers.Routes), ", "), Now: "(removed)", Reason: why})
+		l.remove("/autoApprovers/routes", why)
+	}
+	if at := "/autoApprovers/exitNode"; l.has(at) {
+		out, changed, cant := l.lowerRoles(at, l.p.AutoApprovers.ExitNode, false)
 		switch {
 		case cant != "":
-			l.out.Changes = append(l.out.Changes, engine.Change{Pointer: l.ptr(canonical), Kind: engine.Removed, Capability: c, Reason: cant})
-			l.remove(canonical, cant)
+			l.out.Changes = append(l.out.Changes, engine.Change{Pointer: l.ptr(at), Kind: engine.Removed, Capability: engine.ExitNodes, Reason: cant})
+			l.remove(at, cant)
 		case changed:
-			l.replaceList(canonical, out, "role autogroups lowered to the users lab.yaml gives those roles")
+			l.replaceList(at, out, "role autogroups lowered to the users lab.yaml gives those roles")
 		}
-	}
-	for _, route := range sortedKeys(l.p.AutoApprovers.Routes) {
-		at := "/autoApprovers/routes/" + escape(route)
-		if _, ok := l.firstLast(route); ok {
-			const why = "headscale takes no range written as its first and last address"
-			l.out.Changes = append(l.out.Changes, engine.Change{Pointer: l.ptr(at), Kind: engine.Removed, Capability: engine.SubnetRoutes, Reason: why})
-			l.remove(at, why)
-			continue
-		}
-		lower(at, l.p.AutoApprovers.Routes[route], engine.SubnetRoutes)
-	}
-	if l.has("/autoApprovers/exitNode") {
-		lower("/autoApprovers/exitNode", l.p.AutoApprovers.ExitNode, engine.ExitNodes)
 	}
 	if l.has("/autoApprovers/services") {
 		l.out.Changes = append(l.out.Changes, engine.Change{Pointer: l.ptr("/autoApprovers/services"), Kind: engine.Removed, Capability: engine.Services, Reason: "headscale has no services"})

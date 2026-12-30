@@ -49,13 +49,16 @@ func tailscaleCredentials() (tsengine.OAuthClient, error) {
 
 // planFor is the lab an engine runs for a model: every device. Where the engine
 // refuses SSH logins, no device runs an SSH server: every path to one is REFUSED
-// there, so no result could be about it.
+// there, so no result could be about it. withoutRoutes is the same for routes.
 func planFor(e engine.Engine, t model.Tailnet) engine.LabPlan {
 	plan := engine.PlanEveryDevice(t)
 	if e.Capabilities().Support(engine.SSH) == engine.Refused {
 		for i := range plan.Devices {
 			plan.Devices[i].SSH = false
 		}
+	}
+	if e.Capabilities().Support(engine.SubnetRoutes) == engine.Refused {
+		plan = withoutRoutes(plan)
 	}
 	return plan
 }
@@ -88,12 +91,12 @@ func startLab(ctx context.Context, e engine.Engine, cfg startConfig, plan engine
 	}
 }
 
-func attachLab(ctx context.Context, sb sandbox.Sandbox, engineName string, nodes []sandbox.Node, devices []engine.PlanDevice, marker uint16) (engine.Lab, error) {
+func attachLab(ctx context.Context, sb sandbox.Sandbox, engineName string, nodes []sandbox.Node, plan engine.LabPlan, marker uint16) (engine.Lab, error) {
 	switch engineName {
 	case headscale.Name:
-		return headscale.New(headscale.Config{Sandbox: sb}).Attach(ctx, nodes, devices)
+		return headscale.New(headscale.Config{Sandbox: sb}).Attach(ctx, nodes, plan)
 	case tsengine.Name:
-		return tsengine.New(tsengine.Config{Sandbox: sb}).Attach(ctx, nodes, planNames(devices), marker)
+		return tsengine.New(tsengine.Config{Sandbox: sb}).Attach(ctx, nodes, planNames(plan.Devices), marker)
 	default:
 		return nil, fmt.Errorf("no engine %q", engineName)
 	}

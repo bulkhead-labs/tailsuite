@@ -319,6 +319,9 @@ func checkPlain(t *testing.T, where string, p part, v value, plain map[reader]sa
 		if p.apart == "" && e.refused(v.needs) || e.refused(engine.SSH) {
 			want[sshLogins] = cantTell
 		}
+		if v.to == machine {
+			delete(want, sshLogins) // nobody logs in to one
+		}
 		if p.apart != "" && !p.unseen {
 			want[policyTests] = open
 			if e.refused(p.needs) {

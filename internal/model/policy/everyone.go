@@ -58,6 +58,10 @@ var (
 // write it: user:*@example.com.
 func DomainLogins(v string) bool { return domainLogins.MatchString(v) }
 
+// PeopleOrDevices says whether a name is an autogroup that the docs give for some
+// of the tailnet's own users or devices, on either side of a rule.
+func PeopleOrDevices(v string) bool { return slices.Contains(eitherSideAutogroups, v) }
+
 // SyncedGroup says whether a name is a group's in an identity provider, as the
 // docs write it: group:security-team@example.com. The policy never says who is
 // in it.

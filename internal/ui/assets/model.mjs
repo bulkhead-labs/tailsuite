@@ -4,7 +4,7 @@
 // skipped, waiting); nothing unproven ever becomes held (0001).
 import {
   CAUSE, refusedCause, MEANING, PING_RULE, protocols, onWords, isPing, isPingPort, verb, up, unique, andList, stop, capFirst, lowFirst,
-  orList, ruleAt, sshRuleAt, portLabel, untested, sideSelector, isLogin, isSSH, tail,
+  orList, ruleAt, sshRuleAt, portLabel, untested, sideSelector, isLogin, isSSH, tail, routerOf,
 } from "./words.mjs";
 
 const VERDICT = { PASS: "held", FAIL: "failed", UNKNOWN: "untested", REFUSED: "untested" };
@@ -197,12 +197,13 @@ const byOwnWord = (h) => !!(h.control && h.control.sshServer);
 
 // upWords says who the target answered while it blocked the test's source.
 // A control stands for its own protocol only, so two protocols whose
-// controls differ are both named.
+// controls differ are both named. A router that asked a machine from their own
+// LAN shows only that the machine was up (0069).
 function upWords(row, halves) {
   const who = halves.map((h) => {
-    const self = h.control.from === row.to;
-    if (h.protocol === "icmp") return self ? "its own ping" : `${h.control.from}'s ping`;
-    return self ? "itself" : h.control.from;
+    const self = h.control.from === row.to, at = h.control.onLAN ? " from inside the LAN" : "";
+    if (h.protocol === "icmp") return self ? "its own ping" : `${h.control.from}'s ping${at}`;
+    return self ? "itself" : h.control.from + at;
   });
   const said = unique(who).length === 1
     ? who[0] + (who.length > 1 ? ` on ${andList(halves.map((h) => up(h.protocol)))}` : "")
@@ -324,7 +325,7 @@ function causeKey(row, code) {
   if (code === "no-account") return `no-account:${row.to}:${row.test.ssh}`;
   if (code === "no-ssh-server") return `no-ssh-server:${row.half ? row.to : row.detail}`;
   if (code === "no-probe") return `no-probe:${row.half.protocol}:${row.half.issue || ""}:${protocols(row.test).join("+")}`;
-  if (row.half) return `${code}:${isSSH(row.half) ? "ssh" : row.half.protocol}`;
+  if (row.half) return `${code}:${isSSH(row.half) ? "ssh" : row.half.protocol}:${routerOf(row)}`;
   if (code === "unproved" || code === "moved" || code === "two-spellings" || code === "incomplete" || code === "own-lan" || code === "route-not-enabled") return `${code}:${row.detail || ""}`;
   return code;
 }

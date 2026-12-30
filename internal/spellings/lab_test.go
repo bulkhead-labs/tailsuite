@@ -2,6 +2,7 @@ package spellings
 
 import (
 	"encoding/json"
+	"net/netip"
 	"slices"
 	"testing"
 
@@ -34,6 +35,19 @@ func lab(f *policy.File, unpinned bool) *project.Project {
 		l.Devices[d.Name] = project.LabDevice{Listen: []project.Listen{{Proto: "tcp", Port: 22}}}
 	}
 	return &project.Project{Dir: "spellings", Tailnet: tailnet, Lab: l}
+}
+
+// machine is on a LAN, behind db, whose route to it is on.
+const machine = "printer"
+
+// withLAN is the same lab with that LAN. The machine listens on TCP 22 too.
+func withLAN(p *project.Project) *project.Project {
+	office := netip.MustParsePrefix("10.20.0.0/24")
+	p.Tailnet.LANs = []model.LAN{{Name: "office", Range: office, Router: "db", Machines: []model.Machine{{Name: machine, IP: netip.MustParseAddr("10.20.0.15")}}}}
+	p.Tailnet.Devices[0].Routes = model.Routes{Advertised: []netip.Prefix{office}, Enabled: []netip.Prefix{office}}
+	p.Lab.LANs = map[string]project.LabLAN{"office": {Range: office.String(), Router: "db", Hosts: map[string]project.LabHost{
+		machine: {IP: "10.20.0.15", Listen: []project.Listen{{Proto: "tcp", Port: 22}}}}}}
+	return p
 }
 
 // withServers is the same lab with Tailscale's SSH server on each device, in

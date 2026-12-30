@@ -80,6 +80,9 @@ func answers(t *testing.T, src []byte, v value) map[reader]saw {
 		return nil
 	}
 	p := lab(f, v.unpinned)
+	if v.to == machine {
+		p = withLAN(p)
+	}
 	pair := suite.Pair{From: cmp.Or(v.from, "laptop"), To: cmp.Or(v.to, "server")}
 	out := map[reader]saw{
 		{name: page}:      pageSaw(p, pair),
@@ -128,11 +131,17 @@ func engineSaw(t *testing.T, p *project.Project, e labEngine, pair suite.Pair, l
 			out[paths] = needsSaw(c.Needs)
 		}
 	}
+	if pair.To == machine { // the matrix has none yet (#173)
+		out[paths] = needsSaw(suite.NewPlanner(p.Tailnet, e.caps, low).Needs(suite.Test{Port: 22}, pair))
+	}
 	// A login needs the path as well as a rule for it.
 	asLogin := suite.Test{SSH: login, Port: 22, Protocols: []string{"tcp"}}
 	needs := suite.NewPlanner(p.Tailnet, e.caps, low).Needs(asLogin, pair)
 	if out[sshLogins] = needsSaw(needs); out[sshLogins] == open && (out[paths] != open || len(needs.SSHRules) == 0) {
 		out[sshLogins] = nothing
+	}
+	if pair.To == machine { // it has no SSH server, whatever the policy says (0066)
+		delete(out, sshLogins)
 	}
 	// A test of a login needs Tailscale's SSH server at its end. A test of TCP 22
 	// needs a listener there, since not every engine has the server yet.

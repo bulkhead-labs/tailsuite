@@ -40,9 +40,10 @@ reason names the rule.
 tailnet policy file must contain rules permitting both network access and SSH
 access" ([policy file][1], [Tailscale SSH][2], checked 2026-12-30). On headscale
 0.29.6 it was measured (2026-12-29): two devices with only an `ssh` rule between
-them got no answer from each other, and neither became the other's peer. **No run
-on real Tailscale has shown it.** The third part of #59 has to, before any login
-is called proven there.
+them got no answer from each other, and neither became the other's peer. So it was with
+the Tailscale engine's own copy of a policy, on headscale (2026-12-30). **No run on
+real Tailscale has shown it**
+([0067](0067-ssh-logins.md#not-yet-shown-on-real-tailscale)).
 
 **A login that gets in past a left-out rule is proof only if that rule accepts.**
 Tailscale reads the rules that demand a check first. So a copy without one could
@@ -165,9 +166,9 @@ are REFUSED.
 
 A kept rule isn't a login that's supported: both engines still refuse them all.
 
-**Amended by [0067](0067-ssh-logins.md):** headscale tries logins now. A kept
-rule with a check, a `localpart:` login or an autogroup still refuses the logins it
-could be about.
+**Amended by [0067](0067-ssh-logins.md):** both engines try logins now. A rule with
+a check, a `localpart:` login or an autogroup still refuses the logins it could be
+about, kept or left out.
 
 - **An `ssh` rule from the readiness marker's address** no longer refuses the run.
   The wait reads what the network rules let through.
@@ -200,8 +201,8 @@ suite** for being `null`, empty or given twice.
 - **Refusing the run for every form the docs don't give, or rule out.** Tailscale
   saves many of them, and a policy it saves should run.
 - **Passing any `ssh` rule on to Tailscale's API, to let it decide**, as the plan
-  for #59 had it for `*`, an address or a host. A "no" would end the run. The
-  third part of #59 can ask it, and keep what it takes.
+  for #59 had it for `*`, an address or a host. A "no" would end the run.
+  `TestSSHForms` asks it about them (0067), and the copy can keep what it takes.
 - **Leaving every `ssh` rule out of the copies until logins work.** The next part
   needs them there, and what a copy can't hold wouldn't show until then.
 
@@ -238,7 +239,7 @@ suite** for being `null`, empty or given twice.
 - `internal/spellings` misspells what an `ssh` rule and an `sshTests` entry say. It
   can't show what a login depends on while both engines refuse them, so making
   `ssh` native fails it until `parts_ssh_test.go` says so. **Amended by
-  [0067](0067-ssh-logins.md):** `ssh` is native on headscale, and it says so.
+  [0067](0067-ssh-logins.md):** `ssh` is native on both engines, and it says so.
 - When an engine tries logins, a check or a `localpart:` rule that stays in its
   copy has to refuse the logins it's about. Nothing does that yet. **Amended by
   [0067](0067-ssh-logins.md):** the planner does.

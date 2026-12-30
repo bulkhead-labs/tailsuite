@@ -186,9 +186,7 @@ engines:
     port beside it is an error.
   - So is `ssh: true` on Windows, iOS or Android: Tailscale's client has no
     SSH server there (1.102.5).
-  - The lab runs the server where the engine's `ssh` row is native, and
-    leaves it out where that says REFUSED, as the Tailscale engine's does
-    until #222.
+  - The lab runs the server on both engines.
 - **Checked whenever a project loads:**
   - every device named in `tofu/` exists in `lab.yaml`;
   - every device has tags or a user;

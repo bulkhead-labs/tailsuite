@@ -179,7 +179,7 @@ not built yet. What isn't proven is said too.
   Not built yet ([#169](https://github.com/bulkhead-labs/tailsuite/issues/169), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)), and planned for headscale only.
 
 - **SSH logins.**
-  On `main`, on headscale: `ssh: true` on a device in `lab.yaml` gives it Tailscale's
+  On `main`, on both engines: `ssh: true` on a device in `lab.yaml` gives it Tailscale's
   own SSH server, and `test` logs in to it. A login is let in, refused by the network
   rules or refused by the `ssh` rules, and the result says which
   ([0067](docs/decisions/0067-ssh-logins.md)). The policy's `sshTests` run the same
@@ -188,10 +188,9 @@ not built yet. What isn't proven is said too.
   Still REFUSED: a login that a rule the lab can't show could be about, such as one with
   a check ([#170](https://github.com/bulkhead-labs/tailsuite/issues/170)) or a
   `localpart:` login
-  ([which logins](docs/decisions/0067-ssh-logins.md#which-logins-are-refused)), and
-  every login on the Tailscale engine
-  ([#222](https://github.com/bulkhead-labs/tailsuite/issues/222)). None has been
-  tried on real Tailscale.
+  ([which logins](docs/decisions/0067-ssh-logins.md#which-logins-are-refused)).
+  No login has been tried on real Tailscale yet
+  ([what's left to show](docs/decisions/0067-ssh-logins.md#not-yet-shown-on-real-tailscale)).
   An `ssh` rule that doesn't refuse the run changes no other result
   ([0065](docs/decisions/0065-ssh-rules-change-only-logins.md)).
 

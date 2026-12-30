@@ -1,20 +1,21 @@
 # 0067: SSH logins
 
-Status: **accepted** (2026-12-30). Built in #221, the second of three parts of
+Status: **accepted** (2026-12-30). Built on headscale in #221 and on the Tailscale
+engine in #222, the second and third parts of
 [#59](https://github.com/bulkhead-labs/tailsuite/issues/59). It settles how a login
-is tried and when a refused one is proven, on headscale. The Tailscale engine still
-says REFUSED for every login; its part is #222. Amends
+is tried and when a refused one is proven. **[Not yet shown on real
+Tailscale](#not-yet-shown-on-real-tailscale)** says what nobody has seen. Amends
 [0014](0014-tailnet-model-and-project-layout.md): `ssh: true` in `lab.yaml`;
 [0015](0015-test-file-labels-profiles.md): what a test of a login needs, and what a
-demanded check is; [0016](0016-engine-interface-capabilities.md): headscale's `ssh`
-row, and the SSH policy's marker; [0020](0020-node-agent.md) and
+demanded check is; [0016](0016-engine-interface-capabilities.md): both engines' `ssh`
+rows, and the SSH policy's marker; [0020](0020-node-agent.md) and
 [0027](0027-embedded-agent.md): the agent's `ssh` probe, accounts and first
 dependency; [0025](0025-headscale-engine.md): a server's flags and the longer wait;
 [0026](0026-test-runner.md), [0048](0048-matrix-run.md) and
 [0054](0054-the-matrix-on-the-page.md): the positive control of an SSH server;
 [0030](0030-the-cli.md): what `test` compares;
-[0043](0043-tailscale-engine-and-cleanup.md): what the Tailscale engine refuses until
-#222; [0036](0036-intents-first-verdict-and-map.md): new causes;
+[0043](0043-tailscale-engine-and-cleanup.md): the Tailscale engine's SSH servers and
+its second marker; [0036](0036-intents-first-verdict-and-map.md): new causes;
 [0049](0049-udp-and-icmp-probes.md), [0050](0050-the-headline.md),
 [0051](0051-the-diff.md) and [0053](0053-the-baseline-pack.md): port 22 of a server
 is one more path; [0061](0061-a-silent-node-never-holds-a-run.md): two more questions
@@ -231,14 +232,29 @@ On headscale that's a rule that:
 - has a name that nobody can read (0056);
 - is left out of headscale's copy (0065).
 
+**The Tailscale engine refuses for the same reasons, and its copy leaves out more**
+([0065's table](0065-ssh-rules-change-only-logins.md#rules-an-engines-copy-leaves-out)).
+
 A login needs the network rules as well, so what refuses a test of port 22 between two
 devices refuses their logins too, and what refuses the path to a machine behind a
 router (0066) refuses a login there. So is every test with `expect: check` REFUSED,
 until #170.
 
-**On the Tailscale engine every login is REFUSED, and so is every path to port 22 of
-a device with `ssh: true`** (#222). Its lab runs no server, so nothing of `lab.yaml`
-is listening there.
+### On the Tailscale engine
+
+The rest of this record holds there too. What's different comes from users being
+tags (0043):
+
+- **A marker's rule is from one tag to that same tag**, and so is a rule for a user's
+  own devices.
+- **It can't show whether a `localpart:` rule lets a user in to their other
+  devices.** Every device in an API-only tailnet has a tag, so no user has two, and a
+  tagged source has no login that such a rule could mean. Tailscale's API saved one
+  from a tag in the recordings below, and the compiled rule lets nobody in. Only a
+  tailnet with real users can show it (#21).
+- **A policy that Tailscale's API rejects ends the run**, whichever rule it was about.
+  So the copy holds only `ssh` rules made of parts that the API is known to save
+  (0065), and of a tag to itself, which the first point needs.
 
 ### What a run records
 
@@ -299,9 +315,8 @@ For the wait:
 
 ## Evidence
 
-**All of it is from headscale 0.29.6 with Tailscale 1.102.5. No login has been tried
-on real Tailscale.** #222 has to show that its compiled rules, its words and its
-timing are the same.
+**All of it is from headscale 0.29.6 with Tailscale 1.102.5**, but for what
+Tailscale's own control plane compiled in the recordings below.
 
 - **`TestSSH`** (headscale, on every pull request) tries nine logins on real servers
   and checks each against what the server's own filter and SSH policy say. Every
@@ -340,14 +355,40 @@ timing are the same.
   Bob's logins, which the rule isn't about, run.
 - **Condition 4 is needed.** With the account deleted, the server refused a login that
   its own policy allows, in the policy's words. Only `ssh-may-accept` caught it.
+- **The Tailscale engine's copy of a policy gives the same answers, on headscale.**
+  `TestTailscaleCopyOnHeadscale` (on every pull request) puts that copy, with users as
+  tags and both markers, on a headscale lab. The eight logins that the engine tries, the
+  changes and the runner's own suite come out as they do on headscale's copy
+  (2026-12-30).
+- **Every `ssh` rule which that copy can hold is made of parts that Tailscale's API
+  saved in those recordings**, but for a tag to itself (`TestTailscaleSSHCopy`).
+- **Tailscale's compiled rules name their sources by address**, as condition 4 needs.
+  They do in all 80 policies it saved in those recordings: 626 sources, each one
+  address. Every device there got an SSH policy, an empty one where no rule was about
+  it.
+- **They name the server itself too, when the rule does**, as the SSH marker needs:
+  with a user to their own device, and with `autogroup:tagged` to `tag:server`. No
+  recording has a rule from one tag to the same tag.
+
+### Not yet shown on real Tailscale
+
+**No login has been tried there yet** (2026-12-30). Two tests do it on throwaway
+tailnets, in a branch run (0058). The nightly run gets SSH with #175's journey step.
+
+- **`TestSSHLogins`** starts a lab as a run does, and takes the same steps as
+  `TestTailscaleCopyOnHeadscale`. It's to show that the server's words, the compiled
+  rules and the wait are what this record says, that an `ssh` rule alone opens nothing
+  (0065), and that the runner proves the same suite.
+- **`TestSSHForms`** saves each `ssh` rule that the copy can hold, a tag to itself
+  included. It also logs what the API says to the rules in 0065 that nobody has asked
+  it about.
 
 ## Consequences
 
-- **#222** runs the same table, `internal/engine/sshlogins`, on real Tailscale. If its
-  compiled rules don't name sources by address, tailsuite can't tell whom a rule lets
-  in, and a refusal there is UNKNOWN wherever a rule names the login for anybody. It
-  should also show whether a `localpart:` rule lets in one of a user's devices to
-  another.
+- **Nobody has compared Tailscale's compiler with the rules' text**, as was done for
+  headscale's. Where they disagree about a login, it's UNKNOWN, `ssh-rules-differ`.
+- **If Tailscale stops naming sources by address**, tailsuite can't tell whom a rule
+  lets in. A refusal there is then UNKNOWN wherever a rule names the login for anybody.
 - **#169** has to read `autogroup:self` as the source's own devices for an `ssh` rule.
   Until it does, a proven refusal between two users' devices would be
   `ssh-rules-differ`.

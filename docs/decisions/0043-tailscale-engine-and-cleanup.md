@@ -120,6 +120,13 @@ becomes one user's tag exactly. Builds on
   the lowered policy hash recorded in `.tailsuite/lab.json`, and uses the
   recorded marker port for `StillHolds`. A changed policy is exit 3 with
   down/up instructions. Page runs on a Tailscale lab use the same path.
+- **SSH servers. Amended by [0067](0067-ssh-logins.md):** a device with
+  `ssh: true` runs Tailscale's SSH server here as on headscale (0025).
+  - Its first `tailscale up` has `--ssh`, and its tailscaled `--statedir`
+    for its host keys.
+  - The policy that OpenTofu applies has the SSH marker beside the filter's
+    (0016). Readiness and `StillHolds` ask for both.
+  - An attached lab learns from the plan which devices are servers.
 
 ### Lowering
 
@@ -153,14 +160,13 @@ pointers, applying an RFC 6902 patch which keeps comments:
   **Amended by [0065](0065-ssh-rules-change-only-logins.md):** any other `ssh` rule its
   API may not take is removed too, unless it refuses the run, and each such `Change`
   refuses only logins.
-  **Amended by [0067](0067-ssh-logins.md):** the `ssh` row is refused until
-  #222, not for all of M3, and the lab leaves out the server of a device with
-  `ssh: true`.
-  `app` on a grant is kept as an inexact `Change` (AppGrants). `via`,
-  `autogroup:internet` and SSH accept rules stay in the copy but their
-  capability rows are refused until M3, so tests needing them are
-  `REFUSED`. An IPv6 address in the tailnet's range is an inexact
-  `Change` (PinnedIPv6); IPv4 addresses are native.
+  **Amended by [0067](0067-ssh-logins.md):** SSH accept rules stay in the copy,
+  and the `ssh` row is native.
+  `app` on a grant is kept as an inexact `Change` (AppGrants). `via` and
+  `autogroup:internet` stay in the copy but their capability rows are
+  refused until M3, so tests needing them are `REFUSED`. An IPv6 address
+  in the tailnet's range is an inexact `Change` (PinnedIPv6); IPv4
+  addresses are native.
   **Amended by [0059](0059-what-m3-covers.md):** `via` is refused until M4 (#178).
 - **Hard cases are `REFUSED` for #21 (M3):** `autogroup:member`,
   `autogroup:self`, `autogroup:tagged`, role autogroups in rules or

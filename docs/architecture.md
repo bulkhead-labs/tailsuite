@@ -211,10 +211,8 @@ since ([0030](decisions/0030-the-cli.md),
   marker, each node knows its own DERP region, and every peer its filters call
   for is online with one.
 
-- A device with `ssh: true` runs Tailscale's own SSH server on headscale. The
-  Tailscale engine refuses the `ssh` capability until
-  [#222](https://github.com/bulkhead-labs/tailsuite/issues/222), so its lab leaves
-  the server out ([SSH logins](#ssh-logins)).
+- A device with `ssh: true` runs Tailscale's own SSH server, on both engines
+  ([SSH logins](#ssh-logins)).
 
 ### Sandbox
 
@@ -1007,12 +1005,11 @@ Not built yet ([#169](https://github.com/bulkhead-labs/tailsuite/issues/169), [M
 
 ### SSH logins
 
-**Built on headscale** ([0067](decisions/0067-ssh-logins.md)). `tailsuite test` tries
-each login that a test in `tests/` or the policy's `sshTests` names, on the device's
-own Tailscale SSH server, with no credential. It opens no session. **On the Tailscale
-engine every login is REFUSED, and so is every path to port 22 of an SSH server**
-([#222](https://github.com/bulkhead-labs/tailsuite/issues/222)): no login has been
-tried on real Tailscale.
+**Built on both engines** ([0067](decisions/0067-ssh-logins.md)). `tailsuite test`
+tries each login that a test in `tests/` or the policy's `sshTests` names, on the
+device's own Tailscale SSH server, with no credential. It opens no session. What has
+been shown on which engine is in
+[0067's evidence](decisions/0067-ssh-logins.md#evidence).
 
 ```yaml
 # lab.yaml (synthetic): this device runs Tailscale's SSH server
@@ -1040,8 +1037,9 @@ Anything less is UNKNOWN, since the server says the same when it has no policy y
 and can when it has no such account.
 
 **A login that gets in counts only when an `ssh` rule lets it in as it's written.** The
-server decides by the rules that headscale compiled, and those can let in more than
-the policy says. The rules' text never makes a PASS or a FAIL. It only takes one away.
+server decides by the rules that the engine compiled, and headscale's can let in more
+than the policy says. The rules' text never makes a PASS or a FAIL. It only takes one
+away.
 
 - **The control for port 22** is another device that the filter lets in, or might, and
   that gets the server's first line. **When it lets in no other device, it's the
@@ -1054,7 +1052,7 @@ the policy says. The rules' text never makes a PASS or a FAIL. It only takes one
 - **The lab makes the accounts** that the policy's `ssh` rules and `sshTests` and the
   run's tests name. A result says what the policy allows, not that your real server
   has that account.
-- **An `ssh` rule that headscale's lab can't show**, such as one with a check, a
+- **An `ssh` rule that the lab can't show**, such as one with a check, a
   `localpart:` login or `autogroup:member`, refuses the logins it could be about.
   Those aren't always only the ones into its `dst`: a rule with a `localpart:` login
   could also let its source in to the same user's other devices.

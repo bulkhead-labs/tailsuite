@@ -27,6 +27,28 @@ GROUPS = {
     "nas is both a machine on a LAN and a host": "nas names a machine on one of lab.yaml's LANs and a policy host whose address isn't the machine's, so it's ambiguous.",
 }
 
+# What the page says when the target may be a machine: the cause, which of its
+# sentences, the row, and words that have to be there.
+WORDS = [
+    ("unresolved", "prove", {"identity": "no-device", "side": "to", "test": {"to": "x"}}, "Add a device for x to lab.yaml, or a host on one of its LANs, or fix the test's to."),
+    ("unresolved", "prove", {"identity": "no-device", "side": "from", "test": {"from": "x"}}, "Add a device for x to lab.yaml, or fix the test's from."),
+    ("unresolved", "prove", {"identity": "lan-conflict", "side": "to", "test": {"to": "x"}}, "Make the host's address the machine's"),
+    ("unresolved", "title", {"identity": "no-host", "side": "to", "test": {"to": "10.20.0.0/29"}}, "No machine on that LAN is at 10.20.0.0/29"),
+    ("unresolved", "text", {"identity": "no-host", "side": "to", "test": {"to": "10.20.0.0/29"}}, "none of its hosts is there"),
+    ("unresolved", "prove", {"identity": "no-host", "side": "to", "test": {"to": "10.20.0.0/29"}}, "Add a host there to its LAN in lab.yaml"),
+    ("unresolved", "text", {"identity": "unclear", "side": "to", "test": {"to": "x"}}, "x names nothing in the lab for sure"),
+    ("unresolved", "prove", {"identity": "unclear", "side": "to", "test": {"to": "x"}}, "such as by a name lab.yaml has"),
+    ("route-not-enabled", "text", {"to": "printer"}, "nobody reaches it through its router"),
+    ("no-listener", "prove", {"to": "printer"}, "Add the listener to the target in lab.yaml."),
+    ("no-listener", "prove", {"to": "printer", "port": 9100, "half": {"protocol": "udp"}, "pair": {"through": {"lan": "office"}}, "test": {"source": "tests", "protocols": ["tcp", "udp"]}},
+     "Add { udp: 9100 } to lans.office.hosts.printer.listen in lab.yaml, or give the test probe: tcp if only TCP matters."),
+    ("no-listener", "prove", {"to": "db", "port": 53, "half": {"protocol": "udp"}, "test": {"source": "policy", "protocols": ["tcp", "udp"]}},
+     "Add { udp: 53 } to devices.db.listen in lab.yaml, or give the policy's test \"proto\": \"tcp\" if only TCP matters."),
+    ("other-peer", "text", {}, "shown to be from the target"),
+    ("target-refused", "prove", {"half": {"protocol": "tcp"}}, "starts on the target"),
+    ("control-dead", "text", {"half": {"protocol": "icmp"}}, "a target that answers none"),
+]
+
 with sync_playwright() as p:
     browser = p.chromium.launch()
     page = browser.new_context(viewport={"width": 1280, "height": 900}).new_page()
@@ -53,6 +75,10 @@ with sync_playwright() as p:
     check("names no lab device" not in page.locator(".ui").inner_text(), "a rule for a LAN's range names nothing")
 
     expect(page.locator(".A-map .A-hint")).to_have_text("Pick a line, a device or a machine to see its intents.")
+
+    for cause, part, row, words in WORDS:
+        said = page.evaluate("async ([cause, part, row]) => (await import('/words.mjs')).CAUSE[cause][part](row)", [cause, part, row])
+        check(words in said, "%s's %s doesn't say %r: %s" % (cause, part, words, said))
 
     shutil.copy("/out/run.json", "/out/results.json.tmp")
     os.replace("/out/results.json.tmp", "/out/results.json")

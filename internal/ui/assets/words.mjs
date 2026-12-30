@@ -306,7 +306,7 @@ export const CAUSE = {
       if (kind === "conflict") return "Make the host's address the device's, or rename one of them.";
       if (kind === "lan-conflict") return "Make the host's address the machine's, or rename one of them.";
       if (kind === "lan-source") return "Test what a device can reach. A LAN's machine can only be the test's to.";
-      if (kind === "no-host") return `Add a host with that address to its LAN in lab.yaml, or fix the test's ${side}.`;
+      if (kind === "no-host") return `Add a host there to its LAN in lab.yaml, or fix the test's ${side}.`;
       if (kind === "unclear") return `Write the test's ${side} another way, such as by a name lab.yaml has, then run the tests again.`;
       return add;
     },

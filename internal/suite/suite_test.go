@@ -562,7 +562,7 @@ func TestWarnings(t *testing.T) {
 		}{
 			{[2]engine.Capability{UnclearName, UnclearName}, one, "tailsuite can't tell who it, or a rule it depends on, is about", "headscale"},
 			{[2]engine.Capability{UnclearName, UnclearName}, both, "tailsuite can't tell who it, or a rule it depends on, is about", "headscale"},
-			{[2]engine.Capability{UnclearName, engine.IPSets}, one, "or for a name tailsuite can't tell", "refuses it"},
+			{[2]engine.Capability{UnclearName, engine.IPSets}, one, "every path in it is REFUSED, for what every profile's engine (headscale) can't do or for a name tailsuite can't tell", "refuses it"},
 			{[2]engine.Capability{UnclearName, engine.IPSets}, both, "", ""},
 			{[2]engine.Capability{engine.IPSets, engine.IPSets}, one, "every profile's engine (headscale) refuses it", "a name"},
 		} {

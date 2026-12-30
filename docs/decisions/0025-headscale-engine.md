@@ -135,7 +135,7 @@ references, in the file's own spelling (0014, 0022):
 | A key the typed copy doesn't understand, or a duplicate key | The run is REFUSED, naming the key: headscale rejects unknown fields | Refusal |
 | `defaultSrcPosture` | The run is REFUSED: it applies to every rule (0016). An empty list is removed, exactly | Refusal, or Rewrite |
 | `acls` or `grants` written as `null` | The run is REFUSED: headscale reads it as absent (allow-all), Tailscale's reading isn't checked, and the marker would make the lab deny everything | Refusal |
-| An `ssh` rule that Tailscale's API or docs rule out, such as one with `"action": "deny"` | The run is REFUSED, naming the place and what to write (**added by [0065](0065-ssh-rules-change-only-logins.md)**) | Refusal |
+| An `ssh` rule with a form in 0065's [table of refusals](0065-ssh-rules-change-only-logins.md#rules-that-refuse-the-run), such as `"action": "deny"` | The run is REFUSED, naming the place and what to write (**added by [0065](0065-ssh-rules-change-only-logins.md)**) | Refusal |
 | A rule whose source is exactly the marker's address, `192.0.2.77` or `192.0.2.77/32`, or a host for it | The run is REFUSED: the wait couldn't tell the rule from the marker. Wider prefixes and destinations, such as an exit node's `0.0.0.0/0`, are different rules. An `ssh` rule isn't one of these (**amended by 0065**) | Refusal |
 | `disableIPv4: true` | The run is REFUSED: the lab's probes are IPv4 | Refusal |
 | A port or protocol in no form Tailscale's docs give, such as `tcp:80,443` in a grant | The run is REFUSED, naming the place and the form to use: headscale takes some of these (**added by 0055**) | Refusal |
@@ -143,7 +143,7 @@ references, in the file's own spelling (0014, 0022):
 | `ipsets`, and every rule that names an IP set | Removed | Change: the rule's tests REFUSED |
 | A rule naming `autogroup:shared` | Removed | Change |
 | `postures`; a rule's `srcPosture` | Removed: the condition, not the rule (0016). An empty `srcPosture` is removed, exactly | Change: the rule's tests REFUSED; or Rewrite |
-| An `ssh` rule headscale may not take, such as one from `*` or a host | Removed (**added by 0065**) | Change: only logins REFUSED |
+| Any other `ssh` rule headscale may not take, such as one from `*` or a host | Removed (**added by 0065**) | Change: only logins REFUSED |
 | SSH `recorder`, `enforceRecorder` | Removed | Change: only logins REFUSED (**amended by 0065**) |
 | `nodeAttrs` | Removed, each entry recorded | Change: tests from or to its targets REFUSED |
 | `attrConfig`, `externalTailnets` | Removed | Change: tests on the devices they name REFUSED |

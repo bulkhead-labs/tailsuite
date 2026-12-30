@@ -50,22 +50,27 @@ let in, through an accept rule, a login that the policy holds up.
 
 ### Rules that refuse the run
 
-**An `ssh` rule that Tailscale's API is known to reject, or its docs rule out,
-refuses the whole run on both engines, before a lab starts**, as an ACL's odd
-action does (0063). Nobody has such a policy, so a lab would answer for one that
-doesn't exist. The refusal names the place in the file and what to write.
+**An `ssh` rule with a form in this table of refusals refuses the whole run on both
+engines, before a lab starts**, as an ACL's odd action does (0063). Tailscale's API
+is known to reject the form, or it's a destination that its docs don't allow, so a
+lab could answer for a policy that no tailnet has. The refusal names the place in
+the file and what to write.
+
+**The table is the whole list**, but for a key that tailsuite doesn't know or that's
+written twice, which refuses the run in any section. Tailscale's API or docs say no
+to some other forms too. Those run, and the reasons are below the table.
 
 | Form | Why |
 |---|---|
 | No `action`, or any but `accept` and `check`. `Accept` is one | Its API: "action must be specified", `"deny" is not a valid action` |
 | No `users`, or an empty name or `*` among them | Its API: "users must be specified", `user "*" is not valid` |
 | `""` in `acceptEnv` | Its API: "acceptEnv values cannot be empty" |
-| A `checkPeriod` that's no time, negative or over 168 hours | Its API: `time: invalid duration "abc"`, "is above the max (168h)" |
+| A `checkPeriod` that's no time, such as `abc`, or is negative or over 168 hours | Its API: `time: invalid duration "abc"`, "is above the max (168h)" |
 | `localpart:*@*` in `users`, or any other `*` in its domain. The same of `user:*@*` in `src` | Its API: `* is not associated with this Tailnet`. It was asked about `localpart:*@*`, and gives that answer for any domain that isn't the tailnet's, in `src` too. No tailnet has a domain with a `*` |
 | A host's name in `dst` | Its API: `invalid dst "srv"` |
-| `*`, an address, a port, or a user who isn't the only source, in `dst` | The [policy file][1] page rules each of them out. Its API's answer isn't known |
+| `*`, an address, a port, or a user beside any other source, in `dst` | The [policy file][1] page rules each of them out. Its API's answer isn't known |
 | An IP set or a Service in `dst` | The [selectors][3] page says no to both. Its API's answer isn't known |
-| `""` or a bare name in `dst` | No page gives one. Its API's answer isn't known |
+| `""`, or a name of any other kind, such as a bare one, in `dst` | No page allows one. Its API's answer isn't known |
 
 headscale 0.29.6 rejects each of these too, but for the domain with a `*`.
 
@@ -74,19 +79,19 @@ headscale 0.29.6 rejects each of these too, but for the domain with a `*`.
 - **A `checkPeriod` was only asked about in a rule with a check.** One with
   `accept` is held to the same limits, which are the docs' too.
 
-**One form its API rejects isn't caught: a domain that isn't the tailnet's**, in
-`localpart:*@<domain>` or `user:*@<domain>`. It takes the tailnet's own domain,
-and not the same one in capitals. Nothing in a project says which domains are the
-tailnet's, so such a policy runs. Only its logins could be wrong, and they're
-REFUSED.
+**One form its API is known to reject isn't caught: a domain that isn't the
+tailnet's**, in `localpart:*@<domain>` or `user:*@<domain>`. It takes the tailnet's
+own domain, and not the same one in capitals. Nothing in a project says which
+domains are the tailnet's, so such a policy runs. Only its logins could be wrong,
+and they're REFUSED.
 
-**What its API does save never refuses a run**, however odd: a space around an
+**No form its API is known to save refuses the run**, however odd: a space around an
 action, an account or a name; no `src` or `dst`; a `checkPeriod` of 30 seconds,
 though the docs' shortest is a minute; `tag:foo` as an account.
 
-**An autogroup or a group as a destination doesn't either**, because Tailscale's
-docs disagree with themselves and nobody has asked its API (pages read
-2026-12-30):
+**An autogroup or a group as a destination, with no port, doesn't either**, because
+Tailscale's docs disagree with themselves. Its API was asked only about
+`autogroup:self`, which it saves (pages read 2026-12-30):
 
 | Page | What it allows in `dst` |
 |---|---|
@@ -98,12 +103,46 @@ docs disagree with themselves and nobody has asked its API (pages read
 headscale takes `autogroup:self`, `autogroup:tagged` and `autogroup:member`, and
 rejects a group.
 
+**Nor do these sources, though the docs rule each of them out** (pages read
+2026-12-30). Both copies leave such a rule out, and only its logins are REFUSED:
+
+| Source | What the docs say |
+|---|---|
+| `*` | [Tailscale SSH][2], under `src`: "This cannot be a bare wildcard *" |
+| An address, a host, an IP set, a Service or `autogroup:danger-all` | [Selectors][3], in the table for each: "SSH source (src)", "No" |
+
+Most destinations in the table of refusals have only the docs' word against them
+too. Why these sources don't refuse the run:
+
+- **There's more behind some of the destinations.** The [policy file][1] page:
+  "Tailscale prevents using users, IP addresses, or hostnames in the `dst` field".
+  Its API bears that out for a host. No page says so of a source, and none of the 108
+  policies below has one of these.
+- **The docs' no isn't always its API's.** They give a minute as the shortest
+  `checkPeriod`, and it saves 30 seconds.
+- **A wrong guess costs less this way.** If its API does save such a rule, refusing
+  would take away every result of a policy that works. If it doesn't, the results
+  that aren't logins are for a policy that can't be saved until that line is fixed.
+
+That's a choice, not proof. For `*`, an IP set or a Service, there's no more behind
+a destination than behind a source.
+
+**Nor do these three, which the docs rule out and nobody has asked its API about.**
+Where an engine may not take one, its copy leaves the rule out:
+
+- a check from a tag: such a rule "cannot be in check mode" ([Tailscale SSH][2]);
+- a tag to `autogroup:self`, allowed only "if the source contains only users or
+  groups" ([policy file][1]);
+- a `checkPeriod` within the limits beside `accept`: it's "only for check actions"
+  (both pages).
+
 ### Rules an engine's copy leaves out
 
 Both control planes reject a whole policy over one `ssh` rule they don't take.
 That would end a run over a rule that could change no network result. So **a copy
-holds only the `ssh` rules its engine is sure to take**. Any other is left out
-whole, the patch and its changes say so, and its logins are REFUSED.
+holds only the `ssh` rules its engine is sure to take**. Any other that doesn't
+refuse the run is left out whole, the patch and its changes say so, and its logins
+are REFUSED.
 
 | In an `ssh` rule | headscale's copy | The Tailscale engine's copy |
 |---|---|---|
@@ -112,7 +151,7 @@ whole, the patch and its changes say so, and its logins are REFUSED.
 | `autogroup:member`, `self` or `tagged` | Kept, unless a tag would reach a user's device | Left out |
 | A group as a destination | Left out: headscale rejects it | Left out: the docs disagree, above |
 | A role, such as `autogroup:owner` | A source becomes the users who hold it. A destination is left out | Left out |
-| `*`, an address, a host or `autogroup:danger-all` as a source | Left out | Left out: the Tailscale SSH page's list of sources has no `*`, address or host, and the selectors page says no to `autogroup:danger-all` |
+| `*`, an address, a host, an IP set, a Service or `autogroup:danger-all` as a source | Left out | Left out: the docs rule each of them out, above |
 | A group or tag the policy doesn't define, or a name nobody can read | Left out | Left out. A login nobody can read becomes a tag, as in a grant (0056) |
 | A `checkPeriod` without a check, or an odd one its API isn't known to reject | Left out | Left out |
 
@@ -146,8 +185,8 @@ suite** for being `null`, empty or given twice.
 
 ## Rejected
 
-- **Refusing the run for every form the docs don't give.** Tailscale saves many of
-  them, and a policy it saves should run.
+- **Refusing the run for every form the docs don't give, or rule out.** Tailscale
+  saves many of them, and a policy it saves should run.
 - **Passing any `ssh` rule on to Tailscale's API, to let it decide**, as the plan
   for #59 had it for `*`, an address or a host. A "no" would end the run. The
   third part of #59 can ask it, and keep what it takes.

@@ -91,9 +91,9 @@ whole run on both engines, before a lab starts**, as an unreadable port does
 - **What it costs:** a policy with such a rule can't be tested until that line
   is changed, even where an engine takes it. The refusal names the place.
 
-**Amended by [0065](0065-ssh-rules-change-only-logins.md):** an `ssh` rule that Tailscale's
-API is known to reject, or its docs rule out, refuses the run too, but for one that
-names a domain that isn't the tailnet's.
+**Amended by [0065](0065-ssh-rules-change-only-logins.md):** an `ssh` rule with a form
+in its [table of refusals](0065-ssh-rules-change-only-logins.md#rules-that-refuse-the-run)
+refuses the run too.
 
 ### One test for every part and every reader
 

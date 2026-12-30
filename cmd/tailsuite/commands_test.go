@@ -525,6 +525,63 @@ func TestSamePlan(t *testing.T) {
 			t.Errorf("%s: samePlan says the lab still matches", name)
 		}
 	}
+
+	// A LAN, a machine, an address or an advertised route is what the lab came up
+	// with. Which routes are on isn't, nor what a machine listens on.
+	dir := officeProject(t, nil)
+	up := savedPlan(t, dir)
+	for name, c := range map[string]struct {
+		file, old, with string
+		same            bool
+	}{
+		"another listener on a machine": {project.LabFile, "{ tcp: 445 }", "{ tcp: 446 }", true},
+		"a route turned off":            {project.TFVarsFile, `routes = ["10.20.0.0/24"]`, `routes = []`, true},
+		"another advertised route":      {project.LabFile, "routes: [10.20.0.0/24]", "routes: [10.20.0.0/23]", false},
+		"one more advertised route":     {project.LabFile, "routes: [10.30.0.0/16]", "routes: [10.30.0.0/16, 10.31.0.0/16]", false},
+		"another range":                 {project.LabFile, "range: 10.30.4.0/24", "range: 10.30.0.0/21", false},
+		"another address of a machine":  {project.LabFile, "ip: 10.20.0.40", "ip: 10.20.0.41", false},
+		"another name of a machine":     {project.LabFile, "nas:", "backup:", false},
+		"another name of a LAN":         {project.LabFile, "  depot:", "  yard:", false},
+		"a machine less":                {project.LabFile, "      nas: { ip: 10.20.0.40, listen: [{ tcp: 445 }] }\n", "", false},
+	} {
+		path := filepath.Join(dir, c.file)
+		was, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rewrite(t, path, c.old, c.with)
+		now := savedPlan(t, dir)
+		if got := samePlan(up.Devices, now.Devices) && sameLANs(up.LANs, now.LANs); got != c.same {
+			t.Errorf("%s: the lab still matches: %v, want %v", name, got, c.same)
+		}
+		if err := os.WriteFile(path, was, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moved := savedPlan(t, dir)
+	moved.LANs[0].Router = "server"
+	if sameLANs(up.LANs, moved.LANs) {
+		t.Error("another router: the lab still matches")
+	}
+}
+
+// savedPlan is the plan of a project on headscale, as the lab's state keeps it.
+func savedPlan(t *testing.T, dir string) engine.LabPlan {
+	t.Helper()
+	p, err := project.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := planFor(headscale.New(headscale.Config{}), p.Tailnet)
+	b, err := json.Marshal(labState{Devices: plan.Devices, LANs: plan.LANs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st labState
+	if err := json.Unmarshal(b, &st); err != nil {
+		t.Fatal(err)
+	}
+	return engine.LabPlan{Devices: st.Devices, LANs: st.LANs}
 }
 
 func TestInitKeepsAnExistingGitignore(t *testing.T) {

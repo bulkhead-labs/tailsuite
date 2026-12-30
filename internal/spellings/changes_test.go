@@ -17,8 +17,9 @@ const (
 	tag
 	host
 	address
-	addresses // a prefix
-	subnet    // a prefix outside the tailnet
+	addresses  // a prefix
+	subnet     // a prefix outside the tailnet
+	lanAddress // an address or a prefix that has the lab's machine in it
 	wildcard
 	dangerAll
 	autogroup
@@ -168,6 +169,8 @@ func oddForms(k kind, v string) []string {
 		out = append(out, "100.64.0.0/010", "100.64.0.0-100.127.255.255", "100.64.0.5/10", "100.64.0.0/24", "100.64/10", "::ffff:100.64.0.0/106")
 	case subnet:
 		out = append(out, "192.0.2.0/024", "192.0.2.0-192.0.2.255", "192.0.2.5/24", "192.0.2/24", "192.0.2.*", "::ffff:192.0.2.0/120", v+"%eth0", v+":22", "*", "any")
+	case lanAddress:
+		out = append(out, "10.20.0.0/024", "10.20.0.0-10.20.0.255", "10.20.0.10-10.20.0.20", "10.20.0.5/24", "10.20.0.5/8", "10.20.0/24", "10.20.0.*", "10.20.0", "::ffff:10.20.0.15", "::ffff:10.20.0.0/120", v+"%eth0", v+":22", "any")
 	case wildcard:
 		out = append(out, "**", "*:*", "any", "all", "everyone", "autogroup:*", "0.0.0.0/00")
 	case dangerAll:

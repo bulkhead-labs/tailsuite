@@ -178,7 +178,7 @@ func (f *fixture) theSSHSuite(t *testing.T) {
 		deskIn:       "PASS",
 		vaultOut:     "PASS network by vault's client: on",
 		opsHeldUp:    "REFUSED engine",
-		printerOut:   "REFUSED engine",
+		printerOut:   "UNKNOWN no-ssh-server",
 		policyIn:     "PASS",
 		policyOut:    "PASS ssh by phone",
 		wrongIn:      "FAIL ssh by phone",
@@ -429,7 +429,7 @@ func (f *fixture) aReplacedSSHPolicyProvesNothing(t *testing.T) {
 			return
 		}
 		defer func() { _ = sb.Close() }()
-		other, err := headscale.New(headscale.Config{Sandbox: sb}).Attach(context.Background(), sb.Nodes(), engine.PlanEveryDevice(f.project.Tailnet).Devices)
+		other, err := headscale.New(headscale.Config{Sandbox: sb}).Attach(context.Background(), sb.Nodes(), engine.PlanEveryDevice(f.project.Tailnet))
 		if err != nil {
 			t.Error(err)
 			return

@@ -821,7 +821,7 @@ func attach(t *testing.T, st labState) (*docker.Sandbox, *headscale.Lab) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sb.Close() })
-	lab, err := headscale.New(headscale.Config{Sandbox: sb}).Attach(t.Context(), sb.Nodes(), st.Devices)
+	lab, err := headscale.New(headscale.Config{Sandbox: sb}).Attach(t.Context(), sb.Nodes(), engine.LabPlan{Devices: st.Devices, LANs: st.LANs})
 	if err != nil {
 		t.Fatal(err)
 	}

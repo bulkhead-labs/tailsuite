@@ -11,6 +11,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	tsengine "github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
+	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 )
 
@@ -46,6 +47,17 @@ func tailscaleCredentials() (tsengine.OAuthClient, error) {
 	return tsengine.OAuthClient{ID: id, Secret: secret}, nil
 }
 
+// planFor is the lab an engine runs for a model: every device. Where the engine
+// refuses subnet routes, it leaves them out: every path to a machine behind a
+// router is REFUSED there, so no result could be about one.
+func planFor(e engine.Engine, t model.Tailnet) engine.LabPlan {
+	plan := engine.PlanEveryDevice(t)
+	if e.Capabilities().Support(engine.SubnetRoutes) == engine.Refused {
+		plan = withoutRoutes(plan)
+	}
+	return plan
+}
+
 type startConfig struct {
 	sandbox    sandbox.Sandbox
 	agent      []byte
@@ -74,12 +86,12 @@ func startLab(ctx context.Context, e engine.Engine, cfg startConfig, plan engine
 	}
 }
 
-func attachLab(ctx context.Context, sb sandbox.Sandbox, engineName string, nodes []sandbox.Node, devices []engine.PlanDevice, marker uint16) (engine.Lab, error) {
+func attachLab(ctx context.Context, sb sandbox.Sandbox, engineName string, nodes []sandbox.Node, plan engine.LabPlan, marker uint16) (engine.Lab, error) {
 	switch engineName {
 	case headscale.Name:
-		return headscale.New(headscale.Config{Sandbox: sb}).Attach(ctx, nodes, devices)
+		return headscale.New(headscale.Config{Sandbox: sb}).Attach(ctx, nodes, plan)
 	case tsengine.Name:
-		return tsengine.New(tsengine.Config{Sandbox: sb}).Attach(ctx, nodes, devices, marker)
+		return tsengine.New(tsengine.Config{Sandbox: sb}).Attach(ctx, nodes, plan.Devices, marker)
 	default:
 		return nil, fmt.Errorf("no engine %q", engineName)
 	}

@@ -267,6 +267,11 @@ const CHECKS = "Waits on #170, SSH checks.";
 // with its server or without.
 const NEW_LAB = "start a new lab: tailsuite down, then tailsuite up.";
 
+// routerOf is the router in front of a row's target, when that's a machine behind
+// one, or "". The filter that decides is then the router's (0069).
+export const routerOf = (row) => (row.pair && row.pair.through ? row.pair.through.router : "");
+const whoseFilter = (row) => `${routerOf(row) || "the target"}'s`;
+
 // FIX_SERVER is what to do about an SSH server that doesn't answer.
 const FIX_SERVER = `Run the tests again. If something turned Tailscale SSH off on that device, ${NEW_LAB}`;
 
@@ -406,6 +411,13 @@ export const CAUSE = {
     title: (row) => `The route to ${row.to} isn't on`,
     text: (row) => (row.detail ? stop(row.detail) + "." : `tofu/ doesn't turn on the route to ${row.to}, so nobody reaches it through its router, whatever the policy says.`),
     prove: () => "Turn the route on in tofu/, then run the tests again.",
+  },
+  // The route is on in tofu/, and nothing shows that the lab's router carried
+  // it (0069). Which of the two it was is the runner's to say.
+  "route-down": {
+    title: (row) => `Nothing shows that ${routerOf(row)} was carrying traffic to its LAN`,
+    text: (row) => `The ${row.half.protocol === "icmp" ? "ping" : "probe"} was blocked, and that may not be the policy's doing: in the lab, the router of ${row.to} didn't serve the route, or the check that it forwards to its LANs and nowhere else failed. The technical detail says which.`,
+    prove: () => `Run the tests again. If it stays so, ${NEW_LAB}`,
   },
   // Either the whole test has no listener, or one protocol of a policy's
   // test does: then the row has a half.
@@ -580,14 +592,14 @@ export const CAUSE = {
     prove: (row) => (isSSH(row.half) ? FIX_SERVER : "Check the listener starts on the target, then run the tests again."),
   },
   "filter-may-admit": {
-    title: () => "The target's filter may admit the source",
-    text: (row) => `The ${row.half.protocol === "icmp" ? "ping" : "probe"} was blocked, but the target's compiled filter has a rule that might let the source in, so the block may be the lab's fault rather than the policy's.`
+    title: (row) => `${routerOf(row) ? whoseFilter(row) : "The target's"} filter may admit the source`,
+    text: (row) => `The ${row.half.protocol === "icmp" ? "ping" : "probe"} was blocked, but ${whoseFilter(row)} compiled filter has a rule that might let the source in, so the block may be the lab's fault rather than the policy's.`
       + (row.half.protocol === "icmp" ? ` ${PING_RULE} the source to the target.` : ""),
     prove: () => "Run the tests again, after the lab's peers have settled.",
   },
   "filter-unreadable": {
-    title: () => "The target's filter couldn't be read",
-    text: () => "The probe was blocked, but the target's compiled filter couldn't be read to rule out a lab fault, so the block isn't proven.",
+    title: (row) => `${routerOf(row) ? whoseFilter(row) : "The target's"} filter couldn't be read`,
+    text: (row) => `The probe was blocked, but ${whoseFilter(row)} compiled filter couldn't be read to rule out a lab fault, so the block isn't proven.`,
     prove: () => "Run the tests again; if it keeps failing, check the engine's filter dump.",
   },
   "control-dead": {

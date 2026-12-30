@@ -572,7 +572,8 @@ func wayOut(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, to netip
 	return w, nil
 }
 
-// ip runs iproute2's ip in a node and returns what it printed.
+// ip runs iproute2's ip in a node and returns what it printed, up to its error if
+// it has one.
 func ip(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, stdin string, args ...string) (string, error) {
 	var stdout, stderr strings.Builder
 	spec := sandbox.ExecSpec{Cmd: append([]string{"ip"}, args...), Stdout: &stdout, Stderr: &stderr}
@@ -584,7 +585,7 @@ func ip(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, stdin string
 		return "", err
 	}
 	if code != 0 {
-		return "", &ipError{args: args, code: code, stderr: strings.TrimSpace(stderr.String())}
+		return stdout.String(), &ipError{args: args, code: code, stderr: strings.TrimSpace(stderr.String())}
 	}
 	return stdout.String(), nil
 }
@@ -600,8 +601,10 @@ func (e *ipError) Error() string {
 }
 
 // rejected says whether the kernel answered that it would reject the packet:
-// EHOSTUNREACH or ENETUNREACH, in musl's words or in glibc's.
+// EHOSTUNREACH or ENETUNREACH, in musl's words or in glibc's. For a batch, ip adds
+// a line that says which command it was.
 func (e *ipError) rejected() bool {
-	why, ok := strings.CutPrefix(e.stderr, "RTNETLINK answers: ")
+	first, _, _ := strings.Cut(e.stderr, "\n")
+	why, ok := strings.CutPrefix(first, "RTNETLINK answers: ")
 	return ok && slices.Contains([]string{"Host is unreachable", "Network unreachable", "No route to host", "Network is unreachable"}, why)
 }

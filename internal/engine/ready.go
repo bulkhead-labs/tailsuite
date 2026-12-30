@@ -106,10 +106,13 @@ func ApplyPatch(src []byte, ops []PatchOp) ([]byte, error) {
 }
 
 // NewMarkerPort picks a port for the next apply's markers that no node has one
-// for now, in its filter or its SSH policy. So a wait can't be satisfied by an
-// earlier apply's, even one made by another tailsuite process.
-func NewMarkerPort(current []Netmap) (uint16, error) {
+// for now, in its filter or its SSH policy, and that isn't taken. So a wait can't
+// be satisfied by an earlier apply's, even one made by another tailsuite process.
+func NewMarkerPort(current []Netmap, taken ...uint16) (uint16, error) {
 	used := map[uint16]bool{}
+	for _, p := range taken {
+		used[p] = true
+	}
 	for _, nm := range current {
 		for _, p := range nm.SSH.markerPorts() {
 			used[p] = true
@@ -212,12 +215,26 @@ type Wait struct {
 // through SSH rules, are fine. read returns a node's netmap, by its place in
 // nodes. At the bound it returns a *NotReadyError.
 func WaitReady(ctx context.Context, nodes []Node, read func(ctx context.Context, i int) (Netmap, error), port uint16, w Wait) error {
+	return waitReady(ctx, nodes, read, port, w, nil)
+}
+
+// waitReady is WaitReady, and with more, waits in the same bound until that finds
+// nothing missing either: the node it's missing on and what, or why that couldn't
+// be read.
+func waitReady(ctx context.Context, nodes []Node, read func(ctx context.Context, i int) (Netmap, error), port uint16, w Wait, more func(ctx context.Context, nm []Netmap) (node, lacks string, err error)) error {
 	ctx, cancel := context.WithTimeout(ctx, w.Bound)
 	defer cancel()
 	// prev is the last reason a poll found the lab not ready. A read that
 	// fails only because the wait's context expired at the bound says
 	// nothing about readiness, so it must not hide prev.
 	var prev *NotReadyError
+	unread := func(node string, err error) *NotReadyError {
+		if prev != nil && ctx.Err() != nil &&
+			(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
+			return prev
+		}
+		return &NotReadyError{Node: node, Reason: err.Error()}
+	}
 	for {
 		nm := make([]Netmap, len(nodes))
 		var last *NotReadyError
@@ -226,12 +243,7 @@ func WaitReady(ctx context.Context, nodes []Node, read func(ctx context.Context,
 			lacks := m.Lacks(n, port)
 			switch {
 			case err != nil:
-				if prev != nil && ctx.Err() != nil &&
-					(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
-					last = prev
-				} else {
-					last = &NotReadyError{Node: n.Name, Reason: err.Error()}
-				}
+				last = unread(n.Name, err)
 			case lacks != "":
 				last = &NotReadyError{Node: n.Name, Reason: lacks}
 			case m.SelfHomeDERP == 0 && m.SelfRelay == "":
@@ -244,6 +256,13 @@ func WaitReady(ctx context.Context, nodes []Node, read func(ctx context.Context,
 		}
 		if last == nil {
 			last = missingPeer(nodes, nm)
+		}
+		if last == nil && more != nil {
+			if node, lacks, err := more(ctx, nm); err != nil {
+				last = unread(node, err)
+			} else if lacks != "" {
+				last = &NotReadyError{Node: node, Reason: lacks}
+			}
 		}
 		if last == nil {
 			return nil

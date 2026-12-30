@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
@@ -12,12 +13,16 @@ import (
 // lansNotCompared warns of a diff in which a version has a LAN.
 const lansNotCompared = "Paths to machines behind routers aren't compared yet (#173), so a change that opens or closes one isn't seen here."
 
-// LANWarnings are what a run of a project with a LAN leaves out.
-func LANWarnings(lab project.Lab) []string {
-	if len(lab.LANs) == 0 {
+// LANWarnings are what a run of a project with a LAN leaves out, on an engine
+// with these capabilities.
+func LANWarnings(lab project.Lab, caps engine.Capabilities) []string {
+	switch {
+	case len(lab.LANs) == 0:
 		return nil
+	case caps.Support(engine.SubnetRoutes) == engine.Refused:
+		return []string{"Machines behind routers aren't in the matrix or the baseline yet (#173), and a test of one is REFUSED until this engine can build a LAN (#234)."}
 	}
-	return []string{"Machines behind routers aren't in the matrix or the baseline yet (#173), and a test of one is REFUSED until the lab can build a LAN (#171)."}
+	return []string{"Machines behind routers aren't in the matrix or the baseline yet (#173). Only your tests check the paths to them."}
 }
 
 // between goes after "path" in a count of the paths between devices, for a

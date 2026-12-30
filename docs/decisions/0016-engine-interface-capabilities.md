@@ -114,6 +114,10 @@ type Lab interface {
       its own SSH policy.
     - A policy whose own SSH rules name such a login isn't applied. The lab
       couldn't tell the rule from the marker.
+  - **Amended by [0069](0069-what-proves-a-path-behind-a-router.md):** in a
+    lab with machines behind subnet routers, each has a marker of its own, in its
+    router's filter. And each device that may reach one has to have the route, in its
+    network map and in its kernel.
   - **The wait is bounded.** It's the plan's one allowed kind of wait, only
     for policy propagation. At the bound the run stops with exit 3, and no
     probe starts.
@@ -197,7 +201,7 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 | Role autogroups (`autogroup:admin`…) | lowered from M4: as tag owners, to the lab's admin, which can't change who reaches what because tags come from `tofu/`; in rules, to the users with that role in `lab.yaml`, else refused | refused: no human users (Tailscale says users are coming) |
 | Posture (`postures`, `srcPosture`, `defaultSrcPosture`) | refused; declined upstream ([headscale#2458](https://github.com/juanfont/headscale/issues/2458)) | native from M4, with `node:os` mimicked |
 | IP sets (**amended by 0048:** M4, not M2) | lowered from M2: expanded to addresses; refused when a set includes an autogroup or a host | native from M2 |
-| IPv4 subnet routes, and the machines behind them (**amended by 0066**) | native from M3 (#171) | native from M3 (#171) |
+| IPv4 subnet routes, and the machines behind them (**amended by 0066 and 0069**) | native since 2026-12-30 (#233) | refused until M3 builds them (#234) |
 | IPv6 subnet routes (**added by 0066**) | refused: the lab's probes are IPv4 | the same |
 | A machine two devices route to (**added by 0066**) | refused: which router carries the traffic can change, and with it whose filter decides | the same |
 | `via` (**amended by 0059:** M4, not M3) | native from M4 (#178) | native from M4 (#178) |

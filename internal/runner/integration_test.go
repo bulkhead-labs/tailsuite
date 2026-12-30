@@ -582,7 +582,7 @@ func TestMatrixReplacedPolicyProvesNothing(t *testing.T) {
 			return
 		}
 		defer func() { _ = sb.Close() }()
-		other, err := headscale.New(headscale.Config{Sandbox: sb}).Attach(context.Background(), sb.Nodes(), engine.PlanEveryDevice(f.project.Tailnet).Devices)
+		other, err := headscale.New(headscale.Config{Sandbox: sb}).Attach(context.Background(), sb.Nodes(), engine.PlanEveryDevice(f.project.Tailnet))
 		if err != nil {
 			t.Error(err)
 			return

@@ -36,7 +36,8 @@ type Project struct {
 	// Lab is lab.yaml, which the planner reads beside the model.
 	Lab Lab
 	// Warnings are what's right in each file and doesn't fit together: a route
-	// that only tofu/ has.
+	// that only tofu/ has. Commands add what the policy's own reader finds
+	// (suite.Resolver.ApproverWarnings), which can't be read here.
 	Warnings []string
 }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
@@ -128,11 +129,14 @@ func TestSentencesWithALAN(t *testing.T) {
 			t.Errorf("LANs %v: %v\n%s", lans, err, page.String())
 		}
 	}
-	if w := LANWarnings(project.Lab{}); len(w) != 0 {
+	builds := engine.Capabilities{{Capability: engine.SubnetRoutes, Support: engine.Native}}
+	if w := LANWarnings(project.Lab{}, builds); len(w) != 0 {
 		t.Errorf("with no LAN: %q", w)
 	}
-	if w := LANWarnings(withLAN(project.Lab{})); len(w) != 1 || !strings.Contains(w[0], "aren't in the matrix or the baseline yet (#173)") {
-		t.Errorf("with a LAN: %q", w)
+	for says, caps := range map[string]engine.Capabilities{"Only your tests check the paths to them.": builds, "a test of one is REFUSED until this engine can build a LAN (#234).": nil} {
+		if w := LANWarnings(withLAN(project.Lab{}), caps); len(w) != 1 || !strings.HasPrefix(w[0], "Machines behind routers aren't in the matrix or the baseline yet (#173)") || !strings.HasSuffix(w[0], says) {
+			t.Errorf("with a LAN: %q, want %q", w, says)
+		}
 	}
 }
 

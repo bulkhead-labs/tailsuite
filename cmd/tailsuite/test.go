@@ -92,7 +92,7 @@ func runSuite(ctx context.Context, dir string, flags suite.Options, on labFunc) 
 	if err != nil {
 		return suiteRun{}, err
 	}
-	warnings = slices.Concat(projectWarnings(p), warnings, suite.Warnings(planned, p.Lab, o.Engine))
+	warnings = slices.Concat(projectWarnings(p, e), warnings, suite.Warnings(planned, p.Lab, o.Engine))
 	baseline := suite.BuildBaseline(p, e.Capabilities(), low, planned, pack)
 	sr := suiteRun{Project: p, Suite: before}
 
@@ -152,7 +152,7 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 	cfg := runner.Config{Engine: e.Name(), Version: e.Version(), Project: p, Options: o,
 		Matrix: suite.BuildMatrix(p, e.Capabilities(), low, o), MatrixStarts: sayMatrixStarts(stderr, "The tests are done. Checking every device against every declared port before the results"),
 		Baseline: pack, BaselineStarts: sayMatrixStarts(stderr, "Running tailsuite's baseline checks, on its own listeners where lab.yaml declares none")}
-	plan := engine.PlanEveryDevice(p.Tailnet)
+	plan := planFor(e, p.Tailnet)
 
 	st, up, err := readState(dir)
 	if err != nil {
@@ -217,8 +217,8 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 		return nil, fmt.Errorf("%s holds the lab state of %s (run %s): if this folder is a copy, delete %s; if the project moved, tailsuite down --run %s and up again", stateDir, st.Dir, st.Run, statePath(dir), st.Run)
 	case st.Engine != cfg.Options.Engine:
 		return nil, fmt.Errorf("the lab that's up (run %s) runs %s, and this run asks for %s%s, or choose --engine %s", st.Run, st.Engine, cfg.Options.Engine, again, st.Engine)
-	case !samePlan(plan.Devices, st.Devices):
-		return nil, fmt.Errorf("lab.yaml or tailnet.auto.tfvars changed a device since the lab came up (run %s): a node keeps the user, tags and SSH server it joined with%s", st.Run, again)
+	case !samePlan(plan.Devices, st.Devices), !sameLANs(plan.LANs, st.LANs):
+		return nil, fmt.Errorf("lab.yaml or tailnet.auto.tfvars changed a device or a LAN since the lab came up (run %s): a node keeps the user, tags, SSH server and advertised routes it joined with, and a LAN its machines%s", st.Run, again)
 	}
 	if cfg.Engine == tsengine.Name && (st.Marker == 0 || st.Policy == "" || st.Policy != policyHash(low.Policy)) {
 		// Checked before Docker is touched: a Tailscale lab's credentials
@@ -239,7 +239,7 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 		return nil, fmt.Errorf("the lab that's up (run %s) was started by another tailsuite build (%s, agent %.12s), and this is %s, agent %.12s%s", st.Run, st.Build.Tailsuite, st.Build.Agent, b.Tailsuite, b.Agent, again)
 	}
 	if cfg.Engine == tsengine.Name {
-		lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), st.Devices, st.Marker)
+		lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), plan, st.Marker)
 		if err != nil {
 			return nil, fmt.Errorf("%w%s", err, again)
 		}
@@ -255,7 +255,7 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 		cfg.Sandbox, cfg.Lab, cfg.Holds = sb, lab, holds.StillHolds
 		return runner.Execute(ctx, cfg, planned)
 	}
-	lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), st.Devices, 0)
+	lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), plan, 0)
 	if err != nil {
 		return nil, fmt.Errorf("%w%s", err, again)
 	}
@@ -266,8 +266,8 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 	if !ok {
 		return nil, fmt.Errorf("engine %s can't reopen a lab%s", cfg.Engine, again)
 	}
-	// The policy may have changed since up: apply it, and wait for every
-	// node to hold it, before any probe (0016).
+	// The policy may have changed since up, and so may the routes that tofu/ turns
+	// on: apply them, and wait for every node to hold them, before any probe (0016).
 	if _, err := hl.Apply(ctx, low.Policy); err != nil {
 		return nil, fmt.Errorf("applying the policy to the lab: %w", err)
 	}
@@ -293,12 +293,15 @@ func onOwnLab(ctx context.Context, abs, project string, plan engine.LabPlan, low
 			return nil, err
 		}
 	}
+	if err := checkRanges(ctx, plan); err != nil {
+		return nil, err
+	}
 	sb, agent, err := newSandbox(ctx, project)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = sb.Close() }()
-	warnHostGateway(sb.HostGatewayWarning(), stderr)
+	warnHostGateway(gatewayWarning(sb, plan), stderr)
 	_, _ = fmt.Fprintln(stderr, starting(sb.RunID()))
 	var r *runner.Run
 	err = sandbox.Run(ctx, sb, func(ctx context.Context) error {

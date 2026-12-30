@@ -322,8 +322,9 @@ func TestLowerRoleAutogroupsInRules(t *testing.T) {
 	})
 }
 
-// An approver nobody can name is left out, says which kind of route it was for,
-// and touches no path: a route is on only when tofu/ lists it (0066).
+// The copy has no route approvers, in no form, and that touches no path: a route is
+// on only when tofu/ lists it (0066). headscale would turn one back on by itself. An
+// exit node's approver that nobody can name is left out too.
 func TestLowerApprovers(t *testing.T) {
 	l := lower(t, `{
 	"autoApprovers": {"routes": {"10.20.0.0/24": ["autogroup:admin"], "10.30.0.0/24": ["tag:router"],
@@ -334,22 +335,15 @@ func TestLowerApprovers(t *testing.T) {
 	if l.Refused() {
 		t.Fatal(l.Refusals)
 	}
-	ch := changes(l)
-	for at, want := range map[string]engine.Capability{
-		"/autoApprovers/routes/10.20.0.0~124": engine.SubnetRoutes,
-		// headscale rejects a whole policy over a first-last range here (0066).
-		"/autoApprovers/routes/10.40.0.0-10.40.0.255":   engine.SubnetRoutes,
-		"/autoApprovers/routes/100.64.0.10-100.64.0.20": engine.SubnetRoutes,
-		"/autoApprovers/routes/fd00:20::1-fd00:20::20":  engine.SubnetRoutes,
-		"/autoApprovers/exitNode":                       engine.ExitNodes,
-	} {
-		c, ok := ch[at]
-		if !ok || c.Kind != engine.Removed || c.Capability != want || c.Src != nil || c.Dst != nil || c.Targets != nil {
-			t.Errorf("%s: %+v, want it removed for %s, touching nothing", at, c, want)
-		}
+	if c := changes(l)["/autoApprovers/exitNode"]; len(l.Changes) != 1 || c.Kind != engine.Removed || c.Capability != engine.ExitNodes || c.Src != nil || c.Dst != nil || c.Targets != nil {
+		t.Errorf("changes %+v, want the exit node's approvers removed, touching nothing", l.Changes)
 	}
-	p := typed(t, l.Policy)
-	if len(p.AutoApprovers.ExitNode) != 0 || len(p.AutoApprovers.Routes) != 1 || !slices.Equal(p.AutoApprovers.Routes["10.30.0.0/24"], []string{"tag:router"}) {
+	want := engine.Rewrite{Pointer: "/autoApprovers/routes", Now: "(removed)", Was: "10.20.0.0/24, 10.30.0.0/24, 10.40.0.0-10.40.0.255, 100.64.0.10-100.64.0.20, fd00:20::1-fd00:20::20",
+		Reason: "the lab turns on the routes that tofu/ lists, and no others, so nobody approves one here"}
+	if !slices.Equal(l.Rewrites, []engine.Rewrite{want}) {
+		t.Errorf("rewrites %+v", l.Rewrites)
+	}
+	if p := typed(t, l.Policy); len(p.AutoApprovers.ExitNode) != 0 || len(p.AutoApprovers.Routes) != 0 {
 		t.Errorf("the copy's approvers: %+v", p.AutoApprovers)
 	}
 }

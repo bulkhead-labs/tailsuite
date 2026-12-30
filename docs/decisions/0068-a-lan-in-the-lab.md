@@ -29,6 +29,9 @@ them in [#233](https://github.com/bulkhead-labs/tailsuite/issues/233), and until
 every path to a machine behind a router is REFUSED
 ([0066](0066-tofus-list-says-which-routes-are-on.md)).
 
+**Amended by [0069](0069-what-proves-a-path-behind-a-router.md):** labs on
+headscale have them now.
+
 ## Decision
 
 ### The network

@@ -18,11 +18,11 @@ import (
 )
 
 func cmdDiff(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return diffWith(ctx, args, stdout, stderr, onDiffsLab)
+	return diffWith(ctx, args, stdout, stderr, checkRanges, onDiffsLab)
 }
 
-// diffWith is the command, with the step that needs a lab passed in.
-func diffWith(ctx context.Context, args []string, stdout, stderr io.Writer, on diffLab) int {
+// diffWith is the command, with the two steps that need Docker passed in.
+func diffWith(ctx context.Context, args []string, stdout, stderr io.Writer, ranges diffRanges, on diffLab) int {
 	fs := flags("diff", stderr)
 	dir := fs.String("dir", ".", "the project")
 	base := fs.String("base", "", "the git commit to compare with, such as origin/main (required)")
@@ -37,7 +37,7 @@ func diffWith(ctx context.Context, args []string, stdout, stderr io.Writer, on d
 	if *base == "" {
 		return fail(stderr, errors.New("diff needs --base, the git commit to compare with, such as --base origin/main"))
 	}
-	d, err := runDiff(ctx, *dir, *base, f, stderr, on)
+	d, err := runDiff(ctx, *dir, *base, f, stderr, ranges, on)
 	if err != nil {
 		return fail(stderr, err)
 	}
@@ -78,12 +78,15 @@ type diffVersion struct {
 // diffLab checks every path of one version on a lab of its own.
 type diffLab func(ctx context.Context, v diffVersion, stderr io.Writer) (*runner.Run, error)
 
+// diffRanges says why this computer can't hold the LANs of a lab.
+type diffRanges func(ctx context.Context, plans ...engine.LabPlan) error
+
 // runDiff compares the project in dir, as it is now, with itself at a commit.
 // Both versions are checked before the first lab starts, and the base's lab is
 // torn down before the second starts. Each warning goes to stderr as soon as
 // it's known, so a run that fails later has still given it. Any error is exit
 // 3.
-func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr io.Writer, on diffLab) (_ *runner.Diff, err error) {
+func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr io.Writer, ranges diffRanges, on diffLab) (_ *runner.Diff, err error) {
 	const current = "this version"
 	p, o, err := load(dir, flags)
 	if err != nil {
@@ -128,6 +131,16 @@ func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr i
 		if _, err := tailscaleCredentials(); err != nil {
 			return nil, err
 		}
+	}
+
+	var plans []engine.LabPlan
+	for _, v := range []diffVersion{base, now} {
+		if len(v.refused) == 0 {
+			plans = append(plans, planFor(v.engine, v.loaded.Tailnet))
+		}
+	}
+	if err := ranges(ctx, plans...); err != nil {
+		return nil, err
 	}
 
 	_, _ = fmt.Fprintf(stderr, "Comparing this version with %s, each on a lab of its own.\n", b)
@@ -185,7 +198,7 @@ func versionOf(name, dir, owner string, p *project.Project, e engine.Engine, o s
 // on another one, what differs could be the engine's doing. Its errors name
 // the files as git does.
 func baseVersion(b *gitbase.Base, dir string, e engine.Engine, o suite.Options) (diffVersion, error) {
-	p, err := project.Load(b.Dir)
+	p, err := readProject(b.Dir)
 	var v diffVersion
 	if err == nil {
 		v, err = versionOf("the base, "+b.String(), b.Dir, dir, p, e, o)
@@ -241,5 +254,5 @@ func onDiffsLab(ctx context.Context, v diffVersion, stderr io.Writer) (*runner.R
 	starting := func(run string) string {
 		return fmt.Sprintf("Starting a lab for %s (run %s).", v.name, run)
 	}
-	return onOwnLab(ctx, v.dir, projectID(v.owner), engine.PlanEveryDevice(v.loaded.Tailnet), v.low, nil, cfg, starting, stderr)
+	return onOwnLab(ctx, v.dir, projectID(v.owner), planFor(v.engine, v.loaded.Tailnet), v.low, nil, cfg, starting, stderr)
 }

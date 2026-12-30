@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/runner"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
@@ -107,6 +108,9 @@ type fakeLabs struct {
 	copies []string
 }
 
+// anyRange is a computer that can hold every LAN.
+func anyRange(context.Context, ...engine.LabPlan) error { return nil }
+
 func (f *fakeLabs) lab(ctx context.Context, v diffVersion, _ io.Writer) (*runner.Run, error) {
 	side := "now"
 	if strings.HasPrefix(v.name, "the base, ") {
@@ -139,7 +143,7 @@ func (f *fakeLabs) diff(ctx context.Context, dir string, args ...string) (int, s
 	tmp := f.t.TempDir()
 	f.t.Setenv("TMPDIR", tmp)
 	var out, errOut bytes.Buffer
-	code := diffWith(ctx, append([]string{"--dir", dir}, args...), &out, &errOut, f.lab)
+	code := diffWith(ctx, append([]string{"--dir", dir}, args...), &out, &errOut, anyRange, f.lab)
 	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
 		f.t.Errorf("diff %q left %v in the temporary folder (%v)", args, left, err)
 	}
@@ -495,7 +499,7 @@ func TestDiffPassesOnWhatALabSays(t *testing.T) {
 		return f.lab(ctx, v, stderr)
 	}
 	var out, errOut bytes.Buffer
-	if code := diffWith(t.Context(), []string{"--dir", dir, "--base", "HEAD"}, &out, &errOut, skipping); code != exitCouldNotRun || out.Len() != 0 || !strings.Contains(errOut.String(), "the base's paths weren't checked (--run x)") {
+	if code := diffWith(t.Context(), []string{"--dir", dir, "--base", "HEAD"}, &out, &errOut, anyRange, skipping); code != exitCouldNotRun || out.Len() != 0 || !strings.Contains(errOut.String(), "the base's paths weren't checked (--run x)") {
 		t.Errorf("a skipped matrix: exit %d\n%s%s", code, out.String(), errOut.String())
 	}
 	warning := func(ctx context.Context, v diffVersion, stderr io.Writer) (*runner.Run, error) {
@@ -505,7 +509,7 @@ func TestDiffPassesOnWhatALabSays(t *testing.T) {
 	}
 	out.Reset()
 	errOut.Reset()
-	if code := diffWith(t.Context(), []string{"--dir", dir, "--base", "HEAD"}, &out, &errOut, warning); code != 0 || out.String() != "None of the 9 paths checked opens, 0 close, 9 unchanged\n" ||
+	if code := diffWith(t.Context(), []string{"--dir", dir, "--base", "HEAD"}, &out, &errOut, anyRange, warning); code != 0 || out.String() != "None of the 9 paths checked opens, 0 close, 9 unchanged\n" ||
 		strings.Count(errOut.String(), "warning: the base, HEAD (") != 1 || strings.Count(errOut.String(), "warning: this version: synthetic\n") != 1 {
 		t.Errorf("warnings: exit %d\n%s%s", code, out.String(), errOut.String())
 	}
@@ -519,7 +523,7 @@ func TestDiffPassesOnWhatALabSays(t *testing.T) {
 	}
 	out.Reset()
 	errOut.Reset()
-	if code := diffWith(t.Context(), []string{"--dir", dir, "--base", "HEAD"}, &out, &errOut, failing); code != exitCouldNotRun || out.Len() != 0 || strings.Count(errOut.String(), "warning: the base, HEAD (") != 1 {
+	if code := diffWith(t.Context(), []string{"--dir", dir, "--base", "HEAD"}, &out, &errOut, anyRange, failing); code != exitCouldNotRun || out.Len() != 0 || strings.Count(errOut.String(), "warning: the base, HEAD (") != 1 {
 		t.Errorf("a warning, then a failure: exit %d\n%s%s", code, out.String(), errOut.String())
 	}
 }

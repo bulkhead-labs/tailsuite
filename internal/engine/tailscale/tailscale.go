@@ -204,6 +204,8 @@ func checkPlan(plan engine.LabPlan) error {
 
 // Lab is a running Tailscale lab.
 type Lab struct {
+	engine.NoLANs // until #234
+
 	sb         sandbox.Sandbox
 	wait       engine.Wait
 	org        *OrgAPI

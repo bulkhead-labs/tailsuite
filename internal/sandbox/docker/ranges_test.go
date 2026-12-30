@@ -228,9 +228,11 @@ func TestDockersOwnRefusal(t *testing.T) {
 		answers map[string]string
 		want    []string
 	}{
-		"found":     {map[string]string{"/networks": `[{"Name": "shop_default", "IPAM": {"Config": [{"Subnet": "10.20.0.0/16"}]}}]`}, []string{`Docker's network "shop_default" already has 10.20.0.0/16`, "Remove that network"}},
-		"gone":      {map[string]string{"/networks": `[]`}, []string{"10.20.0.0/24", "Pool overlaps", "run this again"}},
-		"not known": {nil, []string{"10.20.0.0/24", "Pool overlaps", "the engine is unwell"}},
+		"found": {map[string]string{"/networks": `[{"Name": "shop_default", "IPAM": {"Config": [{"Subnet": "10.20.0.0/16"}]}}]`}, []string{`Docker's network "shop_default" already has 10.20.0.0/16`, "Remove that network"}},
+		// One line, which StartLANs puts the LAN's name before.
+		"two of them": {map[string]string{"/networks": `[{"Name": "a", "IPAM": {"Config": [{"Subnet": "10.20.0.0/25"}]}}, {"Name": "b", "IPAM": {"Config": [{"Subnet": "10.20.0.128/25"}]}}]`}, []string{`and run this again. Docker's network "b" already has`}},
+		"gone":        {map[string]string{"/networks": `[]`}, []string{"10.20.0.0/24", "Pool overlaps", "run this again"}},
+		"not known":   {nil, []string{"10.20.0.0/24", "Pool overlaps", "the engine is unwell"}},
 	} {
 		err := rangeTaken(context.Background(), engineAnswers(t, tc.answers), r, refused)
 		for _, want := range tc.want {

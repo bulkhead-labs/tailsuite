@@ -42,11 +42,18 @@ type RangeError struct {
 }
 
 func (e *RangeError) Error() string {
-	lines := make([]string, len(e.Clashes))
+	var msg string
 	for i, c := range e.Clashes {
-		lines[i] = c.String()
+		switch {
+		case i == 0:
+		case c.LAN == "":
+			// One line, for the caller to put the LAN's name before.
+			msg += " "
+		default:
+			msg += "\n"
+		}
+		msg += c.String()
 	}
-	msg := strings.Join(lines, "\n")
 	if e.Before {
 		msg += " Nothing was created."
 	}

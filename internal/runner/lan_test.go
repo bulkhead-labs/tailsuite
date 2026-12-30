@@ -77,7 +77,7 @@ func TestLANDeny(t *testing.T) {
 			s.forwards = func(router string) error {
 				return errors.New("node " + router + ": RTNETLINK answers: No route to host")
 			}
-		}, "route-down", "office-router doesn't forward to printer (node office-router: RTNETLINK answers: No route to host)"},
+		}, "route-down", "the check that office-router forwards to its LANs and nowhere else failed (node office-router: RTNETLINK answers: No route to host)"},
 		"the machine answers nobody": {func(s *scripted) {
 			s.reply = func(from, to string, spec agent.ProbeSpec) *agent.ProbeResult {
 				if to == "printer" && from == "laptop" { // it would answer the router, on the LAN

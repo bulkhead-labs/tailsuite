@@ -296,7 +296,7 @@ func (f *fixture) aRouteThatIsOff(t *testing.T) {
 // The router serves the route, and its kernel doesn't pass anything on.
 func (f *fixture) noForwarding(t *testing.T) {
 	const rule = "pref 99 iif " + engine.TailnetInterface + " blackhole"
-	f.broken(t, "route-down", "office-router doesn't forward to printer", func() { f.sh(t, "office-router", "ip rule add "+rule) })
+	f.broken(t, "route-down", "the check that office-router forwards to its LANs and nowhere else failed", func() { f.sh(t, "office-router", "ip rule add "+rule) })
 	f.sh(t, "office-router", "ip rule del "+rule)
 	f.whole(t)
 }

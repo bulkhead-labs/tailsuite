@@ -16,7 +16,7 @@ import (
 // to have one, serve the route and forward. Any of those missing blocks a probe
 // just as the policy does.
 
-// causeRouteDown is why a blocked half is unknown when the router wasn't carrying
+// causeRouteDown is why a blocked half is unknown when the router wasn't seen to carry
 // traffic to the machine, whatever the policy says.
 const causeRouteDown = "route-down"
 
@@ -41,7 +41,7 @@ func (r *runner) blockOnLAN(ctx context.Context, pp suite.PlannedPair, m engine.
 		return
 	}
 	if err := r.ask(ctx, m.Router+"'s kernel", filterWait, func(ctx context.Context) error { return r.cfg.Lab.Forwards(ctx, m) }); err != nil {
-		unknown(causeRouteDown, fmt.Sprintf("%s doesn't forward to %s (%v)", m.Router, m.Name, err))
+		unknown(causeRouteDown, fmt.Sprintf("the check that %s forwards to its LANs and nowhere else failed (%v)", m.Router, err))
 		return
 	}
 	if h.Control = r.controlOnLAN(ctx, pp, m, f, port, h.Protocol, h.Probe); !h.Control.Alive {

@@ -412,11 +412,11 @@ export const CAUSE = {
     text: (row) => (row.detail ? stop(row.detail) + "." : `tofu/ doesn't turn on the route to ${row.to}, so nobody reaches it through its router, whatever the policy says.`),
     prove: () => "Turn the route on in tofu/, then run the tests again.",
   },
-  // The route is on in tofu/, and the lab's router didn't carry it (0069). Which
-  // of the two it was is the runner's to say.
+  // The route is on in tofu/, and nothing shows that the lab's router carried
+  // it (0069). Which of the two it was is the runner's to say.
   "route-down": {
-    title: (row) => `${routerOf(row)} wasn't carrying traffic to its LAN`,
-    text: (row) => `The ${row.half.protocol === "icmp" ? "ping" : "probe"} was blocked, but nobody could have reached ${row.to} just then, whatever the policy says: in the lab, its router didn't serve the route, or didn't forward. The technical detail says which.`,
+    title: (row) => `Nothing shows that ${routerOf(row)} was carrying traffic to its LAN`,
+    text: (row) => `The ${row.half.protocol === "icmp" ? "ping" : "probe"} was blocked, and that may not be the policy's doing: in the lab, the router of ${row.to} didn't serve the route, or the check that it forwards to its LANs and nowhere else failed. The technical detail says which.`,
     prove: () => `Run the tests again. If it stays so, ${NEW_LAB}`,
   },
   // Either the whole test has no listener, or one protocol of a policy's

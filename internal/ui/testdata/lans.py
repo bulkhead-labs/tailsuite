@@ -22,7 +22,7 @@ def check(cond, what):
 GROUPS = {
     "headscale doesn't support two routers with a route to the same machine":
         "This lab runs on headscale. It doesn't support two routers with a route to the same machine, which this needs.",
-    "office-router wasn't carrying traffic to its LAN": "nobody could have reached nas just then, whatever the policy says",
+    "Nothing shows that office-router was carrying traffic to its LAN": "the router of nas didn't serve the route, or the check that it forwards to its LANs and nowhere else failed",
     "office-router's filter couldn't be read": "but office-router's compiled filter couldn't be read",
     "The route to scale isn't on": "depot-router advertises 10.30.0.0/16, and tofu/ doesn't turn it on, so nobody reaches scale through it.",
     "The source is the router of that LAN": "office-router is the router of the LAN office",

@@ -120,7 +120,7 @@ tests named here also run in CI, on every pull request that's ready.
   | What's broken | What the results say |
   |---|---|
   | headscale turns the route off | `route-down`: "office-router isn't serving 10.28.0.0/24 in the lab" |
-  | The router's kernel drops what comes from the tailnet | `route-down`: "office-router doesn't forward to printer" |
+  | The router's kernel drops what comes from the tailnet | `route-down`: "the check that office-router forwards to its LANs and nowhere else failed" |
   | The router is stopped | `filter-unreadable`: "office-router's packet filter couldn't be read: the router may be down" |
   | The machine is stopped, or its listeners are changed | `moved`: its agent is asked at the end of each run what it listens on |
 

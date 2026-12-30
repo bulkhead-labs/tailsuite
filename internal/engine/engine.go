@@ -39,9 +39,9 @@ type Engine interface {
 	Lower(t model.Tailnet) (Lowering, error)
 	// Start brings up the lab and returns only when it's ready: the
 	// control plane is up, the nodes have joined, the policy is applied,
-	// and every node's packet filter and peer list show it, each node
-	// knows its own DERP region, and every expected peer is online with
-	// one. A Lowering
+	// and every node's packet filter and peer list show it, and an SSH
+	// server's SSH policy, each node knows its own DERP region, and every
+	// expected peer is online with one. A Lowering
 	// with refusals isn't started: Start returns a *Refusal.
 	Start(ctx context.Context, plan LabPlan, l Lowering) (Lab, error)
 }
@@ -51,6 +51,9 @@ type Lab interface {
 	Nodes() []Node
 	// CompiledFilter is the packet filter the node's tailscaled runs.
 	CompiledFilter(ctx context.Context, n Node) (Filter, error)
+	// SSHServer is what the node's own Tailscale client says of its SSH
+	// server, and the SSH policy it holds.
+	SSHServer(ctx context.Context, n Node) (SSHServer, error)
 	// Teardown removes the lab. It's idempotent.
 	Teardown(ctx context.Context) error
 }
@@ -64,6 +67,8 @@ type Node struct {
 	IPv6 netip.Addr
 	// Sandbox is its machine, for exec and agent sessions.
 	Sandbox sandbox.Node
+	// SSH says the lab runs Tailscale's SSH server on it.
+	SSH bool
 }
 
 // LabPlan says which of the model's devices the lab rebuilds. The planner

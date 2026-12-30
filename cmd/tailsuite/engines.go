@@ -88,12 +88,12 @@ func startLab(ctx context.Context, e engine.Engine, cfg startConfig, plan engine
 	}
 }
 
-func attachLab(ctx context.Context, sb sandbox.Sandbox, engineName string, nodes []sandbox.Node, devices []string, marker uint16) (engine.Lab, error) {
+func attachLab(ctx context.Context, sb sandbox.Sandbox, engineName string, nodes []sandbox.Node, devices []engine.PlanDevice, marker uint16) (engine.Lab, error) {
 	switch engineName {
 	case headscale.Name:
 		return headscale.New(headscale.Config{Sandbox: sb}).Attach(ctx, nodes, devices)
 	case tsengine.Name:
-		return tsengine.New(tsengine.Config{Sandbox: sb}).Attach(ctx, nodes, devices, marker)
+		return tsengine.New(tsengine.Config{Sandbox: sb}).Attach(ctx, nodes, planNames(devices), marker)
 	default:
 		return nil, fmt.Errorf("no engine %q", engineName)
 	}

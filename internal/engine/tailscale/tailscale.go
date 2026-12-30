@@ -310,13 +310,13 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, lowered, agentBina
 
 	// Prepare the OpenTofu run directory with a fresh readiness marker,
 	// then apply the engine's copy through the provider.
-	current := make([]engine.Filter, len(l.nodes))
+	current := make([]engine.Netmap, len(l.nodes))
 	for i, n := range l.nodes {
-		f, err := l.CompiledFilter(ctx, n)
+		nm, err := l.Netmap(ctx, n)
 		if err != nil {
 			return err
 		}
-		current[i] = f
+		current[i] = nm
 	}
 	port, err := engine.NewMarkerPort(current)
 	if err != nil {
@@ -673,14 +673,28 @@ func (l *Lab) CompiledFilter(ctx context.Context, n engine.Node) (engine.Filter,
 	return nm.Filter, nil
 }
 
+// SSHServer is what the node's client says of its SSH server. This engine runs
+// none yet (#222).
+func (l *Lab) SSHServer(ctx context.Context, n engine.Node) (engine.SSHServer, error) {
+	prefs, err := l.run(ctx, n.Sandbox, nil, "tailscale", "debug", "prefs")
+	if err != nil {
+		return engine.SSHServer{}, fmt.Errorf("tailscale: node %s's preferences: %w", n.Name, err)
+	}
+	nm, err := l.Netmap(ctx, n)
+	if err != nil {
+		return engine.SSHServer{}, err
+	}
+	s, err := engine.ReadSSHServer(prefs, nm, l.marker)
+	if err != nil {
+		return engine.SSHServer{}, fmt.Errorf("tailscale: node %s: %w", n.Name, err)
+	}
+	return s, nil
+}
+
 // WaitReady waits, bounded, for every node to show the apply whose marker
 // is on port and for every expected peer to be reachable.
 func (l *Lab) WaitReady(ctx context.Context, port uint16) error {
-	names := make([]string, len(l.nodes))
-	for i, n := range l.nodes {
-		names[i] = n.Name
-	}
-	return engine.WaitReady(ctx, names, func(ctx context.Context, i int) (engine.Netmap, error) {
+	return engine.WaitReady(ctx, l.nodes, func(ctx context.Context, i int) (engine.Netmap, error) {
 		return l.Netmap(ctx, l.nodes[i])
 	}, port, l.wait)
 }

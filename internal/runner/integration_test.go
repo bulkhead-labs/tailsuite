@@ -576,17 +576,13 @@ func TestMatrixReplacedPolicyProvesNothing(t *testing.T) {
 	cfg.Matrix = f.matrix()
 	cfg.Holds = f.lab.(*headscale.Lab).StillHolds
 	cfg.afterTests = func() {
-		var names []string
-		for _, n := range f.lab.Nodes() {
-			names = append(names, n.Name)
-		}
 		sb, err := docker.Attach(context.Background(), f.sb.RunID())
 		if err != nil {
 			t.Error(err)
 			return
 		}
 		defer func() { _ = sb.Close() }()
-		other, err := headscale.New(headscale.Config{Sandbox: sb}).Attach(context.Background(), sb.Nodes(), names)
+		other, err := headscale.New(headscale.Config{Sandbox: sb}).Attach(context.Background(), sb.Nodes(), engine.PlanEveryDevice(f.project.Tailnet).Devices)
 		if err != nil {
 			t.Error(err)
 			return

@@ -142,6 +142,10 @@ func (s *scripted) CompiledFilter(ctx context.Context, n engine.Node) (engine.Fi
 	return f, nil
 }
 
+func (s *scripted) SSHServer(context.Context, engine.Node) (engine.SSHServer, error) {
+	return engine.SSHServer{}, errors.New("a scripted lab has no SSH server")
+}
+
 func (s *scripted) probe(from string, spec agent.ProbeSpec) agent.ProbeResult {
 	to := s.nameOf(spec.Host)
 	if s.answer != nil {

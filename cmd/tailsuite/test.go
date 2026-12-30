@@ -239,7 +239,7 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 		return nil, fmt.Errorf("the lab that's up (run %s) was started by another tailsuite build (%s, agent %.12s), and this is %s, agent %.12s%s", st.Run, st.Build.Tailsuite, st.Build.Agent, b.Tailsuite, b.Agent, again)
 	}
 	if cfg.Engine == tsengine.Name {
-		lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), planNames(st.Devices), st.Marker)
+		lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), st.Devices, st.Marker)
 		if err != nil {
 			return nil, fmt.Errorf("%w%s", err, again)
 		}
@@ -255,7 +255,7 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 		cfg.Sandbox, cfg.Lab, cfg.Holds = sb, lab, holds.StillHolds
 		return runner.Execute(ctx, cfg, planned)
 	}
-	lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), planNames(st.Devices), 0)
+	lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), st.Devices, 0)
 	if err != nil {
 		return nil, fmt.Errorf("%w%s", err, again)
 	}

@@ -247,8 +247,9 @@ channel (newline-delimited JSON), never over a network, so never the tailnet.
 [0020](decisions/0020-node-agent.md),
 [0049](decisions/0049-udp-and-icmp-probes.md)).
 
-- **Built:** `tailsuite-agent`, a small stdlib-only binary and each node's
-  entrypoint, running the node's own command under it.
+- **Built:** `tailsuite-agent`, a small binary and each node's entrypoint,
+  running the node's own command under it. Its one dependency outside Go's
+  standard library is Go's SSH client, `golang.org/x/crypto/ssh`.
 
 - It owns the node's listeners, so they outlive sessions, and `up` and `test`
   share them.

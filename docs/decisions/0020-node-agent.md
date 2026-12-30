@@ -39,6 +39,13 @@ sent.
   - Stripped, it's 7.3 MB for linux/amd64 and 6.8 MB for linux/arm64.
   - The host copies it into each node through the sandbox, at
     `/opt/tailsuite/tailsuite-agent`.
+
+  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+  it has one dependency outside the standard library: `golang.org/x/crypto/ssh`
+  0.62.0 (released 2026-12-15), the client that tries SSH logins. Stripped, it's
+  7.95 MB for linux/amd64 and 7.41 MB for linux/arm64. Right before, it was 7.49
+  and 7.01 MB.
+
 - **The tailsuite binary will carry it** for both architectures, because a
   Mac's lab nodes are Linux. That's #52, with `tailsuite up` (#12) and the
   release (#2). Until then the tests build it on the fly.
@@ -121,6 +128,18 @@ sent.
 - **Ops:** `hello`, `set_listeners`, `listeners` and `probe`.
 - **`ProtocolVersion` is 1.** The host refuses an agent that speaks
   another. **It's 2 since 0049.**
+
+  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+  it's 3. A probe can be `ssh`, with a `user`, and there's one more op. `accounts`
+  makes sure that the node has an account for each name it's given, and says of
+  each whether it exists, and if not, why:
+  - it runs the image's own `adduser`, one at a time, and never changes or removes
+    an account;
+  - which names can be an account is one rule, in `internal/login`, which a probe's
+    `user` has to pass too;
+  - it answers within 8 s, so an `adduser` that hangs doesn't make the node look
+    silent (0061).
+
 - **A request that doesn't decode gets an error, and the session goes on.**
   The error carries the request's ID when it has one, so its caller
   isn't left waiting.
@@ -150,6 +169,25 @@ sent.
 address and port, `refused` is a "port unreachable", and `timeout` is
 silence, which a closed port can also give. A ping is never `refused`. An
 `error` with `no_route` says the tailnet has no route, so nothing was sent.
+
+**Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+an `ssh` probe tries one login with no credential, as Tailscale SSH works, and
+opens no session. Without a `user` it only reads the server's first line. It has
+three more outcomes:
+
+| Outcome | Means |
+|---|---|
+| `denied` | The server says, in exactly the words it has for it, that the policy doesn't let this device log in. It says the same before it has a policy, and can when it has no such account, so this alone isn't the policy's deny |
+| `check` | The server asks for an SSH check. The probe hangs up at once. Its link is never opened, kept, logged or returned |
+| `no-account` | The server says, also in its exact words, that it has no such account. The policy let the login in |
+
+Any other words, and any other server, are an `error`. So if a later client words
+a refusal differently, it can't read as a deny. A `timeout` with `connected` is a
+server that said nothing.
+
+Tried by hand on 2026-12-30 against the real server, Tailscale 1.102.5 on headscale
+0.29.6: 14 probes gave `success`, both refusals, `check`, `no-account`, `timeout`,
+`refused` and `no_route`, each as expected.
 
 - **`Connected` says whether the TCP connection opened.** An HTTP server
   that accepts and never answers is a connected timeout, which a drop
@@ -187,6 +225,11 @@ silence, which a closed port can also give. A ping is never `refused`. An
   does.
 - **The standard library keeps the agent small**, and there's nothing in
   it to pin or audit but Go itself.
+
+  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+  and `golang.org/x/crypto`, which the Go team maintains, pinned in `go.mod`. The
+  standard library has no SSH client.
+
 - **Concurrent requests** let one node probe many targets at once.
 - **`Peer`** catches a probe that reached the wrong node, say through a
   mistaken address in the plan.
@@ -287,6 +330,8 @@ silence, which a closed port can also give. A ping is never `refused`. An
 - **Only TCP and HTTP so far.** HTTPS, Postgres, UDP and ICMP are #56
   (M2); SSH is #59 (M3). **Amended by 0049:** UDP and ICMP are built;
   HTTPS and Postgres are #145.
+  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221):** the
+  agent has an SSH probe.
 - **Every node needs its engine's init binary**: docker-init on Docker,
   catatonit on Podman. It isn't checked.
 - **Probes take IP addresses only.** The runner resolves device names

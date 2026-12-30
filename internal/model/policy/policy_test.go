@@ -421,3 +421,20 @@ func TestCommentIsTheBlockAboveAValue(t *testing.T) {
 		}
 	}
 }
+
+// One example in Tailscale's docs has *:* for a grant's ip, and no page says
+// what it means. It refuses the run as any other port nobody can read does, and
+// isn't said to be in no form the docs give (0055).
+func TestAPortFormThatOneExampleHas(t *testing.T) {
+	f, err := Parse([]byte(`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["80", "*:*"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := f.UnreadableForms()
+	if len(bad) != 1 || bad[0].Pointer != "/grants/0/ip/1" || !strings.Contains(bad[0].Reason, "show in one example") {
+		t.Errorf("%+v", bad)
+	}
+	if _, ok := GrantPorts("*:*"); ok {
+		t.Error("*:* is read as ports, and no lab has shown what it opens")
+	}
+}

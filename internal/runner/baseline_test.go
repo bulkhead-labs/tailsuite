@@ -160,6 +160,30 @@ func TestBaselineOnTheTemplates(t *testing.T) {
 	}
 }
 
+// A policy test that nobody can read excuses no open admin port. One that says
+// the same in one spelling does.
+func TestBaselineUnreadTestExcusesNothing(t *testing.T) {
+	for test, want := range map[string]BaselineResult{
+		`{"src": "alice@example.com", "user": "bob@example.com", "accept": ["tag:prod:22"]}`: Finding,
+		`{"src": "alice@example.com", "accept": ["tag:prod:80"], "allow": ["tag:prod:22"]}`:  Finding,
+		`{"src": "alice@example.com", "accept": ["tag:prod:22"]}`:                            Clean,
+	} {
+		p := loadTemplate(t, "startup", func(policy string) string {
+			policy = strings.Replace(withoutIPSet(policy), `"grants": [`, `"grants": [{"src": ["alice@example.com"], "dst": ["tag:prod"], "ip": ["tcp:22"]},`, 1)
+			return strings.Replace(policy, `"tests": [`, `"tests": [`+test+`,`, 1)
+		})
+		for engineName := range lowered(t, p) {
+			run := newPackRun(t, p, engineName, suite.Options{}, func(from, to string, port int) bool {
+				return startupPaths(from, to, port) || from == "laptop" && to == "server" && port == 22
+			}).run(t)
+			c := checkOf(t, run, "admin-ports")
+			if got := pathOf(t, c, "laptop>server:22"); c.Result != want || got.State != CellOpen || (got.ExpectedBy == "") != (want == Finding) {
+				t.Errorf("%s on %s: %s, %s, expected by %q; want %s", test, engineName, c.Result, got.State, got.ExpectedBy, want)
+			}
+		}
+	}
+}
+
 // Each admin port, declared or on a stand-in, is flagged alone, and nothing
 // else is.
 func TestBaselineAdminPorts(t *testing.T) {
@@ -254,9 +278,14 @@ func TestBaselineWildcard(t *testing.T) {
 			return `{"groups": {"group:eng": ["alice@example.com"]}, "tagOwners": {"tag:prod": ["autogroup:admin"], "tag:db": ["autogroup:admin"]}}`
 		}, everything, Finding, "", true, "This policy is allow-all: with no acls or grants section, Tailscale lets every device reach every other on every port."},
 		"allow-all, a path closed": {nil, func(from, to string, port int) bool { return from != "laptop" || to != "db" || port != 9200 }, Finding, "", false, "Grant 1 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: bobs-laptop on 22, db on 5432, laptop on 22, server on 80."},
-		"one port of one device":   {oneRule, toDB(""), Finding, "", false, "Grant 1 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: db on 5432."},
-		"one source didn't":        {oneRule, toDB("laptop"), BaselineUnknown, causeClosedPath, false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
-		"no listener to try":       {grant(`{"src": ["*"], "dst": ["tag:db"], "ip": ["tcp:8080"]}`), nothing, BaselineUnknown, "no-listener", false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
+		// Every port is open to *, or to a name nobody can read: the finding is
+		// for the port that * has, and the file isn't called allow-all.
+		"every port, but not to *": {func(string) string {
+			return `{"groups": {"group:eng": ["alice@example.com"]}, "acls": [{"action": "accept", "src": ["*"], "dst": ["*:22", "*@example.com:*"]}]}`
+		}, everything, Finding, "", false, "Acl 1 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: bobs-laptop on 22, db on 22, laptop on 22, server on 22."},
+		"one port of one device": {oneRule, toDB(""), Finding, "", false, "Grant 1 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: db on 5432."},
+		"one source didn't":      {oneRule, toDB("laptop"), BaselineUnknown, causeClosedPath, false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
+		"no listener to try":     {grant(`{"src": ["*"], "dst": ["tag:db"], "ip": ["tcp:8080"]}`), nothing, BaselineUnknown, "no-listener", false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
 		// The file is searched for two names alone, so a clean result claims no
 		// more than that: here every device does get through.
 		"an address range": {grant(`{"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}`), everything, Clean, "", false, noWildcard},
@@ -266,6 +295,10 @@ func TestBaselineWildcard(t *testing.T) {
 		// A rule with a null is listed whatever its source is.
 		"a null destination, from one tag": {grant(`{"src": ["group:eng"], "dst": ["tag:prod"], "ip": ["80"]}, {"src": ["tag:prod"], "dst": null, "ip": ["5432"]}`), nothing, BaselineUnknown, policy.CauseNull, false,
 			"Can't tell whether grant 2 lets every device in: it has a null where a value belongs."},
+		// headscale reads " *" as *, and Tailscale's docs don't give it, so every
+		// path open is no finding and no clean result either.
+		"a * with a space": {grant(`{"src": [" *"], "dst": ["*"], "ip": ["*"]}`), everything, BaselineUnknown, policy.CauseForm, false,
+			"Can't tell whether grant 1 lets every device in: part of it, or of what it names, is missing or isn't in a form Tailscale's docs give there."},
 		// A posture narrows it, so the source isn't every device.
 		"a posture": {func(s string) string {
 			return strings.Replace(grant(`{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": ["posture:mac"]}`)(s), `"groups"`, `"postures": {"posture:mac": ["node:os == 'macos'"]}, "groups"`, 1)
@@ -483,10 +516,18 @@ func TestWildcardTitle(t *testing.T) {
 	null := func(rule string) BaselineRule {
 		return BaselineRule{Rule: rule, Result: BaselineUnknown, Cause: policy.CauseNull}
 	}
+	form := func(rule string) BaselineRule {
+		return BaselineRule{Rule: rule, Result: BaselineUnknown, Cause: policy.CauseForm}
+	}
 	for _, c := range []struct {
 		rules []BaselineRule
 		want  string
 	}{
+		{[]BaselineRule{form("/acls/0")},
+			"Can't tell whether acl 1 lets every device in: part of it, or of what it names, is missing or isn't in a form Tailscale's docs give there."},
+		{[]BaselineRule{form("/acls/0"), null("/acls/1"), form("/grants/0")},
+			"Can't tell whether acl 2 lets every device in: it has a null where a value belongs. " +
+				"Can't tell whether 2 rules let every device in, because part of each, or of what it names, is missing or isn't in a form Tailscale's docs give there: acl 1, grant 1."},
 		{[]BaselineRule{null("/acls/2"), found("/grants/0", "db", "web"), not("/grants/1")},
 			"Grant 1 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: db on 22, web on 22. " +
 				"Grant 2 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in. " +
@@ -609,6 +650,11 @@ func TestBaselineFunnel(t *testing.T) {
 	judgeFunnel(&c, suite.BaselineCheck{Unreadable: policy.CauseNull})
 	if c.Result != BaselineUnknown || c.Cause != policy.CauseNull || c.Proof != ProofConfig || c.Title != "Can't tell whether the policy file allows Funnel: the policy file has a null where a value belongs." {
 		t.Errorf("null: %+v", c)
+	}
+	c = BaselineCheck{}
+	judgeFunnel(&c, suite.BaselineCheck{Unreadable: policy.CauseForm})
+	if c.Result != BaselineUnknown || c.Cause != policy.CauseForm || c.Proof != ProofConfig || c.Title != "Can't tell whether the policy file allows Funnel: a nodeAttrs entry could, and its attribute or its target is missing or isn't in a form Tailscale's docs give there." {
+		t.Errorf("form: %+v", c)
 	}
 }
 

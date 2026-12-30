@@ -1,6 +1,7 @@
 package suite
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -18,7 +19,9 @@ import (
 //   - an omitted proto means TCP and UDP, as Tailscale reads it;
 //   - icmp is a ping, whose port is ignored;
 //   - in sshTests, each dst and each login under accept, check or deny
-//     becomes one SSH test, with accept read as allow.
+//     becomes one SSH test, with accept read as allow;
+//   - a field in both its spellings, src and user or accept and allow, is
+//     UNKNOWN: nobody says which one counts (0063).
 func PolicyTests(f *policy.File) []Test {
 	if f == nil {
 		return nil
@@ -37,6 +40,14 @@ func PolicyTests(f *policy.File) []Test {
 		}
 		return f.Comment(ptr(parent))
 	}
+	// twice says that a test has a field in both its spellings, or "".
+	twice := func(i int, what, field, older string) string {
+		_, given := f.FilePointer(fmt.Sprintf("/tests/%d/%s", i, field))
+		if _, both := f.FilePointer(fmt.Sprintf("/tests/%d/%s", i, older)); !given || !both {
+			return ""
+		}
+		return fmt.Sprintf("it gives its %s as both %s and %s, two spellings of the same field, and Tailscale's docs don't say which one counts", what, field, older)
+	}
 	var out []Test
 	for i, pt := range f.Policy.Tests {
 		src := pt.Src
@@ -45,7 +56,13 @@ func PolicyTests(f *policy.File) []Test {
 		}
 		protos := protocols(pt.Proto)
 		when := postureWhen(pt.SrcPostureAttrs)
-		add := func(field string, entries []string, expect string) {
+		from, allowed := twice(i, "source", "src", "user"), twice(i, "allowed destinations", "accept", "allow")
+		add := func(field string, entries []string, expect, unread string) {
+			if f.IsNull(fmt.Sprintf("/tests/%d/%s", i, field)) || f.IsNull(fmt.Sprintf("/tests/%d", i)) {
+				// Nobody says what a null asserts, for the list or the whole test,
+				// so it's UNKNOWN, as a null in the list is, and never no test.
+				entries = []string{""}
+			}
 			for j, e := range entries {
 				to, port := splitHostPort(e)
 				if slices.Equal(protos, []string{"icmp"}) {
@@ -53,7 +70,7 @@ func PolicyTests(f *policy.File) []Test {
 				}
 				base := fmt.Sprintf("/tests/%d/%s/%d", i, field, j)
 				out = append(out, Test{
-					Name:      fmt.Sprintf("policy tests[%d]: %s → %s", i, src, e),
+					Name:      fmt.Sprintf("policy tests[%d]: %s → %s", i, cmp.Or(src, "nobody named"), cmp.Or(e, "nobody named, in its "+field)),
 					From:      src,
 					To:        to,
 					Port:      port,
@@ -63,12 +80,16 @@ func PolicyTests(f *policy.File) []Test {
 					Where:     ptr(base),
 					Comment:   comment(base, fmt.Sprintf("/tests/%d", i)),
 					Protocols: protos,
+					Unread:    cmp.Or(from, unread),
 				})
 			}
 		}
-		add("accept", pt.Accept, Allow)
-		add("allow", pt.Allow, Allow)
-		add("deny", pt.Deny, Deny)
+		add("accept", pt.Accept, Allow, allowed)
+		if f.IsNull(fmt.Sprintf("/tests/%d", i)) {
+			continue // one stands for it
+		}
+		add("allow", pt.Allow, Allow, allowed)
+		add("deny", pt.Deny, Deny, "")
 	}
 	for i, st := range f.Policy.SSHTests {
 		when := postureWhen(st.SrcPostureAttrs)
@@ -132,17 +153,13 @@ func postureWhen(attrs map[string]any) map[string]string {
 	return w
 }
 
-// splitHostPort splits a test entry, host:port. A port that isn't one
-// number, such as * or a range, is 0: such a test can't be probed, and is
-// UNKNOWN.
+// splitHostPort splits a test entry, host:port, as an ACL's destination is
+// split. A port that isn't one number as Tailscale's docs write it, such as *,
+// a range or 022, is 0: such a test can't be probed, and is UNKNOWN.
 func splitHostPort(e string) (string, int) {
-	i := strings.LastIndex(e, ":")
-	if i < 0 {
-		return e, 0
-	}
-	host := strings.TrimSuffix(strings.TrimPrefix(e[:i], "["), "]")
-	port, err := strconv.Atoi(e[i+1:])
-	if err != nil || port < 1 || port > 65535 {
+	host, ports := policy.CutPorts(e)
+	port, err := strconv.Atoi(ports)
+	if err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != ports {
 		return host, 0
 	}
 	return host, port

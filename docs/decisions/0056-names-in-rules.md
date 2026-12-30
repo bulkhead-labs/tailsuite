@@ -97,6 +97,7 @@ its capability.
 | Another login that isn't written in full, such as `alice@` or `localpart:*@example.com` | The docs give it no meaning in a rule. `localpart:` is "only valid as an SSH source" ([selectors][2]) |
 | A login or tag that differs from the device's only in case | The docs don't say whether Tailscale tells them apart |
 | A group that isn't defined, or with a member that can't be told | |
+| A group synced from an identity provider, `group:eng@example.com`, or another tailnet's, `group://partner/eng` | The docs give both forms, and nothing in the project says who is in them ([0063](0063-unreadable-is-never-nobody.md)) |
 | `autogroup:admin`, for an owner who isn't also listed as admin | The docs say "with the Admin role", and nothing about the owner |
 | A role, for a user whose roles aren't listed | |
 | An IPv4 address or shorter range, for a device with no `ip:` | It could be the device's |

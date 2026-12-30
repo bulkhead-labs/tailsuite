@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,6 +54,21 @@ func ACLPorts(proto, ports string) (ps []Ports, ok bool) {
 	ps, why := readACL(protocol, ports)
 	return ps, why == ""
 }
+
+// ACLProtocol is the protocol of the ACL at an index, by name, or "" when it
+// gives none. ok is false when it gives one that can't be read, "" and null
+// included: neither is the same as leaving it out (decision 0055).
+func (f *File) ACLProtocol(i int) (name string, ok bool) {
+	proto := f.Policy.ACLs[i].Proto
+	if _, given := f.FilePointer("/acls/" + strconv.Itoa(i) + "/proto"); given && proto == "" {
+		return "", false
+	}
+	return ProtocolName(proto)
+}
+
+// accept is the one action Tailscale's docs give an ACL: "the only possible
+// action is accept" (policy file page, checked 2026-12-29).
+const accept = "accept"
 
 // How to write what the docs give a form for.
 const (
@@ -110,26 +126,26 @@ func takesPorts(protocol string) bool {
 	return slices.Contains([]string{"", "tcp", "udp", "sctp"}, protocol)
 }
 
-// UnreadablePort is a rule's protocol or port that isn't in a form
-// Tailscale's docs give (decision 0055).
-type UnreadablePort struct {
+// UnreadableForm is a rule's action, protocol or port that isn't in a form
+// Tailscale's docs give (decisions 0055 and 0063).
+type UnreadableForm struct {
 	// Pointer is where it is, in the file's own spelling.
 	Pointer string
 	// Reason says what's there and what the docs give instead.
 	Reason string
 }
 
-// UnreadablePorts lists them for every grant and ACL. An engine may take one
+// UnreadableForms lists them for every grant and ACL. An engine may take one
 // all the same, and then a lab would answer for a policy Tailscale may read
 // another way, or not at all.
-func (f *File) UnreadablePorts() []UnreadablePort {
-	var out []UnreadablePort
+func (f *File) UnreadableForms() []UnreadableForm {
+	var out []UnreadableForm
 	add := func(canonical, reason string) {
 		own, ok := f.FilePointer(canonical)
 		if !ok {
 			own = canonical
 		}
-		out = append(out, UnreadablePort{Pointer: own, Reason: reason})
+		out = append(out, UnreadableForm{Pointer: own, Reason: reason})
 	}
 	const null = " is null, which the docs give no meaning; write a value, or leave it out"
 	for i, g := range f.Policy.Grants {
@@ -145,6 +161,8 @@ func (f *File) UnreadablePorts() []UnreadablePort {
 			entry := at + "/ip/" + strconv.Itoa(j)
 			if f.IsNull(entry) {
 				add(entry, "an entry of the grant's ip"+null)
+			} else if e == "*:*" {
+				add(entry, `the grant's ip has "*:*", which Tailscale's docs show in one example, and give no meaning; write "*" for every port and protocol`)
 			} else if _, why := readGrant(e); why != "" {
 				add(entry, "the grant's ip has "+strconv.Quote(e)+", which isn't a form Tailscale's docs give: "+why)
 			}
@@ -152,6 +170,16 @@ func (f *File) UnreadablePorts() []UnreadablePort {
 	}
 	for i, a := range f.Policy.ACLs {
 		at := "/acls/" + strconv.Itoa(i)
+		_, hasAction := f.FilePointer(at + "/action")
+		switch {
+		case f.IsNull(at): // it has no form to read, and the pairs it could be about are REFUSED (0056)
+		case !hasAction:
+			add(at, "the ACL has no action, and needs one: accept, the only one Tailscale's docs give")
+		case f.IsNull(at + "/action"):
+			add(at+"/action", "the ACL's action is null, which the docs give no meaning; the only one they give is accept")
+		case a.Action != accept:
+			add(at+"/action", "the ACL's action is "+strconv.Quote(a.Action)+", and the only one Tailscale's docs give is accept")
+		}
 		_, given := f.FilePointer(at + "/proto")
 		protocol, known := ProtocolName(a.Proto)
 		switch {
@@ -188,8 +216,9 @@ func (f *File) UnreadablePorts() []UnreadablePort {
 }
 
 // CutPorts splits an ACL's destination, host:ports, at its last colon, so an
-// IPv6 address keeps its own, and loses the brackets it's written in. ports
-// is "" when there are none.
+// IPv6 address keeps its own, and loses the brackets it's written in. Anything
+// else keeps its brackets, since the docs put none there and headscale 0.29.6
+// rejects them. ports is "" when there are none.
 func CutPorts(dst string) (host, ports string) {
 	i := strings.LastIndexByte(dst, ':')
 	if i < 0 {
@@ -197,7 +226,8 @@ func CutPorts(dst string) (host, ports string) {
 	}
 	host, ports = dst[:i], dst[i+1:]
 	if in, ok := strings.CutPrefix(host, "["); ok {
-		if in, ok = strings.CutSuffix(in, "]"); ok && isAddress(in) {
+		in, ok = strings.CutSuffix(in, "]")
+		if a, err := netip.ParseAddr(in); ok && err == nil && a.Is6() {
 			host = in
 		}
 	}

@@ -226,6 +226,11 @@ func TestLowerRefuses(t *testing.T) {
 		// The wait couldn't tell this rule from the marker.
 		"marker address": `{"hosts": {"doc": "192.0.2.77"}, "grants": [{"src": ["doc"], "dst": ["*"], "ip": ["*"]}]}`,
 		"marker as /32":  `{"grants": [{"src": ["192.0.2.77/32"], "dst": ["*"], "ip": ["*"]}]}`,
+		// headscale trims the spaces, and then it's the marker's too.
+		"marker with a space":             `{"grants": [{"src": [" 192.0.2.77"], "dst": ["*"], "ip": ["*"]}]}`,
+		"marker's host, spaced":           `{"hosts": {"doc": "192.0.2.77/32 "}, "grants": [{"src": ["doc"], "dst": ["*"], "ip": ["*"]}]}`,
+		"a space, then the host":          `{"hosts": {"doc": "192.0.2.77"}, "grants": [{"src": [" doc"], "dst": ["*"], "ip": ["*"]}]}`,
+		"an ACL's, in the older spelling": `{"hosts": {"doc": "192.0.2.77"}, "acls": [{"action": "accept", "users": ["doc "], "ports": ["*:*"]}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := lower(t, src)
@@ -498,8 +503,8 @@ func TestLowerLeavesPortFormsAlone(t *testing.T) {
 	}
 }
 
-// A form they don't give refuses the run, where it's written (0055).
-func TestLowerRefusesUnreadablePorts(t *testing.T) {
+// A form they don't give refuses the run, where it's written (0055, 0063).
+func TestLowerRefusesUnreadableForms(t *testing.T) {
 	refused := func(src, at string) {
 		t.Helper()
 		l := lower(t, src)
@@ -517,6 +522,13 @@ func TestLowerRefusesUnreadablePorts(t *testing.T) {
 	// In the file's own spelling, and in a rule that's left out anyway.
 	refused(`{"ACLs": [{"Action": "accept", "Src": ["*"], "Dst": ["*:*", "*:0-90"]}]}`, "/ACLs/0/Dst/1")
 	refused(`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}, {"src": ["*"], "dst": ["ipset:a"], "ip": ["80,443"]}], "ipsets": {"ipset:a": ["add 192.0.2.0/24"]}}`, "/grants/1/ip/0")
+	// An ACL's action, which can only be accept. What's missing is said of the
+	// rule.
+	for _, action := range []string{`"drop"`, `"deny"`, `"check"`, `"Accept"`, `" accept"`, `""`, `null`} {
+		refused(`{"acls": [{"action": `+action+`, "src": ["*"], "dst": ["*:*"]}]}`, "/acls/0/action")
+	}
+	refused(`{"acls": [{"src": ["*"], "dst": ["*:*"]}]}`, "/acls/0")
+	refused(`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}], "ACLs": [{"Action": "drop", "Src": ["tag:a"], "Dst": ["tag:b:22"]}]}`, "/ACLs/0/Action")
 	// An ACL with no destination opens nothing, and has no port to read.
 	for _, acl := range []string{`{"action": "accept", "src": ["*"]}`, `{"action": "accept", "src": ["*"], "dst": []}`, `null`} {
 		if l := lower(t, `{"acls": [`+acl+`]}`); l.Refused() {

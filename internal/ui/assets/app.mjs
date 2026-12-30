@@ -487,7 +487,7 @@ function App() {
           </section>`}
           ${bare.length + undrawn.length > 0 && html`<section class="A-sec A-sec-notest">
             <h2><span class="A-h">In the policy, with no test</span><span class="A-n">${bare.length + undrawn.length}</span>
-              <span class="A-sub">Rules say these connect, or name something the map can't draw. No test has asked.</span></h2>
+              <span class="A-sub">Rules say these connect, or are ones the map can't draw in full. No test has asked.</span></h2>
             <ul class="A-bare">${bare.map((x) => html`<li key=${x.id}>
               <${Mark} v="notest" small />
               <span><code class="nm">${x.from}</code> ${x.does} <code class="nm">${x.to}</code>${x.on}

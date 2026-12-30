@@ -160,31 +160,34 @@ func TestLowerRefusesHardCasesAndBadInput(t *testing.T) {
 		src   string
 		users []model.User
 	}{
-		"unknown key":        {src: `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "newThing": true}]}`},
-		"duplicate key":      {src: `{"grants": [], "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
-		"null acls":          {src: `{"acls": null}`},
-		"null grants":        {src: `{"grants": null, "acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}]}`},
-		"null tagOwners":     {src: `{"tagOwners": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
-		"null groups":        {src: `{"groups": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
-		"null hosts":         {src: `{"hosts": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
-		"null ssh":           {src: `{"ssh": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
-		"null tests":         {src: `{"tests": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
-		"null autoApprovers": {src: `{"autoApprovers": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
-		"marker address":     {src: `{"hosts": {"doc": "192.0.2.77"}, "grants": [{"src": ["doc"], "dst": ["*"], "ip": ["*"]}]}`},
-		"marker as /32":      {src: `{"grants": [{"src": ["192.0.2.77/32"], "dst": ["*"], "ip": ["*"]}]}`},
-		"disable ipv4":       {src: `{"disableIPv4": true, "grants": []}`},
-		"default posture":    {src: `{"postures": {"posture:a": ["node:os == 'linux'"]}, "defaultSrcPosture": ["posture:a"], "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
-		"autogroup member":   {src: `{"grants": [{"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]}]}`},
-		"autogroup self":     {src: `{"grants": [{"src": ["*"], "dst": ["autogroup:self"], "ip": ["*"]}]}`},
-		"autogroup tagged":   {src: `{"grants": [{"src": ["autogroup:tagged"], "dst": ["*"], "ip": ["*"]}]}`},
-		"role autogroup":     {src: `{"grants": [{"src": ["autogroup:admin"], "dst": ["tag:prod"], "ip": ["tcp:22"]}]}`},
-		"nested group":       {src: `{"groups": {"group:a": ["group:b"], "group:b": ["alice@example.com"]}, "grants": [{"src": ["group:a"], "dst": ["*"], "ip": ["*"]}]}`},
-		"undefined group":    {src: `{"grants": [{"src": ["group:nope"], "dst": ["*"], "ip": ["*"]}]}`},
-		"empty group":        {src: `{"groups": {"group:a": []}, "grants": [{"src": ["group:a"], "dst": ["*"], "ip": ["*"]}]}`},
-		"group with tag":     {src: `{"groups": {"group:a": ["tag:prod"]}, "grants": [{"src": ["group:a"], "dst": ["*"], "ip": ["*"]}]}`},
-		"user in app grant":  {src: `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "app": {"example": [{"user": "alice@example.com"}]}}]}`},
-		"all rules removed":  {src: `{"ipsets": {"ipset:a": ["add 192.0.2.0/24"]}, "grants": [{"src": ["*"], "dst": ["ipset:a"], "ip": ["*"]}]}`},
-		"both users and src": {src: `{"acls": [{"action": "accept", "src": ["*"], "users": ["*"], "dst": ["*:*"]}]}`},
+		"unknown key":                     {src: `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "newThing": true}]}`},
+		"duplicate key":                   {src: `{"grants": [], "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
+		"null acls":                       {src: `{"acls": null}`},
+		"null grants":                     {src: `{"grants": null, "acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}]}`},
+		"null tagOwners":                  {src: `{"tagOwners": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
+		"null groups":                     {src: `{"groups": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
+		"null hosts":                      {src: `{"hosts": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
+		"null ssh":                        {src: `{"ssh": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
+		"null tests":                      {src: `{"tests": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
+		"null autoApprovers":              {src: `{"autoApprovers": null, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
+		"marker address":                  {src: `{"hosts": {"doc": "192.0.2.77"}, "grants": [{"src": ["doc"], "dst": ["*"], "ip": ["*"]}]}`},
+		"marker as /32":                   {src: `{"grants": [{"src": ["192.0.2.77/32"], "dst": ["*"], "ip": ["*"]}]}`},
+		"marker with a space":             {src: `{"grants": [{"src": [" 192.0.2.77"], "dst": ["*"], "ip": ["*"]}]}`},
+		"a space, then the marker's host": {src: `{"hosts": {"doc": "192.0.2.77"}, "grants": [{"src": [" doc"], "dst": ["*"], "ip": ["*"]}]}`},
+		"the marker's host, as host:doc":  {src: `{"hosts": {"doc": "192.0.2.77"}, "grants": [{"src": ["host:doc"], "dst": ["*"], "ip": ["*"]}]}`},
+		"disable ipv4":                    {src: `{"disableIPv4": true, "grants": []}`},
+		"default posture":                 {src: `{"postures": {"posture:a": ["node:os == 'linux'"]}, "defaultSrcPosture": ["posture:a"], "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`},
+		"autogroup member":                {src: `{"grants": [{"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]}]}`},
+		"autogroup self":                  {src: `{"grants": [{"src": ["*"], "dst": ["autogroup:self"], "ip": ["*"]}]}`},
+		"autogroup tagged":                {src: `{"grants": [{"src": ["autogroup:tagged"], "dst": ["*"], "ip": ["*"]}]}`},
+		"role autogroup":                  {src: `{"grants": [{"src": ["autogroup:admin"], "dst": ["tag:prod"], "ip": ["tcp:22"]}]}`},
+		"nested group":                    {src: `{"groups": {"group:a": ["group:b"], "group:b": ["alice@example.com"]}, "grants": [{"src": ["group:a"], "dst": ["*"], "ip": ["*"]}]}`},
+		"undefined group":                 {src: `{"grants": [{"src": ["group:nope"], "dst": ["*"], "ip": ["*"]}]}`},
+		"empty group":                     {src: `{"groups": {"group:a": []}, "grants": [{"src": ["group:a"], "dst": ["*"], "ip": ["*"]}]}`},
+		"group with tag":                  {src: `{"groups": {"group:a": ["tag:prod"]}, "grants": [{"src": ["group:a"], "dst": ["*"], "ip": ["*"]}]}`},
+		"user in app grant":               {src: `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "app": {"example": [{"user": "alice@example.com"}]}}]}`},
+		"all rules removed":               {src: `{"ipsets": {"ipset:a": ["add 192.0.2.0/24"]}, "grants": [{"src": ["*"], "dst": ["ipset:a"], "ip": ["*"]}]}`},
+		"both users and src":              {src: `{"acls": [{"action": "accept", "src": ["*"], "users": ["*"], "dst": ["*:*"]}]}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := lower(t, tc.src, tc.users...)
@@ -371,8 +374,8 @@ func TestLowerLeavesPortFormsAlone(t *testing.T) {
 	}
 }
 
-// A form they don't give refuses the run, where it's written (0055).
-func TestLowerRefusesUnreadablePorts(t *testing.T) {
+// A form they don't give refuses the run, where it's written (0055, 0063).
+func TestLowerRefusesUnreadableForms(t *testing.T) {
 	refused := func(src, at string) {
 		t.Helper()
 		l := lower(t, src)
@@ -390,6 +393,13 @@ func TestLowerRefusesUnreadablePorts(t *testing.T) {
 	// In the file's own spelling, and in a rule that's left out anyway.
 	refused(`{"ACLs": [{"Action": "accept", "Src": ["*"], "Dst": ["*:*", "*:0-90"]}]}`, "/ACLs/0/Dst/1")
 	refused(`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}, {"src": ["*"], "dst": ["ipset:a"], "ip": ["80,443"]}], "ipsets": {"ipset:a": ["add 192.0.2.0/24"]}}`, "/grants/1/ip/0")
+	// An ACL's action, which can only be accept. What's missing is said of the
+	// rule.
+	for _, action := range []string{`"drop"`, `"deny"`, `"check"`, `"Accept"`, `" accept"`, `""`, `null`} {
+		refused(`{"acls": [{"action": `+action+`, "src": ["*"], "dst": ["*:*"]}]}`, "/acls/0/action")
+	}
+	refused(`{"acls": [{"src": ["*"], "dst": ["*:*"]}]}`, "/acls/0")
+	refused(`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}], "ACLs": [{"Action": "drop", "Src": ["tag:a"], "Dst": ["tag:b:22"]}]}`, "/ACLs/0/Action")
 	// An ACL with no destination opens nothing, and has no port to read.
 	for _, acl := range []string{`{"action": "accept", "src": ["*"]}`, `{"action": "accept", "src": ["*"], "dst": []}`, `null`} {
 		if l := lower(t, `{"acls": [`+acl+`]}`); l.Refused() {

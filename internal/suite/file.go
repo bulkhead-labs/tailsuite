@@ -74,6 +74,10 @@ type Test struct {
 	// which Build fills in.
 	Protocols []string `json:"protocols,omitempty"`
 
+	// Unread is why nobody can say what a policy test asserts, or "". Build makes
+	// it UNKNOWN.
+	Unread string `json:"-"`
+
 	// Ports and Policy are the baseline pack's alone (0053): a list of ports,
 	// each pair and port a path, or a check that reads the policy file.
 	Ports  []int  `json:"ports,omitempty"`

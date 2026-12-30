@@ -66,7 +66,7 @@ const wildcardSource = "* or autogroup:danger-all as a source"
 // wildcardTitle says what came of the rules listed, in sentences of their own:
 // what the file says, what traffic showed, and what neither did.
 func wildcardTitle(rules []BaselineRule) string {
-	var found, leads, not, null, out []string
+	var found, leads, not, null, form, out []string
 	for _, r := range rules {
 		switch {
 		case r.Result == Finding:
@@ -81,6 +81,8 @@ func wildcardTitle(rules []BaselineRule) string {
 			found, leads = append(found, ruleTitle(r.Rule)), append(leads, listed(to))
 		case r.Cause == policy.CauseNull:
 			null = append(null, ruleTitle(r.Rule))
+		case r.Cause == policy.CauseForm:
+			form = append(form, ruleTitle(r.Rule))
 		default:
 			not = append(not, ruleTitle(r.Rule))
 		}
@@ -108,6 +110,13 @@ func wildcardTitle(rules []BaselineRule) string {
 		out = append(out, "Can't tell whether "+null[0]+" lets every device in: it has a null where a value belongs.")
 	default:
 		out = append(out, fmt.Sprintf("Can't tell whether %d rules let every device in, because each has a null where a value belongs: %s.", len(null), listed(null)))
+	}
+	switch len(form) {
+	case 0:
+	case 1:
+		out = append(out, "Can't tell whether "+form[0]+" lets every device in: part of it, or of what it names, is missing or isn't in a form Tailscale's docs give there.")
+	default:
+		out = append(out, fmt.Sprintf("Can't tell whether %d rules let every device in, because part of each, or of what it names, is missing or isn't in a form Tailscale's docs give there: %s.", len(form), listed(form)))
 	}
 	return strings.Join(out, " ")
 }
@@ -147,6 +156,8 @@ func unreadable(cause string) string {
 		return "the policy file has a key written twice."
 	case policy.CauseNull:
 		return "the policy file has a null where a value belongs."
+	case policy.CauseForm:
+		return "a nodeAttrs entry could, and its attribute or its target is missing or isn't in a form Tailscale's docs give there."
 	}
 	return "tailsuite couldn't read the policy file."
 }

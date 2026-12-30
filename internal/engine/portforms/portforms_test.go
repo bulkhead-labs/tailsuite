@@ -31,7 +31,7 @@ func TestTheReaderAgreesWithTheTable(t *testing.T) {
 	for _, c := range Cases() {
 		rows[c.Row] = true
 		f := parse(t, Policy([]Case{c}))
-		if bad := f.UnreadablePorts(); len(bad) != 0 {
+		if bad := f.UnreadableForms(); len(bad) != 0 {
 			t.Errorf("%s: unreadable: %v", c.Name(), bad)
 		}
 		var read []policy.Ports
@@ -80,7 +80,7 @@ func TestTheReaderAgreesWithTheTable(t *testing.T) {
 
 func TestBadRulesAreUnreadable(t *testing.T) {
 	for _, b := range BadRules() {
-		bad := parse(t, b.Policy()).UnreadablePorts()
+		bad := parse(t, b.Policy()).UnreadableForms()
 		if want := "/" + b.Section + "/0" + b.At; len(bad) != 1 || bad[0].Pointer != want || bad[0].Reason == "" {
 			t.Errorf("%s {%s}: %+v, want one at %s", b.Section, b.Fields, bad, want)
 		}

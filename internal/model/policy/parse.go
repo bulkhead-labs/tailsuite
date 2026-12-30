@@ -30,6 +30,9 @@ type File struct {
 	// canon maps each place the typed copy understood, as a pointer in its
 	// own spelling, to the same place in the file's spelling.
 	canon map[string]string
+	// groups and ipsets are the ones the policy defines, each with whether all it
+	// stands for is in a form Tailscale's docs give (0063).
+	groups, ipsets map[string]bool
 }
 
 // UnknownKey is a key in the file the typed copy didn't take in.
@@ -86,6 +89,7 @@ func Parse(raw []byte) (*File, error) {
 		return nil, err
 	}
 	f.walk(&f.tree, understood, "", "", true)
+	f.readNames()
 	return f, nil
 }
 

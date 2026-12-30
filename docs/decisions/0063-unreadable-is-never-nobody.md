@@ -46,7 +46,7 @@ hides what that one opens nor adds to it.
   every device, so its answer stays.
   - **What a name stands for is read too**: a host's address, a group's members
     and an IP set's entries. A name nothing defines can't be told, nor can one
-    such as `*` that `hosts` define as well.
+    such as `*` that `hosts` define as well. Each group and IP set is read once.
   - **An ACL is allow-all by the ports of `*` alone.** Each of its destinations
     has its own, so `*:22` beside every port of a name nobody can read is
     `unclear`.

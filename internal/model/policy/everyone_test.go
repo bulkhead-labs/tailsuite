@@ -1,6 +1,11 @@
 package policy
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
 
 // A name in a form Tailscale's docs give for one side of a rule is never "may
 // be every device" there, so a valid policy keeps its answers. Any other text
@@ -72,5 +77,40 @@ func TestEveryone(t *testing.T) {
 	// None given isn't the same as an empty list, which is nobody.
 	if none, empty := f.everySource(either(nil, nil)), f.everySource(either([]string{}, nil)); none != mayBeEveryone || empty != notEveryone {
 		t.Errorf("no sources: %v; an empty list: %v", none, empty)
+	}
+}
+
+// Each IP set is read once, however many others name it: here each names the
+// next one twice, a hundred deep. The time limit is so that this test can only
+// fail, and never hang.
+func TestNestedIPSetsAreReadOnce(t *testing.T) {
+	const deep = 100
+	nested := func(last string) string {
+		var sets, rules strings.Builder
+		for i := range deep {
+			fmt.Fprintf(&sets, `"ipset:%d": ["ipset:%d", "remove ipset:%d"], `, i, i+1, i+1)
+			fmt.Fprintf(&rules, `{"src": ["ipset:%d"], "dst": ["*"], "ip": ["*"]}, `, i)
+		}
+		return fmt.Sprintf(`{"ipsets": {%s"ipset:%d": [%q]}, "grants": [%s]}`, sets.String(), deep, last, rules.String())
+	}
+	for last, want := range map[string]AllowAllState{"192.0.2.0/24": AllowAllNotFound, "*": AllowAllUnclear, "ipset:0": AllowAllUnclear} {
+		got := make(chan AllowAllState, 1)
+		go func() {
+			f, err := Parse([]byte(nested(last)))
+			if err != nil {
+				t.Error(err)
+				got <- ""
+				return
+			}
+			got <- f.AllowAll().State
+		}()
+		select {
+		case state := <-got:
+			if state != want {
+				t.Errorf("ending in %s: %s, want %s", last, state, want)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("ending in %s: still reading after 20 seconds", last)
+		}
 	}
 }

@@ -104,39 +104,51 @@ func (f *File) documented(v string) bool {
 	case Address:
 		return plainAddress(v)
 	case Group:
-		// "Each group member is specified by their full email address."
-		members := f.Policy.Groups[v]
-		return members != nil && !slices.ContainsFunc(members, func(m string) bool { return !OneWayLogin(m) })
+		return f.groups[v]
 	case IPSet:
-		return f.documentedIPSet(v, nil)
+		return f.ipsets[v]
 	}
 	return false // an autogroup not listed above, or a name nothing defines
 }
 
-// documentedIPSet says whether an IP set is defined, with every entry in a form
-// the docs give, last validated 2025-10-29 and checked 2026-12-29: add, remove
-// or neither, then an address, a prefix, a first-last range, host:name,
-// autogroup:internet or another IP set. within are the sets it's in, which it
-// can't have in it.
-// https://tailscale.com/docs/features/tailnet-policy-file/ip-sets
-func (f *File) documentedIPSet(name string, within []string) bool {
-	entries := f.Policy.IPSets[name]
-	if entries == nil || slices.Contains(within, name) {
-		return false
+// readNames reads what each group and each IP set stands for, once, however many
+// rules and sets name it.
+func (f *File) readNames() {
+	f.groups, f.ipsets = map[string]bool{}, map[string]bool{}
+	for name, members := range f.Policy.Groups {
+		// "Each group member is specified by their full email address."
+		f.groups[name] = members != nil && !slices.ContainsFunc(members, func(m string) bool { return !OneWayLogin(m) })
 	}
-	return !slices.ContainsFunc(entries, func(e string) bool {
+	for name := range f.Policy.IPSets {
+		f.readIPSet(name)
+	}
+}
+
+// readIPSet says whether an IP set is defined, with every entry in a form the
+// docs give, last validated 2025-10-29 and checked 2026-12-29: add, remove or
+// neither, then an address, a prefix, a first-last range, host:name,
+// autogroup:internet or another IP set, which can't have this one in it.
+// https://tailscale.com/docs/features/tailnet-policy-file/ip-sets
+func (f *File) readIPSet(name string) bool {
+	if documented, read := f.ipsets[name]; read {
+		return documented
+	}
+	f.ipsets[name] = false // so that a set with itself in it isn't
+	entries := f.Policy.IPSets[name]
+	f.ipsets[name] = entries != nil && !slices.ContainsFunc(entries, func(e string) bool {
 		target, add := strings.CutPrefix(e, "add ")
 		if !add {
 			target = strings.TrimPrefix(e, "remove ")
 		}
 		switch {
 		case strings.HasPrefix(target, "ipset:"):
-			return !f.documentedIPSet(target, append(slices.Clone(within), name))
+			return !f.readIPSet(target)
 		case strings.HasPrefix(target, "host:"):
 			return !f.documented(target)
 		}
 		return target != "autogroup:internet" && (!isAddress(target) || strings.Contains(target, "%"))
 	})
+	return f.ipsets[name]
 }
 
 // plainAddress says whether a rule's or a host's address is in a form the docs

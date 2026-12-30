@@ -112,8 +112,9 @@ func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr i
 		}
 	}()
 	var warnings []string
+	say := func(w string) { _, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", runner.OneLine(w)) }
 	warn := func(w string) {
-		_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", runner.OneLine(w))
+		say(w)
 		warnings = append(warnings, w)
 	}
 	for _, w := range b.Warnings {
@@ -153,6 +154,9 @@ func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr i
 		return nil, err
 	}
 	d.Base = runner.DiffBase{Ref: b.Ref, Commit: b.Commit}
+	for _, w := range d.Warnings { // the comparison's own
+		say(w)
+	}
 	d.Warnings = append(d.Warnings, warnings...)
 	return d, nil
 }

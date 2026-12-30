@@ -468,6 +468,23 @@ func TestDiffStops(t *testing.T) {
 	}
 }
 
+// A diff that can't see who logs in says so to whoever runs it, and in its JSON
+// (#221).
+func TestDiffWarnsThatLoginsArentCompared(t *testing.T) {
+	const says = "SSH logins aren't compared yet (#173): only who reaches port 22 is."
+	dir := committed(t, "wide-open", nil)
+	rewrite(t, filepath.Join(dir, project.LabFile), "  db:\n", "  db:\n    ssh: true\n")
+	f := &fakeLabs{t: t}
+	code, out, errOut := f.diff(t.Context(), dir, "--base", "HEAD", "--json")
+	var d runner.Diff
+	if err := json.Unmarshal([]byte(out), &d); err != nil || code != 0 {
+		t.Fatalf("exit %d, %v\n%s\n%s", code, err, out, errOut)
+	}
+	if strings.Count(errOut, "tailsuite: warning: "+says+"\n") != 1 || !slices.Equal(d.Warnings, []string{says}) {
+		t.Errorf("warnings %q\n%s", d.Warnings, errOut)
+	}
+}
+
 // A lab that didn't check its paths makes no diff, and what a lab warns of
 // says which one.
 func TestDiffPassesOnWhatALabSays(t *testing.T) {

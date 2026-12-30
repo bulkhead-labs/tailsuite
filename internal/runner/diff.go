@@ -29,7 +29,7 @@ const (
 	// both, couldn't prove it either way.
 	ChangeNotCompared Change = "not-compared"
 	// ChangeOnlyBase and ChangeOnlyNow: one version doesn't have the path,
-	// for want of a device or of a listen: entry. Nobody checked it there,
+	// for want of a device or of what listens there. Nobody checked it there,
 	// so it neither opens nor closes.
 	ChangeOnlyBase Change = "only-base"
 	ChangeOnlyNow  Change = "only-now"
@@ -84,14 +84,15 @@ type DiffDevices struct {
 	OnlyNow  []string `json:"onlyNow"`
 }
 
-// DiffPorts are the listen: entries only one version has, those of a device
+// DiffPorts are the declared ports only one version has, those of a device
 // it alone has included.
 type DiffPorts struct {
 	OnlyBase []DiffPort `json:"onlyBase"`
 	OnlyNow  []DiffPort `json:"onlyNow"`
 }
 
-// DiffPort is one listen: entry, by what a rule allows.
+// DiffPort is one declared port, by what a rule allows: a listen: entry, or a
+// device's SSH server.
 type DiffPort struct {
 	Device   string `json:"device"`
 	Protocol string `json:"protocol"`
@@ -186,6 +187,9 @@ func NewDiff(base, now DiffSide) (*Diff, error) {
 	d.Devices = DiffDevices{OnlyBase: devicesOnlyIn(base.Lab, now.Lab), OnlyNow: devicesOnlyIn(now.Lab, base.Lab)}
 	d.Ports = DiffPorts{OnlyBase: portsOnlyIn(base.Lab, now.Lab), OnlyNow: portsOnlyIn(now.Lab, base.Lab)}
 	d.Title = d.title()
+	if hasSSHServer(base.Lab) || hasSSHServer(now.Lab) {
+		d.Warnings = append(d.Warnings, loginsNotCompared)
+	}
 	return d, nil
 }
 
@@ -227,7 +231,7 @@ func portsOnlyIn(a, b project.Lab) []DiffPort {
 	in := func(lab project.Lab) map[DiffPort]bool {
 		out := map[DiffPort]bool{}
 		for name, d := range lab.Devices {
-			for _, l := range d.Listen {
+			for _, l := range d.Listeners() {
 				out[DiffPort{Device: name, Protocol: l.Transport(), Port: l.Port}] = true
 			}
 		}

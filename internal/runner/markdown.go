@@ -5,6 +5,7 @@ import (
 	"html"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -132,8 +133,13 @@ func WriteDiffMarkdown(w io.Writer, d *Diff) error {
 	if hexID.MatchString(d.Base.Commit) {
 		head += "\nCompared with commit " + d.Base.Commit[:12] + ".\n"
 	}
-	return writePage(w, head, text.String(),
-		"Only the devices and the `listen:` ports in `lab.yaml` are checked. A change that opens any other port isn't seen here.\n")
+	foot := "Only the devices and the `listen:` ports in `lab.yaml` are checked. A change that opens any other port isn't seen here."
+	if slices.Contains(d.Warnings, loginsNotCompared) {
+		// The page has no other place for a warning, and its reader decides
+		// whether the change is let in.
+		foot = "Only the devices in `lab.yaml`, with their `listen:` ports and SSH servers, are checked. A change that opens any other port isn't seen here. " + loginsNotCompared
+	}
+	return writePage(w, head, text.String(), foot+"\n")
 }
 
 // writePage puts text in a <pre> between two pieces of Markdown. A page that

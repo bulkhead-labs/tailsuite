@@ -180,6 +180,11 @@ func swap(who string) string {
 	return Policy[:at] + `"ssh": [{"action": "accept", "src": ["` + who + `"], "dst": ["tag:prod"], "users": ["root"]}],` + "\n}"
 }
 
+// Policies are all that the lab runs under, each as a user would write it.
+func Policies() []string { return []string{Policy, swap(alice), swap(bob), swap("")} }
+
+const alice, bob = "alice@example.com", "bob@example.com"
+
 // swaps is how often who may log in changes, before nobody may.
 const swaps = 4
 
@@ -189,7 +194,7 @@ const swaps = 4
 // rule must go with it.
 func (c *Checker) Changes(ctx context.Context, t *testing.T, apply func(ctx context.Context, policy string) error) {
 	t.Helper()
-	owners := map[string]string{"laptop": "alice@example.com", "phone": "bob@example.com"}
+	owners := map[string]string{"laptop": alice, "phone": bob}
 	turns := []string{"phone", "laptop"}
 	old := 0
 	for i := range swaps + 1 {

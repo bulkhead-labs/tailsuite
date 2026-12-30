@@ -21,7 +21,7 @@ const Policy = `// Synthetic.
 		{"src": ["alice@example.com"], "dst": ["alice@example.com"], "ip": ["tcp:22"]},
 	],
 	"ssh": [
-		{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod", "tag:db"], "users": ["root"]},
+		{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod", "tag:db"], "users": ["root"], "acceptEnv": ["GIT_*"]},
 		{"action": "accept", "src": ["bob@example.com"], "dst": ["tag:prod"], "users": ["autogroup:nonroot"]},
 		{"action": "accept", "src": ["bob@example.com"], "dst": ["tag:db"], "users": ["root"]},
 		{"action": "accept", "src": ["tag:prod"], "dst": ["tag:db"], "users": ["root"]},

@@ -114,8 +114,10 @@ func Forms() []Form {
 		saved("a user to a tag", rule(), "", ""),
 		saved("a user to their own device", rule("dst", `["alice@example.com"]`), "", ""),
 		saved("a group", rule("src", `["group:eng"]`), "", ""),
+		saved("two users", rule("src", `["alice@example.com", "bob@example.com"]`), "", ""),
 		saved("a tag to a tag", rule("src", `["tag:prod"]`, "dst", `["tag:db"]`), "", ""),
 		saved("two tags", rule("dst", `["tag:prod", "tag:db"]`), "", ""),
+		saved("an account by its name", rule("users", `["ubuntu"]`), "", ""),
 		saved("any account but root", rule("users", `["autogroup:nonroot"]`), "", ""),
 		saved("an account with a space", rule("users", `[" root"]`), "", ""),
 		saved("an account with a tab", rule("users", `["\troot"]`), "", ""),
@@ -150,6 +152,7 @@ func Forms() []Form {
 
 		// What nobody has asked its API about. No engine is given one it might
 		// not take.
+		unknown("a tag to itself", rule("src", `["tag:prod"]`, "dst", `["tag:prod"]`), "", ""),
 		unknown("a recorder", rule("recorder", `["tag:db"]`, "enforceRecorder", `true`), "", ""),
 		unknown("a posture", rule("srcPosture", `["posture:mac"]`), "", ""),
 		unknown("a posture and every member", rule("src", `["autogroup:member"]`, "srcPosture", `["posture:mac"]`), "", member),

@@ -126,8 +126,8 @@ ip route replace throw 100.64.0.0/10 metric 4096
 
 ## Evidence
 
-Measured 2026-12-30 with made-up ranges, on Docker 26.1.5. The tests named here run
-in CI too, on every pull request.
+Measured 2026-12-30 with made-up ranges, on Docker 26.1.5. The tests named here pass
+on 28.0.4 too, in CI, which runs them on every pull request.
 
 - **The network** (`TestALANOfItsOwn`): the computer has no address and no route in the
   range, and has both for a network with a way out, so the test can tell. A machine

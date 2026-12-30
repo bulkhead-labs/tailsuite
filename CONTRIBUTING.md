@@ -71,10 +71,11 @@ a lab. `go generate ./... && go build ./cmd/tailsuite` embeds it, as
 
 Tests that need Docker sit behind the `integration` build tag. They create
 containers and networks named `tailsuite-<run>-…` on internal networks,
-and remove them. The agent's tests also build it for Linux with your Go:
+and remove them. The agent's tests also build it for Linux with your Go. Some
+tests list every lab on the Docker engine, so run one package at a time (`-p 1`):
 
 ```
-go test -tags integration ./...
+go test -p 1 -tags integration ./...
 ```
 
 ## Never commit

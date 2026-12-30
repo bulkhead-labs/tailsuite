@@ -3,11 +3,14 @@ package docker
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/moby/moby/api/types/network"
@@ -90,7 +93,23 @@ func TestRangeClashes(t *testing.T) {
 // rest.
 func engineAnswers(t *testing.T, answers map[string]string) *client.Client {
 	t.Helper()
+	cli, _ := engineRecords(t, answers)
+	return cli
+}
+
+// engineRecords is engineAnswers, and gives what the engine was asked to change
+// since it last did: a line for each, with its JSON.
+func engineRecords(t *testing.T, answers map[string]string) (*client.Client, func() string) {
+	t.Helper()
+	var mu sync.Mutex
+	var asked strings.Builder
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			body, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			fmt.Fprintf(&asked, "%s %s %s\n", r.Method, r.URL, strings.TrimSpace(string(body)))
+			mu.Unlock()
+		}
 		for path, body := range answers {
 			if strings.HasSuffix(r.URL.Path, path) {
 				w.Header().Set("Content-Type", "application/json")
@@ -106,7 +125,12 @@ func engineAnswers(t *testing.T, answers map[string]string) *client.Client {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cli.Close() })
-	return cli
+	return cli, func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		defer asked.Reset()
+		return asked.String()
+	}
 }
 
 func TestCheckRanges(t *testing.T) {

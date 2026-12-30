@@ -243,7 +243,8 @@ records are [0003](decisions/0003-docker-one-container-per-node.md),
   ([0068](decisions/0068-a-lan-in-the-lab.md)). It's internal, and the host isn't on it
   at all (Docker's `macvlan` driver, without a parent), so nothing but the LAN's own
   nodes can answer or take a packet there. The same goes for the lab's own network
-  beside it, if that's internal. Its machines have the addresses `lab.yaml` gives
+  beside it, if that's internal. No node of such a lab answers for another's address,
+  whatever the host's `proxy_arp` is. Its machines have the addresses `lab.yaml` gives
   them, and no capability. Podman can't hold one. **No command makes one yet.**
 
 - Docker Engines whose internal networks leak DNS (CVE-2024-29018) are

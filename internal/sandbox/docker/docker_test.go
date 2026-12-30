@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/api/types/system"
 	"github.com/moby/moby/client"
 
@@ -29,7 +30,7 @@ func TestCreateOptionsTailnetNode(t *testing.T) {
 		Env:      map[string]string{"TS_STATE_DIR": "/var/lib/tailscale"},
 		Cmd:      []string{"tailscaled"},
 	}
-	opts := createOptions("0a1b2c3d", spec)
+	opts := createOptions("0a1b2c3d", spec, proxyARPAsItIs)
 
 	if opts.Name != "tailsuite-0a1b2c3d-laptop" {
 		t.Errorf("Name = %q", opts.Name)
@@ -83,7 +84,7 @@ func TestCreateOptionsService(t *testing.T) {
 		Image:    image,
 		Networks: []sandbox.Network{{Name: "lan", ID: "net-lan"}},
 		Memory:   256 << 20,
-	})
+	}, proxyARPAsItIs)
 	if len(opts.HostConfig.CapAdd) != 0 || len(opts.HostConfig.Devices) != 0 {
 		t.Errorf("a service got %q and %+v", opts.HostConfig.CapAdd, opts.HostConfig.Devices)
 	}
@@ -105,7 +106,7 @@ func TestRouterOptions(t *testing.T) {
 	router.Forward = true
 	router.Networks = []sandbox.Network{office, tailnet}
 	router.Addrs = map[string]netip.Addr{"lan-office": at}
-	plain, opts := createOptions("0a1b2c3d", device), createOptions("0a1b2c3d", router)
+	plain, opts := createOptions("0a1b2c3d", device, proxyARPAsItIs), createOptions("0a1b2c3d", router, proxyARPAsItIs)
 
 	if !maps.Equal(opts.HostConfig.Sysctls, map[string]string{"net.ipv4.ip_forward": "1"}) || plain.HostConfig.Sysctls != nil {
 		t.Errorf("Sysctls = %v, and %v for a device that isn't a router", opts.HostConfig.Sysctls, plain.HostConfig.Sysctls)
@@ -117,7 +118,7 @@ func TestRouterOptions(t *testing.T) {
 	if ep := opts.NetworkingConfig.EndpointsConfig["net-office"]; ep == nil || ep.IPAMConfig == nil || ep.IPAMConfig.IPv4Address != at {
 		t.Errorf("the router's address on the LAN: %+v", ep)
 	}
-	if ep := endpoint(router, tailnet); ep.IPAMConfig != nil {
+	if ep := endpoint(router, tailnet, proxyARPAsItIs); ep.IPAMConfig != nil {
 		t.Errorf("an address nobody asked for on the tailnet network: %+v", ep.IPAMConfig)
 	}
 }
@@ -129,7 +130,7 @@ func TestMachineOptions(t *testing.T) {
 	at := netip.MustParseAddr("10.20.0.15")
 	opts := createOptions("0a1b2c3d", sandbox.NodeSpec{
 		Name: "printer", Role: sandbox.RoleMachine, Image: image, Networks: []sandbox.Network{office}, Addrs: map[string]netip.Addr{"lan-office": at},
-	})
+	}, proxyARPAsItIs)
 	h := opts.HostConfig
 	if len(h.CapAdd) != 0 || !slices.Equal(h.CapDrop, []string{"ALL"}) || len(h.Devices) != 0 || h.Privileged || len(h.Sysctls) != 0 {
 		t.Errorf("CapAdd %q, CapDrop %q, devices %+v, privileged %v, sysctls %v", h.CapAdd, h.CapDrop, h.Devices, h.Privileged, h.Sysctls)
@@ -139,6 +140,46 @@ func TestMachineOptions(t *testing.T) {
 	}
 	if opts.Config.Labels[sandbox.LabelRole] != "machine" {
 		t.Errorf("labels = %v", opts.Config.Labels)
+	}
+}
+
+// In a run with a LAN, no node answers for another's address, whatever the host's
+// settings are, on each of its interfaces. How that's said depends on the engine.
+func TestProxyARPIsOff(t *testing.T) {
+	const all, byDefault = "net.ipv4.conf.all.proxy_arp", "net.ipv4.conf.default.proxy_arp"
+	office, tailnet := sandbox.Network{Name: "lan-office", ID: "net-office"}, sandbox.Network{Name: "tailnet", ID: "net-tailnet"}
+	for _, role := range []sandbox.Role{sandbox.RoleTailnetNode, sandbox.RoleService, sandbox.RoleMachine} {
+		spec := sandbox.NodeSpec{Name: "node", Role: role, Image: image, Networks: []sandbox.Network{tailnet, office}, Forward: role == sandbox.RoleTailnetNode}
+		for arp, tc := range map[proxyARP]struct {
+			sysctls map[string]string
+			driver  map[string]string
+		}{
+			proxyARPAsItIs:        {map[string]string{}, nil},
+			proxyARPOffByName:     {map[string]string{all: "0", byDefault: "0", "net.ipv4.conf.eth0.proxy_arp": "0", "net.ipv4.conf.eth1.proxy_arp": "0"}, nil},
+			proxyARPOffByEndpoint: {map[string]string{all: "0", byDefault: "0"}, map[string]string{"com.docker.network.endpoint.sysctls": "net.ipv4.conf.IFNAME.proxy_arp=0"}},
+		} {
+			if spec.Forward {
+				tc.sysctls["net.ipv4.ip_forward"] = "1"
+			}
+			opts := createOptions("0a1b2c3d", spec, arp)
+			if got := opts.HostConfig.Sysctls; !maps.Equal(got, tc.sysctls) {
+				t.Errorf("%s, %d: sysctls %v, want %v", role, arp, got, tc.sysctls)
+			}
+			for _, ep := range []*network.EndpointSettings{opts.NetworkingConfig.EndpointsConfig["net-tailnet"], endpoint(spec, office, arp)} {
+				if !reflect.DeepEqual(ep, &network.EndpointSettings{Aliases: []string{"node"}, DriverOpts: tc.driver}) {
+					t.Errorf("%s, %d: endpoint %+v", role, arp, ep)
+				}
+			}
+		}
+	}
+}
+
+func TestSupportsEndpointSysctls(t *testing.T) {
+	// Docker 23.0, 26.1, 27.0, 28.0, and one that doesn't say.
+	for api, want := range map[string]bool{"1.42": false, "1.45": false, "1.46": true, "1.48": true, "2.0": true, "": false} {
+		if got := supportsEndpointSysctls(client.ServerVersionResult{APIVersion: api}); got != want {
+			t.Errorf("API %q: %v", api, got)
+		}
 	}
 }
 

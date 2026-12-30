@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -40,6 +41,20 @@ func inspect(t *testing.T, sb *Sandbox, n sandbox.Node) *container.HostConfig {
 		t.Fatal(err)
 	}
 	return got.Container.HostConfig
+}
+
+// proxyARPs are a node's settings for answering in another's place, one for each
+// interface, and those for all of them and for new ones.
+const proxyARPs = "cd /proc/sys/net/ipv4/conf && grep . */proxy_arp"
+
+// allProxyARPs is what proxyARPs gives where each has this value, on a node
+// with this many networks.
+func allProxyARPs(value string, networks int) string {
+	want := []string{"all/proxy_arp:" + value, "default/proxy_arp:" + value}
+	for i := range networks {
+		want = append(want, "eth"+strconv.Itoa(i)+"/proxy_arp:"+value)
+	}
+	return strings.Join(want, "\n")
 }
 
 // hostAddrs are this computer's IPv4 addresses.
@@ -201,8 +216,54 @@ func TestALANOfItsOwn(t *testing.T) {
 			}
 			// It's on the LAN, and finds the machine there.
 			shell(t, sb, router, "ping -c 1 -W 2 "+first.String())
+			// Neither answers in another's place, on any of its interfaces.
+			for n, networks := range map[*sandbox.Node]int{&router: 2, &plain: 1, &machine: 1} {
+				if got := withoutLo(shell(t, sb, *n, proxyARPs)); got != allProxyARPs("0", networks) {
+					t.Errorf("%s: %s", n.Name, got)
+				}
+			}
 		})
 	}
+
+	// They're 0 on most computers anyway. So the control is a node whose every
+	// such option says 1: they reach each of its interfaces, on this Docker.
+	t.Run("proxy ARP is set on each interface", func(t *testing.T) {
+		arp := proxyARPOffByName
+		if sb.endpointSysctls {
+			arp = proxyARPOffByEndpoint
+		}
+		spec := sandbox.NodeSpec{Name: "control", Role: sandbox.RoleService, Image: tailscaleImage, Networks: []sandbox.Network{out[0], lan}, Addrs: at(netip.MustParseAddr("10.22.0.20")), Entrypoint: idle}
+		opts := createOptions(sb.runID, spec, arp)
+		for k := range opts.HostConfig.Sysctls {
+			opts.HostConfig.Sysctls[k] = "1"
+		}
+		second := endpoint(spec, lan, arp)
+		for _, ep := range []*network.EndpointSettings{opts.NetworkingConfig.EndpointsConfig[out[0].ID], second} {
+			for k, v := range ep.DriverOpts {
+				ep.DriverOpts[k] = strings.Replace(v, "=0", "=1", 1)
+			}
+		}
+		made, err := sb.cli.ContainerCreate(ctx, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sb.cli.NetworkConnect(ctx, lan.ID, client.NetworkConnectOptions{Container: made.ID, EndpointConfig: second}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sb.cli.ContainerStart(ctx, made.ID, client.ContainerStartOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		control := sandbox.Node{Name: "control", ID: made.ID}
+		sb.nodes["control"] = control
+		if got := withoutLo(shell(t, sb, control, proxyARPs)); got != allProxyARPs("1", 2) {
+			t.Errorf("set to 1, they are %s", got)
+		}
+	})
+}
+
+// withoutLo takes the loopback's own line out: nobody else is there.
+func withoutLo(settings string) string {
+	return strings.Join(slices.DeleteFunc(strings.Split(settings, "\n"), func(l string) bool { return strings.HasPrefix(l, "lo/") }), "\n")
 }
 
 // This computer is on the LAN's range, and has a machine's very own address. The

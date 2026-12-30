@@ -132,7 +132,8 @@ type Sandbox interface {
 
   **Amended by [0068](0068-a-lan-in-the-lab.md):** a machine on a LAN has neither, nor any
   capability Docker gives by default. A subnet router also gets the setting
-  `net.ipv4.ip_forward`, of its own network namespace.
+  `net.ipv4.ip_forward`, of its own network namespace. In a run with a LAN, every node
+  has `proxy_arp` at 0 there.
 
 - **Refused before anything is created:** a tailnet node whose
   configuration asks for userspace networking.

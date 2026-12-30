@@ -358,6 +358,10 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 	// The computer is on none of the lab's networks, its own included, so it
 	// takes nothing that's sent to a node that's gone (0068).
 	for _, n := range slices.Concat(sb.devices, sb.lans.Machines()) {
+		// Nor does a node take what's another's, whatever the computer's settings.
+		if out, err := sb.exec(ctx, n, "cat /proc/sys/net/ipv4/conf/*/proxy_arp | sort -u"); err != nil || out != "0\n" {
+			t.Errorf("%s may answer for another's address: %q, %v", n.Name, out, err)
+		}
 		for name, a := range n.Addrs {
 			out, err := sb.exec(ctx, n, `ip -d link show "$(ip -o -4 addr show to `+a.String()+` | awk '{print $2}')"`)
 			if err != nil || !strings.Contains(out, " macvlan mode bridge ") {

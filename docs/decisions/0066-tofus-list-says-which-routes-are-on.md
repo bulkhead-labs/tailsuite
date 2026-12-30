@@ -105,6 +105,9 @@ for that device.** Nothing else turns one on in the lab.
   it builds, so a project with an older copy would be REFUSED otherwise. A test
   holds the released files' hashes.
 - **Routes beside a module that ignores them are REFUSED**, and the message says to
+- **The Tailscale engine applies them too**, to its throwaway tailnet, also a route
+  that the lab's device doesn't advertise. Tailscale's API takes a route before
+  it's advertised, and it then leads nowhere (Evidence).
   run `tailsuite upgrade tofu`.
 - **In production the client that runs OpenTofu also needs the `devices:routes`
   scope.**
@@ -217,3 +220,8 @@ with a LAN, and only for one:
   [#44](https://github.com/bulkhead-labs/tailsuite/issues/44).
 - The Tailscale engine still refuses a run for an approver its copy can't carry,
   such as `autogroup:admin`. The third part of #171 changes that.
+- **A route that isn't advertised yet** (read 2026-12-30). Tailscale's
+  [API reference](https://tailscale.com/api#tag/devices/POST/device/{deviceId}/routes)
+  and the provider's page on `tailscale_device_subnet_routes` (0.29.2) both say that
+  routes can be enabled before they're advertised, and "are not available for routing
+  until the device in question" advertises them. No run has tried it.

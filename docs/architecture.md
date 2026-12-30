@@ -499,13 +499,13 @@ What follows from that:
   where no rule does, and for a ping the filter check counts every rule.
 - **A stray or rejected ping is an `error`**, never a `timeout`: something
   came back, so it wasn't silence.
-- **A probe goes through `tailscale0` or isn't sent.** `no_route` means the
-  node had no route there, so nothing left it.
 - **One end sends first.** Two devices that both start the tunnel between them
   can block it for longer than a probe lasts. So when no probe has gone between
   them for 30 s, one goes, and what goes the other way waits until it's over, or
   for 1 s ([0062](decisions/0062-one-end-sends-first.md)). It's only an order: no
-  probe is added or repeated, and nothing above changes.
+  probe is added or repeated, and what proves a path is the same.
+- **A probe goes through `tailscale0` or isn't sent.** `no_route` means the
+  node had no route there, so nothing left it.
 
 In the JSON, a half says its `protocol`, the `probe` it was sent (absent when
 nothing was), what it `saw`, and its `outcome`. A policy test's UDP half that

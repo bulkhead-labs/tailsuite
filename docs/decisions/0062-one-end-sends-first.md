@@ -55,7 +55,9 @@ five minutes.
   control that's lost proves nothing.
 - **A first probe that wasn't sent doesn't count.** When it ended in an error,
   such as no route or a phase that ran out of time, nothing may have left the
-  node. The next probe between the two then has a head start again.
+  node. The next probe to ask for its turn then has a head start again. One that
+  was already waiting goes without one, so the two can still collide (see
+  [Given up](#given-up)).
 - **A probe whose phase is over is never sent.** Its wait ends with the phase, and
   it would have gone before its turn. Until now the client could still send such a
   probe, though nobody waited for the answer.
@@ -140,6 +142,11 @@ has the details.
 
 - **Two runs at once on one lab can still collide,** and read UNKNOWN. They share
   no memory.
+- **A first probe that couldn't be sent leaves a gap.** The probe that was waiting
+  for it goes at once, and so does the next one the other way, so both can read
+  UNKNOWN. No route doesn't lead there, because the next probe from that device
+  has none either. It takes a fault in the node that passes, such as a socket
+  that couldn't be opened. Seen only in fake time, in the review of #212.
 - **The 1 s is a judgement.** A handshake that takes longer can still collide,
   and the path is UNKNOWN as before.
 - **The Tailscale engine hasn't run it.** It's the same code, but a handshake

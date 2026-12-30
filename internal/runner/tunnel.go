@@ -34,9 +34,10 @@ type tunnel struct {
 // or for headStart. By then the tunnel is up, whether or not the policy let the
 // probe in. What goes the same way shares its handshake, and never waits.
 //
-// A first probe that wasn't sent brought nothing up, so the next one has a head
-// start again. That's what keeps a phase that ran out of time from telling the
-// next one that a tunnel is up.
+// A first probe that wasn't sent brought nothing up, so the next one to ask has a
+// head start again. That's what keeps a phase that ran out of time from telling
+// the next one that a tunnel is up. One that was already waiting has none, and
+// can still collide.
 //
 // It's only an order. No probe is added or repeated, and what proves a path is
 // the same (0062). When what it remembers is wrong, two devices may send at

@@ -5,6 +5,7 @@ package tailscale
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -18,7 +19,10 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/sshlogins"
+	"github.com/bulkhead-labs/tailsuite/internal/project"
+	"github.com/bulkhead-labs/tailsuite/internal/runner"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
+	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
 // SSH logins under the Tailscale engine's own copy of a policy, with its own
@@ -62,24 +66,30 @@ func (s *sshSteps) run(ctx context.Context, t *testing.T) {
 		c.Changes(ctx, t, s.apply)
 		c.Servers(ctx, t)
 	})
-	step("TestTheMarkersArrive", func(t *testing.T) { s.theMarkersArrive(ctx, t) })
+	p := loginsProject(t)
+	low, err := Lower(p.Tailnet)
+	if err := errors.Join(err, low.Err()); err != nil {
+		t.Fatal(err)
+	}
+	step("TestTheMarkersArrive", func(t *testing.T) { s.theMarkersArrive(ctx, t, low.Policy) })
+	step("TestTheSuite", func(t *testing.T) { s.theSuite(ctx, t, p, low) })
 }
 
 // apply sets the engine's copy of a policy with new markers, as Start does, and
 // waits for it.
 func (s *sshSteps) apply(ctx context.Context, src string) error {
-	port, err := s.set(ctx, src)
+	low, err := sshCopy(src)
+	if err != nil {
+		return err
+	}
+	port, err := s.set(ctx, low.Policy)
 	if err != nil {
 		return err
 	}
 	return s.lab.WaitReady(ctx, port)
 }
 
-func (s *sshSteps) set(ctx context.Context, src string) (port uint16, err error) {
-	low, err := sshCopy(src)
-	if err != nil {
-		return 0, err
-	}
+func (s *sshSteps) set(ctx context.Context, lowered []byte) (port uint16, err error) {
 	var current []engine.Netmap
 	for _, n := range s.lab.Nodes() {
 		nm, err := s.lab.Netmap(ctx, n)
@@ -92,7 +102,7 @@ func (s *sshSteps) set(ctx context.Context, src string) (port uint16, err error)
 	if err != nil {
 		return 0, err
 	}
-	marked, err := withMarkers(low.Policy, port, sshlogins.Plan().Devices)
+	marked, err := withMarkers(lowered, port, sshlogins.Plan().Devices)
 	if err != nil {
 		return 0, err
 	}
@@ -184,10 +194,10 @@ func (s *sshSteps) anSSHRuleAloneOpensNothing(ctx context.Context, t *testing.T,
 	}
 }
 
-// theMarkersArrive changes the policy once more, and logs when each server shows the
-// filter's marker and when the SSH policy's.
-func (s *sshSteps) theMarkersArrive(ctx context.Context, t *testing.T) {
-	port, err := s.set(ctx, sshlogins.Policy)
+// theMarkersArrive changes the policy to the suite's, and logs when each server shows
+// the filter's marker and when the SSH policy's.
+func (s *sshSteps) theMarkersArrive(ctx context.Context, t *testing.T, lowered []byte) {
+	port, err := s.set(ctx, lowered)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,6 +229,37 @@ func (s *sshSteps) theMarkersArrive(ctx context.Context, t *testing.T) {
 	wg.Wait()
 	if err := s.lab.WaitReady(ctx, port); err != nil {
 		t.Error(err)
+	}
+}
+
+// theSuite runs a project's own tests, under its policy, as `tailsuite test` does.
+func (s *sshSteps) theSuite(ctx context.Context, t *testing.T, p *project.Project, low engine.Lowering) {
+	tests, err := suite.ReadDir(p.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned, err := suite.Build(p, append(tests, suite.PolicyTests(p.Tailnet.Policy)...), New(Config{}).Capabilities(), low)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options, err := suite.Resolve(p.Lab, suite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := runner.Execute(ctx, runner.Config{
+		Sandbox: s.sb, Lab: s.lab, Engine: Name, Version: VersionString, Project: p, Options: options, Holds: s.lab.StillHolds,
+	}, planned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range run.Warnings {
+		t.Errorf("a warning: %s", w)
+	}
+	for _, problem := range suiteProblems(run) {
+		t.Error(problem)
+	}
+	for _, r := range run.Tests {
+		t.Logf("%s: %s", r.Name, became(r))
 	}
 }
 

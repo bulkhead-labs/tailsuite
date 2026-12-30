@@ -349,7 +349,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	defer func() { _ = sb.Close() }()
 	warning := sb.HostGatewayWarning()
 	warnLabStart(warning, holder, stderr)
-	plan := planFor(e, p.Tailnet)
+	plan := engine.PlanEveryDevice(p.Tailnet)
 	st := labState{Run: sb.RunID(), Dir: abs, Engine: o.Engine, Build: buildOf(agent), Devices: plan.Devices, Holder: os.Getpid(), Token: *token, Warning: warning, Policy: policyHash(low.Policy)}
 	// Written first, so a crash while starting still leaves the run ID
 	// for down.

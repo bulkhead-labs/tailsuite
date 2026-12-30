@@ -241,5 +241,5 @@ func onDiffsLab(ctx context.Context, v diffVersion, stderr io.Writer) (*runner.R
 	starting := func(run string) string {
 		return fmt.Sprintf("Starting a lab for %s (run %s).", v.name, run)
 	}
-	return onOwnLab(ctx, v.dir, projectID(v.owner), planFor(v.engine, v.loaded.Tailnet), v.low, nil, cfg, starting, stderr)
+	return onOwnLab(ctx, v.dir, projectID(v.owner), engine.PlanEveryDevice(v.loaded.Tailnet), v.low, nil, cfg, starting, stderr)
 }

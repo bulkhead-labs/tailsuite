@@ -21,7 +21,7 @@ var capabilities = engine.Capabilities{
 	{Capability: engine.IPv6Routes, Support: engine.Refused, Note: "the lab's probes are IPv4"},
 	{Capability: engine.OverlappingRoutes, Support: engine.Refused, Note: "which router carries the traffic can change, and with it whose filter decides (decision 0066)"},
 
-	{Capability: engine.SSH, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "#222"},
+	{Capability: engine.SSH, Support: engine.Native, Note: "logins into the devices that have ssh: true in lab.yaml, let in or refused; a rule that Tailscale might not take refuses the logins it could be about (decisions 0065 and 0067)"},
 	{Capability: engine.SSHLocalpart, Support: engine.Refused, Note: "a tagged device has no login; #21 (M4) decides"},
 	{Capability: engine.SSHCheck, Support: engine.Refused, Note: "a tagged device has no login, and Tailscale refuses check mode from a tagged source"},
 	{Capability: engine.SSHRecording, Support: engine.Refused, Note: "not planned: Tailscale has deprecated it (decision 0059)"},

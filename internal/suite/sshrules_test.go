@@ -104,45 +104,48 @@ func TestSSHRulesNeverChangeANetworkResult(t *testing.T) {
 	}
 }
 
-// The Tailscale engine can't try a login yet (#222), so it refuses every one,
-// whatever the ssh rules say, and every test of port 22 on an SSH server.
-func TestTheTailscaleEngineRefusesEveryLogin(t *testing.T) {
-	pair := Pair{From: "laptop", To: "server"}
-	for _, c := range append(sshforms.Forms(), sshforms.Form{Name: "none"}) {
-		if c.Refused() {
-			continue
-		}
-		src := sshforms.Policy(c.Rule)
-		if c.Rule == "" {
-			src = sshforms.Policy()
-		}
-		p, caps, low := sshLab(t, tailscale.Name, src)
-		if n := NewPlanner(p.Tailnet, caps, low).Needs(Test{SSH: "root", Port: 22, Expect: Allow}, pair); len(n.Refused) == 0 || n.OpenProvable {
-			t.Errorf("%s: %+v", c.Name, n)
-		}
-		port := Test{Port: 22, Protocols: []string{"tcp"}, Expect: Allow}
-		if n := NewPlanner(p.Tailnet, caps, low).Needs(port, pair); len(n.Refused) != 0 {
-			t.Errorf("%s: the control, port 22 of a listener: %q", c.Name, n.Refused)
-		}
-		runsSSH(p, "server")
-		if n := NewPlanner(p.Tailnet, caps, low).Needs(port, pair); len(n.Refused) == 0 || n.OpenProvable {
-			t.Errorf("%s: port 22 of an SSH server: %+v", c.Name, n)
-		}
+// Each engine tries every login that no rule refuses, and which rules do is its own
+// (0065, 0067). A test of port 22 of an SSH server is about reaching it, so no ssh rule
+// refuses that.
+func TestWhichLoginsEachEngineTries(t *testing.T) {
+	rule := func(action, src, users string) string {
+		return `{"action": "` + action + `", "src": ["` + src + `"], "dst": ["tag:prod"], "users": ["` + users + `"]}`
 	}
-}
-
-// headscale tries each login that no rule refuses. Tailscale's default rule says
-// nothing of a tagged server.
-func TestHeadscaleTriesLogins(t *testing.T) {
-	for rule, refused := range map[string]bool{
-		`{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"]}`: false,
-		`{"action": "check", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"]}`:  true,
-		sshforms.Default: false,
+	pair := Pair{From: "laptop", To: "server"}
+	for _, c := range []struct {
+		rule    string
+		refuses engine.Capability // or "", when both engines try the login
+	}{
+		{rule("accept", "alice@example.com", "root"), ""},
+		{rule("accept", "group:eng", "autogroup:nonroot"), ""},
+		{rule("accept", "*", "deploy"), ""}, // no copy has it, and it isn't about root
+		{sshforms.Default, ""},              // it says nothing of a tagged server
+		{rule("accept", "*", "root"), engine.SSH},
+		{rule("check", "alice@example.com", "root"), engine.SSHCheck},
+		{rule("accept", "alice@example.com", "localpart:*@example.com"), engine.SSHLocalpart},
+		{rule("accept", "autogroup:member", "root"), engine.AutogroupMember},
 	} {
-		p, caps, low := sshLab(t, headscale.Name, sshforms.Policy(rule))
-		n := NewPlanner(p.Tailnet, caps, low).Needs(Test{SSH: "root", Port: 22, Expect: Allow}, Pair{From: "laptop", To: "server"})
-		if len(n.Refused) > 0 != refused {
-			t.Errorf("%s: %q", rule, n.Refused)
+		for _, e := range []string{headscale.Name, tailscale.Name} {
+			p, caps, low := sshLab(t, e, sshforms.Policy(c.rule))
+			runsSSH(p, "server")
+			pl := NewPlanner(p.Tailnet, caps, low)
+			var refuses []engine.Capability
+			for _, r := range pl.Needs(Test{SSH: "root", Port: 22, Expect: Deny}, pair).Refusals {
+				if r.Rule != "/ssh/0" {
+					t.Errorf("%s on %s: refused by %s", c.rule, e, r.Rule)
+				}
+				refuses = append(refuses, r.Capability)
+			}
+			var want []engine.Capability
+			if c.refuses != "" {
+				want = []engine.Capability{c.refuses}
+			}
+			if got := slices.Compact(refuses); !slices.Equal(got, want) {
+				t.Errorf("%s on %s: refused for %q, want %q", c.rule, e, got, want)
+			}
+			if n := pl.Needs(Test{Port: 22, Protocols: []string{"tcp"}, Expect: Allow}, pair); len(n.Refused) != 0 || !n.OpenProvable {
+				t.Errorf("%s on %s: port 22 of the server: %+v", c.rule, e, n)
+			}
 		}
 	}
 }

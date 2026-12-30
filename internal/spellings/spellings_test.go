@@ -339,8 +339,7 @@ func checkReaders(t *testing.T, told map[reader]bool) {
 	t.Helper()
 	pack := answers(t, whole(t, `{}`), value{})
 	for r := range pack {
-		ssh := r.name == sshLogins && slices.ContainsFunc(engines, func(e labEngine) bool { return e.name == r.engine && e.refused(engine.SSH) })
-		if !told[r] && !ssh {
+		if !told[r] {
 			t.Errorf("no value of any part shows in %s, so it tests nothing (%s)", r, record)
 		}
 	}

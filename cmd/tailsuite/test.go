@@ -152,7 +152,7 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 	cfg := runner.Config{Engine: e.Name(), Version: e.Version(), Project: p, Options: o,
 		Matrix: suite.BuildMatrix(p, e.Capabilities(), low, o), MatrixStarts: sayMatrixStarts(stderr, "The tests are done. Checking every device against every declared port before the results"),
 		Baseline: pack, BaselineStarts: sayMatrixStarts(stderr, "Running tailsuite's baseline checks, on its own listeners where lab.yaml declares none")}
-	plan := planFor(e, p.Tailnet)
+	plan := engine.PlanEveryDevice(p.Tailnet)
 
 	st, up, err := readState(dir)
 	if err != nil {

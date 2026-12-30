@@ -16,7 +16,6 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/agentbin"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
-	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/runner"
@@ -525,32 +524,6 @@ func TestSamePlan(t *testing.T) {
 		if samePlan(a, b) {
 			t.Errorf("%s: samePlan says the lab still matches", name)
 		}
-	}
-}
-
-// sshSupport is an engine with one row of its own.
-type sshSupport struct {
-	engine.Engine
-	support engine.Support
-}
-
-func (e sshSupport) Capabilities() engine.Capabilities {
-	return engine.Capabilities{{Capability: engine.SSH, Support: e.support}}
-}
-
-// An engine that refuses SSH logins isn't asked to run an SSH server.
-func TestPlanForLeavesSSHServersOut(t *testing.T) {
-	tn := model.Tailnet{Devices: []model.Device{{Name: "laptop", User: "alice@example.com"}, {Name: "server", Tags: []string{"tag:prod"}, SSH: true}}}
-	every := engine.PlanEveryDevice(tn)
-	if !every.Devices[1].SSH || every.Devices[0].SSH {
-		t.Fatalf("the plan is %+v, want an SSH server on server alone", every)
-	}
-	if got := planFor(sshSupport{support: engine.Native}, tn); !samePlan(got.Devices, every.Devices) {
-		t.Errorf("native: %+v", got)
-	}
-	every.Devices[1].SSH = false
-	if got := planFor(sshSupport{support: engine.Refused}, tn); !samePlan(got.Devices, every.Devices) {
-		t.Errorf("refused: %+v, want the same devices and no SSH server", got)
 	}
 }
 

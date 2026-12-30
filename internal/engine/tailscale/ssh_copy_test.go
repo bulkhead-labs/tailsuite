@@ -62,6 +62,7 @@ func sshCopies(t *testing.T) []namedCopy {
 	for i, p := range sshlogins.Policies() {
 		add(fmt.Sprintf("the logins' policy %d", i+1), p)
 	}
+	add("the suite's policy", string(loginsProject(t).Tailnet.Policy.Raw))
 	return out
 }
 

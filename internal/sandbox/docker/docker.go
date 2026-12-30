@@ -34,6 +34,7 @@ type Sandbox struct {
 	runID   string
 	arch    string
 	project string // the LabelProject value, or ""
+	podman  bool   // Podman's API, which can't hold a LAN (0068)
 
 	// isolatedGateway is whether internal lab networks are created with
 	// Docker 28's isolated gateway mode. gatewayGap says why they aren't
@@ -41,7 +42,12 @@ type Sandbox struct {
 	isolatedGateway bool
 	gatewayGap      string
 
+	// endpointSysctls is whether the engine takes a setting for one interface
+	// with the endpoint, not with the container (supportsEndpointSysctls).
+	endpointSysctls bool
+
 	mu       sync.Mutex
+	lans     bool // the run has a LAN
 	networks map[string]sandbox.Network
 	nodes    map[string]sandbox.Node
 }
@@ -75,8 +81,10 @@ func NewFor(ctx context.Context, project string) (*Sandbox, error) {
 		runID:           runID,
 		arch:            v.Arch,
 		project:         project,
+		podman:          isPodmanEngine(v),
 		isolatedGateway: isolated,
 		gatewayGap:      gap,
+		endpointSysctls: supportsEndpointSysctls(v),
 		networks:        map[string]sandbox.Network{},
 		nodes:           map[string]sandbox.Node{},
 	}, nil
@@ -95,7 +103,7 @@ func Attach(ctx context.Context, runID string) (*Sandbox, error) {
 		return nil, err
 	}
 	isolated, gap := hostGatewayIsolation(v)
-	s := &Sandbox{cli: cli, runID: runID, arch: v.Arch, isolatedGateway: isolated, gatewayGap: gap, networks: map[string]sandbox.Network{}, nodes: map[string]sandbox.Node{}}
+	s := &Sandbox{cli: cli, runID: runID, arch: v.Arch, podman: isPodmanEngine(v), isolatedGateway: isolated, gatewayGap: gap, endpointSysctls: supportsEndpointSysctls(v), networks: map[string]sandbox.Network{}, nodes: map[string]sandbox.Node{}}
 	if err := s.attach(ctx); err != nil {
 		_ = cli.Close()
 		return nil, err
@@ -112,6 +120,10 @@ func (s *Sandbox) attach(ctx context.Context) error {
 	for _, n := range networks.Items {
 		name := n.Labels[sandbox.LabelName]
 		s.networks[name] = sandbox.Network{Name: name, ID: n.ID}
+		// Only a run with a LAN has such a network (networkCreateOptions).
+		if n.Driver == lanDriver {
+			s.lans = true
+		}
 	}
 	containers, err := s.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: filter})
 	if err != nil {
@@ -291,6 +303,14 @@ func supportsIsolatedGateway(v client.ServerVersionResult) bool {
 	return major > 28 || (major == 28 && (minor > 0 || patch > 0 || pre == ""))
 }
 
+// supportsEndpointSysctls reports whether the Docker Engine takes a setting for
+// one interface as an option of the endpoint. Docker 27.0 added it, at API 1.46,
+// and API 1.48 refuses one that names the interface with the container.
+func supportsEndpointSysctls(v client.ServerVersionResult) bool {
+	major, minor, ok := parseAPIVersion(v.APIVersion)
+	return ok && (major > 1 || (major == 1 && minor >= 46))
+}
+
 // parseAPIVersion parses a Docker API version such as "1.48" or "1.48.0"
 // into major and minor.
 func parseAPIVersion(version string) (major, minor int, ok bool) {
@@ -335,11 +355,32 @@ func (s *Sandbox) RunID() string { return s.runID }
 // is no gateway_mode_ipv6 to set; if they get IPv6, it gets isolated too.
 const networkGatewayModeIPv4 = "com.docker.network.bridge.gateway_mode_ipv4"
 
-func networkCreateOptions(spec sandbox.NetworkSpec, labels map[string]string, isolatedGateway bool) client.NetworkCreateOptions {
+// lanDriver is the driver of every internal network in a run with a LAN, and of
+// no other network of a run.
+const lanDriver = "macvlan"
+
+// networkCreateOptions is the network a spec asks for. lans says that the run
+// has a LAN, which spec may be.
+func networkCreateOptions(spec sandbox.NetworkSpec, labels map[string]string, isolatedGateway, lans bool) client.NetworkCreateOptions {
 	opts := client.NetworkCreateOptions{
 		Driver:   "bridge",
 		Internal: !spec.Internet,
 		Labels:   labels,
+	}
+	if spec.Range.IsValid() {
+		opts.IPAM = &network.IPAM{Config: []network.IPAMConfig{{Subnet: spec.Range, Gateway: spec.Spare}}}
+	}
+	// The host hears everything on a bridge, with an address there or without.
+	// Asked who has the address of a node that's gone, it can answer, and pass
+	// what it then gets on to a real network (0068). It isn't on a macvlan
+	// network: that one hangs on a device that drops whatever no node takes.
+	// Docker makes one where the parent is empty. Both options are said,
+	// since Docker's settings can have a default for them, and a parent
+	// would be a real network card.
+	if lans && !spec.Internet {
+		opts.Driver = lanDriver
+		opts.Options = map[string]string{"parent": "", "macvlan_mode": "bridge"}
+		return opts
 	}
 	// Only internal networks get isolated mode; a WAN network needs its
 	// gateway. On older engines the option isn't sent: Docker 27 rejects
@@ -352,26 +393,42 @@ func networkCreateOptions(spec sandbox.NetworkSpec, labels map[string]string, is
 
 // CreateNetwork implements sandbox.Sandbox. A network without Internet is
 // internal: Docker gives it no route out of the host, and on Docker 28+ no
-// address on the host either.
+// address on the host either. In a run with a LAN the host isn't on it at all,
+// on any version. A *RangeError says what else has a LAN's range.
 func (s *Sandbox) CreateNetwork(ctx context.Context, spec sandbox.NetworkSpec) (sandbox.Network, error) {
-	if err := sandbox.CheckName(spec.Name); err != nil {
-		return sandbox.Network{}, fmt.Errorf("network: %w", err)
+	if err := sandbox.CheckNetworkSpec(spec); err != nil {
+		return sandbox.Network{}, err
+	}
+	if spec.Range.IsValid() && s.podman {
+		return sandbox.Network{}, errPodmanLAN
 	}
 	s.mu.Lock()
 	_, dup := s.networks[spec.Name]
+	late := spec.Range.IsValid() && !s.lans && len(s.networks) > 0
+	lans := s.lans || spec.Range.IsValid()
 	s.mu.Unlock()
 	if dup {
 		return sandbox.Network{}, fmt.Errorf("network %s already exists in run %s", spec.Name, s.runID)
 	}
+	if late {
+		return sandbox.Network{}, fmt.Errorf("network %s: a run's LANs have to come before its other networks", spec.Name)
+	}
 	name := sandbox.ResourceName(s.runID, spec.Name)
-	opts := networkCreateOptions(spec, s.withProject(labels(s.runID, spec.Name, "")), s.isolatedGateway)
+	opts := networkCreateOptions(spec, s.withProject(labels(s.runID, spec.Name, "")), s.isolatedGateway, lans)
 	res, err := s.cli.NetworkCreate(ctx, name, opts)
 	if err != nil {
+		if spec.Range.IsValid() && isOverlap(err) {
+			return sandbox.Network{}, rangeTaken(ctx, s.cli, spec.Range, err)
+		}
+		if opts.Driver == lanDriver {
+			return sandbox.Network{}, fmt.Errorf("creating network %s: a lab with a LAN needs networks that Docker's computer isn't on, and this Docker can't make one (its macvlan driver): %w", spec.Name, err)
+		}
 		return sandbox.Network{}, fmt.Errorf("creating network %s: %w", spec.Name, err)
 	}
 	n := sandbox.Network{Name: spec.Name, ID: res.ID}
 	s.mu.Lock()
 	s.networks[spec.Name] = n
+	s.lans = lans
 	s.mu.Unlock()
 	return n, nil
 }
@@ -392,6 +449,13 @@ func (s *Sandbox) StartNode(ctx context.Context, spec sandbox.NodeSpec) (sandbox
 			unknown = append(unknown, n.Name)
 		}
 	}
+	arp := proxyARPAsItIs
+	switch {
+	case s.lans && s.endpointSysctls:
+		arp = proxyARPOffByEndpoint
+	case s.lans:
+		arp = proxyARPOffByName
+	}
 	s.mu.Unlock()
 	if dup {
 		return sandbox.Node{}, fmt.Errorf("node %s already exists in run %s", spec.Name, s.runID)
@@ -403,13 +467,13 @@ func (s *Sandbox) StartNode(ctx context.Context, spec sandbox.NodeSpec) (sandbox
 	if err := s.ensureImage(ctx, spec.Image); err != nil {
 		return sandbox.Node{}, err
 	}
-	opts := createOptions(s.runID, spec)
+	opts := createOptions(s.runID, spec, arp)
 	opts.Config.Labels = s.withProject(opts.Config.Labels)
 	created, err := s.cli.ContainerCreate(ctx, opts)
 	if err != nil {
 		return sandbox.Node{}, fmt.Errorf("creating node %s: %w", spec.Name, err)
 	}
-	node, err := s.finishStart(ctx, created.ID, spec)
+	node, err := s.finishStart(ctx, created.ID, spec, arp)
 	if err != nil {
 		// Don't leave a half-built node behind; Teardown would get it too.
 		_, _ = s.cli.ContainerRemove(context.WithoutCancel(ctx), created.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
@@ -421,11 +485,11 @@ func (s *Sandbox) StartNode(ctx context.Context, spec sandbox.NodeSpec) (sandbox
 	return node, nil
 }
 
-func (s *Sandbox) finishStart(ctx context.Context, id string, spec sandbox.NodeSpec) (sandbox.Node, error) {
+func (s *Sandbox) finishStart(ctx context.Context, id string, spec sandbox.NodeSpec, arp proxyARP) (sandbox.Node, error) {
 	for _, n := range spec.Networks[1:] {
 		if _, err := s.cli.NetworkConnect(ctx, n.ID, client.NetworkConnectOptions{
 			Container:      id,
-			EndpointConfig: &network.EndpointSettings{Aliases: []string{spec.Name}},
+			EndpointConfig: endpoint(spec, n, arp),
 		}); err != nil {
 			return sandbox.Node{}, fmt.Errorf("connecting node %s to network %s: %w", spec.Name, n.Name, err)
 		}
@@ -452,6 +516,11 @@ func (s *Sandbox) finishStart(ctx context.Context, id string, spec sandbox.NodeS
 			if ep := settings.Networks[sandbox.ResourceName(s.runID, n.Name)]; ep != nil {
 				node.Addrs[n.Name] = ep.IPAddress
 			}
+		}
+	}
+	for n, want := range spec.Addrs {
+		if got := node.Addrs[n]; got != want {
+			return sandbox.Node{}, fmt.Errorf("node %s has address %s on network %s, not %s", spec.Name, got, n, want)
 		}
 	}
 	return node, nil
@@ -561,6 +630,7 @@ func (s *Sandbox) Teardown(ctx context.Context) error {
 		s.mu.Lock()
 		clear(s.networks)
 		clear(s.nodes)
+		s.lans = false
 		s.mu.Unlock()
 	}
 	return err
@@ -682,10 +752,32 @@ func labels(runID, name string, role sandbox.Role) map[string]string {
 	return l
 }
 
+// proxyARP is whether a node may answer for another's address, and how Docker is
+// told. A container starts with the host's setting. With it on, a router whose
+// tunnel has a route to the lab's own network answers there for a node that's
+// gone, and takes its packets (0068). The kernel does it where either the
+// interface's setting or the one for all of them is on.
+type proxyARP int
+
+const (
+	// proxyARPAsItIs is for a run without a LAN: nothing is said about it.
+	proxyARPAsItIs proxyARP = iota
+	// proxyARPOffByName is for engines before Docker 27. They make a node's
+	// interfaces first, eth0 and on, and the default doesn't reach those.
+	proxyARPOffByName
+	// proxyARPOffByEndpoint is for the others.
+	proxyARPOffByEndpoint
+)
+
+// endpointSysctls is the endpoint's option for settings of its own interface,
+// whose name Docker puts in for IFNAME.
+const endpointSysctls = "com.docker.network.endpoint.sysctls"
+
 // createOptions is the container a node spec asks for. A tailnet node gets
 // the TUN device and NET_ADMIN, and TS_USERSPACE=false for the official
-// image.
-func createOptions(runID string, spec sandbox.NodeSpec) client.ContainerCreateOptions {
+// image. A machine on a LAN gets no capability at all: Docker lets a process
+// without any listen on every port, and the kernel answers pings.
+func createOptions(runID string, spec sandbox.NodeSpec, arp proxyARP) client.ContainerCreateOptions {
 	env := map[string]string{}
 	for k, v := range spec.Env {
 		env[k] = v
@@ -701,7 +793,29 @@ func createOptions(runID string, spec sandbox.NodeSpec) client.ContainerCreateOp
 		Init:      &withInit,
 		Resources: container.Resources{Memory: memory, MemorySwap: memory},
 	}
-	if spec.Role == sandbox.RoleTailnetNode {
+	// /proc/sys is read-only in the node, whatever its capabilities, so these
+	// are given when it's created.
+	sysctls := map[string]string{}
+	if spec.Forward {
+		sysctls["net.ipv4.ip_forward"] = "1"
+	}
+	if arp != proxyARPAsItIs {
+		// The default is for an interface that comes later, such as the tunnel.
+		sysctls["net.ipv4.conf.all.proxy_arp"] = "0"
+		sysctls["net.ipv4.conf.default.proxy_arp"] = "0"
+	}
+	if arp == proxyARPOffByName {
+		for i := range spec.Networks {
+			sysctls[fmt.Sprintf("net.ipv4.conf.eth%d.proxy_arp", i)] = "0"
+		}
+	}
+	if len(sysctls) > 0 {
+		host.Sysctls = sysctls
+	}
+	switch spec.Role {
+	case sandbox.RoleMachine:
+		host.CapDrop = []string{"ALL"}
+	case sandbox.RoleTailnetNode:
 		env["TS_USERSPACE"] = "false"
 		host.CapAdd = []string{"NET_ADMIN"}
 		host.Devices = []container.DeviceMapping{{PathOnHost: "/dev/net/tun", PathInContainer: "/dev/net/tun", CgroupPermissions: "rwm"}}
@@ -719,9 +833,22 @@ func createOptions(runID string, spec sandbox.NodeSpec) client.ContainerCreateOp
 		},
 		HostConfig: host,
 		NetworkingConfig: &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{
-			first.ID: {Aliases: []string{spec.Name}},
+			first.ID: endpoint(spec, first, arp),
 		}},
 	}
+}
+
+// endpoint is how a node joins a network: under its own name, and at the
+// address the spec has for it, if any.
+func endpoint(spec sandbox.NodeSpec, n sandbox.Network, arp proxyARP) *network.EndpointSettings {
+	ep := &network.EndpointSettings{Aliases: []string{spec.Name}}
+	if addr, ok := spec.Addrs[n.Name]; ok {
+		ep.IPAMConfig = &network.EndpointIPAMConfig{IPv4Address: addr}
+	}
+	if arp == proxyARPOffByEndpoint {
+		ep.DriverOpts = map[string]string{endpointSysctls: "net.ipv4.conf.IFNAME.proxy_arp=0"}
+	}
+	return ep
 }
 
 func envList(env map[string]string) []string {

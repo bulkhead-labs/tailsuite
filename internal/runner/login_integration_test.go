@@ -44,11 +44,8 @@ const (
 )
 
 // The steps share one lab, and run in order: each puts back what it broke, but for
-// the last. They run once headscale's ssh row is native.
+// the last.
 func TestLogins(t *testing.T) {
-	if headscale.New(headscale.Config{}).Capabilities().Support(engine.SSH) == engine.Refused {
-		t.Skip("headscale's ssh row still says REFUSED, so no login may be tried: see internal/engine/headscale/capabilities.go")
-	}
 	login := func(name, from, to, as, expect string) suite.Test {
 		return suite.Test{Name: name, From: from, To: to, Port: 22, SSH: as, Expect: expect, Source: suite.SourceTests, Where: "test", Protocols: []string{"tcp"}}
 	}

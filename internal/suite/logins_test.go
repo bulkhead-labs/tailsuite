@@ -30,9 +30,9 @@ func runsSSH(p *project.Project, devices ...string) {
 	}
 }
 
-// withSSH is an engine's capabilities once it can try a login, and withoutSSH as
-// long as it can't. Nothing else changes, and neither asks what the engine's own
-// row says today.
+// withSSH is an engine's capabilities when it can try a login, and withoutSSH
+// when it can't. Nothing else changes, and neither asks what the engine's own row
+// says today.
 func withSSH(caps engine.Capabilities) engine.Capabilities    { return sshRow(caps, engine.Native) }
 func withoutSSH(caps engine.Capabilities) engine.Capabilities { return sshRow(caps, engine.Refused) }
 
@@ -307,9 +307,9 @@ func TestSSHTestNeedsAServer(t *testing.T) {
 	}
 }
 
-// testdata/logins is the project that the runner's lab tests run. Everything in it
-// can be tried once headscale's ssh row is native, but for the login that asks for
-// a check, and until then each path to an SSH server is REFUSED.
+// testdata/logins is the project that the runner's lab tests run. An engine with
+// SSH tries everything in it but the login that asks for a check. One without
+// refuses each path to an SSH server.
 func TestTheLoginsProjectLoads(t *testing.T) {
 	p, err := project.Load("testdata/logins")
 	if err != nil {

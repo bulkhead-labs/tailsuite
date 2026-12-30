@@ -25,6 +25,7 @@ const (
 	aclPorts
 	proto
 	word
+	account
 	everybody // where a text that could mean every device has no place
 )
 
@@ -176,6 +177,9 @@ func oddForms(k kind, v string) []string {
 		out = append(out, "022", "+22", "22-", "22, 443", "0-90", "ssh", "*,22", "22--90")
 	case proto:
 		out = append(out, "TCP", "Tcp", "06", "tcp,udp", "tcp/udp", "*", "any")
+	case account:
+		// Never nonroot, any or all: each could be an account's name.
+		out = append(out, first, upper, "*", v+"*", "0", "user:root", "root:root", "root@example.com", "autogroup:*", "autogroup:root", "autogroup:Nonroot", "autogroup:nonroots", "autogroup: nonroot", "localpart:*@example.com")
 	case word:
 		out = append(out, first, upper, v+"*", "*")
 	}

@@ -1,30 +1,42 @@
 package spellings
 
-import "github.com/bulkhead-labs/tailsuite/internal/engine"
+import (
+	"slices"
 
-// sshApart is why no path depends on an ssh rule. A login does, and while both
-// engines refuse every login, no reader can tell one valid spelling from another
-// (unseen). Once an engine runs them, this file has to say what each part does to
-// a login.
-const sshApart = "an ssh rule says who may log in, and opens no network path (0065)"
-
-var (
-	account    = value{kind: word, plain: "root", gone: "deploy"}
-	anyButRoot = value{kind: autogroup, plain: "autogroup:nonroot", gone: "root"}
-	// ownDevice is the one user a rule can have as a destination: its source.
-	ownDevice = value{kind: login, plain: "alice@example.com", gone: "tag:db", to: "tablet"}
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
 )
 
+// sshPaths is why no network path depends on an ssh rule, where a login does.
+const sshPaths = "an ssh rule says who may log in, and opens no network path (0065)"
+
+// spaced is why an action with a space around it is the action.
+const spaced = "Tailscale's API saves an action with a space, and headscale 0.29.6 reads it without (0065)"
+
+var (
+	asRoot     = value{kind: account, plain: "root", gone: "deploy"}
+	anyButRoot = value{kind: account, plain: "autogroup:nonroot", gone: "root", login: "deploy"}
+	// ownDevice is the one user a rule can have as a destination: its source.
+	ownDevice = value{kind: login, plain: "alice@example.com", gone: "tag:db", to: "tablet"}
+	// sshSources and sshDestinations are the kinds an ssh rule can have.
+	sshSources      = ofKinds(sources, login, group, tag, autogroup)
+	sshDestinations = append(ofKinds(destinations, tag, autogroup), ownDevice)
+)
+
+// ofKinds are the values of some kinds.
+func ofKinds(values []value, kinds ...kind) []value {
+	return slices.DeleteFunc(slices.Clone(values), func(v value) bool { return !slices.Contains(kinds, v.kind) })
+}
+
 var sshParts = []part{
-	{at: "ssh", needs: engine.SSH,
-		policy: `{"ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"]}]}`},
-	{at: "ssh.action", required: true, apart: sshApart, unseen: true, values: []value{{kind: word, plain: "accept", gone: "check"}},
+	{at: "ssh.action", required: true, loginsOnly: sshPaths, values: []value{{kind: word, plain: "accept", gone: "check"}}, odd: []string{"deny", "drop"},
+		same:   map[string]string{`" accept"`: spaced, `"accept "`: spaced},
 		policy: `{"ssh": [{"action": "§", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"]}], ` + everyoneReaches + `}`},
-	{at: "ssh.src", required: true, apart: sshApart, unseen: true, values: []value{srcLogin, srcGroup, {kind: tag, plain: "tag:db", gone: "tag:prod", from: "db"}},
+	// Tailscale's docs rule out an address, a host and every device on both sides (0065).
+	{at: "ssh.src", required: true, loginsOnly: sshPaths, values: sshSources, odd: []string{"*", "autogroup:danger-all", "lap", "100.64.0.1"},
 		policy: `{"ssh": [{"action": "accept", "src": ["§"], "dst": ["tag:prod"], "users": ["root"]}], ` + everyoneReaches + `}`},
-	{at: "ssh.dst", required: true, apart: sshApart, unseen: true, values: []value{dstTag, ownDevice},
+	{at: "ssh.dst", required: true, loginsOnly: sshPaths, values: sshDestinations, odd: []string{"*", "web", "100.64.0.10"},
 		policy: `{"ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["§"], "users": ["root"]}], ` + everyoneReaches + `}`},
-	{at: "ssh.users", required: true, apart: sshApart, unseen: true, values: []value{account, anyButRoot},
+	{at: "ssh.users", required: true, loginsOnly: sshPaths, values: []value{asRoot, anyButRoot},
 		policy: `{"ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["§"]}], ` + everyoneReaches + `}`},
 	{at: "ssh.users", needs: engine.SSHLocalpart,
 		policy: `{"ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["localpart:*@example.com"]}]}`},
@@ -40,20 +52,16 @@ var sshParts = []part{
 		policy:  `{"ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"], "acceptEnv": ["GIT_*"]}], ` + everyoneReaches + `}`,
 		without: `{"ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"]}], ` + everyoneReaches + `}`},
 
-	{at: "sshTests", needs: engine.SSH,
-		policy: `{"sshTests": [{"src": "alice@example.com", "dst": ["tag:prod"], "deny": ["root"]}]}`},
-	// Refused or not, a test that expects a login excuses the open path to it.
-	{at: "sshTests.src", required: true, needs: engine.SSH, apart: testsApart, values: []value{srcLogin, srcGroup},
+	{at: "sshTests.src", required: true, needs: engine.SSH, apart: testsApart, values: ofKinds(sources, login, group, tag),
 		policy: `{"sshTests": [{"src": "§", "dst": ["tag:prod"], "accept": ["root"]}], ` + everyoneReaches + `}`},
-	{at: "sshTests.dst", required: true, needs: engine.SSH, apart: testsApart, values: []value{dstTag},
+	{at: "sshTests.dst", required: true, needs: engine.SSH, apart: testsApart, values: []value{dstTag, ownDevice},
 		policy: `{"sshTests": [{"src": "alice@example.com", "dst": ["§"], "accept": ["root"]}], ` + everyoneReaches + `}`},
-	// Whoever the login is, the path to it is the same. With no login it would be a
-	// test of the port alone.
-	{at: "sshTests.accept", required: true, apart: testsApart, unseen: true, values: []value{account},
+	// A test names one account, never a form that stands for many.
+	{at: "sshTests.accept", required: true, needs: engine.SSH, apart: testsApart, values: []value{asRoot}, odd: []string{anyButRoot.plain},
 		policy: `{"sshTests": [{"src": "alice@example.com", "dst": ["tag:prod"], "accept": ["§"]}], ` + everyoneReaches + `}`},
-	{at: "sshTests.check", required: true, apart: testsApart, unseen: true, values: []value{account},
+	{at: "sshTests.check", required: true, needs: engine.SSHCheck, apart: testsApart, values: []value{asRoot}, odd: []string{anyButRoot.plain},
 		policy: `{"sshTests": [{"src": "alice@example.com", "dst": ["tag:prod"], "check": ["§"]}], ` + everyoneReaches + `}`},
-	{at: "sshTests.deny", required: true, apart: testsApart, unseen: true, values: []value{account},
+	{at: "sshTests.deny", required: true, needs: engine.SSH, apart: testsApart, values: []value{asRoot}, odd: []string{anyButRoot.plain},
 		policy: `{"sshTests": [{"src": "alice@example.com", "dst": ["tag:prod"], "deny": ["§"]}], ` + everyoneReaches + `}`},
 	{at: "sshTests.srcPostureAttrs", needs: engine.Posture,
 		policy:  `{"sshTests": [{"src": "alice@example.com", "dst": ["tag:prod"], "accept": ["root"], "srcPostureAttrs": {"node:os": "linux"}}], ` + everyoneReaches + `}`,

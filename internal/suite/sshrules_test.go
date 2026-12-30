@@ -104,27 +104,50 @@ func TestSSHRulesNeverChangeANetworkResult(t *testing.T) {
 	}
 }
 
-// A login is REFUSED whatever the ssh rules say, until an engine can try one.
-func TestALoginIsStillRefused(t *testing.T) {
-	login := Test{SSH: "root", Port: 22, Expect: Allow}
-	for _, e := range bothEngines {
-		for _, c := range append(sshforms.Forms(), sshforms.Form{Name: "none"}) {
-			if c.Refused() {
-				continue
-			}
-			src := sshforms.Policy(c.Rule)
-			if c.Rule == "" {
-				src = sshforms.Policy()
-			}
-			p, caps, low := sshLab(t, e, src)
-			if n := NewPlanner(p.Tailnet, caps, low).Needs(login, Pair{From: "laptop", To: "server"}); len(n.Refused) == 0 || n.OpenProvable {
-				t.Errorf("%s on %s: %+v", c.Name, e, n)
-			}
+// The Tailscale engine can't try a login yet (#222), so it refuses every one,
+// whatever the ssh rules say, and every test of port 22 on an SSH server.
+func TestTheTailscaleEngineRefusesEveryLogin(t *testing.T) {
+	pair := Pair{From: "laptop", To: "server"}
+	for _, c := range append(sshforms.Forms(), sshforms.Form{Name: "none"}) {
+		if c.Refused() {
+			continue
+		}
+		src := sshforms.Policy(c.Rule)
+		if c.Rule == "" {
+			src = sshforms.Policy()
+		}
+		p, caps, low := sshLab(t, tailscale.Name, src)
+		if n := NewPlanner(p.Tailnet, caps, low).Needs(Test{SSH: "root", Port: 22, Expect: Allow}, pair); len(n.Refused) == 0 || n.OpenProvable {
+			t.Errorf("%s: %+v", c.Name, n)
+		}
+		port := Test{Port: 22, Protocols: []string{"tcp"}, Expect: Allow}
+		if n := NewPlanner(p.Tailnet, caps, low).Needs(port, pair); len(n.Refused) != 0 {
+			t.Errorf("%s: the control, port 22 of a listener: %q", c.Name, n.Refused)
+		}
+		runsSSH(p, "server")
+		if n := NewPlanner(p.Tailnet, caps, low).Needs(port, pair); len(n.Refused) == 0 || n.OpenProvable {
+			t.Errorf("%s: port 22 of an SSH server: %+v", c.Name, n)
 		}
 	}
 }
 
-// Once an engine can try a login, a rule its copy leaves out, or changes, still
+// headscale tries each login that no rule refuses. Tailscale's default rule says
+// nothing of a tagged server.
+func TestHeadscaleTriesLogins(t *testing.T) {
+	for rule, refused := range map[string]bool{
+		`{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"]}`: false,
+		`{"action": "check", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"]}`:  true,
+		sshforms.Default: false,
+	} {
+		p, caps, low := sshLab(t, headscale.Name, sshforms.Policy(rule))
+		n := NewPlanner(p.Tailnet, caps, low).Needs(Test{SSH: "root", Port: 22, Expect: Allow}, Pair{From: "laptop", To: "server"})
+		if len(n.Refused) > 0 != refused {
+			t.Errorf("%s: %q", rule, n.Refused)
+		}
+	}
+}
+
+// Where an engine can try a login, a rule its copy leaves out, or changes, still
 // refuses every login it could be about, and the result says which rule. A login
 // that gets in past a rule left out is proven, unless the rule demands a check, or
 // could: Tailscale reads those first, so the copy lets in what the policy holds up.

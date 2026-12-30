@@ -597,9 +597,9 @@ func TestNeedsOverApproximate(t *testing.T) {
 	if len(n.Refused) != 0 || !slices.Contains(n.All, engine.UsersGroups) {
 		t.Errorf("%+v", n)
 	}
-	// An SSH test, and one with a condition, are refused on headscale in M1.
+	// A login needs SSH, which headscale has. One with a condition is refused.
 	tst.SSH = "root"
-	if n := pl.Needs(tst, Pair{From: "laptop", To: "server"}); !slices.Contains(n.All, engine.SSH) || len(n.Refused) == 0 {
+	if n := pl.Needs(tst, Pair{From: "laptop", To: "server"}); !slices.Contains(n.All, engine.SSH) || len(n.Refused) != 0 {
 		t.Errorf("ssh %+v", n)
 	}
 	tst.SSH, tst.When = "", map[string]string{"os": "windows"}

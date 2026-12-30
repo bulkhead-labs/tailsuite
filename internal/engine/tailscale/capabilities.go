@@ -17,7 +17,7 @@ var capabilities = engine.Capabilities{
 	{Capability: engine.IPSets, Support: engine.Refused, Target: engine.Native, Milestone: "M4", Note: "#144"},
 	{Capability: engine.Routing, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "subnet routes, and exit nodes if a test shows that they reach only the lab's stand-in internet (decision 0059); via is M4 (#178)"},
 
-	{Capability: engine.SSH, Support: engine.Refused, Target: engine.Native, Milestone: "M3"},
+	{Capability: engine.SSH, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "#222"},
 	{Capability: engine.SSHLocalpart, Support: engine.Refused, Note: "a tagged device has no login; #21 (M4) decides"},
 	{Capability: engine.SSHCheck, Support: engine.Refused, Note: "a tagged device has no login, and Tailscale refuses check mode from a tagged source"},
 	{Capability: engine.SSHRecording, Support: engine.Refused, Note: "not planned: Tailscale has deprecated it (decision 0059)"},

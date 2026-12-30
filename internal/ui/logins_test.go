@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
-	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
@@ -51,13 +50,7 @@ func TestLoginsOnThePage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tests = append(tests, suite.PolicyTests(odd)...)
-	// Whatever headscale's own row says of SSH today.
-	caps := slices.Clone(e.Capabilities())
-	for i := range caps {
-		if caps[i].Capability == engine.SSH {
-			caps[i].Support = engine.Native
-		}
-	}
+	caps := e.Capabilities()
 	planned, err := suite.Build(p, tests, caps, low)
 	if err != nil {
 		t.Fatal(err)

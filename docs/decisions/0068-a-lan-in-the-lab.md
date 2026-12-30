@@ -81,15 +81,29 @@ ip route replace throw 100.64.0.0/10 metric 4096
 - **The interface is found by its address.** Docker doesn't number them in the order a
   node joins its networks, and the kernel takes a route through the wrong one without
   a word.
-- **The kernel can be asked** (`engine.CheckGuard`), and the question sends nothing:
-  `ip route get` says where a packet from the tailnet would go, for an address on each
-  LAN and for one past them all, and where a device's own would go outside the tunnel.
-  Only the kernel's two words for "unreachable" count as rejected. Anything else is an
-  error.
-- **A router can answer only once it has joined.** Before, it has no route to any
-  tailnet address, and where `rp_filter` is on, a kernel won't judge a packet from an
-  address it has no route to. So what's checked before a device joins is that its
-  kernel took every rule, and where its own packets would go.
+- **The kernel can be asked** (`engine.CheckGuard`), in two ways, and neither sends
+  anything:
+  - **Is each rule there?** Every line above is looked for in what the kernel lists
+    (`ip rule show`, `ip route show table all`). A line in other words counts as
+    missing.
+  - **Where would a packet go?** `ip route get` says so for one from the tailnet, to
+    each LAN, past them all, and to the lab's own network, and for a device's own, to
+    each LAN and to the tailnet. For a router's own LANs the answer has to name table
+    171 as well as the interface. Only the kernel's two words for "unreachable" count
+    as rejected. Anything else is an error.
+- **Neither way is enough alone.** On a node without a default route, as in all of
+  headscale's labs, a packet for another network has nowhere to go with the guard or
+  without it, so the second way can't tell that a `throw` is gone. The first way
+  can't tell that something else goes before the guard. The lab's own network is
+  asked about because every router has a route there: that question means something
+  on any lab.
+- **What it can't notice:** it asks about one address in each range. A rule or a route
+  that something else adds before the guard's, for other addresses only, isn't
+  found. Nothing in a node adds one.
+- **A router can answer everything only once it has joined.** Before, it has no route
+  to any tailnet address, and where `rp_filter` is on, a kernel won't judge a packet
+  from an address it has no route to. So before a device joins, `Guard` checks that
+  its kernel has every rule, and where its own packets would go.
 
 ### When the range is in use
 
@@ -158,6 +172,16 @@ on 28.0.4 too, in CI, which runs them on every pull request.
   - After traffic for addresses past the LANs, the client's own search for a direct
     path to a router's LAN address, and an answer to a device that has left, the
     sinks have still counted only that one.
+- **Whether the check notices** (the same test, at its end). Each rule is taken out on
+  its own, on `laptop` and on both routers, in four kinds of lab: with and without a
+  default route, and with both routers' overlapping routes on or only one's. That's 22
+  rules, 88 cases, and each is noticed and named. So is each route or rule put before a
+  whole guard, in 22 more without a default route.
+  - The check as it was first built, which only asked where a packet would go, noticed
+    16 of the 22 with a default route, and 3 without one. It was the same whichever
+    routes were on, and on a lab that never had a default route.
+  - It missed a rule 101 and a router's `throw` for its own LAN everywhere. The second
+    changes nothing while rule 101 is there. It's checked like the others.
 - **What each line of the guard is for.** The same test with one taken out:
 
   | Without | What the test finds |

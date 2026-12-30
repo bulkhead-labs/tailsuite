@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -109,6 +110,99 @@ func (s *lanSandbox) counted(t *testing.T) string {
 	return strings.Join(all, ", ")
 }
 
+// each is what counted gives when every sink has the same counts.
+func (s *lanSandbox) each(counts string) string {
+	var all []string
+	for _, n := range s.devices {
+		all = append(all, n.Name+" "+counts)
+	}
+	return strings.Join(all, ", ")
+}
+
+// breakGuard takes each rule of a device's guard out, one at a time, and wants
+// CheckGuard to notice, and to say which. Where nodes have no way out, which
+// makes it harder to tell, it also puts things before a whole guard. what is how
+// the lab is set up meanwhile.
+func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWayOut bool) {
+	ctx := context.Background()
+	run := func(script string) string {
+		out, err := s.exec(ctx, n, script)
+		if err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+		return strings.TrimSpace(out)
+	}
+	addrs := strings.Fields(run("ip -o -4 addr show | awk '{print $4, $2}'"))
+	iface := func(a netip.Addr) string {
+		i := slices.IndexFunc(addrs, func(f string) bool { return strings.HasPrefix(f, a.String()+"/") })
+		if i < 0 {
+			t.Errorf("%s has no %s", n.Name, a)
+			return ""
+		}
+		return addrs[i+1]
+	}
+	var lab netip.Addr
+	for name, a := range n.Addrs {
+		if !strings.HasPrefix(name, "lan-") {
+			lab = a
+		}
+	}
+	type broken struct{ how, back, want string }
+	var ways []broken
+	// Take one of the guard's rules out. The first is how ip lists it.
+	without := func(listed, kind, rule string) {
+		ways = append(ways, broken{"ip " + kind + " del " + rule, "ip " + kind + " add " + rule, `doesn't have "` + listed + `"`})
+	}
+	// Leave them all, and put something else before them.
+	ahead := func(kind, rule, want string) {
+		if hasWayOut {
+			return
+		}
+		ways = append(ways, broken{"ip " + kind + " add " + rule, "ip " + kind + " del " + rule, want})
+	}
+	router := false
+	for _, l := range s.plan {
+		r := l.Range.String()
+		without("throw "+r+" metric 4096", "route", "throw "+r+" metric 4096")
+		if l.Router != n.Name {
+			ahead("route", r+" dev "+iface(lab), "the LAN "+l.Name+" ("+r+") out of "+iface(lab)+" by table main, past the tunnel")
+			continue
+		}
+		router = true
+		via := iface(l.RouterIP)
+		without(r+" dev "+via+" table 171 scope link src "+l.RouterIP.String(), "route", r+" dev "+via+" src "+l.RouterIP.String()+" table 171")
+		without("101: from all to "+r+" lookup 171", "rule", "pref 101 to "+r+" lookup 171")
+		ahead("rule", "pref 50 to "+r+" iif lo lookup main", "its own traffic for its LAN "+l.Name+" ("+r+") to "+via+" by table main")
+	}
+	without("throw 100.64.0.0/10 metric 4096", "route", "throw 100.64.0.0/10 metric 4096")
+	if router {
+		without("unreachable default table 171", "route", "unreachable default table 171")
+		without("100: from all iif tailscale0 lookup 171", "rule", "pref 100 iif tailscale0 lookup 171")
+		near := netip.PrefixFrom(lab, 24).Masked().String()
+		ahead("rule", "pref 50 iif tailscale0 to "+near+" lookup main", "past its LANs, for ")
+	}
+	const all = "(ip -4 rule show; ip -4 route show table all) | sort"
+	whole := run(all)
+	if err := engine.CheckGuard(ctx, s.Sandbox, n, s.plan); err != nil {
+		t.Errorf("%s, with the guard whole: %v", what, err)
+	}
+	// Each command puts the last one back first.
+	back := "true"
+	for _, w := range ways {
+		run(back + " && " + w.how)
+		back = w.back
+		err := engine.CheckGuard(ctx, s.Sandbox, n, s.plan)
+		if err == nil || !strings.Contains(err.Error(), "node "+n.Name) || !strings.Contains(err.Error(), w.want) {
+			t.Errorf("%s: after %q on %s, CheckGuard says %v; want %q in it", what, w.how, n.Name, err, w.want)
+		} else {
+			t.Logf("%s: %s: after %q: %v", what, n.Name, w.how, err)
+		}
+	}
+	if now := run(back + " && " + all); now != whole {
+		t.Errorf("%s: %s isn't as it was:\n%s\nbefore:\n%s", what, n.Name, now, whole)
+	}
+}
+
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(30 * time.Second); !ok(); time.Sleep(100 * time.Millisecond) {
@@ -118,7 +212,9 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	}
 }
 
-// Nothing in a lab with LANs goes past them, on nodes that have a way out.
+// Nothing in a lab with LANs goes past them, on nodes that have a way out. And
+// CheckGuard notices whatever is missing from the guard, there and on nodes
+// that have none, as in headscale's own labs.
 func TestNothingGoesPastTheLAN(t *testing.T) {
 	ctx := context.Background()
 	base, err := docker.New(ctx)
@@ -152,6 +248,7 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 	lab := &testLab{Lab: &Lab{sb: sb, wait: DefaultWait}, t: t, nodes: map[string]engine.Node{}}
 	if err := lab.start(ctx, engine.LabPlan{Devices: []engine.PlanDevice{
 		{Name: "laptop", User: "alice@example.com"},
+		{Name: "phone", User: "alice@example.com"}, // it leaves
 		{Name: "office-router", Tags: []string{"tag:router"}},
 		{Name: "annex-router", Tags: []string{"tag:router"}},
 	}}, agentBinary); err != nil {
@@ -172,16 +269,18 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 	for _, n := range listed {
 		ids[n.Name] = n.ID.String()
 	}
+	// turnOn turns on this route of a router and no other, so none for "".
+	turnOn := func(router, route string) bool {
+		out, err := lab.headscale(ctx, nil, "nodes", "approve-routes", "--identifier", ids[router], "--routes", route, "-o", "json")
+		return err == nil && strings.Contains(string(out), route)
+	}
 	for _, n := range lab.Nodes() {
 		lab.nodes[n.Name] = n
 		if _, err := lab.run(ctx, n.Sandbox, nil, "tailscale", "set", "--accept-routes=true", "--advertise-routes="+routes[n.Name]); err != nil {
 			t.Fatal(err)
 		}
 		if r := routes[n.Name]; r != "" {
-			eventually(t, "headscale turns on the route of "+n.Name, func() bool {
-				out, err := lab.headscale(ctx, nil, "nodes", "approve-routes", "--identifier", ids[n.Name], "--routes", r, "-o", "json")
-				return err == nil && strings.Contains(string(out), r)
-			})
+			eventually(t, "headscale turns on the route of "+n.Name, func() bool { return turnOn(n.Name, r) })
 		}
 	}
 	if _, err := lab.Apply(ctx, []byte(`{
@@ -190,7 +289,7 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 	}`)); err != nil {
 		t.Fatal(err)
 	}
-	laptop, office, annex := lab.nodes["laptop"].Sandbox, lab.nodes["office-router"].Sandbox, lab.nodes["annex-router"].Sandbox
+	laptop, phone, office, annex := lab.nodes["laptop"].Sandbox, lab.nodes["phone"].Sandbox, lab.nodes["office-router"].Sandbox, lab.nodes["annex-router"].Sandbox
 	leavesBy := func(n sandbox.Node, to string) string {
 		out, _ := sb.exec(ctx, n, "ip route get "+to)
 		f := strings.Fields(out)
@@ -200,13 +299,13 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 		return out
 	}
 	eventually(t, "every route is in the kernels", func() bool {
-		return leavesBy(laptop, "10.20.0.15") == engine.TailnetInterface && leavesBy(laptop, "10.99.0.1") == engine.TailnetInterface &&
+		return leavesBy(phone, "10.20.0.15") == engine.TailnetInterface && leavesBy(laptop, "10.20.0.15") == engine.TailnetInterface && leavesBy(laptop, "10.99.0.1") == engine.TailnetInterface &&
 			leavesBy(office, "10.99.0.1") == engine.TailnetInterface && leavesBy(annex, "10.20.0.15") == engine.TailnetInterface
 	})
 
 	// The sinks work: each counts one packet sent there on purpose. Until then
 	// there was none, though the devices have been running and joining.
-	const none, onlyOurs = "laptop 0/0/0/0/0, office-router 0/0/0/0/0, annex-router 0/0/0/0/0", "laptop 0/0/0/0/1, office-router 0/0/0/0/1, annex-router 0/0/0/0/1"
+	none, onlyOurs := sb.each("0/0/0/0/0"), sb.each("0/0/0/0/1")
 	if got := sb.counted(t); got != none {
 		t.Errorf("before anything was sent there, the sinks counted %s (for %v)", got, sinkCounts)
 	}
@@ -219,7 +318,7 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 		t.Fatalf("after one packet from each device, sent there on purpose, the sinks counted %s (for %v)", got, sinkCounts)
 	}
 
-	for _, n := range []sandbox.Node{laptop, office, annex} {
+	for _, n := range sb.devices {
 		if err := engine.CheckGuard(ctx, base, n, plan); err != nil {
 			t.Error(err)
 		}
@@ -302,17 +401,17 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 		out, err := sb.exec(ctx, printer, "netstat -lnu")
 		return err == nil && strings.Contains(out, ":9999")
 	})
-	if _, err := sb.exec(ctx, laptop, "echo early | nc -u -w 1 10.20.0.15 9999"); err != nil {
+	if _, err := sb.exec(ctx, phone, "echo early | nc -u -w 1 10.20.0.15 9999"); err != nil {
 		t.Fatal(err)
 	}
-	addr := lab.nodes["laptop"].IPv4.String()
+	addr := lab.nodes["phone"].IPv4.String()
 	if got := leavesBy(office, addr); got != engine.TailnetInterface {
-		t.Fatalf("office-router sends to laptop through %s before it leaves", got)
+		t.Fatalf("office-router sends to phone through %s before it leaves", got)
 	}
-	if _, err := lab.headscale(ctx, nil, "nodes", "delete", "--identifier", ids["laptop"], "--force"); err != nil {
+	if _, err := lab.headscale(ctx, nil, "nodes", "delete", "--identifier", ids["phone"], "--force"); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "office-router has no route to laptop", func() bool { return leavesBy(office, addr) != engine.TailnetInterface })
+	eventually(t, "office-router has no route to phone", func() bool { return leavesBy(office, addr) != engine.TailnetInterface })
 	if _, err := sb.exec(ctx, printer, "touch /tmp/answer"); err != nil {
 		t.Fatal(err)
 	}
@@ -326,4 +425,30 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 	if got := sb.counted(t); got != onlyOurs {
 		t.Errorf("after a late answer, the sinks counted %s (for %v); want only what was sent there on purpose", got, sinkCounts)
 	}
+
+	// The sinks have counted. Now break each part of the guard on its own, in
+	// labs of four kinds: whether nodes have a way out, and whether another
+	// router's wider route is on, which can hide that a rule is missing.
+	broken := func(what string, hasWayOut bool) {
+		var all sync.WaitGroup
+		for _, n := range []sandbox.Node{laptop, office, annex} {
+			all.Go(func() { sb.breakGuard(t, n, what, hasWayOut) })
+		}
+		all.Wait()
+	}
+	wayOut := func(change string) {
+		for _, n := range []sandbox.Node{laptop, office, annex} {
+			if _, err := sb.exec(ctx, n, "ip route "+change+" default via 198.18.0.1 dev out0 onlink"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	broken("a way out, two routers' routes", true)
+	wayOut("del")
+	broken("no way out, two routers' routes", false)
+	eventually(t, "headscale turns off the route of annex-router", func() bool { return turnOn("annex-router", "") })
+	eventually(t, "office-router has its own route alone", func() bool { return leavesBy(office, "10.99.0.1") != engine.TailnetInterface })
+	broken("no way out, one router's route", false)
+	wayOut("add")
+	broken("a way out, one router's route", true)
 }

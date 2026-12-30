@@ -1005,9 +1005,11 @@ LAN: **every path to a machine behind a router is REFUSED on both engines**
 
 - **The parts of a LAN are there, and no engine or command uses them yet**
   ([0068](decisions/0068-a-lan-in-the-lab.md)). `engine.PlanLANs` picks the lab's own
-  addresses, `StartLANs` starts the networks and machines, and `Guard` and
-  `CheckGuard` keep traffic from going past them. `docker.CheckRanges` finds what else
-  on this computer has a LAN's range.
+  addresses, `StartLANs` starts the networks and machines, and `Guard` keeps traffic
+  from going past them. `CheckGuard` asks a device's kernel whether each of the guard's
+  rules is there and where packets would go, with a default route or without.
+  `docker.CheckRanges` finds what else on this computer has a LAN's range, and says
+  when it couldn't ask for the addresses of the computer Docker runs on.
 
 ### Exit nodes
 

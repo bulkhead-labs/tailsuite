@@ -81,7 +81,7 @@ type ipSandbox struct {
 	sandbox.Sandbox
 	networks []sandbox.NetworkSpec
 	nodes    []sandbox.NodeSpec
-	stdin    string
+	guard    string // what Guard set
 	say      func(command string) (out, stderr string, code int)
 }
 
@@ -105,7 +105,11 @@ func (s *ipSandbox) Exec(_ context.Context, _ sandbox.Node, spec sandbox.ExecSpe
 		if err != nil {
 			return -1, err
 		}
-		s.stdin = string(in)
+		if command == "ip -batch -" {
+			s.guard = string(in)
+		} else if string(in) != "rule show\nroute show table all\n" {
+			return -1, fmt.Errorf("%s was given %q", command, in)
+		}
 	}
 	out, stderr, code := s.say(command)
 	if code < 0 {
@@ -178,8 +182,15 @@ func TestARouterOfTwoLANs(t *testing.T) {
 
 func TestGuardRules(t *testing.T) {
 	plan := twoLANs(t)
+	given := func(rules []guardRule) string {
+		var b strings.Builder
+		for _, r := range rules {
+			b.WriteString(r.set + "\n")
+		}
+		return b.String()
+	}
 	const throws = "route replace throw 10.21.0.0/24 metric 4096\nroute replace throw 10.20.0.0/24 metric 4096\nroute replace throw 100.64.0.0/10 metric 4096\n"
-	if got := guardRules("laptop", plan, nil); got != throws {
+	if got := given(guardRules("laptop", plan, nil)); got != throws {
 		t.Errorf("laptop:\n%s", got)
 	}
 	want := `route add 10.20.0.0/24 dev eth7 src 10.20.0.254 table 171
@@ -187,29 +198,79 @@ rule add pref 101 to 10.20.0.0/24 lookup 171
 route add unreachable default table 171
 rule add pref 100 iif tailscale0 lookup 171
 ` + throws
-	if got := guardRules("office-router", plan, map[string]string{"office": "eth7"}); got != want {
+	if got := given(guardRules("office-router", plan, map[string]string{"office": "eth7"})); got != want {
 		t.Errorf("office-router:\n%s", got)
 	}
 }
 
+// aNode is a device of twoLANs, as the sandbox gives it. It's 172.18.0.4 on the
+// lab's own network.
+func aNode(name string) sandbox.Node {
+	n := sandbox.Node{Name: name, Addrs: map[string]netip.Addr{"tailnet": netip.MustParseAddr("172.18.0.4")}}
+	if name == "office-router" {
+		n.Addrs["lan-office"] = netip.MustParseAddr("10.20.0.254")
+	}
+	return n
+}
+
+// What the kernels of twoLANs list with the guard in place, as ip prints it,
+// among what's there without it.
+const (
+	throwsListed = `throw 10.20.0.0/24 metric 4096 
+throw 10.21.0.0/24 metric 4096 
+throw 100.64.0.0/10 metric 4096 
+100.100.100.100 dev tailscale0 table 52 
+`
+	routerAddrs = `1: lo    inet 127.0.0.1/8 scope host lo\       valid_lft forever preferred_lft forever
+4: tailscale0    inet 100.64.0.2/32 scope global tailscale0\       valid_lft forever preferred_lft forever
+5: eth0    inet 172.18.0.4/16 brd 172.18.255.255 scope global eth0\       valid_lft forever preferred_lft forever
+7: eth7    inet 10.20.0.254/24 brd 10.20.0.255 scope global eth7\       valid_lft forever preferred_lft forever
+`
+	routerRules = `0:	from all lookup local
+100:	from all iif tailscale0 lookup 171
+101:	from all to 10.20.0.0/24 lookup 171
+5270:	from all lookup 52
+32766:	from all lookup main
+`
+	routerRoutes = `10.20.0.0/24 dev eth7 table 171 scope link src 10.20.0.254 
+unreachable default table 171 
+10.20.0.0/24 dev eth7 proto kernel scope link src 10.20.0.254 
+` + throwsListed
+)
+
 // guarded answers as the kernels of a lab with twoLANs do, with the guard in
-// place. The router's interface on its LAN is eth7.
+// place. The router's interface on its LAN is eth7, and on the lab's own
+// network eth0. No node has a default route, as in headscale's labs.
 func guarded(node string) func(string) (string, string, int) {
+	router := node == "office-router"
 	return func(command string) (string, string, int) {
 		reject := func(why string) (string, string, int) { return "", "RTNETLINK answers: " + why + "\n", 2 }
-		fromTailnet := strings.Contains(command, "from 100.100.100.100 iif tailscale0")
-		switch {
-		case command == "ip -batch -":
+		switch command {
+		case "ip -batch -":
 			return "", "", 0
-		case command == "ip -o -4 addr show to 10.20.0.254/32" && node == "office-router":
-			return "7: eth7    inet 10.20.0.254/24 brd 10.20.0.255 scope global eth7\\       valid_lft forever preferred_lft forever\n", "", 0
-		case strings.HasPrefix(command, "ip route get 10.20.0.253 from") && fromTailnet && node == "office-router":
-			return "10.20.0.253 from 100.100.100.100 dev eth7 table 171 \n    cache iif tailscale0 \n", "", 0
-		case strings.HasPrefix(command, "ip route get 192.0.2.77 from") && fromTailnet && node == "office-router":
-			return reject("Host is unreachable")
-		case command == "ip route get 10.21.0.253 mark 0x80000", command == "ip route get 100.100.100.100 mark 0x80000",
-			command == "ip route get 10.20.0.253 mark 0x80000" && node != "office-router":
+		case "ip route get 10.21.0.253 mark 0x80000", "ip route get 100.100.100.100 mark 0x80000":
 			return reject("Network unreachable")
+		case "ip -4 -batch -":
+			if router {
+				return routerRules + routerRoutes, "", 0
+			}
+			return "0:	from all lookup local\n5270:	from all lookup 52\n32766:	from all lookup main\n" + throwsListed, "", 0
+		case "ip route get 10.20.0.253 mark 0x80000":
+			if !router {
+				return reject("Network unreachable")
+			}
+		}
+		if router {
+			switch command {
+			case "ip -o -4 addr show":
+				return routerAddrs, "", 0
+			case "ip route get 10.20.0.253":
+				return "10.20.0.253 dev eth7 table 171 src 10.20.0.254 uid 0 \n    cache \n", "", 0
+			case "ip route get 10.20.0.253 from 100.100.100.100 iif tailscale0":
+				return "10.20.0.253 from 100.100.100.100 dev eth7 table 171 \n    cache iif tailscale0 \n", "", 0
+			case "ip route get 192.0.2.77 from 100.100.100.100 iif tailscale0", "ip route get 172.18.0.1 from 100.100.100.100 iif tailscale0":
+				return reject("Host is unreachable")
+			}
 		}
 		return "", "not a question of the guard's: " + command, 9
 	}
@@ -218,25 +279,72 @@ func guarded(node string) func(string) (string, string, int) {
 func TestGuard(t *testing.T) {
 	ctx, plan := context.Background(), twoLANs(t)
 	for _, node := range []string{"laptop", "office-router"} {
-		sb := &ipSandbox{say: guarded(node)}
-		if err := Guard(ctx, sb, sandbox.Node{Name: node}, plan); err != nil {
+		// Before it joins, there's no tailscale0.
+		joined, inPlace := false, guarded(node)
+		sb := &ipSandbox{say: func(command string) (string, string, int) {
+			out, stderr, code := inPlace(command)
+			if !joined {
+				out = strings.Replace(out, "iif tailscale0", "iif tailscale0 [detached]", 1)
+			}
+			return out, stderr, code
+		}}
+		if err := Guard(ctx, sb, aNode(node), plan); err != nil {
 			t.Errorf("%s: %v", node, err)
 		}
 		ifaces := map[string]string{}
 		if node == "office-router" {
 			ifaces["office"] = "eth7"
 		}
-		if sb.stdin != guardRules(node, plan, ifaces) {
-			t.Errorf("%s was given:\n%s", node, sb.stdin)
+		var want string
+		for _, r := range guardRules(node, plan, ifaces) {
+			want += r.set + "\n"
 		}
-		if err := CheckGuard(ctx, sb, sandbox.Node{Name: node}, plan); err != nil {
+		if sb.guard != want {
+			t.Errorf("%s was given:\n%s", node, sb.guard)
+		}
+		joined = true
+		if err := CheckGuard(ctx, sb, aNode(node), plan); err != nil {
 			t.Errorf("%s: %v", node, err)
 		}
 	}
 	// A lab without a LAN has no guard, and is asked nothing.
 	none := &ipSandbox{say: func(c string) (string, string, int) { t.Errorf("asked %q", c); return "", "", 1 }}
-	if err := errors.Join(Guard(ctx, none, sandbox.Node{Name: "laptop"}, nil), CheckGuard(ctx, none, sandbox.Node{Name: "laptop"}, nil)); err != nil {
+	if err := errors.Join(Guard(ctx, none, aNode("laptop"), nil), CheckGuard(ctx, none, aNode("laptop"), nil)); err != nil {
 		t.Error(err)
+	}
+}
+
+// Each rule of the guard is missed when it alone isn't there, though every
+// question about a packet is answered as before: on a node without a default
+// route, a packet for another network goes nowhere either way.
+func TestCheckGuardMissesEachRule(t *testing.T) {
+	ctx, plan := context.Background(), twoLANs(t)
+	for node, ifaces := range map[string]map[string]string{"laptop": {}, "office-router": {"office": "eth7"}} {
+		inPlace := guarded(node)
+		for _, r := range guardRules(node, plan, ifaces) {
+			taken := false
+			sb := &ipSandbox{say: func(command string) (string, string, int) {
+				out, stderr, code := inPlace(command)
+				var left strings.Builder
+				for line := range strings.Lines(out) {
+					if command == "ip -4 -batch -" && strings.Join(strings.Fields(line), " ") == r.listed {
+						taken = true
+						continue
+					}
+					left.WriteString(line)
+				}
+				return left.String(), stderr, code
+			}}
+			if err := CheckGuard(ctx, sb, aNode(node), plan); err == nil || !strings.Contains(err.Error(), "node "+node) || !strings.Contains(err.Error(), "doesn't have \""+r.listed+"\"") {
+				t.Errorf("%s without %q: %v", node, r.set, err)
+			}
+			if err := Guard(ctx, sb, aNode(node), plan); err == nil {
+				t.Errorf("%s joins without %q", node, r.set)
+			}
+			if !taken {
+				t.Errorf("%s: %q wasn't listed to begin with", node, r.listed)
+			}
+		}
 	}
 }
 
@@ -244,11 +352,14 @@ func TestGuard(t *testing.T) {
 // why. An answer that isn't one never passes for "the kernel rejects it".
 func TestCheckGuardFails(t *testing.T) {
 	const (
-		toLAN  = "ip route get 10.20.0.253 from 100.100.100.100 iif tailscale0"
-		past   = "ip route get 192.0.2.77 from 100.100.100.100 iif tailscale0"
-		addrOf = "ip -o -4 addr show to 10.20.0.254/32"
-		other  = "ip route get 10.21.0.253 mark 0x80000"
-		own    = "ip route get 100.100.100.100 mark 0x80000"
+		toLAN = "ip route get 10.20.0.253 from 100.100.100.100 iif tailscale0"
+		past  = "ip route get 192.0.2.77 from 100.100.100.100 iif tailscale0"
+		toLab = "ip route get 172.18.0.1 from 100.100.100.100 iif tailscale0"
+		addrs = "ip -o -4 addr show"
+		mine  = "ip route get 10.20.0.253"
+		other = "ip route get 10.21.0.253 mark 0x80000"
+		own   = "ip route get 100.100.100.100 mark 0x80000"
+		rules = "ip -4 -batch -"
 	)
 	by := func(to, dev string) string { return to + " dev " + dev + " src 172.18.0.4 uid 0 \n    cache \n" }
 	for name, tc := range map[string]struct {
@@ -257,12 +368,22 @@ func TestCheckGuardFails(t *testing.T) {
 		want                     string
 	}{
 		"it doesn't forward":              {"office-router", toLAN, "", "RTNETLINK answers: Host is unreachable", 2, "doesn't pass traffic from the tailnet on to its LAN office"},
-		"the wrong interface":             {"office-router", toLAN, by("10.20.0.253", "eth0"), "", 0, "on to eth0, and the LAN is on eth7"},
-		"past the LAN":                    {"office-router", past, by("192.0.2.77", "eth0"), "", 0, "past its LANs, to eth0"},
-		"not on its LAN":                  {"office-router", addrOf, "", "", 0, "no single interface has 10.20.0.254"},
+		"the wrong interface":             {"office-router", toLAN, by("10.20.0.253", "eth0"), "", 0, "on to eth0 by table main, and the LAN is on eth7 by table 171"},
+		"not by the guard":                {"office-router", toLAN, by("10.20.0.253", "eth7"), "", 0, "on to eth7 by table main, and the LAN is on eth7 by table 171"},
+		"past the LAN":                    {"office-router", past, by("192.0.2.77", "eth0"), "", 0, "past its LANs, for 192.0.2.77 to eth0"},
+		"to the lab's network":            {"office-router", toLab, by("172.18.0.1", "eth0"), "", 0, "past its LANs, for 172.18.0.1 to eth0"},
+		"not on its LAN":                  {"office-router", addrs, strings.Replace(routerAddrs, "10.20.0.254/", "10.20.0.25/", 1), "", 0, "0 of its interfaces have 10.20.0.254"},
+		"on its LAN twice":                {"office-router", addrs, routerAddrs + "9: eth9    inet 10.20.0.254/24 scope global eth9\n", "", 0, "2 of its interfaces have 10.20.0.254"},
+		"not on the lab's":                {"office-router", addrs, strings.Replace(routerAddrs, "172.18.0.4/", "172.18.0.40/", 1), "", 0, "0 of its interfaces have 172.18.0.4"},
+		"no addresses it can read":        {"office-router", addrs, "", "", 0, "0 of its interfaces have 10.20.0.254"},
+		"its own, to the tunnel":          {"office-router", mine, by("10.20.0.253", "tailscale0"), "", 0, "its own traffic for its LAN office (10.20.0.0/24) to tailscale0 by table main"},
+		"its own, by luck":                {"office-router", mine, by("10.20.0.253", "eth7"), "", 0, "its own traffic for its LAN office (10.20.0.0/24) to eth7 by table main"},
+		"its own, nowhere":                {"office-router", mine, "", "RTNETLINK answers: Network unreachable", 2, "its own traffic for its LAN office (10.20.0.0/24) to nowhere"},
 		"another router's LAN":            {"office-router", other, by("10.21.0.253", "eth0"), "", 0, "for the LAN annex (10.21.0.0/24) out of eth0"},
 		"a device's own traffic":          {"laptop", other, by("10.21.0.253", "eth0"), "", 0, "for the LAN annex (10.21.0.0/24) out of eth0"},
 		"a peer that left":                {"laptop", own, by("100.100.100.100", "eth0"), "", 0, "for the tailnet out of eth0"},
+		"no rules listed":                 {"laptop", rules, "", "", 0, "the guard around its LANs isn't whole"},
+		"rules it can't list":             {"laptop", rules, "", "Cannot open netlink socket", 1, "Cannot open netlink socket"},
 		"a packet the kernel won't judge": {"office-router", past, "", "RTNETLINK answers: Cross-device link", 2, "Cross-device link"},
 		"no such interface yet":           {"office-router", toLAN, "", `Cannot find device "tailscale0"`, 1, "Cannot find device"},
 		"no ip command":                   {"laptop", own, "", "sh: ip: not found", 127, "exited 127"},
@@ -276,9 +397,23 @@ func TestCheckGuardFails(t *testing.T) {
 			}
 			return inPlace(command)
 		}}
-		err := CheckGuard(context.Background(), sb, sandbox.Node{Name: tc.node}, twoLANs(t))
+		err := CheckGuard(context.Background(), sb, aNode(tc.node), twoLANs(t))
 		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "node "+tc.node) {
 			t.Errorf("%s: %v; want %q in it", name, err, tc.want)
+		}
+	}
+	// A router that's on nothing but its LANs: nobody asked about the lab's own.
+	alone := aNode("office-router")
+	delete(alone.Addrs, "tailnet")
+	if err := CheckGuard(context.Background(), &ipSandbox{say: guarded("office-router")}, alone, twoLANs(t)); err == nil || !strings.Contains(err.Error(), "no address on the lab's own network") {
+		t.Errorf("a router without the lab's own network: %v", err)
+	}
+}
+
+func TestNeighbour(t *testing.T) {
+	for own, want := range map[string]string{"172.18.0.4/16": "172.18.0.1", "172.18.0.1/16": "172.18.0.2", "10.0.7.130/25": "10.0.7.129"} {
+		if got := neighbour(netip.MustParsePrefix(own)); got.String() != want {
+			t.Errorf("%s: %s, want %s", own, got, want)
 		}
 	}
 }
@@ -295,7 +430,7 @@ func TestGuardNotSet(t *testing.T) {
 			}
 			return inPlace(command)
 		}}
-		if err := Guard(context.Background(), sb, sandbox.Node{Name: "laptop"}, twoLANs(t)); err == nil {
+		if err := Guard(context.Background(), sb, aNode("laptop"), twoLANs(t)); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 	}

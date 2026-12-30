@@ -134,6 +134,11 @@ name it. So `internal/suite/machines.go` has a closed list of its own, for a rul
   UNKNOWN in the policy's own tests. `from: "*"` is every device.
 - **A test can name one** by its name, its address, a range or a host.
 - **A router is never tested against its own LAN**: what it sends there never
+- **A rule never names one by its name in `lab.yaml`**, which the policy has never
+  heard of. A host that the policy defines is that host, in its rules and in its own
+  `tests`, whatever a LAN calls its machines. Only a suite's test of a name that both
+  have can't load, and a policy's test of a host that's nothing in the lab is
+  UNKNOWN (`lan-conflict`).
   meets the tailnet. The cause is `own-lan`.
 
 ### `routing` becomes five capabilities
@@ -172,8 +177,10 @@ with a LAN, and only for one:
   printer to everyone would read as no change.
 - **Their sentences say "between devices"**, or "on a device", where they'd
   otherwise count every path or port the project declares.
-- **A `*` rule that leads to the LAN keeps the wildcard check from being clean**,
-  since nothing tried it there.
+- **A `*` rule that leads to a LAN alone is UNKNOWN** in the wildcard check, since
+  nothing tried it there. One that opens a device is judged by that device.
+- **A machine isn't called a device.** "A device" in a sentence is one that runs
+  Tailscale.
 
 ## Rejected
 

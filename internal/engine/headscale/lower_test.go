@@ -134,7 +134,7 @@ const everything = `// Synthetic. The features a lab has to treat carefully, in 
 		{"target": ["tag:prod"], "attr": ["funnel"]},
 	],
 	"autoApprovers": {
-		"routes":   {"192.0.2.0/24": ["tag:router"]},
+		"routes":   {"192.0.2.0/24": ["tag:router"], "10.20.0.0-10.20.0.255": ["tag:router"]},
 		"exitNode": ["tag:exit"],
 	},
 	"attrConfig": {
@@ -326,7 +326,8 @@ func TestLowerRoleAutogroupsInRules(t *testing.T) {
 // and touches no path: a route is on only when tofu/ lists it (0066).
 func TestLowerApprovers(t *testing.T) {
 	l := lower(t, `{
-	"autoApprovers": {"routes": {"10.20.0.0/24": ["autogroup:admin"], "10.30.0.0/24": ["tag:router"]}, "exitNode": ["autogroup:admin"]},
+	"autoApprovers": {"routes": {"10.20.0.0/24": ["autogroup:admin"], "10.30.0.0/24": ["tag:router"],
+		"10.40.0.0-10.40.0.255": ["tag:router"], "100.64.0.10-100.64.0.20": ["tag:router"], "fd00:20::1-fd00:20::20": []}, "exitNode": ["autogroup:admin"]},
 	"tagOwners": {"tag:router": []},
 	"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]
 }`, model.User{Login: "alice@example.com"}) // her roles aren't listed
@@ -336,7 +337,11 @@ func TestLowerApprovers(t *testing.T) {
 	ch := changes(l)
 	for at, want := range map[string]engine.Capability{
 		"/autoApprovers/routes/10.20.0.0~124": engine.SubnetRoutes,
-		"/autoApprovers/exitNode":             engine.ExitNodes,
+		// headscale rejects a whole policy over a first-last range here (0066).
+		"/autoApprovers/routes/10.40.0.0-10.40.0.255":   engine.SubnetRoutes,
+		"/autoApprovers/routes/100.64.0.10-100.64.0.20": engine.SubnetRoutes,
+		"/autoApprovers/routes/fd00:20::1-fd00:20::20":  engine.SubnetRoutes,
+		"/autoApprovers/exitNode":                       engine.ExitNodes,
 	} {
 		c, ok := ch[at]
 		if !ok || c.Kind != engine.Removed || c.Capability != want || c.Src != nil || c.Dst != nil || c.Targets != nil {

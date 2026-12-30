@@ -552,7 +552,8 @@ was proven blocked:
 A test checks one path the user named. The matrix checks them all: after
 the tests, `tailsuite test` probes one **cell** for each ordered pair of
 different devices and each `listen:` entry of the destination
-([0048](decisions/0048-matrix-run.md)). Both templates have the same
+([0048](decisions/0048-matrix-run.md)), and for port 22 of a device with
+`ssh: true`, which is REFUSED for now ([SSH logins](#ssh-logins)). Both templates have the same
 nine; in `wide-open`, all nine are open. Cells come from `lab.yaml` alone,
 so a port nobody declared has none, and nor does a ping. A port declared
 over TCP and UDP has a cell for each. A cell is probed exactly as a test's
@@ -774,9 +775,12 @@ In the JSON it's the run's `headline`:
 ([0051](decisions/0051-the-diff.md)). It checks the matrix on the project as
 that commit has it, then on the project as it is now, uncommitted changes
 included, and compares the two results path by path. It never compares rules
-on paper. **Only the devices and `listen:` ports in `lab.yaml` are checked**, so
-a change that opens any other port isn't seen, nor is a ping, and when nothing
-opens the first line says "None of the 9 paths checked opens". One port over
+on paper. **Only the devices in `lab.yaml`, with their `listen:` ports and SSH
+servers, are checked**, so a change that opens any other port isn't seen, nor is
+a ping, and when nothing opens the first line says "None of the 9 paths checked
+opens". Nor is who may log in to an SSH server, until
+[#173](https://github.com/bulkhead-labs/tailsuite/issues/173): a diff with such a
+server on either side warns of that. One port over
 TCP and UDP is two paths, each with its own change. For Alice's laptop newly
 allowed to the database, on `startup`:
 
@@ -975,6 +979,12 @@ Not built yet ([#59](https://github.com/bulkhead-labs/tailsuite/issues/59), [M3]
 Until then every login is REFUSED, and an `ssh` rule that doesn't refuse the run
 changes nothing else
 ([0065](decisions/0065-ssh-rules-change-only-logins.md)).
+
+The planner and the runner already know logins, with nothing to use them: each
+engine's row for `ssh` says REFUSED. So every path to port 22 of a device with
+`ssh: true` is REFUSED too, and no command starts an SSH server. Lab tests of
+logins (`internal/runner/login_integration_test.go`) skip until headscale's row
+is native.
 
 ### Subnet routers
 

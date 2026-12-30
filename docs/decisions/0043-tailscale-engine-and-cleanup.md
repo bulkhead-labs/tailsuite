@@ -141,7 +141,8 @@ pointers, applying an RFC 6902 patch which keeps comments:
 - **Tag owners** that are users, groups or role autogroups become `[]`
   (exact for the lab: tags come from `tofu/` and the engine, and the
   all-scope client owns them). Every tag the lab's devices or policy
-  name is defined with `[]`.
+  name is defined with `[]`. **Amended by [0065](0065-ssh-rules-change-only-logins.md):**
+  one that only an `ssh` rule or a test names isn't.
 - **Unsupported features** are removed like headscale's lowering, with a
   `Change` refusing the tests they could touch: `tests`/`sshTests`
   (PolicyTests), IP sets (IPSets), posture sections/conditions (Posture),
@@ -149,6 +150,8 @@ pointers, applying an RFC 6902 patch which keeps comments:
   `nodeAttrs` (Funnel/NodeAttrs), `autoApprovers.services`, SSH recording
   (SSHRecording), and SSH rules in check mode or with `localpart:` logins
   (SSHCheck/SSHLocalpart; Tailscale refuses them from a tagged source).
+  **Amended by [0065](0065-ssh-rules-change-only-logins.md):** any other `ssh` rule its
+  API may not take is removed too, and each such `Change` refuses only logins.
   `app` on a grant is kept as an inexact `Change` (AppGrants). `via`,
   `autogroup:internet` and SSH accept rules stay in the copy but their
   capability rows are refused until M3, so tests needing them are
@@ -159,14 +162,17 @@ pointers, applying an RFC 6902 patch which keeps comments:
   `autogroup:self`, `autogroup:tagged`, role autogroups in rules or
   approvers, nested/unresolvable groups, and users inside application
   payloads the rewrite can't reach. `autogroup:shared` rules are removed
-  as a `Change` (AutogroupShared).
+  as a `Change` (AutogroupShared). **Amended by [0065](0065-ssh-rules-change-only-logins.md):**
+  in an `ssh` rule, an autogroup or a group nothing defines removes the rule
+  instead, as Tailscale's own default rule needs.
   **Amended by [0059](0059-what-m3-covers.md):** #21 is on M4. #169 builds
   `autogroup:member` and `autogroup:self` on headscale only, so they stay
   `REFUSED` on this engine.
 - **Refused like headscale:** unknown or duplicate keys, any known
   section written as null (e.g. `acls`, `grants`, `tagOwners`), a rule
   whose source is the readiness marker's address, a port or protocol in
-  no form Tailscale's docs give (**added by 0055**),
+  no form Tailscale's docs give (**added by 0055**), an `ssh` rule
+  that Tailscale's API or docs rule out (**added by 0065**),
   `disableIPv4: true`, non-empty `defaultSrcPosture`, and removals that
   leave no user rule in `acls`/`grants`.
 - **Exact settings** (`derpMap`, `oneCGNATRoute`, `disableIPv4: false`)

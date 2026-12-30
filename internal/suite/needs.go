@@ -104,7 +104,9 @@ func NewPlanner(t model.Tailnet, caps engine.Capabilities, low engine.Lowering) 
 // findLeftOut finds the rules the engine's copy leaves out whole: those a
 // removal points at (engine.Change). A removal inside a rule, such as its
 // posture condition, leaves a rule that allows more than the user's, so it
-// doesn't count. Nor does an ACL whose action isn't accept.
+// doesn't count. Nor does an ACL whose action isn't accept, or an ssh rule that
+// demands a check: Tailscale reads those first, so without one an accept rule
+// could let in a login that the policy holds up.
 func (pl *Planner) findLeftOut() {
 	pl.leftOut, pl.leftOutAt = map[string]bool{}, map[string]bool{}
 	if pl.t.Policy == nil {
@@ -118,7 +120,8 @@ func (pl *Planner) findLeftOut() {
 	}
 	pol := &pl.t.Policy.Policy
 	for _, r := range pl.rules(pol, true) {
-		if r.section == "acls" && pol.ACLs[r.index].Action != "accept" {
+		if r.section == "acls" && pol.ACLs[r.index].Action != "accept" ||
+			r.section == "ssh" && strings.TrimSpace(pol.SSH[r.index].Action) != "accept" {
 			continue
 		}
 		if at := pl.filePointer(r.pointer()); removed[at] {
@@ -136,11 +139,18 @@ func (pl *Planner) filePointer(canonical string) string {
 	return canonical
 }
 
+// inSSHRule says whether a place, in the file's own spelling, is an ssh rule or
+// in one.
+func (pl *Planner) inSSHRule(at string) bool {
+	return pl.t.Policy != nil && strings.HasPrefix(at, pl.filePointer("/ssh")+"/")
+}
+
 // Needs computes what a pair of a test needs. It always over-approximates
 // (0016): every rule that could match the pair's source and destination
 // counts, ignoring ports and conditions. A rule that may name one of them,
 // when tailsuite can't tell, refuses the pair: the lab may read the name
-// another way than Tailscale does (0056).
+// another way than Tailscale does (0056). An ssh rule counts only for a test
+// with a login, since it opens no network path (0065).
 func (pl *Planner) Needs(t Test, p Pair) Needs {
 	type reason struct{ why, rule string }
 	need := map[engine.Capability]reason{}
@@ -205,7 +215,7 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 			}
 			for _, v := range r.via {
 				c, ok := pl.entryNeed(v, AsDestination)
-				if ok && c == UnclearName || strings.HasPrefix(v, "tag:") && !exactTag.MatchString(v) {
+				if ok && c == UnclearName || strings.HasPrefix(v, "tag:") && !policy.PlainTag(v) {
 					u.why = append(u.why, fmt.Sprintf("routes via %s, and tailsuite can't tell what that is: %s", quoteOdd(v), unknownForm().why))
 					break
 				}
@@ -230,6 +240,9 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 	// pair refuses it, whatever the capability's row says.
 	var touched []string
 	for _, c := range pl.low.Changes {
+		if t.SSH == "" && pl.inSSHRule(c.Pointer) {
+			continue
+		}
 		if pl.changeTouches(c, p) {
 			if c.Capability == UnclearName {
 				// The name's own reason, below, says more.
@@ -423,7 +436,7 @@ func (pl *Planner) entryNeed(e string, side Side) (engine.Capability, bool) {
 			return UnclearName, true
 		}
 	case policy.Host:
-		if oddHost(e) {
+		if !policy.PlainHost(e) {
 			return UnclearName, true
 		}
 		return pl.addressNeed(pl.hosts()[e])

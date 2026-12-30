@@ -59,8 +59,10 @@ Then narrow the policy and watch paths close.
 
 - **Only what Tailscale documents.** A grant or an ACL with a port or protocol
   in no form Tailscale's docs give, such as `"ip": ["tcp:80,443"]`, stops the
-  run before a lab starts, and tailsuite says how to write it. Protocols other
-  than TCP, UDP and pings have no probe yet, so a test over one is UNKNOWN.
+  run before a lab starts, and tailsuite says how to write it. So does an `ssh`
+  rule that Tailscale's API or docs rule out, but for one that names a domain
+  that isn't the tailnet's, which tailsuite can't tell. Protocols other than TCP,
+  UDP and pings have no probe yet, so a test over one is UNKNOWN.
 
 - **Every deny has a positive control.** A dead service looks exactly like
   a blocked one, so each deny is paired with proof that the target is alive.
@@ -173,7 +175,10 @@ not built yet. What isn't proven is said too.
   Not built yet ([#169](https://github.com/bulkhead-labs/tailsuite/issues/169), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)), and planned for headscale only.
 
 - **SSH logins.**
-  Not built yet ([#59](https://github.com/bulkhead-labs/tailsuite/issues/59), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
+  Not built yet ([#59](https://github.com/bulkhead-labs/tailsuite/issues/59), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)): a test of one is REFUSED.
+  On `main`, the `ssh` rules in a policy change no other result
+  ([0065](docs/decisions/0065-ssh-rules-change-only-logins.md)). That's tested
+  without a tailnet, and no lab on real Tailscale has run one yet.
 
 - **Subnet routers.**
   Not built yet ([#171](https://github.com/bulkhead-labs/tailsuite/issues/171), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).

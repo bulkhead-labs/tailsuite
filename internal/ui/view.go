@@ -56,8 +56,9 @@ type Rule struct {
 	Src     []string `json:"src"`
 	Dst     []string `json:"dst"`
 	// Ports are a grant's, as policy.Ports spells them; an ACL's are in its
-	// Dst, as host:ports. "app" is an app capability, with no port.
-	Ports []string `json:"ports,omitempty"`
+	// Dst, as host:ports. "app" is an app capability, with no port. An empty
+	// list is a grant that opens none, which the page tells from no list.
+	Ports []string `json:"ports,omitzero"`
 	// Proto is an ACL's protocol, by name: empty means TCP and UDP both. A
 	// grant's protocols are in its Ports.
 	Proto string `json:"proto,omitempty"`
@@ -169,11 +170,27 @@ func NewView(p *project.Project) View {
 		cause := f.Condition(ptr)
 		rule.Condition = conditionField[cause]
 		switch {
-		case f.RuleHasNull(ptr) || f.IsNull(ptr+"/srcPosture") || f.IsNull(ptr+"/via"):
+		case f.RuleHasNull(ptr) || f.IsNull(ptr+"/srcPosture"):
 			rule.Unread = "a null in it"
 			rule.Src, rule.Dst = nullsNamed(src), nullsNamed(dst)
 		case cause == policy.CauseNull:
 			rule.Unread = "the policy's defaultSrcPosture, which is null"
+		}
+		// A side the file doesn't give is told from an empty list, which is
+		// nobody.
+		for _, side := range []struct {
+			field, older string
+			said         *[]string
+		}{{"src", "users", &rule.Src}, {"dst", "ports", &rule.Dst}} {
+			_, given := f.FilePointer(ptr + "/" + side.field)
+			_, older := f.FilePointer(ptr + "/" + side.older)
+			switch {
+			case given && older: // nobody says which counts, and both engines refuse it
+				rule.Unread = cmp.Or(rule.Unread, "its "+side.field+" and its "+side.older+", two spellings of the same list")
+			case !given && !older && !f.IsNull(ptr):
+				rule.Unread = cmp.Or(rule.Unread, "its "+side.field+", which is missing")
+				*side.said = []string{"(none given)"}
+			}
 		}
 		for _, u := range f.Unknown {
 			if key, ok := strings.CutPrefix(u.Pointer, file+"/"); ok {
@@ -181,15 +198,21 @@ func NewView(p *project.Project) View {
 				break
 			}
 		}
+		for _, side := range [][]string{rule.Src, rule.Dst} {
+			for i, name := range side {
+				side[i] = visible(name)
+			}
+		}
 		return rule
 	}
 	// note says what an entry of a rule names, when that isn't simply some of
 	// the lab's devices.
 	note := func(rule *Rule, id string, side suite.Side) {
-		if id == "" {
-			return // a null, which the rule's Unread says
+		if id == "" && rule.Unread != "" {
+			return // a null, or nothing given, which the rule's Unread says
 		}
 		names := r.Naming(id, side)
+		id = visible(id)
 		list, why := &rule.Missing, id+" names no lab device"
 		if slices.Contains(names, suite.MayName) {
 			list, why = &rule.Unclear, "which lab devices "+id+" names"
@@ -259,11 +282,11 @@ func NewView(p *project.Project) View {
 	}
 	for i, g := range f.Policy.Grants {
 		at := fmt.Sprintf("/grants/%d", i)
-		srcs := orNull(f, g.Src, at, at+"/src")
-		dsts := orNull(f, g.Dst, at, at+"/dst")
+		srcs := orUnnamed(f, g.Src, nil, at, at+"/src")
+		dsts := orUnnamed(f, g.Dst, nil, at, at+"/dst")
 		rule := newRule(fmt.Sprintf("grant %d", i+1), at, srcs, dsts)
 		var ports []policy.Ports
-		var specs []string
+		specs := []string{}
 		for _, e := range g.IP {
 			ps, ok := policy.GrantPorts(e)
 			if !ok {
@@ -275,6 +298,9 @@ func NewView(p *project.Project) View {
 		if len(g.App) > 0 && len(g.IP) == 0 {
 			specs = []string{"app"}
 		}
+		if g.IP == nil && len(g.App) == 0 {
+			rule.Unread = cmp.Or(rule.Unread, "its ip, which is missing")
+		}
 		rule.Ports = specs
 		if rule.Unread != "" {
 			rule.Ports = g.IP
@@ -285,25 +311,29 @@ func NewView(p *project.Project) View {
 		v.Rules = append(v.Rules, *rule)
 	}
 	for i, a := range f.Policy.ACLs {
-		if !f.MayAccept(i) {
-			continue
-		}
 		at := fmt.Sprintf("/acls/%d", i)
-		srcs := orNull(f, slices.Concat(a.Src, a.Users), at, at+"/src", at+"/users")
-		dsts := orNull(f, slices.Concat(a.Dst, a.Ports), at, at+"/dst", at+"/ports")
+		srcs := orUnnamed(f, a.Src, a.Users, at, at+"/src", at+"/users")
+		dsts := orUnnamed(f, a.Dst, a.Ports, at, at+"/dst", at+"/ports")
 		rule := newRule(fmt.Sprintf("acl %d", i+1), at, srcs, dsts)
-		rule.Proto = a.Proto
-		if name, ok := policy.ProtocolName(a.Proto); ok {
-			rule.Proto = name
-		} else {
-			rule.Unread = fmt.Sprintf("its proto %q", a.Proto)
+		// Tailscale's docs give an ACL no action but accept (0063).
+		if a.Action != "accept" {
+			unread := fmt.Sprintf("its action %q", a.Action)
+			if _, given := f.FilePointer(at + "/action"); !given {
+				unread = "its action, which is missing"
+			}
+			rule.Unread = cmp.Or(rule.Unread, unread)
+		}
+		protocol, known := f.ACLProtocol(i)
+		if rule.Proto = protocol; !known {
+			rule.Proto = a.Proto
+			rule.Unread = cmp.Or(rule.Unread, fmt.Sprintf("its proto %q", a.Proto))
 		}
 		// One entry that can't be read is enough to not say what the rule
 		// allows, so every entry is read before any is drawn.
 		ports := make([][]policy.Ports, len(dsts))
 		for j, d := range dsts {
 			_, spec := policy.CutPorts(d)
-			ps, ok := policy.ACLPorts(a.Proto, spec)
+			ps, ok := policy.ACLPorts(protocol, spec)
 			if !ok && rule.Unread == "" {
 				rule.Unread = "the port in " + strconv.Quote(d)
 			}
@@ -338,14 +368,25 @@ func NewView(p *project.Project) View {
 	return v
 }
 
-// orNull is a rule's sources or destinations, with one more when a place
-// they're written is null: "", as a null in a list already reads. Nobody can
-// say who that names, so it could be any device.
-func orNull(f *policy.File, names []string, at ...string) []string {
-	if slices.ContainsFunc(at, f.IsNull) {
-		return append(slices.Clone(names), "")
+// orUnnamed is a rule's sources or destinations, in both spellings, with one
+// more when the rule gives none, or a place they're written is null: "", as a
+// null in a list already reads. Nobody can say who that names, so it could be
+// any device.
+func orUnnamed(f *policy.File, names, older []string, at ...string) []string {
+	all := slices.Concat(names, older)
+	if names == nil && older == nil || slices.ContainsFunc(at, f.IsNull) {
+		return append(all, "")
 	}
-	return names
+	return all
+}
+
+// visible is a name as the page shows it: in quotes when it's blank, which
+// would leave a hole in the sentence.
+func visible(name string) string {
+	if strings.TrimSpace(name) == "" {
+		return strconv.Quote(name)
+	}
+	return name
 }
 
 // nullsNamed is a list with its nulls as the file spells them.

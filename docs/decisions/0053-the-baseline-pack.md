@@ -54,7 +54,7 @@ binary, and read by the parser that reads `tests/*.yaml`.
 | `finding` | Traffic got through where the check says it shouldn't. For Funnel, the file says so |
 | `REFUSED` | No finding, and at least one path or rule that can't be judged, for the engine's sake or, since 0056, an unclear name's |
 | `UNKNOWN` | No finding, nothing refused, and something not proven. Also a lab with no path to check |
-| `clean` | Admin ports: every path is proven closed, or is open and expected. The other two: the file has no such entry, which says nothing about traffic |
+| `clean` | Admin ports: every path is proven closed, or is open and expected. The other two: the file has no such entry, which says nothing about traffic. **amended by 0063**: and nothing in it that could be one but for a part that's missing, or in no form Tailscale's docs give |
 
 - **They win in that order**, and a finding also counts the paths that weren't
   proven. It's `clean`, not PASS, so nobody counts it as a test.
@@ -83,6 +83,10 @@ still has to show open. A test the profile skips counts, because it still says
 what's intended. One with a `when:` doesn't, because it speaks for some of the
 devices only. Without this, a team whose web tier uses Postgres could never
 turn `findings: fail` on.
+
+**Amended by [0063](0063-unreadable-is-never-nobody.md):** nor does a policy test
+with a field in both its spellings, for what that field is about, since nobody
+can say what it expects.
 
 ### Wildcard sources
 
@@ -116,6 +120,11 @@ turn `findings: fail` on.
   opens no port the lab can listen on. The reason says which.
 - **A rule with a `null` in it** is UNKNOWN whatever its source is, and the
   sentence says only that. Tailscale doesn't document what a `null` means there.
+
+**Amended by [0063](0063-unreadable-is-never-nobody.md):** so is a rule that could have `*`
+or `autogroup:danger-all` as a source but for a part that's missing, or in no
+form Tailscale's docs give (cause `form`).
+
 - **The sentences claim no more than was read.** A rule "has `*` or
   `autogroup:danger-all` as a source"; none is said to be open to every device
   on the file's word, because a posture can narrow it. A clean result adds that
@@ -128,6 +137,11 @@ The finding says what the file allows, and what nobody has shown:
 > The policy file allows Funnel, which lets a device publish a service to the
 > internet (nodeAttrs entry 1). Read from the policy file: no traffic was sent,
 > and tailsuite can't tell whether any device has it on.
+
+**Amended by [0063](0063-unreadable-is-never-nobody.md):** an attribute that isn't
+`funnel` and could be read as it, such as `Funnel`, makes this check UNKNOWN
+(cause `form`), not clean. So does `funnel` for a target that's missing or in no
+form Tailscale's docs give, which was a finding.
 
 Both engines still leave that entry out of the copy they apply (0016), so
 every path from or to a device it targets is REFUSED in the other two checks.

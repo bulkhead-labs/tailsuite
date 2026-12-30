@@ -726,6 +726,29 @@ with sync_playwright() as p:
     check(refused["name"]["code"] == "unclear-name" and "engine" not in str(refused["name"]) and "nobody can tell" in refused["name"]["text"],
           "a test refused for a name: %s" % refused["name"])
     check("headscale" in refused["both"]["title"] and "nobody can tell" in refused["both"]["text"], "a test refused for both: %s" % refused["both"])
+    # A policy test that gives one field twice says which, in the runner's words.
+    twice = page.evaluate("""async () => {
+        const { rows, groups } = await import('/model.mjs');
+        const test = (n, reason) => ({name: n, from: 'a', to: 'b', port: 1, protocols: ['tcp'], expect: 'allow', source: 'policy',
+            where: '/tests/0/accept/0', result: 'UNKNOWN', cause: 'two-spellings', reason});
+        const rs = rows({devices: [{name: 'a'}, {name: 'b'}], rules: [], tests: [], paths: []}, {profile: 'default',
+            tests: [test('x', 'it gives its source as both src and user'), test('y', 'it gives its allowed destinations as both accept and allow')]});
+        return {why: rs[0].why, groups: groups(rs).length};
+    }""")
+    check(twice["why"]["code"] == "two-spellings" and "one field twice" in twice["why"]["title"]
+          and twice["why"]["text"] == "It gives its source as both src and user." and twice["groups"] == 2,
+          "a policy test with both spellings: %s" % twice)
+    # One that says too little says what it leaves out, and is still a policy test
+    # when the whole entry is the place.
+    little = page.evaluate("""async () => {
+        const { rows } = await import('/model.mjs');
+        const row = rows({devices: [], rules: [], tests: [], paths: []}, {profile: 'default', tests: [{
+            name: 'policy sshTests[0]: nobody named → nobody named as nobody named', from: '', to: '', port: 22, protocols: ['tcp'], expect: 'allow',
+            source: 'policy', where: '/sshTests/0', result: 'UNKNOWN', cause: 'incomplete', reason: "it's null, so it asserts nothing"}]})[0];
+        return row.why;
+    }""")
+    check(little["code"] == "incomplete" and "doesn't say enough" in little["title"] and little["text"] == "It's null, so it asserts nothing.",
+          "a policy test that says too little: %s" % little)
     check("acl 1 allows it" in edges["rangeSay"].lower(),
           "an ACL range failed deny didn't name its rule: %s" % edges["rangeSay"])
     check("acl 2 allows it" in edges["exactSay"].lower(),

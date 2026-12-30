@@ -75,6 +75,10 @@ and adds tailsuite's marker.
 | `unclear` | That rule has a `srcPosture`, a `defaultSrcPosture` it falls back to, or a `via`. Or tailsuite can't read one of its ports, or something in the file. Or `tofu/` isn't tailsuite's module alone: it has more in it, or `tailsuite.tf` is missing or edited. Or the lab proved a path closed |
 | `not-found` | Anything else |
 
+**Amended by [0063](0063-unreadable-is-never-nobody.md):** the answer is `unclear` too
+(cause `form`) for a rule that could be allow-all but for a part that's missing,
+or in no form Tailscale's docs give.
+
 - **`not-found` is worded literally**: "This policy has no allow-all rule".
   It never says the policy isn't allow-all, because several rules can add up
   to that. Adding them up would be judging the policy on paper (0001). The
@@ -134,7 +138,7 @@ paths. The rows marked 0021 were measured on real Tailscale on 2026-10-25.
 | ACL `*` → `*:*`, or the older `users` and `ports` | The default policy [2] | 9 open | exact | `found` |
 | Neither section | "equivalent to the default allow all policy" [2] | 9 open | allows everything (0021) | `found` |
 | That grant beside `acls: []`, or with its ports written `1-65535` | "every grant is an allow rule" [3]; ranges are allowed [4] | 9 open | not checked | `found` |
-| That grant with `via: []` or `srcPosture: []` | An empty `via` is the same as none [4]. An empty `srcPosture` turns the default posture off [3] | 9 open | exact | `found` |
+| That grant with `via: []`, `via: null` or `srcPosture: []` | An empty or `null` `via` is the same as none [4]. An empty `srcPosture` turns the default posture off [3] | 9 open | exact | `found` |
 | That grant with an `app` too | "An app grant opens no ports" [3], but its `ip` does | 9 REFUSED | 9 REFUSED | `found` |
 | `autogroup:danger-all` → `*` on `*` | "includes all devices, even those outside your tailnet" [5] | 9 REFUSED | 9 REFUSED | `found` |
 | That grant with a `srcPosture` | Only for devices that meet it [3] | 9 REFUSED | 9 REFUSED | `unclear` |
@@ -149,6 +153,10 @@ paths. The rows marked 0021 were measured on real Tailscale on 2026-10-25.
 **Amended by [0056](0056-names-in-rules.md):** a range such as `100.64.0.0/10` is
 every device too, for the tests and the matrix. This reading of allow-all is as
 it was: it looks for `*` and `autogroup:danger-all` only.
+
+**Amended by [0063](0063-unreadable-is-never-nobody.md):** it still claims allow-all for
+those two only. Text that could be one of them, such as `" *"`, is `unclear`, and
+so is a rule that takes the ports of such text to open every port.
 
 \* A refused run has no results, so nobody sees this line yet. The code still
 needs a safe answer.

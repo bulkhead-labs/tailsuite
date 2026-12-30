@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -22,15 +21,6 @@ const (
 	MayName Naming = iota
 	Names
 	NamesNot
-)
-
-// The spellings of a tag, and of a name in hosts, that are read exactly. A
-// login's is model.Tailnet.OneLogin, and a group's policy.PlainGroup.
-var (
-	exactTag  = regexp.MustCompile(`^tag:[A-Za-z0-9][A-Za-z0-9-]*$`)
-	exactHost = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	// everyLogin is every member in one domain, user:*@example.com.
-	everyLogin = regexp.MustCompile(`^user:\*@[^@:*\s]+$`)
 )
 
 // mappedV4 is where IPv6 writes IPv4 addresses.
@@ -131,14 +121,14 @@ func (r *Resolver) names(id string, side Side, d model.Device) reading {
 	if r.t.Policy != nil {
 		pol = r.t.Policy.Policy
 	}
-	if _, ok := pol.Hosts[id]; ok && oddHost(id) {
+	if _, ok := pol.Hosts[id]; ok && !policy.PlainHost(id) {
 		return cantTell("the policy's hosts define a host with that name, and it could be read as something else. Rename the host")
 	}
 	switch policy.KindOf(id, pol.Hosts) {
 	case policy.Wildcard:
 		return surely(true)
 	case policy.Tag:
-		if !exactTag.MatchString(id) {
+		if !policy.PlainTag(id) {
 			return unknownForm()
 		}
 		if slices.Contains(d.Tags, id) {
@@ -192,11 +182,6 @@ func (r *Resolver) names(id string, side Side, d model.Device) reading {
 		return cantTell("the entry is empty or null, and Tailscale's docs give that no meaning. Name the devices, or remove it")
 	}
 	return unknownForm()
-}
-
-// oddHost says whether a host's name could be read as something else.
-func oddHost(name string) bool {
-	return !exactHost.MatchString(name) || policy.KindOf(name, nil) != policy.Other
 }
 
 // capFirst starts a sentence.
@@ -256,7 +241,7 @@ func alsoDefined(other string) reading {
 // One that lab.yaml would take is never said not to be a login.
 func (r *Resolver) namesUser(id string, d model.Device) reading {
 	switch {
-	case everyLogin.MatchString(id):
+	case policy.DomainLogins(id):
 		return cantTell("Tailscale reads it as the tailnet's members in that domain, and lab.yaml doesn't say who they are. Name the people, or a group of them")
 	case r.t.OneLogin(id):
 		if len(d.Tags) > 0 {
@@ -297,7 +282,12 @@ func (r *Resolver) inGroup(id string, d model.Device) reading {
 	if r.t.Policy != nil {
 		members, ok = r.t.Policy.Policy.Groups[id]
 	}
+	_, elsewhere := policy.ExternalName(id)
 	switch {
+	case !ok && policy.SyncedGroup(id):
+		return cantTell("it's a group in an identity provider, and neither the policy nor lab.yaml says who is in it. Name the people, or a group the policy defines")
+	case elsewhere:
+		return cantTell("it's a group in another tailnet, and lab.yaml describes only this one. Name people or devices of this tailnet")
 	case strings.Contains(id, "@"):
 		return cantTell("its name has an @ in it, so it could be read as a login. Rename the group")
 	case !ok || members == nil: // null

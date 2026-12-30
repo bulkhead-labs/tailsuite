@@ -27,6 +27,10 @@ refuses the run).
    ACLs is in a form Tailscale's docs give.** Any other spelling refuses the
    whole run on both engines, before a lab starts, and names the place in the
    file. Leaving out only that rule would answer for a policy nobody wrote.
+
+   **Amended by [0063](0063-unreadable-is-never-nobody.md):** an ACL's `action` is held
+   to the same, and `accept` is the only one the docs give.
+
 2. **One reader decides** (`internal/model/policy/ports.go`): the engines, the
    allow-all line, the wildcard check and the page all use it.
 3. **A form is proven by traffic where the lab has a probe**: TCP, UDP and
@@ -77,6 +81,11 @@ try. So the headscale column holds for Tailscale too, in every row but A8.
 
 - **`icmp` is in neither page's list of names.** The grants page uses `icmp:*`,
   and the policy file page uses it in `tests`, so it counts as documented.
+- **`"ip": ["*:*"]` is in one example** ([subnet
+  routers](https://tailscale.com/docs/features/subnet-routers), checked
+  2026-12-29), and no page says what it means. headscale 0.29.6 rejects `*` as a
+  protocol, and no lab has run it on Tailscale, so it refuses the run. The refusal
+  says that, and to write `*`.
 - **A list that mixes ports and ranges isn't shown in the docs.** It's read as
   A6 and A7 together. Tailscale takes it, and it opens just that (2026-12-29).
 - **Every rule here lets a ping through**, apart from an app grant: the client

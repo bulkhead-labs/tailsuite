@@ -2,12 +2,14 @@ package headscale
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/portforms"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/sshforms"
 	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 )
@@ -226,6 +228,11 @@ func TestLowerRefuses(t *testing.T) {
 		// The wait couldn't tell this rule from the marker.
 		"marker address": `{"hosts": {"doc": "192.0.2.77"}, "grants": [{"src": ["doc"], "dst": ["*"], "ip": ["*"]}]}`,
 		"marker as /32":  `{"grants": [{"src": ["192.0.2.77/32"], "dst": ["*"], "ip": ["*"]}]}`,
+		// headscale trims the spaces, and then it's the marker's too.
+		"marker with a space":             `{"grants": [{"src": [" 192.0.2.77"], "dst": ["*"], "ip": ["*"]}]}`,
+		"marker's host, spaced":           `{"hosts": {"doc": "192.0.2.77/32 "}, "grants": [{"src": ["doc"], "dst": ["*"], "ip": ["*"]}]}`,
+		"a space, then the host":          `{"hosts": {"doc": "192.0.2.77"}, "grants": [{"src": [" doc"], "dst": ["*"], "ip": ["*"]}]}`,
+		"an ACL's, in the older spelling": `{"hosts": {"doc": "192.0.2.77"}, "acls": [{"action": "accept", "users": ["doc "], "ports": ["*:*"]}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := lower(t, src)
@@ -401,7 +408,7 @@ func TestLowerKeepsRulesThatOnlyCoverTheMarker(t *testing.T) {
 }
 
 func TestLowerEmptyPostureListsAreExact(t *testing.T) {
-	l := lower(t, `{"defaultSrcPosture": [], "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": []}], "ssh": [{"action": "accept", "src": ["tag:a"], "dst": ["tag:b"], "users": ["root"], "srcPosture": []}]}`)
+	l := lower(t, `{"defaultSrcPosture": [], "tagOwners": {"tag:a": [], "tag:b": []}, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": []}], "ssh": [{"action": "accept", "src": ["tag:a"], "dst": ["tag:b"], "users": ["root"], "srcPosture": []}]}`)
 	if l.Refused() || len(l.Changes) != 0 || len(l.Rewrites) != 3 {
 		t.Fatalf("refused %v changes %+v rewrites %+v", l.Err(), l.Changes, l.Rewrites)
 	}
@@ -498,8 +505,8 @@ func TestLowerLeavesPortFormsAlone(t *testing.T) {
 	}
 }
 
-// A form they don't give refuses the run, where it's written (0055).
-func TestLowerRefusesUnreadablePorts(t *testing.T) {
+// A form they don't give refuses the run, where it's written (0055, 0063).
+func TestLowerRefusesUnreadableForms(t *testing.T) {
 	refused := func(src, at string) {
 		t.Helper()
 		l := lower(t, src)
@@ -517,6 +524,13 @@ func TestLowerRefusesUnreadablePorts(t *testing.T) {
 	// In the file's own spelling, and in a rule that's left out anyway.
 	refused(`{"ACLs": [{"Action": "accept", "Src": ["*"], "Dst": ["*:*", "*:0-90"]}]}`, "/ACLs/0/Dst/1")
 	refused(`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}, {"src": ["*"], "dst": ["ipset:a"], "ip": ["80,443"]}], "ipsets": {"ipset:a": ["add 192.0.2.0/24"]}}`, "/grants/1/ip/0")
+	// An ACL's action, which can only be accept. What's missing is said of the
+	// rule.
+	for _, action := range []string{`"drop"`, `"deny"`, `"check"`, `"Accept"`, `" accept"`, `""`, `null`} {
+		refused(`{"acls": [{"action": `+action+`, "src": ["*"], "dst": ["*:*"]}]}`, "/acls/0/action")
+	}
+	refused(`{"acls": [{"src": ["*"], "dst": ["*:*"]}]}`, "/acls/0")
+	refused(`{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}], "ACLs": [{"Action": "drop", "Src": ["tag:a"], "Dst": ["tag:b:22"]}]}`, "/ACLs/0/Action")
 	// An ACL with no destination opens nothing, and has no port to read.
 	for _, acl := range []string{`{"action": "accept", "src": ["*"]}`, `{"action": "accept", "src": ["*"], "dst": []}`, `null`} {
 		if l := lower(t, `{"acls": [`+acl+`]}`); l.Refused() {
@@ -581,6 +595,50 @@ func TestLowerNodeAttrsWithNoTarget(t *testing.T) {
 	for at, want := range map[string][]string{"/nodeAttrs/0": {"*"}, "/nodeAttrs/1": {"*"}, "/nodeAttrs/2": {}, "/nodeAttrs/3": {"tag:prod"}} {
 		if c, ok := ch[at]; !ok || !slices.Equal(c.Targets, want) {
 			t.Errorf("%s: %+v, want the targets %v", at, c, want)
+		}
+	}
+}
+
+// An ssh rule refuses the run only when Tailscale wouldn't save it. The copy
+// leaves out any other that headscale may not take, and says so (0065).
+func TestLowerSSHForms(t *testing.T) {
+	plain := lower(t, string(sshforms.Policy()), sshforms.Users()...)
+	for _, c := range sshforms.Forms() {
+		t.Run(c.Name, func(t *testing.T) {
+			l := lower(t, string(sshforms.Policy(c.Rule)), sshforms.Users()...)
+			if l.Refused() != c.Refused() {
+				t.Fatalf("%s: refused: %v", c.Rule, l.Err())
+			}
+			if c.Refused() {
+				if r := l.Refusals[0]; r.Capability != engine.SSH || r.Pointer != strings.TrimSuffix("/ssh/0"+c.At, "/") || !strings.Contains(r.Reason, c.Why) {
+					t.Errorf("%s: %+v, want %s at %s", c.Rule, r, c.Why, c.At)
+				}
+				return
+			}
+			p := typed(t, l.Policy)
+			got, left := changes(l)["/ssh/0"]
+			// Nobody a rule names may be in the lab, which is exact.
+			gone := slices.ContainsFunc(l.Rewrites, func(r engine.Rewrite) bool { return r.Pointer == "/ssh/0" && r.Now == "(removed)" })
+			if got.Capability != c.Headscale || left && got.Kind != engine.Removed || (len(p.SSH) == 0) != (left || gone) {
+				t.Errorf("%s: change %+v, want %q; the copy has %+v", c.Rule, got, c.Headscale, p.SSH)
+			}
+			// Nothing else in the copy depends on it.
+			p.SSH = nil
+			if want := typed(t, plain.Policy); !reflect.DeepEqual(p, want) {
+				t.Errorf("%s: the rest of the copy is %+v, not %+v", c.Rule, p, want)
+			}
+		})
+	}
+}
+
+// headscale takes a user as an ssh rule's destination only when it's a source
+// too. The reason a copy gives says no more than that: with no source there's
+// none to be spelled differently from.
+func TestLowerSSHUserWhoIsNoSource(t *testing.T) {
+	for _, src := range []string{`["Alice@example.com"]`, `[]`} {
+		l := lower(t, string(sshforms.Policy(`{"action": "accept", "src": `+src+`, "dst": ["alice@example.com"], "users": ["root"]}`)), sshforms.Users()...)
+		if got := changes(l)["/ssh/0"]; !strings.Contains(got.Reason, `"alice@example.com" isn't written among its sources`) {
+			t.Errorf("%s: %+v", src, got)
 		}
 	}
 }

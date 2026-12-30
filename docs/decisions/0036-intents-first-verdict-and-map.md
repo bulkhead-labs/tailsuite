@@ -109,6 +109,13 @@ The design rounds on #93, against the synthetic startup template:
   runner's `reason` text, text output and JUnit output stay as they
   were; the new JSON fields only add, so old runs still load and fall
   back to their free text.
+
+  **Amended by [0063](0063-unreadable-is-never-nobody.md):** a planned test can
+  also be `two-spellings`, for a policy test with a field in both its spellings.
+
+  **Amended by [0065](0065-ssh-rules-change-only-logins.md):** or `incomplete`, for one
+  that leaves out what it would take to try it.
+
 - **The page's words have one home**: `internal/ui/assets/words.mjs`
   holds the outcomes, the capability names (the only copy), the rule
   sentences, the policy port labels and a cause table keyed by cause

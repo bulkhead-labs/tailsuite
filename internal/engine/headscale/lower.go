@@ -53,17 +53,22 @@ func Lower(t model.Tailnet) (engine.Lowering, error) {
 	if t.Policy == nil {
 		return engine.Lowering{}, errors.New("headscale: the model has no policy")
 	}
-	l := &lowerer{f: t.Policy, p: &t.Policy.Policy, out: engine.Lowering{Engine: Name}}
+	l := &lowerer{f: t.Policy, p: &t.Policy.Policy, model: t, out: engine.Lowering{Engine: Name}}
 	l.roles = rolesOf(t.Users)
 
 	for _, u := range l.f.Unknown {
 		l.refuse("", u.Pointer, fmt.Sprintf("headscale rejects any policy key it doesn't know, and this one is %s", u.Reason))
 	}
-	// A protocol or port the docs give no form for refuses the run, whatever
-	// the engine makes of it: a lab would answer for a policy Tailscale may
-	// read another way, or not at all (0055).
-	for _, u := range l.f.UnreadablePorts() {
-		l.refuse(engine.GrantsACLs, u.Pointer, u.Reason)
+	// An ACL's action, a protocol or a port the docs give no form for refuses
+	// the run, whatever the engine makes of it: a lab would answer for a policy
+	// Tailscale may read another way, or not at all (0055, 0063). So does an ssh
+	// rule that its API or docs rule out (0065).
+	for _, u := range l.f.UnreadableForms() {
+		c := engine.GrantsACLs
+		if u.SSH {
+			c = engine.SSH
+		}
+		l.refuse(c, u.Pointer, u.Reason)
 	}
 	switch {
 	case len(l.p.DefaultSrcPosture) > 0:
@@ -139,6 +144,7 @@ func Lower(t model.Tailnet) (engine.Lowering, error) {
 type lowerer struct {
 	f     *policy.File
 	p     *policy.Policy
+	model model.Tailnet
 	roles roleIndex
 	ops   []engine.PatchOp
 	out   engine.Lowering
@@ -252,6 +258,12 @@ func (l *lowerer) rule(section string, i int) ruleOutcome {
 		}
 	}
 
+	if section == "ssh" {
+		if c, why := l.sshLeftOut(base, l.p.SSH[i]); why != "" {
+			return drop(c, why)
+		}
+	}
+
 	// Role autogroups, list by list.
 	type edit struct {
 		field  string
@@ -354,18 +366,11 @@ func (l *lowerer) srcPosture(base string, n int, change func(engine.ChangeKind, 
 // markerSource refuses a policy with a rule whose source is exactly the
 // readiness marker's address, bare or /32, or a host for it: the wait
 // couldn't tell that rule from the marker. Wider prefixes, and
-// destinations, are different rules to the wait and to headscale.
+// destinations, are different rules to the wait and to headscale. An ssh rule
+// is no matter: the wait reads what the network rules let through.
 func (l *lowerer) markerSource() {
-	marker := netip.MustParsePrefix(engine.MarkerSource).Addr()
 	for _, r := range l.f.References() {
-		if r.Role != "src" {
-			continue
-		}
-		a := r.Value
-		if h, ok := l.p.Hosts[a]; ok {
-			a = h
-		}
-		if a == marker.String() || a == engine.MarkerSource {
+		if r.Role == "src" && !strings.HasPrefix(r.Pointer, l.ptr("/ssh")+"/") && engine.IsMarkerSource(r.Value, l.p.Hosts) {
 			l.refuse("", r.Pointer, "the rule's source is "+r.Value+", tailsuite's readiness marker's address; the lab couldn't tell the rule from the marker")
 		}
 	}

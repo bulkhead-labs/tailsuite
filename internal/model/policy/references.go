@@ -236,8 +236,10 @@ var (
 	// a policy uses: other letters, and # and the like, as in the logins some
 	// identity providers give guests.
 	oneWay = regexp.MustCompile("^[\\p{L}\\p{M}\\p{N}.!#$%&'+/=?^_`{|}~-]+@[\\p{L}\\p{M}\\p{N}_-]+(\\.[\\p{L}\\p{M}\\p{N}_-]+)*$")
-	// plainGroup is a group's name that's read exactly.
+	// The names of a group, a tag and a host that are read exactly.
 	plainGroup = regexp.MustCompile(`^group:[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	plainTag   = regexp.MustCompile(`^tag:[A-Za-z0-9][A-Za-z0-9-]*$`)
+	plainHost  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
 
 // LoginShaped says whether lab.yaml takes a name as a login. It's wider than
@@ -252,6 +254,13 @@ func OneWayLogin(v string) bool { return oneWay.MatchString(v) }
 // PlainGroup says whether a group's name is in a form that's read exactly.
 // One with a space at its end, say, could be another group's.
 func PlainGroup(v string) bool { return plainGroup.MatchString(v) }
+
+// PlainTag says whether a tag's name is in a form that's read exactly.
+func PlainTag(v string) bool { return plainTag.MatchString(v) }
+
+// PlainHost says whether a name in hosts is in a form that's read exactly: it
+// couldn't be read as something else, such as * or an address.
+func PlainHost(v string) bool { return plainHost.MatchString(v) && KindOf(v, nil) == Other }
 
 func isAddress(v string) bool {
 	if _, err := netip.ParseAddr(v); err == nil {

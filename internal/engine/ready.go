@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/tailscale/hujson"
@@ -138,6 +139,27 @@ func NewMarkerPort(current []Netmap) (uint16, error) {
 func isMarker(r FilterRule) bool {
 	src := netip.MustParsePrefix(MarkerSource)
 	return len(r.SrcIPs) == 1 && (r.SrcIPs[0] == src.Addr().String() || r.SrcIPs[0] == src.String())
+}
+
+// IsMarkerSource says whether a rule's source is exactly the marker's address,
+// bare or /32, or a host for it: a wait couldn't tell that rule from the
+// marker. An engine may read a name without the spaces around it, as headscale
+// 0.29.6 does, and the docs also write a host as host:name. So both the source
+// and the names in hosts are compared without either, and without case.
+func IsMarkerSource(source string, hosts map[string]string) bool {
+	is := func(address string) bool {
+		address = strings.TrimSpace(address)
+		return address == MarkerSource || address == strings.TrimSuffix(MarkerSource, "/32")
+	}
+	plain := func(name string) string {
+		return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "host:"))
+	}
+	for name, address := range hosts {
+		if strings.EqualFold(plain(name), plain(source)) && is(address) {
+			return true
+		}
+	}
+	return is(source)
 }
 
 // HasMarker says whether a filter holds the marker for port.

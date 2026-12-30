@@ -44,10 +44,12 @@ func TestNeedsOpenProvable(t *testing.T) {
 			sets + `"grants": [` + allowAll + `], "acls": [{"action": "accept", "src": ["alice@example.com"], "dst": ["ipset:office:*"]}]`, leftOut, leftOut,
 		},
 		"an ACL with another action": {
-			sets + `"grants": [` + allowAll + `], "acls": [{"action": "drop", "src": ["alice@example.com"], "dst": ["ipset:office:*"]}]`, other, other,
+			sets + `"grants": [` + allowAll + `], "acls": [{"action": "drop", "src": ["alice@example.com"], "dst": ["ipset:office:*"]}]`, runGone, runGone,
 		},
+		// It's left out, and it isn't about this traffic: an ssh rule opens no
+		// network path (0065).
 		"an SSH rule naming an IP set": {
-			sets + `"grants": [` + allowAll + `], "ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["ipset:office"], "users": ["root"]}]`, leftOut, leftOut,
+			sets + `"grants": [` + allowAll + `], "ssh": [{"action": "accept", "src": ["ipset:office"], "dst": ["tag:prod"], "users": ["root"]}]`, exact, exact,
 		},
 		"the section in another case": {
 			sets + `"Grants": [` + allowAll + `, {"src": ["alice@example.com"], "dst": ["ipset:office"], "ip": ["*"]}]`, leftOut, leftOut,
@@ -219,6 +221,9 @@ func TestARuleNameTailsuiteCantReadIsRefused(t *testing.T) {
 		{id: "group:eng", groups: `"group:eng": ["Alice@example.com"]`, why: `group:eng has the member "Alice@example.com": it differs only in case`},
 		{id: "group:eng", groups: `"group:eng": ["bob@example.com", null]`, why: `group:eng has the member "": the entry is empty or null`, tailscale: run},
 		{id: "group:none", why: "the policy doesn't define it", tailscale: run},
+		{id: "group:security-team@example.com", why: "it's a group in an identity provider", tailscale: run},
+		{id: "group:all employees@example.com", why: "it's a group in an identity provider", tailscale: run},
+		{id: "group://partner/eng", why: "it's a group in another tailnet", tailscale: run},
 		{id: "group:eng", groups: `"group:eng": ["*@example.com"]`, why: `group:eng has the member "*@example.com": part of it`},
 		{id: "group:eng", groups: `"group:eng": ["bob@example.com"], "group:eng ": ["alice@example.com"]`, why: `the policy also defines "group:eng "`},
 		{id: "group:Eng", groups: `"group:Eng": ["bob@example.com"], "group:eng": ["alice@example.com"]`, why: `the policy also defines "group:eng"`},

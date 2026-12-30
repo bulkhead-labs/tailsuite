@@ -34,8 +34,8 @@ type BaselineCheck struct {
 	Check string
 	// Paths are an admin port check's paths, as indexes in Baseline.Paths.
 	Paths []int
-	// Rules are those with * or autogroup:danger-all as a source, and those a
-	// null makes unreadable.
+	// Rules are those with * or autogroup:danger-all as a source, and those
+	// nobody can say that of.
 	Rules []BaselineRule
 	// Entries are the nodeAttrs entries that allow Funnel, as pointers.
 	Entries []string
@@ -58,7 +58,8 @@ type BaselinePath struct {
 	ExpectedBy string
 }
 
-// BaselineRule is one rule with a wildcard source, or with a null.
+// BaselineRule is one rule with a wildcard source, or one nobody can say that
+// of.
 type BaselineRule struct {
 	// Rule is its pointer, or "" for a policy with neither section.
 	Rule string
@@ -72,7 +73,7 @@ type BaselineRule struct {
 	// LeftOutCause is the cause code for it: engine, or unclear-name.
 	LeftOutCause string
 	// Cause and Reason say what of the rule no path stands for: ports, null,
-	// no-device, no-listener or no-probe. They're empty when every destination has a
+	// form, no-device, no-listener or no-probe. They're empty when every destination has a
 	// target.
 	Cause, Reason string
 }
@@ -173,11 +174,12 @@ type baselineBuilder struct {
 // it expects none. It reads what a test says, not what was planned
 // for it: a policy test's port may have no listener in the lab, and a test a
 // profile skips still says what's meant. A test that pins a condition (when)
-// speaks only for devices that meet it, so it doesn't count.
+// speaks only for devices that meet it, so it doesn't count, and nor does one
+// nobody can say the meaning of (Unread).
 func (b *baselineBuilder) expect(tests []Planned) {
 	b.expected = map[pathKey]string{}
 	for _, t := range tests {
-		if t.Expect != Allow || t.Port == 0 || len(t.When) > 0 {
+		if t.Expect != Allow || t.Port == 0 || len(t.When) > 0 || t.Unread.Why != "" {
 			continue
 		}
 		for _, pair := range b.pairs(t.From, t.To) {
@@ -270,9 +272,13 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 	switch r.Cause {
 	case policy.CausePorts:
 		problem(r.Cause, "tailsuite can't read every port of it")
+	// Its source may not be every device, or it may not accept, so no traffic
+	// could settle these two.
 	case policy.CauseNull:
-		// Its source may not be every device, so no traffic could settle it.
 		problem(r.Cause, "it has a null where a value belongs")
+		return out
+	case policy.CauseForm:
+		problem(r.Cause, "part of it, or of what it names, is missing or isn't in a form Tailscale's docs give there")
 		return out
 	}
 	if out.LeftOut, out.LeftOutCause = b.pl.whyLeftOut(r.Rule); out.LeftOut != "" {

@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 // headscale does: TestLANsOnHeadscale has the real one.
 type lanLab struct {
 	sandbox.Sandbox // what it doesn't script isn't called
+	mu              sync.Mutex
 	log             []string
 	networks        []string
 	specs           []sandbox.NodeSpec
@@ -137,6 +139,8 @@ func (s *lanLab) netmap(node string) string {
 }
 
 func (s *lanLab) Exec(_ context.Context, n sandbox.Node, spec sandbox.ExecSpec) (int, error) {
+	s.mu.Lock() // the engine asks every device at once
+	defer s.mu.Unlock()
 	var in []byte
 	if spec.Stdin != nil {
 		in, _ = io.ReadAll(spec.Stdin)

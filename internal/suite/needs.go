@@ -29,9 +29,12 @@ type Needs struct {
 	// without some of them allows no more than the policy does. Traffic
 	// that's blocked still proves nothing: a rule left out might allow it.
 	OpenProvable bool
-	// SSHRules are the ssh rules that could let the test's login in, by their
-	// pointers, such as /ssh/0. It's empty for a test with no login, since an
-	// ssh rule opens no network path (0065). With none, every login is refused.
+	// SSHRules are the ssh rules that could let the test's login in, as the
+	// planner reads them, by their pointers, such as /ssh/0. It's empty for a test
+	// with no login, since an ssh rule opens no network path (0065). For a pair
+	// that isn't REFUSED each one surely does let it in, so the runner doubts a
+	// login that gets in with none, and one that's turned down with some: the
+	// engine may read a rule in another way than it's written (0067).
 	SSHRules []string
 }
 

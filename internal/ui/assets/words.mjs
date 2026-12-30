@@ -506,6 +506,11 @@ export const CAUSE = {
     text: () => "The SSH server refused the login, but nothing shows that the rules it holds are this policy's: they couldn't be read, or they're another run's.",
     prove: () => "Run the tests again, with nothing else changing the lab's policy.",
   },
+  "ssh-rules-differ": {
+    title: () => "The server's answer isn't what the SSH rules say",
+    text: () => "The SSH server let in a login that no ssh rule in the policy lets in, or refused one that a rule does, as tailsuite reads them. So the lab may not hold what the policy says, and neither answer is proven.",
+    prove: () => "Run the tests again. If the answer stays, the lab's engine takes one of those rules for more or less than it says, and only a change to tailsuite can prove this.",
+  },
   "no-probe": {
     title: (row) => `tailsuite has no ${up(row.half.protocol)} probe`,
     text: (row) => (row.cell

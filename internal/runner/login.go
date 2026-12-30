@@ -28,6 +28,14 @@ const (
 	stoppedAtSSH     = "ssh"     // the server answered, and turned the login down
 )
 
+// causeRulesDiffer is a login that the server decided in another way than the
+// policy's ssh rules do, as the planner reads them (suite.Needs.SSHRules). The
+// engine compiles those rules, and one that it takes for more or less than it says
+// would otherwise decide a result (0067). Only the planner's reading of a pair that
+// isn't REFUSED is exact enough for this, and #169 has to keep it so for
+// autogroup:self, which it reads as any user's device.
+const causeRulesDiffer = "ssh-rules-differ"
+
 // checkIssue is the issue that brings SSH checks.
 const checkIssue = 170
 
@@ -88,7 +96,9 @@ func (r *runner) tryLogin(ctx context.Context, from, to, user string) (agent.Pro
 
 // login tries a pair's login, and says what came of it. It's reached when the
 // server let it in, and blocked, with where, when the policy is shown to have
-// refused it.
+// refused it. Either way, what the server did has to be what the policy's ssh rules
+// say. No answer needs no such check: that's the network rules' doing, and the
+// server's own filter is read for them.
 func (r *runner) login(ctx context.Context, pp suite.PlannedPair, user string) HalfResult {
 	h := HalfResult{Protocol: "tcp"}
 	unknown := func(cause, reason string) HalfResult {
@@ -115,6 +125,9 @@ func (r *runner) login(ctx context.Context, pp suite.PlannedPair, user string) H
 		if cause, why := r.refusalInDoubt(ctx, pp.From, pp.To, user); why != "" {
 			return unknown(cause, "the SSH server refused the login, but "+why+", so the refusal may not be the policy's")
 		}
+		if rules := pp.Needs.SSHRules; len(rules) > 0 {
+			return unknown(causeRulesDiffer, fmt.Sprintf("the SSH server refused the login, but SSH rule %s in the policy lets %s in to %s as %s, as tailsuite reads it, so the lab may not hold what the policy says", rules[0], pp.From, pp.To, user))
+		}
 		// The login is its own positive control: on that connection, the server
 		// answered this source and named what it turned down.
 		h.Saw, h.Reason, h.StoppedAt = sawBlocked, "the SSH server refused the login", stoppedAtSSH
@@ -127,7 +140,10 @@ func (r *runner) login(ctx context.Context, pp suite.PlannedPair, user string) H
 		return unknown("no-account", fmt.Sprintf("the SSH server found no account %s on %s, though the lab had one before the tests, so nothing shows what the policy does", user, pp.To))
 	}
 	h.Saw, h.Reason, h.Cause = r.saw(ctx, h.Probe, res, pp.To)
-	if h.Saw == sawBlocked {
+	switch {
+	case h.Saw == sawReached && len(pp.Needs.SSHRules) == 0:
+		return unknown(causeRulesDiffer, fmt.Sprintf("the SSH server let the login in, but no ssh rule in the policy lets %s in to %s as %s, as tailsuite reads them, so the lab may not hold what the policy says", pp.From, pp.To, user))
+	case h.Saw == sawBlocked:
 		if r.block(ctx, pp, sshPort, &h); h.Saw == sawBlocked {
 			h.StoppedAt = stoppedAtNetwork
 		}

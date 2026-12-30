@@ -21,11 +21,18 @@ import (
 // These run on the scripted lab: they check what the runner makes of an SSH
 // server's answers. The integration tests are the evidence.
 
+// ruledIn are the logins that the scripted policy's ssh rules let in, as the
+// planner would read them.
+var ruledIn = []string{"laptop>server root", "server>laptop root"}
+
 // loginTest is a test of one login, from "laptop>server root".
 func loginTest(l, expect string) suite.Planned {
 	p, user, _ := strings.Cut(l, " ")
 	c := path(p + ":22")
 	c.Probe = "ssh"
+	if slices.Contains(ruledIn, l) {
+		c.Needs.SSHRules = []string{"/ssh/0"}
+	}
 	return suite.Planned{Test: suite.Test{Name: l + " " + expect, From: c.From, To: c.To, Port: 22, SSH: user, Expect: expect, Protocols: []string{"tcp"}}, Pairs: []suite.PlannedPair{c.PlannedPair}}
 }
 
@@ -246,6 +253,68 @@ func TestSSHHalf(t *testing.T) {
 			}
 			if n := s.count("ssh server server"); n != c.serverWasAsked {
 				t.Errorf("%s, %s: server's client was asked %d times, want %d", l, expect, n, c.serverWasAsked)
+			}
+		}
+	}
+}
+
+// The server decides by the rules that the engine compiled, which may not be what the
+// policy's say. A login that gets in when no ssh rule lets it in proves nothing, and
+// nor does one that's turned down when a rule does (0067). Who gets no answer at all
+// is the network rules' doing, whatever the ssh rules say.
+func TestALoginTheRulesDontExplain(t *testing.T) {
+	const letsIn, saysNo, silent = "laptop>server root", "phone>server root", "kiosk>server root"
+	for name, c := range map[string]struct {
+		login  string
+		rules  []string
+		deny   Result // for expect: deny, and allow is the reverse
+		reason string // of an UNKNOWN
+	}{
+		"let in by a rule":              {letsIn, []string{"/ssh/0"}, Fail, ""},
+		"let in by none":                {letsIn, nil, Unknown, "the SSH server let the login in, but no ssh rule in the policy lets laptop in to server as root"},
+		"turned down, and no rule":      {saysNo, nil, Pass, ""},
+		"turned down, in spite of one":  {saysNo, []string{"/ssh/2", "/ssh/3"}, Unknown, "the SSH server refused the login, but SSH rule /ssh/2 in the policy lets phone in to server as root"},
+		"no answer, and no rule":        {silent, nil, Pass, ""},
+		"no answer, in spite of a rule": {silent, []string{"/ssh/0"}, Pass, ""},
+	} {
+		for _, expect := range []string{suite.Deny, suite.Allow} {
+			pt := loginTest(c.login, expect)
+			pt.Pairs[0].Needs.SSHRules = c.rules
+			run := execute(t, sshScript().config(), pt)
+			p := onlyPair(t, run)
+			want := c.deny
+			if expect == suite.Allow {
+				want = map[Result]Result{Pass: Fail, Fail: Pass, Unknown: Unknown}[want]
+			}
+			h := p.Halves[0]
+			if p.Result != want || (h.Cause == "ssh-rules-differ") != (want == Unknown) || !strings.Contains(p.Reason, c.reason) {
+				t.Errorf("%s, %s: %s (%s) %+v, want %s", name, expect, p.Result, p.Reason, h, want)
+			}
+			if want == Unknown && (h.Saw != sawUnknown || h.StoppedAt != "" || h.Control != nil || h.Outcome == nil || run.Exit != 2) {
+				t.Errorf("%s, %s: exit %d, %+v", name, expect, run.Exit, h)
+			}
+		}
+	}
+	// What the server's own policy says of a refusal comes first: it says more.
+	s := sshScript()
+	ownPolicy(s, func(got *engine.SSHServer) { got.Policy.Unreadable = errScripted })
+	pt := loginTest(saysNo, suite.Deny)
+	pt.Pairs[0].Needs.SSHRules = []string{"/ssh/0"}
+	if h := onlyPair(t, execute(t, s.config(), pt)).Halves[0]; h.Cause != "ssh-may-accept" {
+		t.Errorf("%+v", h)
+	}
+}
+
+// A refusal that doesn't say where it happened passes nothing and fails nothing. No
+// login comes to that today, so only this shows it.
+func TestARefusalWithNoPlaceIsNotOne(t *testing.T) {
+	for _, expect := range []string{suite.Deny, suite.Allow} {
+		for place, want := range map[string]Result{"": Unknown, "elsewhere": Unknown, stoppedAtNetwork: Pass, stoppedAtSSH: Pass} {
+			if want == Pass && expect == suite.Allow {
+				want = Fail
+			}
+			if got, reason, _ := judgeLogin(expect, "root", HalfResult{Saw: sawBlocked, StoppedAt: place, Reason: "why"}); got != want || got == Unknown && reason != "why" {
+				t.Errorf("%s, refused at %q: %s (%s), want %s", expect, place, got, reason, want)
 			}
 		}
 	}

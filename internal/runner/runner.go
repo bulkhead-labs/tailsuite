@@ -195,8 +195,8 @@ type HalfResult struct {
 	// Cause is why an unknown half is unknown: no-probe, no-listener,
 	// probe-error, other-peer, silent, target-refused, filter-may-admit,
 	// filter-unreadable or control-dead. On an SSH server also no-ssh-server, and
-	// for a login no-account, check-demanded, ssh-may-accept or ssh-unreadable
-	// (#221). Issue is the one that brings what's missing, if one does.
+	// for a login no-account, check-demanded, ssh-may-accept, ssh-unreadable or
+	// ssh-rules-differ (#221). Issue is the one that brings what's missing, if one does.
 	Cause   string             `json:"cause,omitempty"`
 	Issue   int                `json:"issue,omitempty"`
 	Outcome *agent.ProbeResult `json:"outcome,omitempty"`

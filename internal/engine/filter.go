@@ -71,6 +71,9 @@ type Peer struct {
 	// Relay is the peer's DERP region code from `tailscale status --json`
 	// (`Relay`); emptiness has the same meaning as SelfRelay's.
 	Relay string
+	// Routes are the ranges the node reaches through the peer, besides the
+	// peer's own addresses.
+	Routes []netip.Prefix
 }
 
 // ParseNetmap reads the JSON `tailscale debug netmap` prints.
@@ -81,9 +84,10 @@ func ParseNetmap(b []byte) (Netmap, error) {
 			HomeDERP  int
 		}
 		Peers []struct {
-			Addresses []string
-			Online    bool
-			HomeDERP  int
+			Addresses  []string
+			AllowedIPs []string
+			Online     bool
+			HomeDERP   int
 		}
 		PacketFilterRules []struct {
 			SrcIPs   []string
@@ -111,7 +115,17 @@ func ParseNetmap(b []byte) (Netmap, error) {
 		if err != nil {
 			return Netmap{}, err
 		}
-		nm.Peers = append(nm.Peers, Peer{Addrs: addrs, Online: p.Online, HomeDERP: p.HomeDERP})
+		peer := Peer{Addrs: addrs, Online: p.Online, HomeDERP: p.HomeDERP}
+		for _, a := range p.AllowedIPs {
+			r, err := netip.ParsePrefix(a)
+			if err != nil {
+				return Netmap{}, errors.New("reading the netmap: unreadable route")
+			}
+			if !r.IsSingleIP() || !slices.Contains(addrs, r.Addr()) {
+				peer.Routes = append(peer.Routes, r)
+			}
+		}
+		nm.Peers = append(nm.Peers, peer)
 	}
 	nm.Filter.Rules = []FilterRule{}
 	for _, r := range raw.PacketFilterRules {
@@ -172,6 +186,23 @@ func (r FilterRule) hasPort(ipProto int, port uint16) bool {
 		return false
 	}
 	return slices.ContainsFunc(r.DstPorts, func(d DstPort) bool { return d.Ports.First <= port && port <= d.Ports.Last })
+}
+
+// Admits says whether a filter may let a protocol, by its IP number, from source
+// through to one port of one address. It's about that address and no other, as
+// HasPort isn't: on a subnet router, a rule for the router itself says nothing
+// of the machines behind it. Like SrcAdmits, it takes what it can't read for a
+// yes, so only its no is certain. Protocol 0 is any, on any port.
+func (f Filter) Admits(source netip.Addr, ipProto int, port uint16, dest netip.Addr) bool {
+	return slices.ContainsFunc(f.Rules, func(r FilterRule) bool {
+		if ipProto != 0 && len(r.IPProto) > 0 && !slices.Contains(r.IPProto, ipProto) {
+			return false
+		}
+		return r.SrcAdmits(source) && slices.ContainsFunc(r.DstPorts, func(d DstPort) bool {
+			match, readable := matchAddr(d.IP, dest)
+			return (match || !readable) && (ipProto == 0 || d.Ports.First <= port && port <= d.Ports.Last)
+		})
+	})
 }
 
 // matchAddr says whether a filter's address, prefix or range includes addr,

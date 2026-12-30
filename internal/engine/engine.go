@@ -71,11 +71,42 @@ type Node struct {
 	SSH bool
 }
 
-// LabPlan says which of the model's devices the lab rebuilds. The planner
-// (#8, and #22's equivalence classes in M4) chooses them; PlanEveryDevice
-// takes them all.
+// A LANNode is a machine behind a subnet router in a running lab.
+type LANNode struct {
+	Name string
+	// IPv4 is its address on the LAN.
+	IPv4 netip.Addr
+	// LAN is the LAN's name, and Range its addresses.
+	LAN   string
+	Range netip.Prefix
+	// Router is the device in front of it, and RouterIP that one's address on
+	// the LAN.
+	Router   string
+	RouterIP netip.Addr
+	// Sandbox is its machine, for agent sessions.
+	Sandbox sandbox.Node
+}
+
+// NoLANs is the part of a Lab that's about LANs, for an engine that builds none.
+type NoLANs struct{}
+
+// Machines returns none.
+func (NoLANs) Machines() []LANNode { return nil }
+
+// Serves is false: there's no such machine.
+func (NoLANs) Serves(Filter, LANNode) bool { return false }
+
+// Forwards is an error: there's no such router.
+func (NoLANs) Forwards(context.Context, LANNode) error {
+	return errors.New("this lab has no machines behind routers")
+}
+
+// LabPlan says which of the model's devices the lab rebuilds, and the LANs
+// behind them. The planner (#8, and #22's equivalence classes in M4) chooses
+// them; PlanEveryDevice takes them all.
 type LabPlan struct {
 	Devices []PlanDevice
+	LANs    []model.LAN
 }
 
 // PlanDevice is one device the lab rebuilds.
@@ -91,17 +122,21 @@ type PlanDevice struct {
 	// SSH says the device runs Tailscale's SSH server. Whether an engine can
 	// run it is a capability (SSH).
 	SSH bool
+	// Routes are the ranges it advertises, as a subnet router, and those that
+	// tofu/ turns on. Whether an engine can build them is a capability
+	// (SubnetRoutes).
+	Routes model.Routes
 }
 
-// PlanEveryDevice plans a lab with every device in the model.
+// PlanEveryDevice plans a lab with every device and every LAN in the model.
 func PlanEveryDevice(t model.Tailnet) LabPlan {
-	var p LabPlan
+	p := LabPlan{LANs: t.LANs}
 	for _, d := range t.Devices {
 		user := d.User
 		if len(d.Tags) > 0 {
 			user = "" // a tagged device's identity is its tags
 		}
-		p.Devices = append(p.Devices, PlanDevice{Name: d.Name, User: user, Tags: d.Tags, IPv4: d.IPv4, SSH: d.SSH})
+		p.Devices = append(p.Devices, PlanDevice{Name: d.Name, User: user, Tags: d.Tags, IPv4: d.IPv4, SSH: d.SSH, Routes: d.Routes})
 	}
 	return p
 }

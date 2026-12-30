@@ -179,7 +179,7 @@ type baselineBuilder struct {
 func (b *baselineBuilder) expect(tests []Planned) {
 	b.expected = map[pathKey]string{}
 	for _, t := range tests {
-		if t.Expect != Allow || t.Port == 0 || len(t.When) > 0 || t.Unread != "" {
+		if t.Expect != Allow || t.Port == 0 || len(t.When) > 0 || t.Unread.Why != "" {
 			continue
 		}
 		for _, pair := range b.pairs(t.From, t.To) {

@@ -27,8 +27,8 @@ type Planned struct {
 	// such as a policy test naming no lab device.
 	Unknown string `json:"unknown,omitempty"`
 	// Cause is why a test can't be run, as a code for the page: two-spellings,
-	// unresolved, no-port, same-device or no-listener. Identity is a ResolveError's kind
-	// for an unresolved side, named by Side ("from" or "to").
+	// incomplete, unresolved, no-port, same-device or no-listener. Identity is a
+	// ResolveError's kind for an unresolved side, named by Side ("from" or "to").
 	Cause    string        `json:"cause,omitempty"`
 	Identity string        `json:"identity,omitempty"`
 	Side     string        `json:"side,omitempty"`
@@ -114,9 +114,9 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 		from, errFrom := r.Resolve(t.From, AsSource)
 		to, errTo := r.Resolve(t.To, AsDestination)
 		switch {
-		case t.Unread != "":
-			pt.Cause = "two-spellings"
-			fail(errors.New(t.Unread))
+		case t.Unread.Why != "":
+			pt.Cause = t.Unread.Cause
+			fail(errors.New(t.Unread.Why))
 		case errFrom != nil:
 			pt.Cause, pt.Identity, pt.Side = "unresolved", resolveKind(errFrom), "from"
 			fail(fmt.Errorf("from %w", errFrom))

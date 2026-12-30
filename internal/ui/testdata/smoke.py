@@ -738,6 +738,17 @@ with sync_playwright() as p:
     check(twice["why"]["code"] == "two-spellings" and "one field twice" in twice["why"]["title"]
           and twice["why"]["text"] == "It gives its source as both src and user." and twice["groups"] == 2,
           "a policy test with both spellings: %s" % twice)
+    # One that says too little says what it leaves out, and is still a policy test
+    # when the whole entry is the place.
+    little = page.evaluate("""async () => {
+        const { rows } = await import('/model.mjs');
+        const row = rows({devices: [], rules: [], tests: [], paths: []}, {profile: 'default', tests: [{
+            name: 'policy sshTests[0]: nobody named → nobody named as nobody named', from: '', to: '', port: 22, protocols: ['tcp'], expect: 'allow',
+            source: 'policy', where: '/sshTests/0', result: 'UNKNOWN', cause: 'incomplete', reason: "it's null, so it asserts nothing"}]})[0];
+        return row.why;
+    }""")
+    check(little["code"] == "incomplete" and "doesn't say enough" in little["title"] and little["text"] == "It's null, so it asserts nothing.",
+          "a policy test that says too little: %s" % little)
     check("acl 1 allows it" in edges["rangeSay"].lower(),
           "an ACL range failed deny didn't name its rule: %s" % edges["rangeSay"])
     check("acl 2 allows it" in edges["exactSay"].lower(),

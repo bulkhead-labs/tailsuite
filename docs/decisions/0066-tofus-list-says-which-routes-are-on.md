@@ -24,7 +24,7 @@ place for one, and what tailsuite said beside one was wrong or missing. On
 | What a project had | What happened |
 |---|---|
 | A rule to `10.20.0.10-10.20.0.20` | headscale rejected the policy, so the run ended with exit 3 |
-| `routes` in `tofu/tailnet.auto.tfvars` | The module dropped them without a word |
+| `routes` in `tofu/tailnet.auto.tfvars` | The project didn't load. OpenTofu on its own dropped them without a word |
 | A changed `tailsuite.tf` in a new release | Every existing project would be REFUSED, since its own copy is one "no release shipped" |
 | `via`, exit nodes and subnet routes | One capability, `routing`. Building subnet routes would have let the other two through |
 

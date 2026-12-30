@@ -39,31 +39,34 @@ runs.** The workflow has only the parts' names and the time limit.
 - **The two halves of a package use one pattern**, one with `-run` and one with
   `-skip`, so they're exact opposites. It's a list of whole names with no `/`,
   so a test's subtests stay together.
-- **A new test runs in the second half, and a new package in `rest`**, with no
-  edit.
-- **It fails if a package ran no tests.** `go test` calls that a success.
+- **A new test runs in its package's part**, the second half if there are two,
+  **and a new package in `rest`**, with no edit.
+- **It fails if a package with test files ran no test, or if no package has test
+  files.** `go test` calls both a success.
 - **`-v` is new.** The log names each test that passed or was skipped, so it
   shows what ran.
 
 **A test holds it there:** `scripts/integration_test.go`. It has no build tag, so
-it runs on every push, drafts included. It needs no Docker.
+it runs on every push to a pull request, drafts included. It needs no Docker.
 
-- **Every test, every fuzz test's seeds and every example with output must be in
-  exactly one part.** It asks the script what each part in the workflow runs, and
-  reads the functions from the files that `go list -tags integration` gives. It
-  names any that is in no part or in two.
+- **Every test that `-tags integration` builds must be in exactly one part**, and
+  so must every fuzz test's seeds and every example with output. It asks the
+  script what each part in the workflow runs, and reads the functions from the
+  files that `go list -tags integration` gives. It names any that is in no part or
+  in two.
 - **Each name in a pattern must be a test that exists.**
 - **`journey.yml` may not switch a part off, or hide that it failed.** The test
   holds the workflow's `on` and the job's name, `if:`, runner, actions with their
   versions, and command to what they are now. A setting it doesn't know fails it,
   such as `continue-on-error`, `exclude` or another variable. It lets
-  `permissions`, `concurrency`, `fail-fast`, `persist-credentials`, the job's time
-  limit, and the names of the workflow and the steps change, since none can turn
-  a failure green.
+  the values of `permissions`, `concurrency`, `fail-fast` and
+  `persist-credentials`, the job's time limit, and the names of the workflow and
+  the steps change, since none can turn a failure green.
 - **The script must pass a failure on.** The test runs it with one package that
   fails and one that passes, and wants exit 1.
-- **It doesn't read** the workflow's other jobs, `flake.nix`, or what the script
-  does to the arguments after `--list` prints them.
+- **It doesn't read** the workflow's other jobs, `flake.nix`, the variables that
+  the script sets, or what the script does to the arguments after `--list` prints
+  them. So it can miss a `GOFLAGS` in the script that skips tests.
 
 **The limits:**
 
@@ -104,8 +107,14 @@ on `cc76baf`, passed in **4:45 from start to finish**:
   build without the node agent. The integration tests are built with it.
 - **The logs hold no keys**, and the only email addresses in them are at
   `example.com`.
-- **The check fails for each mistake** it's meant to catch. They were made by hand
-  on this repo, and its own tests make them on a made-up module.
+- **The check fails for each of these mistakes.**
+  - **Made by hand, in a copy of this repo:** a part left out or mistyped, no parts
+    at all, a wrong name or form in a pattern, a test in two parts, a package taken
+    out of `rest`, and a script that loses a failure. In `journey.yml`: `exclude`,
+    `continue-on-error` on the job, another `if:` for it, and no `-timeout`.
+  - **Made by the check's own tests, on a made-up module:** most of those, and more
+    changes to `journey.yml`, such as a filter on paths, another runner, another
+    action or version, and another variable.
 
 ## Alternatives
 

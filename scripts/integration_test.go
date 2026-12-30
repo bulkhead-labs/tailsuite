@@ -43,9 +43,10 @@ var integrationUses = []string{
 	"cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24",
 }
 
-// TestEveryTestRunsInOneJob proves that journey.yml's integration jobs run
-// every test between them, and none twice. It has no build tag, so it runs on
-// every push, and it reads the tagged tests without building them.
+// TestEveryTestRunsInOneJob checks that journey.yml's integration jobs choose
+// every test between them, and none twice. 0064 says what it doesn't read. It
+// has no build tag, so it runs on every push to a pull request, and it reads
+// the tagged tests without building them.
 func TestEveryTestRunsInOneJob(t *testing.T) {
 	for _, problem := range checkParts(t, "..") {
 		t.Error(problem)
@@ -54,8 +55,9 @@ func TestEveryTestRunsInOneJob(t *testing.T) {
 
 // integrationJob has every setting the job may have. Reading it fails on any
 // other: a matrix `include`, `continue-on-error`, `needs`, a step's `if`, …
-// The values that workflowParts doesn't hold are the time limit, fail-fast,
-// persist-credentials and the steps' names: none can turn a failure green.
+// The values that workflowParts neither holds nor returns are the time limit,
+// fail-fast, persist-credentials and the steps' names: none can turn a failure
+// green.
 type integrationJob struct {
 	Name     string `yaml:"name"`
 	If       string `yaml:"if"`
@@ -79,7 +81,7 @@ type integrationJob struct {
 }
 
 // checkParts says what is wrong with how the module at root splits its
-// integration tests: nothing, if each runs in exactly one part.
+// integration tests, and what workflowParts finds.
 func checkParts(t *testing.T, root string) []string {
 	t.Helper()
 	parts, problems := workflowParts(t, root)
@@ -358,8 +360,7 @@ func runScript(t *testing.T, root string, args ...string) (string, int) {
 }
 
 // madeUp is a made-up module with this repo's own script and workflow, and
-// empty tests: those the script names, and one more of each kind. Its tests
-// break it in one way each.
+// tests that do next to nothing: those the script names, and some of each kind.
 type madeUp struct {
 	t   *testing.T
 	dir string
@@ -432,12 +433,13 @@ func (m *madeUp) write(name, content string) {
 	}
 }
 
-// change replaces text that has to be in the file exactly once.
+// change replaces the first place that has the text. Where several jobs of
+// journey.yml have it, that's in the integration job, which comes first.
 func (m *madeUp) change(name, old, replacement string) {
 	m.t.Helper()
 	content := read(m.t, filepath.Join(m.dir, filepath.FromSlash(name)))
-	if n := strings.Count(content, old); n != 1 {
-		m.t.Fatalf("%s has %q %d times, want once", name, old, n)
+	if !strings.Contains(content, old) {
+		m.t.Fatalf("%s doesn't have %q", name, old)
 	}
 	m.write(name, strings.Replace(content, old, replacement, 1))
 }
@@ -449,10 +451,8 @@ func TestALeftOutTestIsReported(t *testing.T) {
 		matrix   = "part: [cli-1, cli-2, runner-1, runner-2, headscale, rest]"
 		runLine  = `scripts/integration.sh "$PART" -timeout 10m`
 		partEnv  = "PART: ${{ matrix.part }}"
-		// Each with what's beside it only in the integration job.
-		checkout = "persist-credentials: false\n      # Installs Nix 2.35.2 (same pinned action as ci.yml)."
-		nix      = "      # Installs Nix 2.35.2 (same pinned action as ci.yml).\n      - uses: cachix/install-nix-action"
 	)
+	checkout, nix := "uses: "+integrationUses[0], "uses: "+integrationUses[1]
 	for _, tc := range []struct {
 		name           string
 		file, old, new string
@@ -490,10 +490,10 @@ func TestALeftOutTestIsReported(t *testing.T) {
 		{"a filter on paths", workflow, "ready_for_review]", "ready_for_review]\n    paths: [docs/**]", []string{"journey.yml: on is"}},
 		{"one name for every job", workflow, "name: Integration (${{ matrix.part }})", "name: Integration", []string{"the integration job's name is"}},
 		{"another runner", workflow, matrix + "\n    runs-on: ubuntu-24.04", matrix + "\n    runs-on: macos-15", []string{"the integration job's runs-on is"}},
-		{"another action", workflow, nix, "      - uses: actions/setup-go@v6\n" + nix, []string{"the integration job uses"}},
-		{"another version of an action", workflow, nix + "@13d8dd58da0234aa297dedd986986ccb8e7f3e24", nix + "@v31", []string{"the integration job uses"}},
-		{"a checkout of other code", workflow, checkout, checkout + "\n          ref: main", []string{"field ref not found"}},
-		{"a variable for an action", workflow, checkout, checkout + "\n        env:\n          NODE_OPTIONS: --require=./other.js", []string{"want none"}},
+		{"another action", workflow, nix, "uses: actions/setup-go@v6\n      - " + nix, []string{"the integration job uses"}},
+		{"another version of an action", workflow, nix, "uses: cachix/install-nix-action@v31", []string{"the integration job uses"}},
+		{"a checkout of other code", workflow, "        with:\n", "        with:\n          ref: main\n", []string{"field ref not found"}},
+		{"a variable for an action", workflow, checkout, "env:\n          NODE_OPTIONS: --require=./other.js\n        " + checkout, []string{"want none"}},
 		{"another condition on the job", workflow, "name: Integration (${{ matrix.part }})\n    if: github.event_name", "name: Integration\n    if: matrix.part != 'rest' && github.event_name",
 			[]string{"the integration job's if is"}},
 		{"a job that may fail", workflow, matrix, matrix + "\n    continue-on-error: true", []string{"field continue-on-error not found"}},

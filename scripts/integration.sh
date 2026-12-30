@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # Runs one part of the integration tests, as one job of journey.yml does
-# (decision 0064). Needs Docker. Each part also runs its packages' unit tests.
+# (decision 0064). Needs Docker. The same parts run the unit tests too.
 #
 #   bash scripts/integration.sh PART [go test flags]
 #   bash scripts/integration.sh --list PART [go test flags]
 #
 # PART is one of the names under `case` below. --list prints the arguments of
-# `go test`, one per line, and runs nothing. scripts/integration_test.go reads
+# `go test`, one per line, and runs no test. scripts/integration_test.go reads
 # them, and fails if a test is in no part or in two.
 #
-# A new test needs no change here: it runs in its package's second part, and a
-# new package runs in rest. When a package's tests take more than half of the
-# limit in journey.yml, move names from its second part to its first, below. If
-# both are full, add a part here and in the matrix of journey.yml.
+# A new test needs no change here: it runs in its package's part, the second if
+# there are two, and a new package runs in rest. When a package's tests take
+# more than half of the limit in journey.yml, move names from its second part to
+# its first, below. If both are full, add a part here and in the matrix of
+# journey.yml.
 #
 # Bash for pipefail, and nothing newer than macOS's bash 3.2.
 set -euo pipefail
@@ -60,7 +61,8 @@ case $part in
 esac
 
 # scripts/integration_test.go reads the arguments as they are here. Don't change
-# them below: it wouldn't see that.
+# them below, and don't set a variable such as GOFLAGS anywhere in this script:
+# it reads neither.
 if [ "$list" -eq 1 ]; then
   printf '%s\n' "$@"
   exit

@@ -560,9 +560,10 @@ func (l *lowerer) hosts() {
 
 // autoApprovers lowers role autogroups among route approvers to users,
 // drops the services headscale doesn't have, and drops the approvers of a
-// first-last range, which headscale rejects a whole policy over here too. These only keep headscale's
-// copy valid. An approver that's left out changes no test's path: a route is on
-// only when tofu/ lists it, whoever approves it (0066).
+// first-last range, which headscale rejects a whole policy over here too. These
+// only keep headscale's copy valid. An approver that's left out changes no
+// test's path: a route is on only when tofu/ lists it, whoever approves it
+// (0066).
 func (l *lowerer) autoApprovers() {
 	lower := func(canonical string, values []string, c engine.Capability) {
 		out, changed, cant := l.lowerRoles(canonical, values, false)

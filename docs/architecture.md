@@ -237,6 +237,14 @@ records are [0003](decisions/0003-docker-one-container-per-node.md),
   through the network's gateway, and `up` and `test` warn where a lab starts
   (#54, [0042](decisions/0042-sandbox-isolated-gateway.md)).
 
+- A network can have the real range of a LAN behind a subnet router
+  ([0068](decisions/0068-a-lan-in-the-lab.md)). It's internal, and the host isn't on it
+  at all (Docker's `macvlan` driver, without a parent), so nothing but the LAN's own
+  nodes can answer or take a packet there. The same goes for the lab's own network
+  beside it, if that's internal. No node of such a lab answers for another's address,
+  whatever the host's `proxy_arp` is. Its machines have the addresses `lab.yaml` gives
+  them, and no capability. Podman can't hold one. **No command makes one yet.**
+
 - Docker Engines whose internal networks leak DNS (CVE-2024-29018) are
   refused; Podman isn't checked.
 
@@ -1102,6 +1110,14 @@ LAN: **every path to a machine behind a router is REFUSED on both engines**
 - **In the JSON**, a pair to a machine has
   `"through": {"router": "office-router", "lan": "office", "route": "10.20.0.0/24"}`.
   `route` is the narrowest one that's on, and is left out when none is.
+
+- **The parts of a LAN are there, and no engine or command uses them yet**
+  ([0068](decisions/0068-a-lan-in-the-lab.md)). `engine.PlanLANs` picks the lab's own
+  addresses, `StartLANs` starts the networks and machines, and `Guard` keeps traffic
+  from going past them. `CheckGuard` asks a device's kernel whether the host is off its
+  networks, whether each of the guard's rules is there and nothing before it, and where
+  packets would go, with a default route or without. `docker.CheckRanges` finds which
+  of Docker's networks has a LAN's range.
 
 ### Exit nodes
 

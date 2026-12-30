@@ -78,6 +78,10 @@ type Sandbox interface {
 - **Every resource carries the run's ID.**
   - Names are `tailsuite-<run>-<name>`. A run ID is 8 random hex digits,
     and names are DNS labels.
+
+    **Amended by [0068](0068-a-lan-in-the-lab.md):** a network's name can have 127
+    characters, since a LAN's own may already be as long as a DNS label.
+
   - Labels are `com.bulkheadlabs.tailsuite.run`, `.name` and `.role`.
 - **Teardown finds a run by its label**, so it needs no state file.
   - It force-removes the containers, then the networks, and is idempotent.
@@ -109,6 +113,11 @@ type Sandbox interface {
     service that listens on all interfaces. `up` and `test` warn where a
     lab starts when that gap remains. Lab networks are IPv4-only today;
     if they get IPv6, `gateway_mode_ipv6=isolated` goes with it.
+
+  **Amended by [0068](0068-a-lan-in-the-lab.md):** a LAN behind a subnet router has a range
+  of its own. It's a `macvlan` network that the host isn't on, on any Docker version, and
+  so is every internal network beside it.
+
 - **A node has 128 MiB of memory and no swap**, unless its spec says
   otherwise. The 2026-10-23 benchmark measured 20–31 MiB per tailscaled.
 
@@ -120,6 +129,12 @@ type Sandbox interface {
   - A node is a tailnet node unless its spec says it's a service, such as
     the control plane. So TUN is the default, and a spec opts out of it,
     never in.
+
+  **Amended by [0068](0068-a-lan-in-the-lab.md):** a machine on a LAN has neither, nor any
+  capability Docker gives by default. A subnet router also gets the setting
+  `net.ipv4.ip_forward`, of its own network namespace. In a run with a LAN, every node
+  has `proxy_arp` at 0 there.
+
 - **Refused before anything is created:** a tailnet node whose
   configuration asks for userspace networking.
   - That's `TS_USERSPACE` set to anything but `false`, or

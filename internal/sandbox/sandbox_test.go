@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -132,11 +133,44 @@ func TestCheckNodeSpec(t *testing.T) {
 		"unknown role":      func(s *NodeSpec) { s.Role = "router" },
 		"empty file name":   func(s *NodeSpec) { s.Files = []File{{Path: "/"}} },
 		"directory is root": func(s *NodeSpec) { s.Files = []File{{Path: "/."}} },
+		"address elsewhere": func(s *NodeSpec) { s.Addrs = map[string]netip.Addr{"wan": netip.MustParseAddr("10.20.0.15")} },
+		"IPv6 address":      func(s *NodeSpec) { s.Addrs = map[string]netip.Addr{"lan": netip.MustParseAddr("fd00::15")} },
+		"service forwards":  func(s *NodeSpec) { s.Role, s.Forward = RoleService, true },
+		"machine forwards":  func(s *NodeSpec) { s.Role, s.Forward = RoleMachine, true },
 	}
 	for name, mutate := range cases {
 		spec := ok
 		mutate(&spec)
 		if CheckNodeSpec(spec) == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestCheckNetworkSpec(t *testing.T) {
+	office := NetworkSpec{Name: "lan-office", Range: netip.MustParsePrefix("10.20.0.0/24"), Spare: netip.MustParseAddr("10.20.0.253")}
+	long := office
+	long.Name = "lan-" + strings.Repeat("a", 63)
+	for _, good := range []NetworkSpec{{Name: "tailnet"}, {Name: "tailnet", Internet: true}, office, long} {
+		if err := CheckNetworkSpec(good); err != nil {
+			t.Error(err)
+		}
+	}
+	for name, mutate := range map[string]func(*NetworkSpec){
+		"bad name":      func(s *NetworkSpec) { s.Name = "lan_office" },
+		"no name":       func(s *NetworkSpec) { s.Name = "" },
+		"with internet": func(s *NetworkSpec) { s.Internet = true },
+		"IPv6": func(s *NetworkSpec) {
+			s.Range, s.Spare = netip.MustParsePrefix("fd00::/64"), netip.MustParseAddr("fd00::1")
+		},
+		"not from its first":      func(s *NetworkSpec) { s.Range = netip.MustParsePrefix("10.20.0.5/24") },
+		"no spare address":        func(s *NetworkSpec) { s.Spare = netip.Addr{} },
+		"spare address outside":   func(s *NetworkSpec) { s.Spare = netip.MustParseAddr("10.20.1.1") },
+		"spare address, no range": func(s *NetworkSpec) { s.Range = netip.Prefix{} },
+	} {
+		spec := office
+		mutate(&spec)
+		if CheckNetworkSpec(spec) == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

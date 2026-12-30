@@ -13,7 +13,8 @@ import (
 )
 
 // TFVars is what tailsuite reads from tofu/tailnet.auto.tfvars: the
-// values tailsuite's module applies (0014). In M1, each device's tags.
+// values tailsuite's module applies (0014): each device's tags and enabled
+// routes.
 type TFVars struct {
 	Devices map[string]TFDevice
 }
@@ -21,10 +22,12 @@ type TFVars struct {
 // TFDevice is one device's values.
 type TFDevice struct {
 	Tags []string
+	// Routes are the subnet and exit routes that are turned on (0066).
+	Routes []string
 }
 
-// tfvarsVariables are the variables tailsuite.tf declares in M1. DNS and
-// settings join as their milestones land.
+// tfvarsVariables are the variables tailsuite.tf declares. DNS and settings
+// join as their milestones land.
 var tfvarsVariables = []string{"devices"}
 
 // ReadTFVars reads a tfvars file without running OpenTofu. tailsuite takes
@@ -76,7 +79,7 @@ func literalOnly(diags hcl.Diagnostics) error {
 
 func readDevices(v cty.Value) (map[string]TFDevice, error) {
 	if v.IsNull() || !v.IsKnown() || (!v.Type().IsObjectType() && !v.Type().IsMapType()) {
-		return nil, errors.New("want a map from device name to { tags = [...] }")
+		return nil, errors.New("want a map from device name to { tags = [...], routes = [...] }")
 	}
 	out := map[string]TFDevice{}
 	var errs []error
@@ -84,7 +87,7 @@ func readDevices(v cty.Value) (map[string]TFDevice, error) {
 		k, dv := it.Element()
 		name := k.AsString()
 		if dv.IsNull() || (!dv.Type().IsObjectType() && !dv.Type().IsMapType()) {
-			errs = append(errs, fmt.Errorf("%s: want { tags = [...] }", name))
+			errs = append(errs, fmt.Errorf("%s: want { tags = [...], routes = [...] }", name))
 			continue
 		}
 		var d TFDevice
@@ -97,8 +100,14 @@ func readDevices(v cty.Value) (map[string]TFDevice, error) {
 					errs = append(errs, fmt.Errorf("%s: tags: %w", name, err))
 				}
 				d.Tags = tags
+			case "routes":
+				routes, err := stringList(fv)
+				if err != nil {
+					errs = append(errs, fmt.Errorf("%s: routes: %w", name, err))
+				}
+				d.Routes = routes
 			default:
-				errs = append(errs, fmt.Errorf("%s: %q isn't a value tailsuite.tf takes; it takes tags", name, fk.AsString()))
+				errs = append(errs, fmt.Errorf("%s: %q isn't a value tailsuite.tf takes; it takes tags and routes", name, fk.AsString()))
 			}
 		}
 		out[name] = d

@@ -116,6 +116,11 @@ The design rounds on #93, against the synthetic startup template:
   **Amended by [0065](0065-ssh-rules-change-only-logins.md):** or `incomplete`, for one
   that leaves out what it would take to try it.
 
+  **Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** or `own-lan`, for a
+  router tested against its own LAN. An identity's kind can be `lan-source`,
+  `no-host` or `lan-conflict`. A pair to a machine behind a router can be
+  `route-not-enabled`.
+
 - **The page's words have one home**: `internal/ui/assets/words.mjs`
   holds the outcomes, the capability names (the only copy), the rule
   sentences, the policy port labels and a cause table keyed by cause

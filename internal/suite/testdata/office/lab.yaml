@@ -1,0 +1,23 @@
+# Synthetic.
+version: 1
+users:
+  alice@example.com: { roles: [admin] }
+  bob@example.com: { roles: [member] }
+devices:
+  laptop: { user: alice@example.com, os: macos }
+  guest: { user: bob@example.com }
+  server: { os: linux, listen: [{ tcp: 443 }] }
+  office-router: { os: linux, routes: [10.20.0.0/24] }
+  depot-router: { user: bob@example.com, os: linux, routes: [10.30.0.0/16] }
+lans:
+  office:
+    range: 10.20.0.0/24
+    router: office-router
+    hosts:
+      printer: { ip: 10.20.0.15, listen: [{ tcp: 9100 }, { tcp: 22 }] }
+      nas: { ip: 10.20.0.40, listen: [{ tcp: 445 }] }
+  depot:
+    range: 10.30.4.0/24
+    router: depot-router
+    hosts:
+      scale: { ip: 10.30.4.9, listen: [{ udp: 5000 }] }

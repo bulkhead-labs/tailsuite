@@ -112,8 +112,9 @@ func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr i
 		}
 	}()
 	var warnings []string
+	say := func(w string) { _, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", runner.OneLine(w)) }
 	warn := func(w string) {
-		_, _ = fmt.Fprintf(stderr, "tailsuite: warning: %s\n", runner.OneLine(w))
+		say(w)
 		warnings = append(warnings, w)
 	}
 	for _, w := range b.Warnings {
@@ -131,6 +132,9 @@ func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr i
 
 	_, _ = fmt.Fprintf(stderr, "Comparing this version with %s, each on a lab of its own.\n", b)
 	run := func(v diffVersion) (runner.DiffSide, error) {
+		for _, w := range v.loaded.Warnings {
+			warn(v.name + ": " + gitNames(b, w))
+		}
 		r, err := onVersion(ctx, v, stderr, on)
 		if err != nil {
 			return runner.DiffSide{}, fmt.Errorf("%s: %w", v.name, asGitNames(b, err))
@@ -153,6 +157,9 @@ func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr i
 		return nil, err
 	}
 	d.Base = runner.DiffBase{Ref: b.Ref, Commit: b.Commit}
+	for _, w := range d.Warnings { // the comparison's own
+		say(w)
+	}
 	d.Warnings = append(d.Warnings, warnings...)
 	return d, nil
 }

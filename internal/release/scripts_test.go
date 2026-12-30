@@ -33,7 +33,7 @@ func TestShippedTofuScript(t *testing.T) {
 		return string(out), err
 	}
 
-	// A snapshot embeds current/ only.
+	// A snapshot adds none: it embeds current/ and what is committed.
 	if out, err := runScript("true", "v1.2.3"); err != nil {
 		t.Fatalf("snapshot hook failed: %v\n%s", err, out)
 	}

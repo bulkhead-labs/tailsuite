@@ -137,6 +137,10 @@ its capability.
 - **Route approvers** go through the same rewrite, and only approve routes, which
   both engines refuse. #171 has to read them with this reader.
 
+  **Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** they are now. So are
+  machines behind subnet routers, by a closed list of their own, since they have
+  no tags and no user.
+
 ## Evidence
 
 Checked 2026-12-28:

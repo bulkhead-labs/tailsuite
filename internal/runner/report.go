@@ -130,7 +130,11 @@ func writeMatrix(b *strings.Builder, m *Matrix) {
 	if len(m.Cells) == 0 || m.Summary == nil {
 		return
 	}
-	fmt.Fprintf(b, "\nWhat reaches what: %d open, %d closed, %d unknown, %d refused\n", m.Summary.Open, m.Summary.Closed, m.Summary.Unknown, m.Summary.Refused)
+	what := "What reaches what"
+	if m.lans {
+		what = "Which device reaches which"
+	}
+	fmt.Fprintf(b, "\n"+what+": %d open, %d closed, %d unknown, %d refused\n", m.Summary.Open, m.Summary.Closed, m.Summary.Unknown, m.Summary.Refused)
 
 	var targets []string
 	byTarget := map[string][]CellResult{}

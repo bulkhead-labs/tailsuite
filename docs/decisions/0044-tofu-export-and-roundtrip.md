@@ -59,7 +59,9 @@ test (see [Evidence](#evidence-checked-2026-12-21-updated-2026-12-29)).
   declares** (in M1, `devices`), as literal HCL through the same
   `hclwrite` writer (`devicesTokens`) `project.SetDevices` uses:
   - tagged devices only, sorted by device name, and each device's tags
-    sorted; untagged (user) devices are omitted, as in the template;
+    sorted; untagged (user) devices are omitted, as in the template.
+    **Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** a device with
+    enabled routes is written too, tagged or not, with its routes;
   - with no tagged devices it writes `devices = {}`;
   - the first line is
     `# Written by tailsuite export from the tailnet model. The files are yours now.`

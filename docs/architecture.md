@@ -121,8 +121,8 @@ where they apply. Update it in the same pull request as any change to it.
   Pulumi and headscale.
 
 - `tailsuite export tofu` turns the project's declared model back into
-  `tofu/tailsuite.tf` and `tofu/tailnet.auto.tfvars` (tags only in M1)
-  ([0044](decisions/0044-tofu-export-and-roundtrip.md)).
+  `tofu/tailsuite.tf` and `tofu/tailnet.auto.tfvars` (tags and enabled routes)
+  ([0044](decisions/0044-tofu-export-and-roundtrip.md), [0066](decisions/0066-tofus-list-says-which-routes-are-on.md)).
 
 ### Tailnet model
 
@@ -137,6 +137,9 @@ Plain data ([0014](decisions/0014-tailnet-model-and-project-layout.md),
 
 - Devices are keyed by MagicDNS name, and users by login, with their roles;
   DNS and settings follow.
+
+- A device has the routes it advertises and the ones that are enabled. A LAN has
+  its range, its router, and its machines with their addresses ([0066](decisions/0066-tofus-list-says-which-routes-are-on.md)).
 
 - Each record says whether it was observed, declared or inferred.
 
@@ -838,7 +841,8 @@ Couldn't be compared (never counted as unchanged):
 - **`title` is for people, and its wording can change.** A script reads
   `summary`.
 - **`warnings`** also go to stderr, once each: the base has commits this branch lacks,
-  its `tailnet.auto.tfvars` isn't committed, or a lab wasn't fully removed.
+  its `tailnet.auto.tfvars` isn't committed, a lab wasn't fully removed, or either
+  version has a LAN, whose machines aren't compared.
 
 ### The GitHub Action
 
@@ -977,6 +981,21 @@ changes nothing else
 ### Subnet routers
 
 Not built yet ([#171](https://github.com/bulkhead-labs/tailsuite/issues/171), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
+A project can describe one already, with the LAN behind it, but no lab builds the
+LAN: **every path to a machine behind a router is REFUSED on both engines**
+([0066](decisions/0066-tofus-list-says-which-routes-are-on.md)). Until then:
+
+- **Rules, tests and the page name such a machine** by its name, its address, a
+  range or a host. It's only ever a destination. A test whose `to` is `*` or a range
+  has a path to each machine in it, and is otherwise what it was without the LAN:
+  only a test that names one machine needs it to listen on the port. On the map
+  it's a dashed box that says which LAN it's on.
+- **The matrix, the headline, the baseline checks and the diff are about devices
+  alone.** For a project with a LAN, `up`, `test` and `diff` warn of it, and their
+  sentences say "between devices".
+- **In the JSON**, a pair to a machine has
+  `"through": {"router": "office-router", "lan": "office", "route": "10.20.0.0/24"}`.
+  `route` is the narrowest one that's on, and is left out when none is.
 
 ### Exit nodes
 
@@ -993,7 +1012,9 @@ differently.
 A folder the user owns. Nobody clones tailsuite. **A fact lives in the
 file for whatever makes it true in production**, so each fact has one home.
 The one exception, auto-approved routes, is in
-[0014](decisions/0014-tailnet-model-and-project-layout.md):
+[0014](decisions/0014-tailnet-model-and-project-layout.md). A route is on in the
+lab only when `lab.yaml` advertises it and `tofu/` lists exactly that range
+([0066](decisions/0066-tofus-list-says-which-routes-are-on.md)):
 
 ```
 my-tailnet/
@@ -1001,7 +1022,7 @@ my-tailnet/
   tofu/
     tailsuite.tf         # tailsuite's module: logic only
     tailnet.auto.tfvars  # device tags, enabled routes: the API applies them, through OpenTofu
-  lab.yaml               # never deployed: the devices as the lab rebuilds them, what listens, profiles
+  lab.yaml               # never deployed: the devices as the lab rebuilds them, what they advertise, LANs, what listens, profiles
   tests/*.yaml           # tailsuite's tests
   flake.nix              # only with --nix: pins tailsuite and OpenTofu
   .tailsuite/            # gitignored: the lab that's up (lab.json), a detached up's log, the last results
@@ -1150,6 +1171,10 @@ leaving the values alone; an edited module only with `--force`
 ([0032](decisions/0032-the-opentofu-module.md),
 [0045](decisions/0045-release-pipeline.md)).
 
+A module from v0.2.1 or earlier takes no routes. A project with `routes` in
+`tailnet.auto.tfvars` beside one is REFUSED until this command replaces it
+([0066](decisions/0066-tofus-list-says-which-routes-are-on.md)).
+
 ### `tailsuite export tofu`
 
 ```
@@ -1157,8 +1182,9 @@ tailsuite export tofu [--dir <source>] [--force] [<dest>]
 ```
 
 Writes `<dest>/tofu/tailsuite.tf` (this release's shipped module) and
-`tofu/tailnet.auto.tfvars` (the declared model's tagged devices, sorted) from
-the source project; `<dest>` defaults to the source and must exist.
+`tofu/tailnet.auto.tfvars` (the declared model's devices that have tags or enabled
+routes, sorted) from the source project; `<dest>` defaults to the source and must
+exist.
 
 Refuses existing files unless `--force` (which replaces only those two) and
 any other `tofu/` entry; validates with `CheckProject` in a temp directory

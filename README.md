@@ -34,7 +34,7 @@ tailsuite test --profile pr         # (in another terminal) real HTTP, TCP, UDP 
 
 tailsuite diff --base origin/main   # which paths to declared ports your change opens or closes, proven on two labs
 
-tailsuite export tofu [dest]        # write tofu/ from the declared model (the shipped module and tagged devices)
+tailsuite export tofu [dest]        # write tofu/ from the declared model (the shipped module, tags and enabled routes)
 
 tailsuite import tailscale          # read-only: your tailnet as a project, with OpenTofu
 
@@ -111,6 +111,10 @@ not built yet. What isn't proven is said too.
   In v0.1.0: `export tofu`. On headscale and on real Tailscale, a lab made from the
   exported files gives the same results as the project's own. Applying them to a
   tailnet that's in use isn't proven.
+  On `main`, it also writes the routes that are turned on
+  ([0066](docs/decisions/0066-tofus-list-says-which-routes-are-on.md)). With any
+  route in `tofu/`, the OAuth client that applies it needs the `devices:routes`
+  scope too. No run has turned a route on in a real tailnet yet.
 
 - **UDP and pings.**
   In v0.2.1: `test` sends them ([0049](docs/decisions/0049-udp-and-icmp-probes.md)).
@@ -182,6 +186,8 @@ not built yet. What isn't proven is said too.
 
 - **Subnet routers.**
   Not built yet ([#171](https://github.com/bulkhead-labs/tailsuite/issues/171), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
+  On `main`, `lab.yaml` can describe the network behind one, and a test of a
+  machine there is REFUSED.
 
 - **Exit nodes.**
   Not built yet ([#172](https://github.com/bulkhead-labs/tailsuite/issues/172), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).

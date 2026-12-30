@@ -89,9 +89,12 @@ func NewHeadline(m *Matrix, reading policy.AllowAll, failed bool) *Headline {
 		h.Title = "Open paths weren't checked in this run (" + m.Skipped + ")."
 	case paths.total() == 0:
 		h.Title = "No path to check: that takes two devices, and a listen: entry in lab.yaml."
+		if m.lans {
+			h.Title = "No path between devices to check: that takes two devices, and one with a listen: entry in lab.yaml."
+		}
 	default:
-		h.Title = paths.title()
-		h.Detail = fmt.Sprintf("%d devices. %s", len(devices), adminSentence(paths, h.AdminPorts))
+		h.Title = paths.title(between(m.lans))
+		h.Detail = fmt.Sprintf("%d devices. %s", len(devices), adminSentence(paths, h.AdminPorts, between(m.lans)))
 		h.Leads = !failed
 	}
 
@@ -131,42 +134,46 @@ func (t *tally) add(s CellState) {
 
 func (t tally) total() int { return t.open + t.closed + t.unproven }
 
-// title is the count of the paths.
-func (t tally) title() string {
+// title is the count of the paths. between narrows which: see the function of
+// that name.
+func (t tally) title(between string) string {
 	n := t.total()
 	if t.unproven == 0 {
 		switch {
 		case n == 1 && t.open == 1:
-			return "The only path checked is open."
+			return "The only path checked" + between + " is open."
 		case n == 1:
-			return "The only path checked is closed."
+			return "The only path checked" + between + " is closed."
 		case t.open == n && n == 2:
-			return "Both paths checked are open."
+			return "Both paths checked" + between + " are open."
 		case t.open == n:
-			return fmt.Sprintf("All %d paths checked are open.", n)
+			return fmt.Sprintf("All %d paths checked%s are open.", n, between)
 		case t.open == 0:
-			return noneOf(n) + " paths checked is open."
+			return noneOf(n) + " paths checked" + between + " is open."
 		}
-		return fmt.Sprintf("%d of the %d paths checked %s open.", t.open, n, are(t.open))
+		return fmt.Sprintf("%d of the %d paths checked%s %s open.", t.open, n, between, are(t.open))
 	}
 	switch {
 	case t.unproven == n && n == 1:
-		return "The only path couldn't be proven open or closed."
+		return "The only path" + between + " couldn't be proven open or closed."
 	case t.unproven == n:
-		return noneOf(n) + " paths could be proven open or closed."
+		return noneOf(n) + " paths" + between + " could be proven open or closed."
 	case t.open == 0:
 		// It starts with what isn't known, so it can't be read as locked down.
-		return fmt.Sprintf("%d of %d paths couldn't be proven. %s", t.unproven, n, othersClosed(t.closed))
+		return fmt.Sprintf("%d of %d paths%s couldn't be proven. %s", t.unproven, n, between, othersClosed(t.closed))
 	case t.closed == 0:
-		return fmt.Sprintf("%d of %d paths %s open, and %d couldn't be proven.", t.open, n, are(t.open), t.unproven)
+		return fmt.Sprintf("%d of %d paths%s %s open, and %d couldn't be proven.", t.open, n, between, are(t.open), t.unproven)
 	}
-	return fmt.Sprintf("%d of %d paths %s open, %d %s closed, and %d couldn't be proven.",
-		t.open, n, are(t.open), t.closed, are(t.closed), t.unproven)
+	return fmt.Sprintf("%d of %d paths%s %s open, %d %s closed, and %d couldn't be proven.",
+		t.open, n, between, are(t.open), t.closed, are(t.closed), t.unproven)
 }
 
 // adminSentence says how many of the paths reach an admin port.
-func adminSentence(paths tally, ports []AdminPortPaths) string {
+func adminSentence(paths tally, ports []AdminPortPaths, between string) string {
 	if len(ports) == 0 {
+		if between != "" {
+			return "No admin port is declared on a device in lab.yaml, so none was checked."
+		}
 		return "No admin port is declared in lab.yaml, so none was checked."
 	}
 	var admin tally
@@ -186,17 +193,17 @@ func adminSentence(paths tally, ports []AdminPortPaths) string {
 		switch reach := " an admin port " + named(open) + "."; {
 		// With a path unproven, these may not be all the open ones.
 		case admin.open == paths.open && paths.unproven > 0 && admin.open == 1:
-			s = "The one path proven open reaches" + reach
+			s = "The one path" + between + " proven open reaches" + reach
 		case admin.open == paths.open && paths.unproven > 0:
-			s = fmt.Sprintf("The %d paths proven open reach", admin.open) + reach
+			s = fmt.Sprintf("The %d paths%s proven open reach", admin.open, between) + reach
 		case admin.open == paths.open && admin.open == 1:
-			s = "The only open path reaches" + reach
+			s = "The only open path" + between + " reaches" + reach
 		case admin.open == paths.open:
-			s = fmt.Sprintf("The %d open paths reach", admin.open) + reach
+			s = fmt.Sprintf("The %d open paths%s reach", admin.open, between) + reach
 		case admin.open == 1:
-			s = "1 of the open paths reaches" + reach
+			s = "1 of the open paths" + between + " reaches" + reach
 		default:
-			s = fmt.Sprintf("%d of the open paths reach", admin.open) + reach
+			s = fmt.Sprintf("%d of the open paths%s reach", admin.open, between) + reach
 		}
 		if admin.unproven == 0 {
 			return s
@@ -205,13 +212,13 @@ func adminSentence(paths tally, ports []AdminPortPaths) string {
 		if admin.unproven > 1 {
 			more = fmt.Sprintf("%d more paths", admin.unproven)
 		}
-		more += " to an admin port "
+		more += between + " to an admin port "
 		if !slices.EqualFunc(open, unproven, func(a, b AdminPortPaths) bool { return a.Port == b.Port }) {
 			more += named(unproven) + " "
 		}
 		return s + " " + more + "couldn't be proven."
 	}
-	to := " to an admin port " + named(ports) + " "
+	to := between + " to an admin port " + named(ports) + " "
 	switch {
 	case admin.unproven == 0 && n == 1:
 		return "The only path" + to + "is closed."

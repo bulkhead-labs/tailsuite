@@ -5,7 +5,7 @@ import "github.com/bulkhead-labs/tailsuite/internal/engine"
 // unreadParts are what no engine does yet and no milestone's file above is
 // for, and what changes no path.
 var unreadParts = []part{
-	{at: "grants.via", needs: engine.Routing, without: `{` + aliceReaches + `}`,
+	{at: "grants.via", needs: engine.Via, without: `{` + aliceReaches + `}`,
 		policy: `{"grants": [{"src": ["alice@example.com"], "dst": ["tag:prod"], "ip": ["tcp:22"], "via": ["tag:db"]}]}`},
 	{at: "grants.app", needs: engine.AppGrants, without: `{` + aliceReaches + `}`,
 		policy: `{"grants": [{"src": ["alice@example.com"], "dst": ["tag:prod"], "ip": ["tcp:22"], "app": {"example.com/cap/x": [{}]}}]}`},

@@ -185,7 +185,9 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 | Role autogroups (`autogroup:admin`…) | lowered from M4: as tag owners, to the lab's admin, which can't change who reaches what because tags come from `tofu/`; in rules, to the users with that role in `lab.yaml`, else refused | refused: no human users (Tailscale says users are coming) |
 | Posture (`postures`, `srcPosture`, `defaultSrcPosture`) | refused; declined upstream ([headscale#2458](https://github.com/juanfont/headscale/issues/2458)) | native from M4, with `node:os` mimicked |
 | IP sets (**amended by 0048:** M4, not M2) | lowered from M2: expanded to addresses; refused when a set includes an autogroup or a host | native from M2 |
-| Subnet routes | native from M3 (#171) | native from M3 (#171) |
+| IPv4 subnet routes, and the machines behind them (**amended by 0066**) | native from M3 (#171) | native from M3 (#171) |
+| IPv6 subnet routes (**added by 0066**) | refused: the lab's probes are IPv4 | the same |
+| A machine two devices route to (**added by 0066**) | refused: which router carries the traffic can change, and with it whose filter decides | the same |
 | `via` (**amended by 0059:** M4, not M3) | native from M4 (#178) | native from M4 (#178) |
 | Exit nodes, `autogroup:internet` (**amended by 0059**) | native from M3 (#172) | native from M3 (#172), only if a test shows that the exit node reaches nothing but the lab's stand-in internet; otherwise refused |
 | SSH session recording (**amended by 0059**) | refused, not planned | refused, not planned: Tailscale has deprecated it (checked 2026-12-29) |

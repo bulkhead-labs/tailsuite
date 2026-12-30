@@ -105,12 +105,16 @@ const everything = `// Synthetic. The features a lab has to treat carefully, in 
 	"ipsets": {
 		"ipset:office": ["add 192.0.2.0/24", "remove 192.0.2.10"],
 	},
+	"hosts": {"printers": "10.20.0.10-10.20.0.20", "office": "10.20.0.0/24"},
 	"grants": [
 		{"src": ["group:eng"], "dst": ["tag:prod"], "ip": ["tcp:443"], "srcPosture": ["posture:stableMac"]},
 		// The office LAN, only through the office router.
 		{"src": ["group:eng"], "dst": ["ipset:office"], "ip": ["*"], "via": ["tag:router"]},
 		{"src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"]},
 		{"src": ["autogroup:member"], "dst": ["autogroup:internet"], "ip": ["*"]},
+		// Ranges written as their first and last address.
+		{"src": ["group:eng"], "dst": ["office", "10.20.0.30-10.20.0.40"], "ip": ["*"]},
+		{"src": ["group:eng"], "dst": ["printers"], "ip": ["tcp:9100"]},
 	],
 	"ssh": [
 		{
@@ -130,7 +134,7 @@ const everything = `// Synthetic. The features a lab has to treat carefully, in 
 		{"target": ["tag:prod"], "attr": ["funnel"]},
 	],
 	"autoApprovers": {
-		"routes":   {"192.0.2.0/24": ["tag:router"]},
+		"routes":   {"192.0.2.0/24": ["tag:router"], "10.20.0.0-10.20.0.255": ["tag:router"]},
 		"exitNode": ["tag:exit"],
 	},
 	"attrConfig": {
@@ -149,13 +153,16 @@ func TestLowerEverything(t *testing.T) {
 	if p.Postures != nil || p.IPSets != nil || p.NodeAttrs != nil || p.AttrConfig != nil || p.SSHTests != nil {
 		t.Errorf("sections left in: %+v", p)
 	}
-	// The ipset rule goes; the others stay, the first without its
-	// condition.
+	// The ipset rule and the two with a first-last range go; the others stay,
+	// the first without its condition.
 	if len(p.Grants) != 3 {
 		t.Fatalf("%d grants, want 3", len(p.Grants))
 	}
 	if p.Grants[0].SrcPosture != nil || !slices.Equal(p.Grants[0].Dst, []string{"tag:prod"}) {
 		t.Errorf("first grant: %+v", p.Grants[0])
+	}
+	if len(p.Hosts) != 1 || p.Hosts["office"] == "" {
+		t.Errorf("hosts %v", p.Hosts)
 	}
 	if p.SSH[0].Recorder != nil || p.SSH[0].EnforceRecorder {
 		t.Errorf("SSH rule keeps recording: %+v", p.SSH[0])
@@ -179,6 +186,8 @@ func TestLowerEverything(t *testing.T) {
 	ch := changes(l)
 	want := map[string]engine.Capability{
 		"/grants/1":            engine.IPSets,
+		"/grants/4":            engine.SubnetRoutes,
+		"/grants/5":            engine.SubnetRoutes,
 		"/grants/0/srcPosture": engine.Posture,
 		"/ssh/0/recorder":      engine.SSHRecording,
 		"/postures":            engine.Posture,
@@ -313,6 +322,38 @@ func TestLowerRoleAutogroupsInRules(t *testing.T) {
 	})
 }
 
+// An approver nobody can name is left out, says which kind of route it was for,
+// and touches no path: a route is on only when tofu/ lists it (0066).
+func TestLowerApprovers(t *testing.T) {
+	l := lower(t, `{
+	"autoApprovers": {"routes": {"10.20.0.0/24": ["autogroup:admin"], "10.30.0.0/24": ["tag:router"],
+		"10.40.0.0-10.40.0.255": ["tag:router"], "100.64.0.10-100.64.0.20": ["tag:router"], "fd00:20::1-fd00:20::20": []}, "exitNode": ["autogroup:admin"]},
+	"tagOwners": {"tag:router": []},
+	"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]
+}`, model.User{Login: "alice@example.com"}) // her roles aren't listed
+	if l.Refused() {
+		t.Fatal(l.Refusals)
+	}
+	ch := changes(l)
+	for at, want := range map[string]engine.Capability{
+		"/autoApprovers/routes/10.20.0.0~124": engine.SubnetRoutes,
+		// headscale rejects a whole policy over a first-last range here (0066).
+		"/autoApprovers/routes/10.40.0.0-10.40.0.255":   engine.SubnetRoutes,
+		"/autoApprovers/routes/100.64.0.10-100.64.0.20": engine.SubnetRoutes,
+		"/autoApprovers/routes/fd00:20::1-fd00:20::20":  engine.SubnetRoutes,
+		"/autoApprovers/exitNode":                       engine.ExitNodes,
+	} {
+		c, ok := ch[at]
+		if !ok || c.Kind != engine.Removed || c.Capability != want || c.Src != nil || c.Dst != nil || c.Targets != nil {
+			t.Errorf("%s: %+v, want it removed for %s, touching nothing", at, c, want)
+		}
+	}
+	p := typed(t, l.Policy)
+	if len(p.AutoApprovers.ExitNode) != 0 || len(p.AutoApprovers.Routes) != 1 || !slices.Equal(p.AutoApprovers.Routes["10.30.0.0/24"], []string{"tag:router"}) {
+		t.Errorf("the copy's approvers: %+v", p.AutoApprovers)
+	}
+}
+
 func TestLowerAllRulesMatchNoLabDevice(t *testing.T) {
 	// Every rule goes, exactly: the lab denies what production denies
 	// among the lab's devices. "grants": [] is left, which denies all.
@@ -369,7 +410,6 @@ func TestLowerTailnetAddresses(t *testing.T) {
 	ch := changes(l)
 	for ptr, c := range map[string]engine.Capability{
 		"/grants/0/dst/0": engine.PinnedIPv4,
-		"/grants/2/src/0": engine.PinnedIPv4,
 		"/grants/3/src/0": engine.PinnedIPv6,
 		"/acls/0/dst/0":   engine.PinnedIPv4,
 	} {
@@ -388,8 +428,12 @@ func TestLowerTailnetAddresses(t *testing.T) {
 	if c := ch["/grants/0/dst/0"]; !slices.Equal(c.Dst, []string{"*"}) || !slices.Equal(c.Src, []string{"100.64.0.0/10"}) {
 		t.Errorf("scope %+v", c)
 	}
+	// headscale rejects a policy over a range written as its ends.
+	if c := ch["/grants/2"]; c.Kind != engine.Removed || c.Capability != engine.PinnedIPv4 {
+		t.Errorf("a first-last range: %+v", c)
+	}
 	// Inexact places are kept.
-	if p := typed(t, l.Policy); len(p.Grants) != 4 {
+	if p := typed(t, l.Policy); len(p.Grants) != 3 {
 		t.Errorf("grants %d", len(p.Grants))
 	}
 }

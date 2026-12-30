@@ -92,7 +92,7 @@ func runSuite(ctx context.Context, dir string, flags suite.Options, on labFunc) 
 	if err != nil {
 		return suiteRun{}, err
 	}
-	warnings = append(warnings, suite.Warnings(planned, p.Lab, o.Engine)...)
+	warnings = slices.Concat(projectWarnings(p), warnings, suite.Warnings(planned, p.Lab, o.Engine))
 	baseline := suite.BuildBaseline(p, e.Capabilities(), low, planned, pack)
 	sr := suiteRun{Project: p, Suite: before}
 

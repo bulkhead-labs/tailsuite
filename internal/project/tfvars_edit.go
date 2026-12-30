@@ -40,18 +40,32 @@ func SetDevices(src []byte, filename string, devices map[string]TFDevice) ([]byt
 //	    tags = ["tag:prod"]
 //	  }
 //	}
+//
+// A device's routes are written only when it has some, and its tags unless it
+// has only routes.
 func devicesTokens(devices map[string]TFDevice) hclwrite.Tokens {
 	obj := map[string]cty.Value{}
 	for _, name := range slices.Sorted(maps.Keys(devices)) {
-		list := cty.ListValEmpty(cty.String)
-		if tags := devices[name].Tags; len(tags) > 0 {
-			vals := make([]cty.Value, len(tags))
-			for i, t := range tags {
-				vals[i] = cty.StringVal(t)
-			}
-			list = cty.ListVal(vals)
+		d, values := devices[name], map[string]cty.Value{}
+		if len(d.Routes) > 0 {
+			values["routes"] = stringsValue(d.Routes)
 		}
-		obj[name] = cty.ObjectVal(map[string]cty.Value{"tags": list})
+		if len(d.Tags) > 0 || len(d.Routes) == 0 {
+			values["tags"] = stringsValue(d.Tags)
+		}
+		obj[name] = cty.ObjectVal(values)
 	}
 	return hclwrite.TokensForValue(cty.ObjectVal(obj))
+}
+
+// stringsValue is a list of strings as HCL.
+func stringsValue(list []string) cty.Value {
+	if len(list) == 0 {
+		return cty.ListValEmpty(cty.String)
+	}
+	vals := make([]cty.Value, len(list))
+	for i, s := range list {
+		vals[i] = cty.StringVal(s)
+	}
+	return cty.ListVal(vals)
 }

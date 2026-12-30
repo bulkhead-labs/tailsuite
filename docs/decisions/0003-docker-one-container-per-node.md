@@ -49,4 +49,8 @@ Tailscale's Kubernetes operator or to run large labs on a remote cluster.
 
 - **On Linux, lab LAN ranges can collide with the host's routes** until the
   VM driver exists.
+
+  **Amended by [0068](0068-a-lan-in-the-lab.md):** the host's routes are no clash. Another
+  Docker network with the range is, and so is a host that has a machine's own address.
+
 - **macOS and Windows aren't real** in the default lab.

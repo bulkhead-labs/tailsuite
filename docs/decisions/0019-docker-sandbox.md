@@ -109,6 +109,10 @@ type Sandbox interface {
     service that listens on all interfaces. `up` and `test` warn where a
     lab starts when that gap remains. Lab networks are IPv4-only today;
     if they get IPv6, `gateway_mode_ipv6=isolated` goes with it.
+
+  **Amended by [0068](0068-a-lan-in-the-lab.md):** a LAN behind a subnet router has a range
+  of its own, and leaves the host no address on any Docker version.
+
 - **A node has 128 MiB of memory and no swap**, unless its spec says
   otherwise. The 2026-10-23 benchmark measured 20–31 MiB per tailscaled.
 
@@ -120,6 +124,11 @@ type Sandbox interface {
   - A node is a tailnet node unless its spec says it's a service, such as
     the control plane. So TUN is the default, and a spec opts out of it,
     never in.
+
+  **Amended by [0068](0068-a-lan-in-the-lab.md):** a machine on a LAN has neither, nor any
+  capability Docker gives by default. A subnet router also gets the setting
+  `net.ipv4.ip_forward`, of its own network namespace.
+
 - **Refused before anything is created:** a tailnet node whose
   configuration asks for userspace networking.
   - That's `TS_USERSPACE` set to anything but `false`, or

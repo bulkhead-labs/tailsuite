@@ -3,8 +3,9 @@
 Status: **accepted** (2026-12-29). Built in #193. Amends
 [0050](0050-the-headline.md) and [0053](0053-the-baseline-pack.md): what each
 says of a rule or an attribute in no form Tailscale's docs give, or with a part
-missing; and [0055](0055-port-and-protocol-forms.md): an ACL's `action` can
-refuse a run too.
+missing; [0055](0055-port-and-protocol-forms.md): an ACL's `action` can
+refuse a run too; and [0036](0036-intents-first-verdict-and-map.md): a cause
+code, `two-spellings`.
 
 ## Context
 

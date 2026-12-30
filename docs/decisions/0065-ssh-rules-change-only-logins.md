@@ -109,7 +109,8 @@ rejects a group.
 | Source | What the docs say |
 |---|---|
 | `*` | [Tailscale SSH][2], under `src`: "This cannot be a bare wildcard *" |
-| An address, a host, an IP set, a Service or `autogroup:danger-all` | [Selectors][3], in the table for each: "SSH source (src)", "No" |
+| An address, a host, an IP set, a Service, or `autogroup:danger-all`, `internet`, `shared` or `self` | [Selectors][3], in the table for each: "SSH source (src)", "No" |
+| `autogroup:nonroot` | [Selectors][3]: "not allowed in the source (`src`) or destination (`dst`) definitions" |
 
 Most destinations in the table of refusals have only the docs' word against them
 too. Why these sources don't refuse the run:
@@ -148,10 +149,10 @@ are REFUSED.
 |---|---|---|
 | A check, or a `checkPeriod` beside one | Kept | Left out: a tagged device can't be in check mode |
 | A `localpart:` login | Kept | Left out: a tagged device has no login |
-| `autogroup:member`, `self` or `tagged` | Kept, unless a tag would reach a user's device | Left out |
+| `autogroup:member` or `tagged`, or `autogroup:self` as a destination | Kept, unless a tag would reach a user's device | Left out |
 | A group as a destination | Left out: headscale rejects it | Left out: the docs disagree, above |
 | A role, such as `autogroup:owner` | A source becomes the users who hold it. A destination is left out | Left out |
-| `*`, an address, a host, an IP set, a Service or `autogroup:danger-all` as a source | Left out | Left out: the docs rule each of them out, above |
+| Any source the docs rule out, above, such as `*`, an address or `autogroup:self` | Left out | Left out |
 | A group or tag the policy doesn't define, or a name nobody can read | Left out | Left out. A login nobody can read becomes a tag, as in a grant (0056) |
 | A `checkPeriod` without a check, or an odd one its API isn't known to reject | Left out | Left out |
 

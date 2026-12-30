@@ -93,6 +93,8 @@ test) that could match its source and its destination counts:
 A need the engine refuses makes the pair REFUSED, naming the capability.
 **Every change in the engine's lowering that could touch the pair**
 refuses it too, whatever the capability's row says (0025's `Changes`).
+**Amended by [0065](0065-ssh-rules-change-only-logins.md):** a change to an `ssh`
+rule counts only for an SSH test.
 The needs become `needs:` labels. **Amended by 0056:** a pair refused only for a
 name nobody can tell has the cause `unclear-name`, not `engine`.
 

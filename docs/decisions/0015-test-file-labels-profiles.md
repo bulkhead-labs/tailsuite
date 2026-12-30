@@ -135,6 +135,10 @@ tests:
 
   The generated names point at the entry, for example
   `policy tests[2]: alice@example.com → tag:prod:443`.
+
+  **Amended by [0065](0065-ssh-rules-change-only-logins.md):** an entry that asserts
+  nothing is one UNKNOWN test, a login that's empty or `null` is another, and the
+  same one twice in a list is one test. One in two lists has its list in its name.
 - **`proto` decides the probes.**
   - An omitted `proto` means TCP and UDP, as Tailscale reads it.
   - An `accept` passes when either half is allowed, and fails when both

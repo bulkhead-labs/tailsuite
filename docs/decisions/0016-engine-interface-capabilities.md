@@ -236,7 +236,8 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 
   Each removal is recorded in the patch:
   - every test whose source and destination a removed or altered rule
-    could match is REFUSED;
+    could match is REFUSED. **Amended by [0065](0065-ssh-rules-change-only-logins.md):**
+    for an `ssh` rule, only a test with a login;
   - a removal that isn't about a rule's source or destination (Funnel in
     `nodeAttrs`, `attrConfig`) refuses every test on the devices it
     targets;

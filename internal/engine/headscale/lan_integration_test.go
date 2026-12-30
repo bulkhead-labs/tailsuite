@@ -143,7 +143,7 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 		lan("annex", "annex-router", "10.21.0.0/24", "camera", "10.21.0.15"),
 		lan("office", "office-router", "10.20.0.0/24", "printer", "10.20.0.15"),
 		lan("workshop", "office-router", "10.20.8.0/24", "lathe", "10.20.8.15"),
-	}, nil)
+	}, sandbox.HostAddrs{})
 	if err != nil {
 		t.Fatal(err)
 	}

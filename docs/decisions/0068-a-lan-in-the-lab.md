@@ -104,11 +104,24 @@ ip route replace throw 100.64.0.0/10 metric 4096
 
 - **One pure function finds them** (`docker.Clashes`), from Docker's networks, this
   computer's addresses and the LANs. Each message names the range and the fix.
-- **An error in reading any of these stops the run.** It never means "no clash".
+- **An error in reading any of these stops the run.** It never means "no clash". Nor
+  does an answer that can't be one: a computer without a name, or without any address.
 - **Docker's own refusal gets the same words,** for a network that came in between.
-- **Where Docker runs on another computer or in a virtual machine,** this computer's
-  addresses don't matter, and nothing can read the other one's. tailsuite compares the
-  name Docker gives for its computer with this one's.
+- **Where Docker runs on another computer, in a virtual machine or without root, or
+  tailsuite in a container,** this side's addresses don't matter, and nothing can read
+  those of the other side.
+  Then `CheckRanges` and `HostAddrs` say that they **aren't known, and why**, which is
+  another answer than "none has a machine's address".
+  - tailsuite compares the name Docker gives for its computer with this one's. So
+    another computer with the same name is taken for this one.
+- **What a ping can't show then.** If Docker's computer has a machine's own address, it
+  can answer in the machine's place. Over TCP and UDP the answer carries the machine's
+  name, so that never passes for the machine. A ping's answer carries none. So where
+  the addresses aren't known, an answered ping proves neither that a path is open nor,
+  as the control for a deny, that the machine is there.
+  [#233](https://github.com/bulkhead-labs/tailsuite/issues/233) has to refuse a ping to
+  a machine there, with the reason it was given, and to ask again for each `test`,
+  since a computer's addresses change.
 - **One range, one lab at a time on a computer.**
 
 ## Rejected

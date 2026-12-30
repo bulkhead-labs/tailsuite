@@ -99,6 +99,19 @@ type NetworkSpec struct {
 	Spare netip.Addr
 }
 
+// HostAddrs are the addresses of the computer that a sandbox's networks are on.
+// Asked on a LAN who has one of them, that computer may answer in a machine's
+// place (decision 0068).
+type HostAddrs struct {
+	// Known says that Addrs are all of them. Without it, the computer may have
+	// any address, so whoever answers a ping, which carries no name, may not be
+	// the machine. The zero value knows nothing.
+	Known bool
+	Addrs []netip.Addr
+	// Why says why they aren't known, in words for the user.
+	Why string
+}
+
 // A Network is one the sandbox created.
 type Network struct {
 	Name string

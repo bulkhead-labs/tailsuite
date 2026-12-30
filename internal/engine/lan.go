@@ -27,10 +27,11 @@ type LAN struct {
 }
 
 // PlanLANs chooses the lab's own two addresses on each LAN: the highest that
-// neither a machine nor this computer has. own is docker.HostAddrs: a host on
-// a network with the same range may answer for its address on the lab's too. An
-// IPv6 LAN isn't built, since every path to one is REFUSED (0066).
-func PlanLANs(lans []model.LAN, own []netip.Addr) ([]LAN, error) {
+// neither a machine nor this computer has. own is what docker.CheckRanges gives:
+// a host on a network with the same range may answer for its address on the
+// lab's too. Where own isn't known, that can't be avoided. An IPv6 LAN isn't
+// built, since every path to one is REFUSED (0066).
+func PlanLANs(lans []model.LAN, own sandbox.HostAddrs) ([]LAN, error) {
 	var out []LAN
 	var errs []error
 	for _, l := range lans {
@@ -39,7 +40,7 @@ func PlanLANs(lans []model.LAN, own []netip.Addr) ([]LAN, error) {
 		}
 		var free []netip.Addr
 		for a := lastIPv4(l.Range).Prev(); len(free) < 2 && l.Range.Contains(a) && a != l.Range.Addr(); a = a.Prev() {
-			if !slices.Contains(own, a) && !slices.ContainsFunc(l.Machines, func(m model.Machine) bool { return m.IP == a }) {
+			if !(own.Known && slices.Contains(own.Addrs, a)) && !slices.ContainsFunc(l.Machines, func(m model.Machine) bool { return m.IP == a }) {
 				free = append(free, a)
 			}
 		}

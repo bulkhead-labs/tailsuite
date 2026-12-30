@@ -104,8 +104,8 @@ func TestALANOfItsOwn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if own == nil {
-			t.Skip("Docker runs on another computer, whose addresses and routes this test can't read")
+		if !own.Known {
+			t.Skip("this test can't read the addresses and routes of Docker's computer: " + own.Why)
 		}
 		// The control: a network with a way out gives the host both.
 		wan, err := sb.cli.NetworkInspect(ctx, out[0].ID, client.NetworkInspectOptions{})
@@ -114,10 +114,10 @@ func TestALANOfItsOwn(t *testing.T) {
 		}
 		theirs := wan.Network.IPAM.Config[0].Subnet
 		routes := hostRoutes(t)
-		if !slices.ContainsFunc(own, theirs.Contains) || !slices.Contains(routes, theirs) {
+		if !slices.ContainsFunc(own.Addrs, theirs.Contains) || !slices.Contains(routes, theirs) {
 			t.Fatalf("the host has no address or no route in %s, so its absence elsewhere shows nothing", theirs)
 		}
-		if slices.ContainsFunc(own, r.Contains) {
+		if slices.ContainsFunc(own.Addrs, r.Contains) {
 			t.Errorf("the host has an address in %s", r)
 		}
 		if slices.ContainsFunc(routes, func(p netip.Prefix) bool { return p.Bits() > 0 && p.Overlaps(r) }) {
@@ -195,13 +195,13 @@ func TestALANsRangeInUse(t *testing.T) {
 	r := netip.MustParsePrefix("10.23.0.0/24")
 	spec := sandbox.NetworkSpec{Name: "lan-office", Range: r, Spare: netip.MustParseAddr("10.23.0.253")}
 	lans := []model.LAN{{Name: "office", Range: r, Router: "office-router"}}
-	if err := CheckRanges(ctx, sb.cli, lans); err != nil {
+	if _, err := CheckRanges(ctx, sb.cli, lans); err != nil {
 		t.Fatalf("before anything has it: %v", err)
 	}
 	inUse := func(what, want string) {
 		t.Helper()
 		var clash *RangeError
-		if err := CheckRanges(ctx, sb.cli, lans); !errors.As(err, &clash) || err.Error() != "lan office: "+want+" Nothing was created." {
+		if _, err := CheckRanges(ctx, sb.cli, lans); !errors.As(err, &clash) || err.Error() != "lan office: "+want+" Nothing was created." {
 			t.Errorf("%s, before: %v\nwant: %s", what, err, want)
 		}
 		if _, err := sb.CreateNetwork(ctx, spec); !errors.As(err, &clash) || err.Error() != want {
@@ -234,7 +234,7 @@ func TestALANsRangeInUse(t *testing.T) {
 		}()
 	}
 	// Once it's free, the LAN can have it.
-	if err := CheckRanges(ctx, sb.cli, lans); err != nil {
+	if _, err := CheckRanges(ctx, sb.cli, lans); err != nil {
 		t.Error(err)
 	}
 	if _, err := sb.CreateNetwork(ctx, spec); err != nil {

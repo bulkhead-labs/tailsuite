@@ -29,7 +29,7 @@ func twoLANs(t *testing.T) []LAN {
 	plan, err := PlanLANs([]model.LAN{
 		aLAN("annex", "annex-router", "10.21.0.0/24", "camera=10.21.0.15"),
 		aLAN("office", "office-router", "10.20.0.0/24", "printer=10.20.0.15"),
-	}, nil)
+	}, sandbox.HostAddrs{Known: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,21 +40,23 @@ func TestPlanLANs(t *testing.T) {
 	for name, tc := range map[string]struct {
 		lan           model.LAN
 		own           []string
+		unknown       bool   // whether own is what this computer has
 		router, spare string // "" for an error
 	}{
-		"the highest two":              {lan: aLAN("office", "r", "10.20.0.0/24", "printer=10.20.0.15"), router: "10.20.0.254", spare: "10.20.0.253"},
-		"not a machine's":              {lan: aLAN("office", "r", "10.20.0.0/24", "a=10.20.0.254", "b=10.20.0.252"), router: "10.20.0.253", spare: "10.20.0.251"},
-		"not this computer's":          {lan: aLAN("office", "r", "10.20.0.0/24"), own: []string{"127.0.0.1", "10.20.0.254", "::1"}, router: "10.20.0.253", spare: "10.20.0.252"},
-		"a range that isn't on a byte": {lan: aLAN("office", "r", "10.20.0.64/27"), router: "10.20.0.94", spare: "10.20.0.93"},
-		"a wide range":                 {lan: aLAN("office", "r", "10.0.0.0/8"), router: "10.255.255.254", spare: "10.255.255.253"},
-		"the smallest there's room in": {lan: aLAN("office", "r", "10.20.0.0/30"), router: "10.20.0.2", spare: "10.20.0.1"},
-		"no room beside this computer": {lan: aLAN("office", "r", "10.20.0.0/29", "a=10.20.0.1", "b=10.20.0.2", "c=10.20.0.3", "d=10.20.0.4"), own: []string{"10.20.0.6"}},
-		"no room in two addresses":     {lan: aLAN("office", "r", "10.20.0.0/31")},
-		"no room in one":               {lan: aLAN("office", "r", "10.20.0.0/32")},
+		"the highest two":                   {lan: aLAN("office", "r", "10.20.0.0/24", "printer=10.20.0.15"), router: "10.20.0.254", spare: "10.20.0.253"},
+		"not a machine's":                   {lan: aLAN("office", "r", "10.20.0.0/24", "a=10.20.0.254", "b=10.20.0.252"), router: "10.20.0.253", spare: "10.20.0.251"},
+		"not this computer's":               {lan: aLAN("office", "r", "10.20.0.0/24"), own: []string{"127.0.0.1", "10.20.0.254", "::1"}, router: "10.20.0.253", spare: "10.20.0.252"},
+		"no telling what's this computer's": {lan: aLAN("office", "r", "10.20.0.0/24"), own: []string{"10.20.0.254"}, unknown: true, router: "10.20.0.254", spare: "10.20.0.253"},
+		"a range that isn't on a byte":      {lan: aLAN("office", "r", "10.20.0.64/27"), router: "10.20.0.94", spare: "10.20.0.93"},
+		"a wide range":                      {lan: aLAN("office", "r", "10.0.0.0/8"), router: "10.255.255.254", spare: "10.255.255.253"},
+		"the smallest there's room in":      {lan: aLAN("office", "r", "10.20.0.0/30"), router: "10.20.0.2", spare: "10.20.0.1"},
+		"no room beside this computer":      {lan: aLAN("office", "r", "10.20.0.0/29", "a=10.20.0.1", "b=10.20.0.2", "c=10.20.0.3", "d=10.20.0.4"), own: []string{"10.20.0.6"}},
+		"no room in two addresses":          {lan: aLAN("office", "r", "10.20.0.0/31")},
+		"no room in one":                    {lan: aLAN("office", "r", "10.20.0.0/32")},
 	} {
-		var own []netip.Addr
+		own := sandbox.HostAddrs{Known: !tc.unknown}
 		for _, a := range tc.own {
-			own = append(own, netip.MustParseAddr(a))
+			own.Addrs = append(own.Addrs, netip.MustParseAddr(a))
 		}
 		got, err := PlanLANs([]model.LAN{tc.lan}, own)
 		switch {
@@ -69,7 +71,7 @@ func TestPlanLANs(t *testing.T) {
 		}
 	}
 	// Paths to an IPv6 LAN are REFUSED, so nothing builds one.
-	if got, err := PlanLANs([]model.LAN{aLAN("lab6", "r", "fd00::/64", "m=fd00::1")}, nil); err != nil || len(got) != 0 {
+	if got, err := PlanLANs([]model.LAN{aLAN("lab6", "r", "fd00::/64", "m=fd00::1")}, sandbox.HostAddrs{}); err != nil || len(got) != 0 {
 		t.Errorf("an IPv6 LAN: %+v, %v", got, err)
 	}
 }
@@ -160,7 +162,7 @@ func TestStartLANs(t *testing.T) {
 
 // A device can be the router of more than one LAN.
 func TestARouterOfTwoLANs(t *testing.T) {
-	plan, err := PlanLANs([]model.LAN{aLAN("office", "r", "10.20.0.0/24"), aLAN("workshop", "r", "10.20.8.0/24")}, nil)
+	plan, err := PlanLANs([]model.LAN{aLAN("office", "r", "10.20.0.0/24"), aLAN("workshop", "r", "10.20.8.0/24")}, sandbox.HostAddrs{Known: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -113,6 +113,11 @@ code:
   (`control.Entrypoint`, 0020), in kernel mode with `--state=mem:`.
   Nodes join in parallel. Each then passes `CheckKernelTUN` (0019), and
   its agent must answer as that node.
+
+  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+  a device the plan gives an SSH server joins with `--ssh`. Its tailscaled
+  also gets `--statedir`, for its host keys: with none, the server takes
+  connections and never answers.
 - **The control plane runs without the agent.** It's a service, not a
   tailnet node, and its image has no shell.
 - **The policy is applied in database mode** through headscale's CLI,
@@ -233,6 +238,19 @@ needs a restart. So:
   with one, cover the path as well as the policy: a peer listed before
   headscale has learned and propagated its preferred DERP region (or
   while it's offline) isn't reachable yet (see Evidence, 2026-12-20).
+
+  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+  a node that runs an SSH server must also hold the SSH marker (0016) in
+  its compiled SSH policy.
+  - The filter's marker isn't enough. headscale sends an empty SSH policy
+    when it can't compile the rules, and the server then refuses everyone.
+  - An SSH policy that's empty, has no marker or can't be read keeps the
+    wait going, and ends it at the bound (exit 3).
+  - `NewMarkerPort` skips the ports of the SSH markers that nodes hold, and
+    `StillHolds` asks for both markers.
+  - With the wait taken out, 7 of 10 logins made right after a change got
+    the old policy's answer, on headscale 0.29.6. With it, none did
+    (`TestNoLoginBeforeTheSSHPolicy`).
 - **headscale's bound is 30 s**, polled every 250 ms. headscale took up to
   2.5 s for a policy to reach traffic ([research 0004](../research/0004-benchmark-2026-10-23.md)).
 

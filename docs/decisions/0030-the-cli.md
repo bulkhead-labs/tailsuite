@@ -115,6 +115,11 @@ outlives `test`, not `up`, which holds it until Ctrl-C. Names the commands
   - the plan: every device's name, user, tags and pinned address.
 
   The lab itself is found by its labels.
+
+  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+  the plan also has each device's SSH server, when the lab runs one. A node
+  joins with its server or without, so `test` refuses a lab whose devices
+  had another `ssh:`, as it does for a changed tag.
 - **`test` reopens that lab only if it's still what this project and
   this build would start.** Otherwise it's exit 3, with what to run
   (`down`, then `up`):

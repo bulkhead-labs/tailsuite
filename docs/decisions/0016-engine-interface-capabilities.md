@@ -102,6 +102,17 @@ type Lab interface {
   - **The SSH policy gets its own marker from M3**, when SSH ships. M3
     settles its shape, because Tailscale's SSH rules can't take an address
     as their source.
+
+    **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+    - It's an accept rule from each SSH server's own identity to itself, for
+      a login that no device has an account for: `tailsuite-marker-` and the
+      port of that apply's filter marker. So it lets nobody in.
+    - The identity is the device's first tag, or its owner. A tag that the
+      policy never defines is defined in the engine's copy, with no owner.
+    - Only a node that runs an SSH server has to show it: no other node reads
+      its own SSH policy.
+    - A policy whose own SSH rules name such a login isn't applied. The lab
+      couldn't tell the rule from the marker.
   - **The wait is bounded.** It's the plan's one allowed kind of wait, only
     for policy propagation. At the bound the run stops with exit 3, and no
     probe starts.

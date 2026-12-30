@@ -162,10 +162,10 @@ Plain data ([0014](decisions/0014-tailnet-model-and-project-layout.md),
 ### Engines
 
 `Capabilities()`, `Lower(model)`, `Start(plan)`; the lab:
-`CompiledFilter(node)`, `Teardown()`. Both engines also have `Attach`, which
-reopens a lab another process started; headscale's has `Apply` and both have
-`StillHolds`, which checks no other process replaced the policy since
-([0030](decisions/0030-the-cli.md),
+`CompiledFilter(node)`, `SSHServer(node)`, `Teardown()`. Both engines also have
+`Attach`, which reopens a lab another process started; headscale's has `Apply`
+and both have `StillHolds`, which checks no other process replaced the policy
+since ([0030](decisions/0030-the-cli.md),
 [0043](decisions/0043-tailscale-engine-and-cleanup.md)). The records are
 [0002](decisions/0002-two-engines.md),
 [0016](decisions/0016-engine-interface-capabilities.md),
@@ -203,8 +203,9 @@ reopens a lab another process started; headscale's has `Apply` and both have
   ([0055](decisions/0055-port-and-protocol-forms.md)).
 
 - `Start` returns once every node's filter holds the apply's readiness marker,
-  each node knows its own DERP region, and every peer its filters call for is
-  online with one.
+  the SSH policy of every node that runs an SSH server holds that apply's SSH
+  marker, each node knows its own DERP region, and every peer its filters call
+  for is online with one. No command starts a lab with an SSH server yet.
 
 ### Sandbox
 

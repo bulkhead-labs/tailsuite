@@ -174,6 +174,15 @@ engines:
   traffic, and #16 maps them to its own tests.
 - **The key is `listen:`, not `services:`.** Tailscale Services already has
   a provider resource and an `autoApprovers.services` key.
+- **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+  **`ssh: true` says that a device runs Tailscale's SSH server**, as
+  `tailscale up --ssh` has it do.
+  - It's the device's listener on TCP 22. So a `listen:` entry on that
+    port beside it is an error.
+  - So is `ssh: true` on Windows, iOS or Android: Tailscale's client has no
+    SSH server there (1.102.5).
+  - No command runs the server yet. They leave it out of the lab for as
+    long as the engine's `ssh` row says REFUSED.
 - **Checked whenever a project loads:**
   - every device named in `tofu/` exists in `lab.yaml`;
   - every device has tags or a user;

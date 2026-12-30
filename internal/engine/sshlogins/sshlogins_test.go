@@ -90,12 +90,12 @@ func TestDescribe(t *testing.T) {
 }
 
 func TestClean(t *testing.T) {
-	const text = "100.64.0.1:22 and 100.64.0.12, [fd7a:115c:a1e0::1]:22, fd7a:115c:a1e0::12, 100.64.0.123: visit https://login.example.com/a/SECRET now"
-	want := "laptop:22 and phone, [laptop]:22, phone, 100.64.0.123: visit (a link) now"
-	if got := clean(text, described); got != want {
+	const text = "100.64.0.1:22 and 100.64.0.12, [fd7a:115c:a1e0::1]:22, fd7a:115c:a1e0::12, 100.64.0.123: visit https://login.example.com/a/SECRET, key tskey-auth-SECRET"
+	want := "laptop:22 and phone, [laptop]:22, phone, (a tailnet address): visit (a link) key tskey-(hidden)"
+	if got := Clean(text, described); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	if got := clean("one\nssh://x/y\"", described); strings.Contains(got, "x/y") {
+	if got := Clean("one\nssh://x/y\"", described); strings.Contains(got, "x/y") {
 		t.Errorf("a link is left in %q", got)
 	}
 }

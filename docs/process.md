@@ -318,6 +318,9 @@ This repo is public.
 - **No secrets.** CI credentials live only in GitHub environments
   ([0013](decisions/0013-ci-trust-model.md)).
 - **No names of companies or people** whose networks were looked at.
+- **No throwaway tailnet's ID, address, key or link in a CI log**, which is public
+  too. Tests on real Tailscale print through `internal/engine/publiclog`, which
+  leaves them out.
 
 ## Sign-off
 

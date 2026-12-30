@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -119,6 +120,9 @@ func (s *sshSteps) node(t *testing.T, name string) engine.Node {
 	return nodes[i]
 }
 
+// said is an error for the log, with each device's name for its addresses.
+func (s *sshSteps) said(err error) string { return sshlogins.Clean(said(err), s.lab.Nodes()) }
+
 // whatEachNodeHolds logs every server's SSH policy as it was compiled, which shows
 // how its rules name their sources, and whether the other nodes are sent one. It
 // fails only for what can't be read.
@@ -127,14 +131,14 @@ func (s *sshSteps) whatEachNodeHolds(ctx context.Context, t *testing.T) {
 		if n.SSH {
 			server, err := s.lab.SSHServer(ctx, n)
 			if err != nil {
-				t.Errorf("%s: %v", n.Name, err)
+				t.Errorf("%s: %s", n.Name, s.said(err))
 			}
 			t.Logf("%s's SSH server: %s", n.Name, sshlogins.Describe(server, s.lab.Nodes()))
 			continue
 		}
 		var out bytes.Buffer
 		if code, err := s.sb.Exec(ctx, n.Sandbox, sandbox.ExecSpec{Cmd: []string{"tailscale", "debug", "netmap"}, Stdout: &out}); err != nil || code != 0 {
-			t.Errorf("%s's netmap: exit %d, %v", n.Name, code, err)
+			t.Error(sshlogins.Clean(fmt.Sprintf("%s's netmap: exit %d, %v", n.Name, code, err), s.lab.Nodes()))
 			continue
 		}
 		t.Logf("%s runs no SSH server, and its SSH policy is: %s", n.Name, sshPolicyIn(out.Bytes()))
@@ -172,7 +176,7 @@ func (s *sshSteps) anSSHRuleAloneOpensNothing(ctx context.Context, t *testing.T,
 	phone, db := s.node(t, "phone"), s.node(t, "db")
 	server, err := s.lab.SSHServer(ctx, db)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("db: %s", s.said(err))
 	}
 	if !server.Policy.MayAccept([]netip.Addr{phone.IPv4, phone.IPv6}, "root") {
 		t.Errorf("db's SSH policy doesn't let phone in, so this shows nothing: %s", sshlogins.Describe(server, s.lab.Nodes()))
@@ -181,7 +185,7 @@ func (s *sshSteps) anSSHRuleAloneOpensNothing(ctx context.Context, t *testing.T,
 		from, to := way[0], way[1]
 		nm, err := s.lab.Netmap(ctx, to)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %s", to.Name, s.said(err))
 		}
 		if slices.ContainsFunc(nm.Filter.Rules, func(r engine.FilterRule) bool { return r.SrcAdmits(from.IPv4) || r.SrcAdmits(from.IPv6) }) {
 			t.Errorf("%s's filter has a rule for %s", to.Name, from.Name)
@@ -189,8 +193,10 @@ func (s *sshSteps) anSSHRuleAloneOpensNothing(ctx context.Context, t *testing.T,
 		peers := slices.ContainsFunc(nm.Peers, func(p engine.Peer) bool { return slices.Contains(p.Addrs, from.IPv4) })
 		t.Logf("%s has %s as a peer: %t", to.Name, from.Name, peers)
 	}
-	if r, err := c.FirstLine(ctx, "phone", "db"); err != nil || !blocked(r) {
-		t.Errorf("phone reached db's SSH server: %s, %v", r.Outcome, err)
+	if r, err := c.FirstLine(ctx, "phone", "db"); err != nil {
+		t.Errorf("phone's try to reach db's SSH server: %s", s.said(err))
+	} else if !blocked(r) {
+		t.Errorf("phone reached db's SSH server: %s", r.Outcome)
 	}
 }
 
@@ -199,7 +205,7 @@ func (s *sshSteps) anSSHRuleAloneOpensNothing(ctx context.Context, t *testing.T,
 func (s *sshSteps) theMarkersArrive(ctx context.Context, t *testing.T, lowered []byte) {
 	port, err := s.set(ctx, lowered)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(s.said(err))
 	}
 	began := time.Now()
 	var wg sync.WaitGroup
@@ -228,7 +234,7 @@ func (s *sshSteps) theMarkersArrive(ctx context.Context, t *testing.T, lowered [
 	}
 	wg.Wait()
 	if err := s.lab.WaitReady(ctx, port); err != nil {
-		t.Error(err)
+		t.Error(s.said(err))
 	}
 }
 
@@ -250,16 +256,14 @@ func (s *sshSteps) theSuite(ctx context.Context, t *testing.T, p *project.Projec
 		Sandbox: s.sb, Lab: s.lab, Engine: Name, Version: VersionString, Project: p, Options: options, Holds: s.lab.StillHolds,
 	}, planned)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(s.said(err))
 	}
-	for _, w := range run.Warnings {
-		t.Errorf("a warning: %s", w)
-	}
-	for _, problem := range suiteProblems(run) {
+	clean := func(text string) string { return sshlogins.Clean(text, s.lab.Nodes()) }
+	for _, problem := range suiteProblems(run, clean) {
 		t.Error(problem)
 	}
 	for _, r := range run.Tests {
-		t.Logf("%s: %s", r.Name, became(r))
+		t.Log(clean(r.Name + ": " + became(r)))
 	}
 }
 

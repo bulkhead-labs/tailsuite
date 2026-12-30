@@ -40,7 +40,7 @@ func emptyTailnet(ctx context.Context, t *testing.T, creds OAuthClient) *Tailnet
 	}
 	tn, err := org.CreateTailnet(ctx, "tailsuite-"+runID)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("creating the tailnet: %s", said(err))
 	}
 	client, err := org.TailnetClient(*tn.OAuthClient, tn.ID)
 	if err != nil {
@@ -50,7 +50,7 @@ func emptyTailnet(ctx context.Context, t *testing.T, creds OAuthClient) *Tailnet
 		tctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		if err := client.DeleteTailnet(tctx); err != nil && !IsNotFound(err) {
-			t.Errorf("deleting the tailnet: %v", err)
+			t.Errorf("deleting the tailnet: %s", said(err))
 		}
 	})
 	return client

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/publiclog"
 )
 
 // Describe is what a server's client says of it, for a test's log: which rules it
@@ -26,7 +27,7 @@ func Describe(s engine.SSHServer, nodes []engine.Node) string {
 	}
 	out := []string{fmt.Sprintf("%s, with a policy of %d rules, %s", state, len(s.Policy.Rules), marked)}
 	if s.Policy.Unreadable != nil {
-		out = append(out, fmt.Sprintf("it can't be read: %v", s.Policy.Unreadable))
+		out = append(out, "it can't be read: "+Clean(s.Policy.Unreadable.Error(), nodes))
 	}
 	for i, r := range s.Policy.Rules {
 		var who, users []string
@@ -87,8 +88,9 @@ func source(v any, nodes []engine.Node) string {
 
 var link = regexp.MustCompile(`[a-z]+://\S+`)
 
-// clean is text for a log, with each device's name for its addresses, and no link.
-func clean(text string, nodes []engine.Node) string {
+// Clean is text for a log that anybody can read: with each device's name for its
+// addresses, no link, and nothing else that publiclog leaves out.
+func Clean(text string, nodes []engine.Node) string {
 	text = link.ReplaceAllString(text, "(a link)")
 	for _, n := range nodes {
 		for _, a := range []netip.Addr{n.IPv4, n.IPv6} {
@@ -97,5 +99,5 @@ func clean(text string, nodes []engine.Node) string {
 			}
 		}
 	}
-	return text
+	return publiclog.Clean(text)
 }

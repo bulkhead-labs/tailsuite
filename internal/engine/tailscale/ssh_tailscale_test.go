@@ -20,7 +20,10 @@ type realLab struct{ *Lab }
 
 func (l realLab) set(ctx context.Context, marked []byte, port uint16) error {
 	l.marker = port
-	return save(l.client)(ctx, marked)
+	if err := save(l.client)(ctx, marked); err != nil {
+		return errors.New(said(err)) // whoever logs it, without the tailnet's ID
+	}
+	return nil
 }
 
 // TestSSHLogins tries SSH logins on one throwaway tailnet, with Tailscale's own
@@ -57,7 +60,7 @@ func TestSSHLogins(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		if err := l.Teardown(ctx); err != nil {
-			t.Errorf("teardown: %v", err)
+			t.Errorf("teardown: %s", said(err))
 		}
 		_ = sb.Close()
 	})
@@ -65,7 +68,7 @@ func TestSSHLogins(t *testing.T) {
 	err = l.start(ctx, sshlogins.Plan(), low.Policy, e.cfg.Agent)
 	t.Logf("the lab started in %s", time.Since(began).Round(100*time.Millisecond))
 	if err != nil {
-		t.Errorf("starting the lab: %v", err)
+		t.Errorf("starting the lab: %s", said(err))
 		// One that isn't ready has its policy, and what it holds instead says why.
 		if !errors.Is(err, engine.ErrNotReady) {
 			return
@@ -87,13 +90,13 @@ func TestSSHForms(t *testing.T) {
 
 	for _, c := range sshCopies(t) {
 		if err := set(ctx, c.policy); err != nil {
-			t.Errorf("%s: the API doesn't take the copy: %v", c.name, err)
+			t.Errorf("%s: the API doesn't take the copy: %s", c.name, said(err))
 		}
 	}
 	for name, pol := range unaskedForms(t) {
 		answer := "saved"
 		if err := set(ctx, pol); err != nil {
-			answer = err.Error()
+			answer = said(err)
 		}
 		t.Logf("%s: %s", name, answer)
 	}

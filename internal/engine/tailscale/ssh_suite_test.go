@@ -75,13 +75,17 @@ func became(r runner.TestResult) string {
 	return strings.Join(out, "; ")
 }
 
-// suiteProblems is where a run isn't as suiteResults has it.
-func suiteProblems(run *runner.Run) []string {
+// suiteProblems is where a run isn't as suiteResults has it, and what it warns of, each
+// as clean leaves it.
+func suiteProblems(run *runner.Run, clean func(string) string) []string {
 	var out []string
+	for _, w := range run.Warnings {
+		out = append(out, clean("a warning: "+w))
+	}
 	left := maps.Clone(suiteResults)
 	for _, r := range run.Tests {
 		if got, want := became(r), left[r.Name]; got != want {
-			out = append(out, fmt.Sprintf("%s: %s, want %q (%s)", r.Name, got, want, r.Reason))
+			out = append(out, clean(fmt.Sprintf("%s: %s, want %q (%s)", r.Name, got, want, r.Reason)))
 		}
 		delete(left, r.Name)
 	}
@@ -104,7 +108,7 @@ func TestTheSuiteHasTheTablesDevices(t *testing.T) {
 
 func TestSuiteProblems(t *testing.T) {
 	control := &runner.Control{From: "vault", Alive: true, SSHServer: "on"}
-	run := &runner.Run{}
+	run := &runner.Run{Warnings: []string{"T1234CNTRL is slow"}}
 	for name, want := range suiteResults {
 		if want == "PASS" {
 			run.Tests = append(run.Tests, runner.TestResult{Name: name, Pairs: []runner.PairResult{{Result: runner.Pass}}})
@@ -113,15 +117,16 @@ func TestSuiteProblems(t *testing.T) {
 	passes := len(run.Tests)
 	run.Tests = append(run.Tests,
 		runner.TestResult{Name: "nobody logs in to the vault", Pairs: []runner.PairResult{{Result: runner.Pass, Halves: []runner.HalfResult{{Saw: "blocked", StoppedAt: "network", Control: control}}}}},
-		runner.TestResult{Name: "phone can't log in as root", Reason: "why", Pairs: []runner.PairResult{{Result: runner.Unknown, Halves: []runner.HalfResult{{Saw: "unknown", Cause: "ssh-may-accept"}}}}},
+		runner.TestResult{Name: "phone can't log in as root", Reason: "no answer from 100.64.0.7", Pairs: []runner.PairResult{{Result: runner.Unknown, Halves: []runner.HalfResult{{Saw: "unknown", Cause: "ssh-may-accept"}}}}},
 		runner.TestResult{Name: "one more", Pairs: []runner.PairResult{{Result: runner.Pass}}})
-	got := suiteProblems(run)
-	if want := len(suiteResults) - passes; len(got) != want { // two too many, and two that ran
+	got := suiteProblems(run, func(text string) string { return sshlogins.Clean(text, nil) })
+	if want := len(suiteResults) - passes + 1; len(got) != want { // the warning, two too many, and two that ran
 		t.Errorf("%d problems, want %d: %q", len(got), want, got)
 	}
 	all := strings.Join(got, "\n")
 	for _, want := range []string{
-		`phone can't log in as root: UNKNOWN, because ssh-may-accept, want "PASS, stopped at ssh, by phone" (why)`,
+		`phone can't log in as root: UNKNOWN, because ssh-may-accept, want "PASS, stopped at ssh, by phone" (no answer from (a tailnet address))`,
+		"a warning: (hidden) is slow",
 		`one more: PASS, want ""`,
 		"kiosk can't log in as root: it never ran",
 	} {

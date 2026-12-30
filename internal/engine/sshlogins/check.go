@@ -39,7 +39,7 @@ func New(ctx context.Context, t *testing.T, sb sandbox.Sandbox, lab engine.Lab) 
 	for _, n := range lab.Nodes() {
 		s, err := control.Start(ctx, sb, n.Sandbox)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("a session with %s: %s", n.Name, c.clean(err.Error()))
 		}
 		t.Cleanup(func() { _ = s.Close() })
 		c.nodes[n.Name], c.sessions[n.Name] = n, s
@@ -48,11 +48,11 @@ func New(ctx context.Context, t *testing.T, sb sandbox.Sandbox, lab engine.Lab) 
 		}
 		made, err := s.MakeAccounts(ctx, accounts[n.Name])
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s's accounts: %s", n.Name, c.clean(err.Error()))
 		}
 		for _, a := range made {
 			if !a.Exists {
-				t.Fatalf("%s has no account %s: %s", n.Name, a.Name, a.Detail)
+				t.Fatalf("%s has no account %s: %s", n.Name, a.Name, c.clean(a.Detail))
 			}
 		}
 	}
@@ -98,7 +98,7 @@ func (c *Checker) Servers(ctx context.Context, t *testing.T) {
 	for _, d := range Plan().Devices {
 		s, err := c.lab.SSHServer(ctx, c.nodes[d.Name])
 		if err != nil {
-			t.Errorf("%s: %v", d.Name, err)
+			t.Errorf("%s: %s", d.Name, c.clean(err.Error()))
 			continue
 		}
 		if s.On != d.SSH || d.SSH && !s.Current {
@@ -120,14 +120,14 @@ func (c *Checker) Rows(ctx context.Context, t *testing.T, rows []Row) {
 			}
 			if len(problems) > 0 {
 				s, err := c.lab.SSHServer(ctx, c.nodes[r.To])
-				t.Logf("%s's SSH server: %s (%v)", r.To, Describe(s, c.lab.Nodes()), err)
+				t.Logf("%s's SSH server: %s (%s)", r.To, Describe(s, c.lab.Nodes()), c.clean(fmt.Sprint(err)))
 				t.Logf("tried again: %s", c.clean(fmt.Sprintf("%q", c.row(ctx, t, r))))
 			}
 		})
 	}
 }
 
-func (c *Checker) clean(text string) string { return clean(text, c.lab.Nodes()) }
+func (c *Checker) clean(text string) string { return Clean(text, c.lab.Nodes()) }
 
 // said is a probe's result on one line.
 func (c *Checker) said(r agent.ProbeResult) string {
@@ -230,7 +230,7 @@ func (c *Checker) Changes(ctx context.Context, t *testing.T, apply func(ctx cont
 		}
 		began := time.Now()
 		if err := apply(ctx, swap(owners[in])); err != nil {
-			t.Fatal(err)
+			t.Fatalf("change %d: %s", i+1, c.clean(err.Error()))
 		}
 		t.Logf("change %d took %s to apply", i+1, time.Since(began).Round(time.Millisecond))
 		var mu sync.Mutex

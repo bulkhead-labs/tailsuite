@@ -3,14 +3,17 @@ package tailscale
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine/portforms"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/publiclog"
 )
 
 // How TestPortForms talks to the API, here without the tailscale tag so that
@@ -18,6 +21,35 @@ import (
 
 // attemptBound is the most one request may take of what the caller allows.
 const attemptBound = 15 * time.Second
+
+// said is an error for a log that anybody can read. Of an API error that's the status
+// and the message, which is the API's own text and is cleaned too, and never the path,
+// which has the tailnet's ID, or the body.
+func said(err error) string {
+	text := err.Error()
+	var walk func(error)
+	walk = func(err error) {
+		if ae, ok := err.(*APIError); ok { //nolint:errorlint // it walks the tree itself, to find each one
+			short := fmt.Sprintf("status %d: %s", ae.Status, ae.Message)
+			if ae.Message == "" {
+				short = fmt.Sprintf("status %d, with no message", ae.Status)
+			}
+			text = strings.ReplaceAll(text, ae.Error(), short)
+		}
+		switch err := err.(type) { //nolint:errorlint // as above
+		case interface{ Unwrap() error }:
+			if next := err.Unwrap(); next != nil {
+				walk(next)
+			}
+		case interface{ Unwrap() []error }:
+			for _, next := range err.Unwrap() {
+				walk(next)
+			}
+		}
+	}
+	walk(err)
+	return publiclog.Clean(text)
+}
 
 // ask asks Tailscale whether it takes a policy.
 func ask(client *TailnetAPI) portforms.Ask {
@@ -85,6 +117,16 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 func answering(t *testing.T, answers ...string) (*TailnetAPI, *int) {
 	t.Helper()
 	asked := new(int)
+	return deciding(t, func([]byte) string {
+		*asked++
+		return answers[min(*asked, len(answers))-1]
+	}), asked
+}
+
+// deciding is a client whose policy requests get the answer that decide gives for
+// their policy, as answering writes one.
+func deciding(t *testing.T, decide func(pol []byte) string) *TailnetAPI {
+	t.Helper()
 	reply := func(status int, body string) (*http.Response, error) {
 		return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
 	}
@@ -92,8 +134,11 @@ func answering(t *testing.T, answers ...string) (*TailnetAPI, *int) {
 		if strings.HasSuffix(r.URL.Path, "/oauth/token") {
 			return reply(http.StatusOK, `{"access_token": "synthetic", "expires_in": 3600}`)
 		}
-		a := answers[min(*asked, len(answers)-1)]
-		*asked++
+		pol, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		a := decide(pol)
 		switch a {
 		case "drop":
 			return nil, errors.New("connection reset")
@@ -102,7 +147,11 @@ func answering(t *testing.T, answers ...string) (*TailnetAPI, *int) {
 			return nil, r.Context().Err()
 		}
 		status, body, _ := strings.Cut(a, " ")
-		return reply(map[string]int{"200": 200, "400": 400, "401": 401, "429": 429, "503": 503}[status], body)
+		code, err := strconv.Atoi(status)
+		if err != nil {
+			return nil, err
+		}
+		return reply(code, body)
 	})}
 	org, err := NewOrgAPI(DefaultBaseURL, hc, OAuthClient{ID: "synthetic", Secret: "synthetic"})
 	if err != nil {
@@ -112,7 +161,7 @@ func answering(t *testing.T, answers ...string) (*TailnetAPI, *int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return client, asked
+	return client
 }
 
 func TestAskTellsARejectionFromNoAnswer(t *testing.T) {
@@ -170,5 +219,19 @@ func TestSaveTriesAgainOnlyWhenItMayHelp(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestSaid(t *testing.T) {
+	refused := &APIError{Method: "POST", Path: "/api/v2/tailnet/odd-id/acl", Status: 400, Message: "no such tag in T1234CNTRL", Body: `{"message": "no such tag in T1234CNTRL", "more": "SECRET"}`}
+	busy := &APIError{Method: "DELETE", Path: "/api/v2/tailnet/odd-id", Status: 503, Body: "<html>SECRET</html>"}
+	for want, err := range map[string]error{
+		"tailscale: setting the policy: status 400: no such tag in (hidden)": fmt.Errorf("tailscale: setting the policy: %w", refused),
+		"one: status 400: no such tag in (hidden)\ntwo: three: status 503, with no message\ndial tcp (a tailnet address):22: refused": errors.Join(
+			fmt.Errorf("one: %w", refused), fmt.Errorf("two: %w", fmt.Errorf("three: %w", busy)), errors.New("dial tcp 100.64.0.1:22: refused")),
+	} {
+		if got := said(err); got != want {
+			t.Errorf("got  %q\nwant %q", got, want)
+		}
 	}
 }

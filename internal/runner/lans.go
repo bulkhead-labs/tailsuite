@@ -20,7 +20,7 @@ func LANWarnings(lab project.Lab, caps engine.Capabilities) []string {
 	case len(lab.LANs) == 0:
 		return nil
 	case caps.Support(engine.SubnetRoutes) == engine.Refused:
-		return []string{"Machines behind routers aren't in the matrix or the baseline yet (#173), and a test of one is REFUSED until this engine can build a LAN (#234)."}
+		return []string{"Machines behind routers aren't in the matrix or the baseline yet (#173), and a test of one is REFUSED, since this engine doesn't build a LAN."}
 	}
 	return []string{"Machines behind routers aren't in the matrix or the baseline yet (#173). Only your tests check the paths to them."}
 }

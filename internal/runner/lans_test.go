@@ -133,7 +133,7 @@ func TestSentencesWithALAN(t *testing.T) {
 	if w := LANWarnings(project.Lab{}, builds); len(w) != 0 {
 		t.Errorf("with no LAN: %q", w)
 	}
-	for says, caps := range map[string]engine.Capabilities{"Only your tests check the paths to them.": builds, "a test of one is REFUSED until this engine can build a LAN (#234).": nil} {
+	for says, caps := range map[string]engine.Capabilities{"Only your tests check the paths to them.": builds, "a test of one is REFUSED, since this engine doesn't build a LAN.": nil} {
 		if w := LANWarnings(withLAN(project.Lab{}), caps); len(w) != 1 || !strings.HasPrefix(w[0], "Machines behind routers aren't in the matrix or the baseline yet (#173)") || !strings.HasSuffix(w[0], says) {
 			t.Errorf("with a LAN: %q, want %q", w, says)
 		}

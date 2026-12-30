@@ -1,25 +1,29 @@
-# 0070: A guard on every device of the Tailscale engine, and a name server in its labs
+# 0070: Subnet routers on the Tailscale engine: a guard on every device, and two signs of a route
 
 Status: **accepted** (2026-12-30). Built in #234, the last part of
 [#171](https://github.com/bulkhead-labs/tailsuite/issues/171). Amends
-[0043](0043-tailscale-engine-and-cleanup.md): the lab's containers and route approvers;
-and [0068](0068-a-lan-in-the-lab.md): which devices have the guard, a line more in it, and
-name lookups.
+[0043](0043-tailscale-engine-and-cleanup.md): the join, the lab's containers, route
+approvers and attaching; [0068](0068-a-lan-in-the-lab.md): which devices have the guard,
+a line more in it, and name lookups; and
+[0069](0069-what-proves-a-path-behind-a-router.md): what shows that a route is on.
 
 ## Context
 
-The guard of 0068 came with a LAN. This engine's labs have none yet, and need it more
-than headscale's:
+Labs on headscale have machines behind subnet routers (0068, 0069). This engine differs
+in three ways:
 
 - **Its devices have a way out to the internet,** which they need for Tailscale's own
   servers. A route that's on and leads to no LAN, or an answer to a device that has just
   left, would go out there.
 - **They have to look up names to join,** and the guard rejects some lookups (0068).
+- **Nobody has seen when Tailscale gives a router its rules** for a route that isn't on
+  yet, or never will be. On headscale that was measured.
 
 **This changes how every lab on this engine starts, with a LAN or without:** each has a
 container more, the name server, and each device gets the guard before it joins.
 
-**It hasn't run on real Tailscale yet.**
+**Nothing here has run on real Tailscale yet:** see
+[what's left to show](#not-yet-shown-on-real-tailscale).
 
 ## Decision
 
@@ -52,12 +56,33 @@ container more, the name server, and each device gets the guard before it joins.
   of the tunnel, also when it takes a route that has that network in it. Otherwise a
   route such as `172.16.0.0/12` would swallow its lookups.
 
-### Route approvers
+### Two signs that a route is on
 
-- **The copy of the policy keeps them,** with users and groups as tags. One that no tag
-  can stand for is left out and recorded, such as `autogroup:admin`: an API-only tailnet
-  has no people. It used to refuse the run.
-- **That changes no result.** Which routes are on goes by `tofu/` (0066).
+**A machine's marker in its router's filter isn't enough here. The router's own network
+map has to list the route too**, exactly as `tofu/` does.
+
+- **Both are asked for** before the first probe, after each blocked probe to the machine,
+  and at the end of a run. Without either, the lab isn't ready, or the result is UNKNOWN
+  (`route-down`).
+- **It's the list of addresses that the router may use** (`AllowedIPs` of its own node),
+  not `PrimaryRoutes`, which leaves some out.
+- **headscale lists a route there only where the policy lets the router itself use it**,
+  so its labs go by the marker alone, as measured in 0069.
+
+### What `tofu/` and the policy say
+
+- **OpenTofu turns the routes on**, with the project's own module, in the same apply as
+  the policy (0066). The API is never asked to do it otherwise.
+- **The copy of the policy keeps route approvers,** with users and groups as tags. One
+  that no tag can stand for is left out and recorded, such as `autogroup:admin`: an
+  API-only tailnet has no people. It used to refuse the run.
+- **So Tailscale may turn on a route that `tofu/` doesn't list.** The lab leaves it on.
+  A path over it is UNKNOWN (`route-not-enabled`) as anywhere (0066), and the guard
+  rejects what arrives by it. It can't make another path look closed: each deny needs
+  its own router's marker, route and an answer to somebody else.
+- **Routes that changed in `tofu/` since `up` need a new lab.** The lab's credentials
+  aren't on disk (0043), so `test` can't turn one on. It stops with exit 3, as for a
+  changed policy.
 
 ## Rejected
 
@@ -65,6 +90,8 @@ container more, the name server, and each device gets the guard before it joins.
   a real address in a LAN's range.
 - **Stopping on a computer with such a name server.** Whoever works from the office they
   describe has one, and where Docker runs elsewhere tailsuite can't see it.
+- **The API's list of routes as the second sign.** It says what was decided, not what the
+  router has, and an attached lab can't ask.
 - **The guard only on devices with a route.** #240 would stay, and a rule for which
   devices need it is one more thing to get wrong.
 
@@ -79,12 +106,46 @@ The tests named here run in CI, on every pull request that's ready.
     sink counts the ping.
   - In a lab without a LAN, what a device has for one that left is rejected. With the
     `throw` for the tailnet's range taken out, the sink counts it.
-- **The guard on this engine's own network** (`TestTheGuardOnARealKernel`): three devices,
+- **The guard on this engine's own network** (`TestTheGuardOnARealKernel`): five devices,
   started as the engine does, on a bridge with a way out, with the agent alone and a
   made-up tunnel. Each line taken out on each device is noticed and named.
 - **Name lookups** (the same test): each device finds a name that only the lab's name
   server knows, while a route for every private address leads into its tunnel. Without
   the guard's line for the lab's network, none does. No lookup leaves the lab there.
+- **This engine's copy, markers, readiness and checks**
+  (`TestTailscaleCopyRoutesOnHeadscale`): one path to a machine is proven open and two
+  closed, a route that `tofu/` doesn't list isn't on, and its router has no rule for the
+  machine there, though the policy has one. The routers' own routes, which headscale
+  doesn't list, are added from another device's map. It shows nothing of what Tailscale
+  does.
+- **The second sign, in network maps from real Tailscale:** headscale 0.29.6's source has
+  125 sets of them, taken in April 2026 to compare itself with (read 2026-12-30).
+  - A router's own map listed 593 of the 593 routes that were on, and none of the 32 that
+    were advertised and off.
+  - Its `PrimaryRoutes` had 475 of the 593.
+  - Of 2,392 routes that a router's filter let a device in to, 2,019 were in that
+    device's map. For the other 373, another router had the same route on, which this
+    engine refuses (0066).
+  - They're of settled tailnets, so they say nothing of the order in which things arrive.
+
+## Not yet shown on real Tailscale
+
+`TestSubnetRoutes` is written for one `branch-run`, and asks:
+
+1. Does the project's own module turn a route on, for a device that joined with an auth
+   key?
+2. Does a machine's marker reach its router's filter within the 60 seconds that a lab
+   waits?
+3. Do the marker, the policy's rule and the route all stay away from a router whose route
+   `tofu/` doesn't list?
+4. Does the guard hold on devices with a real way out? It asks their kernels, and sends
+   nothing past a LAN.
+
+It also logs, without failing on it, whether a denied device gets no route or no answer,
+and whether an approver turned on a route that was advertised before the policy came.
+
+If 1 is false, subnet routes go back to refused on this engine. If 2 or 3 is, the
+router's own map has to do alone.
 
 ## Consequences
 

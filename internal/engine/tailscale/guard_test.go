@@ -155,7 +155,7 @@ func TestStartGuardsEveryDevice(t *testing.T) {
 		t.Errorf("a device with the name server's name: %v", err)
 	}
 	attach := func() error {
-		_, err := New(Config{Sandbox: m}).Attach(t.Context(), nodes, sshDevices, l.Marker())
+		_, err := New(Config{Sandbox: m}).Attach(t.Context(), nodes, engine.LabPlan{Devices: sshDevices}, l.Marker(), 0)
 		return err
 	}
 	if err := attach(); err != nil {

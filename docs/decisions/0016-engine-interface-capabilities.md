@@ -117,7 +117,8 @@ type Lab interface {
   - **Amended by [0069](0069-what-proves-a-path-behind-a-router.md):** in a
     lab with machines behind subnet routers, each has a marker of its own, in its
     router's filter. And each device that may reach one has to have the route, in its
-    network map and in its kernel.
+    network map and in its kernel. On the Tailscale engine the router's own network
+    map has to list it too ([0070](0070-subnet-routers-on-tailscale.md)).
   - **The wait is bounded.** It's the plan's one allowed kind of wait, only
     for policy propagation. At the bound the run stops with exit 3, and no
     probe starts.

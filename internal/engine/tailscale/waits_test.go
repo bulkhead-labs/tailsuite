@@ -179,6 +179,63 @@ var (
 		})
 )
 
+// The waits of TestSubnetRoutes: what a router shows of a machine behind it.
+var (
+	serves = newWait("a machine's rule and marker in its router's filter, and its route in the router's own network map",
+		func(b behind) bool { return b.Rule && b.Marker && b.Route },
+		[]behind{routed(`"10.36.0.0/24"`, toPrinter, printerMarker), routed(`"10.36.0.0/24"`, printerMarker, toRouter, toPrinter)},
+		[]behind{
+			routed(``),
+			routed(``, toPrinter, printerMarker), // no route
+			routed(`"10.36.0.0/23"`, toPrinter, printerMarker), // another one
+			routed(`"10.36.0.0/24"`, toPrinter),                // no marker
+			routed(`"10.36.0.0/24"`, toPrinter, filterMarker),  // the filter's, which is to everything
+			routed(`"10.36.0.0/24"`, printerMarker),            // no rule
+			routed(`"10.36.0.0/24"`, toRouter, printerMarker),  // a rule to the router itself
+		})
+
+	servesNothing = newWait("no rule or marker for a machine, and no route to it",
+		func(b behind) bool { return b == behind{} },
+		[]behind{routed(``), routed(``, filterMarker), routed(``, toRouter), routed(`"10.39.0.0/24"`, filterMarker)},
+		[]behind{routed(``, toPrinter), routed(``, printerMarker), routed(`"10.36.0.0/24"`), routed(``, toRouter, toPrinter)})
+
+	leads = newWait("a rule for what's behind a router, and its route in the router's own network map",
+		func(b behind) bool { return b.Rule && b.Route },
+		[]behind{routed(`"10.36.0.0/24"`, toPrinter)},
+		[]behind{routed(``), routed(`"10.36.0.0/23"`, toPrinter), routed(``, toPrinter, printerMarker), routed(`"10.36.0.0/24"`, toRouter)})
+)
+
+// What a router's filter may hold: a rule from laptop to the machine at 10.36.0.15, one
+// to the router itself, and the machine's marker on port 41002.
+const (
+	toPrinter     = `{"SrcIPs": ["100.64.0.1"], "IPProto": [6], "DstPorts": [{"IP": "10.36.0.0/24", "Ports": {"First": 9100, "Last": 9100}}]}`
+	toRouter      = `{"SrcIPs": ["100.64.0.1"], "IPProto": [6], "DstPorts": [{"IP": "100.64.0.2", "Ports": {"First": 9100, "Last": 9100}}]}`
+	printerMarker = `{"SrcIPs": ["192.0.2.77"], "IPProto": [6], "DstPorts": [{"IP": "10.36.0.15", "Ports": {"First": 41002, "Last": 41002}}]}`
+)
+
+// routed is what a router with these routes on, and these rules, shows of that machine.
+func routed(routes string, rules ...string) behind {
+	if routes != "" {
+		routes = ", " + routes
+	}
+	nm := netmap(`{"SelfNode": {"Addresses": ["100.64.0.2/32"], "AllowedIPs": ["100.64.0.2/32"` + routes + `]}, "PacketFilterRules": [` + strings.Join(rules, ",") + `]}`)
+	return behindIn(nm, netip.MustParseAddr("100.64.0.1"), "10.36.0.0/24", "10.36.0.15", 41002)
+}
+
+// behind is what a router shows of a machine behind it: a rule that lets a device in to
+// it, its marker, and that the route to it is on.
+type behind struct{ Rule, Marker, Route bool }
+
+// behindIn reads that of the machine at this address, for the device from, over TCP 9100.
+func behindIn(nm engine.Netmap, from netip.Addr, route, machine string, marker uint16) behind {
+	at := netip.MustParseAddr(machine)
+	return behind{
+		Rule:   nm.Filter.Admits(from, 6, 9100, at),
+		Marker: nm.Filter.HasMachineMarker(marker, at),
+		Route:  slices.Contains(nm.Routes, netip.MustParsePrefix(route)),
+	}
+}
+
 // The markers of the apply on port 41000, as Tailscale compiles them.
 const (
 	filterMarker = `{"SrcIPs": ["192.0.2.77"], "IPProto": [6], "DstPorts": [{"IP": "*", "Ports": {"First": 41000, "Last": 41000}}]}`

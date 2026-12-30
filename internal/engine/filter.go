@@ -43,6 +43,10 @@ type PortRange struct {
 type Netmap struct {
 	// Self are the node's own tailnet addresses.
 	Self []netip.Addr
+	// Routes are the node's own routes. Tailscale lists those that are on.
+	// headscale lists one only where the policy lets the node itself reach it, so
+	// there they say nothing (0069).
+	Routes []netip.Prefix
 	// SelfHomeDERP is the DERP region the node uses; zero until headscale
 	// has learned it from the node, and often zero on Tailscale's control
 	// plane even after the node has one.
@@ -76,12 +80,28 @@ type Peer struct {
 	Routes []netip.Prefix
 }
 
+// routesPast are the ranges in a node's allowed addresses, besides its own.
+func routesPast(own []netip.Addr, allowed []string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, a := range allowed {
+		r, err := netip.ParsePrefix(a)
+		if err != nil {
+			return nil, errors.New("reading the netmap: unreadable route")
+		}
+		if !r.IsSingleIP() || !slices.Contains(own, r.Addr()) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
 // ParseNetmap reads the JSON `tailscale debug netmap` prints.
 func ParseNetmap(b []byte) (Netmap, error) {
 	var raw struct {
 		SelfNode struct {
-			Addresses []string
-			HomeDERP  int
+			Addresses  []string
+			AllowedIPs []string
+			HomeDERP   int
 		}
 		Peers []struct {
 			Addresses  []string
@@ -109,23 +129,20 @@ func ParseNetmap(b []byte) (Netmap, error) {
 	if nm.Self, err = prefixAddrs(raw.SelfNode.Addresses); err != nil {
 		return Netmap{}, err
 	}
+	if nm.Routes, err = routesPast(nm.Self, raw.SelfNode.AllowedIPs); err != nil {
+		return Netmap{}, err
+	}
 	nm.SelfHomeDERP = raw.SelfNode.HomeDERP
 	for _, p := range raw.Peers {
 		addrs, err := prefixAddrs(p.Addresses)
 		if err != nil {
 			return Netmap{}, err
 		}
-		peer := Peer{Addrs: addrs, Online: p.Online, HomeDERP: p.HomeDERP}
-		for _, a := range p.AllowedIPs {
-			r, err := netip.ParsePrefix(a)
-			if err != nil {
-				return Netmap{}, errors.New("reading the netmap: unreadable route")
-			}
-			if !r.IsSingleIP() || !slices.Contains(addrs, r.Addr()) {
-				peer.Routes = append(peer.Routes, r)
-			}
+		routes, err := routesPast(addrs, p.AllowedIPs)
+		if err != nil {
+			return Netmap{}, err
 		}
-		nm.Peers = append(nm.Peers, peer)
+		nm.Peers = append(nm.Peers, Peer{Addrs: addrs, Online: p.Online, HomeDERP: p.HomeDERP, Routes: routes})
 	}
 	nm.Filter.Rules = []FilterRule{}
 	for _, r := range raw.PacketFilterRules {

@@ -44,9 +44,17 @@ func startResolver(ctx context.Context, sb sandbox.Sandbox, net sandbox.Network,
 	return netip.Addr{}, errors.New("the lab's name server has no address")
 }
 
-// startNodes starts the lab's own network and its name server, then each device, with
-// the guard. None of them has joined yet.
+// startNodes starts the LANs, the lab's own network and its name server, then each
+// device, with the guard. None of them has joined yet.
 func (l *Lab) startNodes(ctx context.Context, plan engine.LabPlan, agentBinary []byte) error {
+	// Before the lab's own network, which makes room for them (0068).
+	started, err := engine.StartLANs(ctx, l.sb, l.lans, TailscaleImage, agentBinary)
+	if err != nil {
+		return err
+	}
+	if err := l.withLANs(plan, l.lans, started.Machines()); err != nil {
+		return err
+	}
 	net, err := l.sb.CreateNetwork(ctx, sandbox.NetworkSpec{Name: labNetwork, Internet: true})
 	if err != nil {
 		return err
@@ -57,19 +65,19 @@ func (l *Lab) startNodes(ctx context.Context, plan engine.LabPlan, agentBinary [
 	}
 	l.nodes = make([]engine.Node, len(plan.Devices))
 	for i, d := range plan.Devices {
-		n, err := l.sb.StartNode(ctx, sandbox.NodeSpec{
+		n, err := l.sb.StartNode(ctx, started.Join(sandbox.NodeSpec{
 			Name:       d.Name,
 			Image:      TailscaleImage,
 			Networks:   []sandbox.Network{net},
 			Entrypoint: tailscaledEntrypoint(d),
 			Files:      []sandbox.File{control.AgentFile(agentBinary)},
 			Resolver:   resolver,
-		})
+		}))
 		if err != nil {
 			return fmt.Errorf("starting node %s: %w", d.Name, err)
 		}
 		// Every device has a way out, so each gets the guard, and before any joins.
-		if err := engine.Guard(ctx, l.sb, n, nil); err != nil {
+		if err := engine.Guard(ctx, l.sb, n, l.lans); err != nil {
 			return err
 		}
 		l.nodes[i] = engine.Node{Name: d.Name, Sandbox: n, SSH: d.SSH}

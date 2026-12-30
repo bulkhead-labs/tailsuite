@@ -1214,8 +1214,8 @@ default, `TS_CLEANUP_MIN_AGE` overrides) and never the explicitly
 protected original tailnet (0043). Age is not a lab-lifetime bound: `up`
 can run indefinitely, so a long-lived lab's tailnet can be deleted unless
 protected or the age is raised. A `test` attaching to a running Tailscale
-lab is read-only and refuses a policy that changed since `up` with exit 3
-and down/up instructions.
+lab is read-only and refuses a policy, or routes in `tofu/`, that changed since
+`up`, with exit 3 and down/up instructions.
 
 ### `tailsuite init`
 

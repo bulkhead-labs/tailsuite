@@ -577,14 +577,14 @@ func TestVerifyTags(t *testing.T) {
 func TestAttachRefusesMissingMarkerAndUnknownNodes(t *testing.T) {
 	fs := &fakeSandbox{runID: "0123abcd"}
 	e := New(Config{Sandbox: fs, Agent: []byte("agent")})
-	if _, err := e.Attach(context.Background(), nil, nil, 0); err == nil || !strings.Contains(err.Error(), "no recorded readiness marker") {
+	if _, err := e.Attach(context.Background(), nil, engine.LabPlan{}, 0, 0); err == nil || !strings.Contains(err.Error(), "no recorded readiness marker") {
 		t.Errorf("Attach without a marker = %v", err)
 	}
 	nodes := []sandbox.Node{{Name: "a", Role: sandbox.RoleTailnetNode}}
-	if _, err := e.Attach(context.Background(), nodes, []engine.PlanDevice{{Name: "b"}}, 41000); err == nil || !strings.Contains(err.Error(), "has no node b") {
+	if _, err := e.Attach(context.Background(), nodes, engine.LabPlan{Devices: []engine.PlanDevice{{Name: "b"}}}, 41000, 0); err == nil || !strings.Contains(err.Error(), "has no node b") {
 		t.Errorf("Attach with unknown planned node = %v", err)
 	}
-	if _, err := e.Attach(context.Background(), nodes, nil, 41000); err == nil || !strings.Contains(err.Error(), "has a node a the plan doesn't") {
+	if _, err := e.Attach(context.Background(), nodes, engine.LabPlan{}, 41000, 0); err == nil || !strings.Contains(err.Error(), "has a node a the plan doesn't") {
 		t.Errorf("Attach with extra node = %v", err)
 	}
 }
@@ -605,7 +605,7 @@ func TestAttachReadsAddressesAndStillHolds(t *testing.T) {
 	e := New(Config{Sandbox: fs, Agent: []byte("agent")})
 	nodes := []sandbox.Node{{Name: "a", Role: sandbox.RoleTailnetNode, Addrs: map[string]netip.Addr{labNetwork: netip.MustParseAddr("172.18.0.4")}}}
 	guard(t, fs, nodes, nil)
-	lab, err := e.Attach(context.Background(), nodes, []engine.PlanDevice{{Name: "a"}}, marker)
+	lab, err := e.Attach(context.Background(), nodes, engine.LabPlan{Devices: []engine.PlanDevice{{Name: "a"}}}, marker, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

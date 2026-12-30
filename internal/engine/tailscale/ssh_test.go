@@ -36,7 +36,7 @@ func TestSSHServerFlags(t *testing.T) {
 		{true, up + " --ssh", daemon + " --statedir=/var/lib/tailscale"},
 	} {
 		d := engine.PlanDevice{Name: "db", Tags: []string{"tag:db"}, SSH: c.ssh}
-		if got := strings.Join(joinArgs(d), " "); got != c.up {
+		if got := strings.Join(joinArgs(d, false), " "); got != c.up {
 			t.Errorf("SSH %t: joins with\n%s\nwant\n%s", c.ssh, got, c.up)
 		}
 		if got := strings.Join(tailscaledEntrypoint(d), " "); got != c.daemon {
@@ -149,7 +149,7 @@ func (m *markedLab) attach(t *testing.T, marker uint16) *Lab {
 		nodes = append(nodes, sandbox.Node{Name: d.Name, Role: sandbox.RoleTailnetNode, Addrs: map[string]netip.Addr{labNetwork: netip.MustParseAddr("172.18.0.4")}})
 	}
 	guard(t, m, nodes, nil)
-	l, err := New(Config{Sandbox: m, Wait: engine.Wait{Bound: 50 * time.Millisecond, Poll: 5 * time.Millisecond}}).Attach(t.Context(), nodes, sshDevices, marker)
+	l, err := New(Config{Sandbox: m, Wait: engine.Wait{Bound: 50 * time.Millisecond, Poll: 5 * time.Millisecond}}).Attach(t.Context(), nodes, engine.LabPlan{Devices: sshDevices}, marker, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestStartMarksItsSSHServers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := withMarkers(lower(t, src).Policy, l.Marker(), sshDevices)
+	want, err := withMarkers(lower(t, src).Policy, l.Marker(), sshDevices, 0, nil)
 	if err != nil || !bytes.Equal(applied, want) {
 		t.Errorf("%v; OpenTofu applied\n%s\nwant\n%s", err, applied, want)
 	}
@@ -222,7 +222,7 @@ func TestStartMarksItsSSHServers(t *testing.T) {
 		if n := l.Nodes()[i]; n.SSH != d.SSH || n.Name != d.Name {
 			t.Errorf("node %d is %+v, want %+v", i, n, d)
 		}
-		if got, want := m.ups[d.Name], strings.Join(joinArgs(d), " "); got != want {
+		if got, want := m.ups[d.Name], strings.Join(joinArgs(d, false), " "); got != want {
 			t.Errorf("%s joined with %q, want %q", d.Name, got, want)
 		}
 		if got, want := m.nodeSpecs[i+1].Entrypoint, tailscaledEntrypoint(d); !slices.Equal(got, want) {
@@ -244,7 +244,7 @@ func TestStartMarksItsSSHServers(t *testing.T) {
 // A policy for a lab with no SSH server gets the filter's marker alone.
 func TestNoServerNoSSHMarker(t *testing.T) {
 	const pol = `{"tagOwners": {"tag:prod": []}, "grants": []}`
-	got, err := withMarkers([]byte(pol), 41000, sshDevices[:1])
+	got, err := withMarkers([]byte(pol), 41000, sshDevices[:1], 0, nil)
 	want, _, werr := engine.WithMarker([]byte(pol), 41000)
 	if err := errors.Join(err, werr); err != nil || !bytes.Equal(got, want) {
 		t.Errorf("%v: %s, want %s", err, got, want)

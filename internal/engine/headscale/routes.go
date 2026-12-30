@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
@@ -96,14 +95,14 @@ func (l *Lab) setRoutes(ctx context.Context) error {
 		if sameRoutes(now.Approved, want) {
 			continue
 		}
-		if _, err := l.headscale(ctx, nil, "nodes", "approve-routes", "--identifier", now.ID.String(), "--routes", joinRoutes(want), "-o", "json"); err != nil {
+		if _, err := l.headscale(ctx, nil, "nodes", "approve-routes", "--identifier", now.ID.String(), "--routes", engine.JoinRoutes(want), "-o", "json"); err != nil {
 			return fmt.Errorf("headscale: turning on the routes of %s: %w", d.Name, err)
 		}
 		if now, err = l.routesOf(ctx, d.Name); err != nil {
 			return err
 		}
 		if !sameRoutes(now.Approved, want) {
-			return fmt.Errorf("headscale: %s was to have the routes %q on, and headscale has %q", d.Name, joinRoutes(want), joinRoutes(now.Approved))
+			return fmt.Errorf("headscale: %s was to have the routes %q on, and headscale has %q", d.Name, engine.JoinRoutes(want), engine.JoinRoutes(now.Approved))
 		}
 	}
 	return nil
@@ -123,7 +122,7 @@ func (l *Lab) waitAdvertised(ctx context.Context, d engine.PlanDevice) (routed, 
 		}
 		select {
 		case <-ctx.Done():
-			return routed{}, &engine.NotReadyError{Node: d.Name, Reason: fmt.Sprintf("headscale doesn't know yet that it advertises %s (waited %s)", joinRoutes(want), l.wait.Bound)}
+			return routed{}, &engine.NotReadyError{Node: d.Name, Reason: fmt.Sprintf("headscale doesn't know yet that it advertises %s (waited %s)", engine.JoinRoutes(want), l.wait.Bound)}
 		case <-time.After(l.wait.Poll):
 		}
 	}
@@ -148,12 +147,4 @@ func (l *Lab) routesOf(ctx context.Context, name string) (routed, error) {
 // sameRoutes says whether two lists have the same routes, in any order.
 func sameRoutes(a, b []netip.Prefix) bool {
 	return slices.Equal(slices.SortedFunc(slices.Values(a), netip.Prefix.Compare), slices.SortedFunc(slices.Values(b), netip.Prefix.Compare))
-}
-
-func joinRoutes(routes []netip.Prefix) string {
-	var out []string
-	for _, r := range routes {
-		out = append(out, r.String())
-	}
-	return strings.Join(out, ",")
 }

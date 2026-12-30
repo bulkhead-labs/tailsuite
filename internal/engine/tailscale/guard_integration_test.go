@@ -74,9 +74,14 @@ func TestTheGuardOnARealKernel(t *testing.T) {
 	ctx := t.Context()
 	sb := newSandbox(ctx, t)
 	agentBinary := buildAgent(t)
-	var lans []engine.LAN // none
-	l := &Lab{sb: &idleDevices{Sandbox: sb, agent: agentBinary}}
-	if err := l.startNodes(ctx, engine.LabPlan{Devices: []engine.PlanDevice{{Name: "laptop"}, {Name: "server"}, {Name: "spare-router"}}}, agentBinary); err != nil {
+	p := routesProject(t)
+	plan := engine.PlanEveryDevice(p.Tailnet)
+	lans, err := engine.PlanLANs(plan.LANs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &Lab{sb: &idleDevices{Sandbox: sb, agent: agentBinary}, lans: lans}
+	if err := l.startNodes(ctx, plan, agentBinary); err != nil {
 		t.Fatal(err)
 	}
 	if err := engine.CheckGuards(ctx, sb, l.nodes, lans); err != nil {

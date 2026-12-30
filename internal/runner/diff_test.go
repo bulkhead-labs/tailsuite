@@ -170,7 +170,7 @@ func TestDiffTitle(t *testing.T) {
 		now, base                []string // one-sided states
 		want                     string
 	}{
-		{want: "No path to compare: that takes two devices, and a listen: entry in lab.yaml"},
+		{want: "No path to compare: that takes two devices, and a listen: entry or ssh: true in lab.yaml"},
 		{opens: 1, same: 8, want: "1 path opens, 0 close, 8 unchanged"},
 		{opens: 1, same: 6, not: 2, want: "1 path opens, 0 close, 6 unchanged, 2 couldn't be compared"},
 		{opens: 2, closes: 1, want: "2 paths newly open, 1 closes, 0 unchanged"},
@@ -377,7 +377,7 @@ Declared only in this version, so there's nothing to compare with (new port: db 
   UNKNOWN dns -> db on UDP 9000
           because UNKNOWN
 `},
-		"no path at all": {side([]string{"a"}), side([]string{"a", "ci"}), `No path to compare: that takes two devices, and a listen: entry in lab.yaml
+		"no path at all": {side([]string{"a"}), side([]string{"a", "ci"}), `No path to compare: that takes two devices, and a listen: entry or ssh: true in lab.yaml
 
 Declared only in this version, with no path to check (new device: ci)
 `},

@@ -266,7 +266,7 @@ func (d *Diff) title() string {
 	compared := s.Opens + s.Closes + s.Unchanged
 	both, one := compared+s.NotCompared, s.OnlyBase+s.OnlyNow
 	if both+one == 0 {
-		return "No path to compare: that takes two devices, and a listen: entry in lab.yaml"
+		return "No path to compare: that takes two devices, and a listen: entry or ssh: true in lab.yaml"
 	}
 	rest := fmt.Sprintf("%d %s, %d unchanged", s.Closes, plural(s.Closes, "closes", "close"), s.Unchanged)
 	t := ""

@@ -84,7 +84,6 @@ func TestNamesAndAddressesTheLabKeeps(t *testing.T) {
 const (
 	notInTheMatrix = "Machines behind routers aren't in the matrix or the baseline yet (#173)"
 	onlyYourTests  = notInTheMatrix + ". Only your tests check the paths to them."
-	noLANHere      = notInTheMatrix + ", and a test of one is REFUSED, since this engine doesn't build a LAN."
 	notCompared    = "Paths to machines behind routers aren't compared yet (#173), so a change that opens or closes one isn't seen here."
 	noSuchRoute    = "tofu/tailnet.auto.tfvars turns on 10.99.0.0/24 for server, and lab.yaml doesn't say that it advertises exactly that range"
 )
@@ -125,7 +124,7 @@ func TestCommandsWarnOfLANsAndRoutes(t *testing.T) {
 	// Tailscale engine stops before that when it has no credentials.
 	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
 	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
-	if code, _, errOut := runCmd(t, "up", "--dir", dir, "--engine", "tailscale"); code != exitCouldNotRun || !strings.Contains(errOut, "tailsuite: warning: "+noLANHere+"\n") || !strings.Contains(errOut, noSuchRoute) {
+	if code, _, errOut := runCmd(t, "up", "--dir", dir, "--engine", "tailscale"); code != exitCouldNotRun || !strings.Contains(errOut, "tailsuite: warning: "+onlyYourTests+"\n") || !strings.Contains(errOut, noSuchRoute) {
 		t.Errorf("up: exit %d, and says:\n%s", code, errOut)
 	}
 	if code, _, errOut := runCmd(t, "export", "tofu", "--dir", dir, t.TempDir()); code != 0 || !strings.Contains(errOut, noSuchRoute) || strings.Contains(errOut, notInTheMatrix) {

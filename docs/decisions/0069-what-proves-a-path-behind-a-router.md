@@ -154,9 +154,9 @@ tests named here also run in CI, on every pull request that's ready.
 ## Consequences
 
 - **On headscale, a suite's first run proves allowed and denied paths to machines behind
-  a router.** On the Tailscale engine they stay REFUSED until
-  [#234](https://github.com/bulkhead-labs/tailsuite/issues/234), and its lab leaves the
-  LANs and the routes out.
+  a router.** On the Tailscale engine too, since
+  [0070](0070-subnet-routers-on-tailscale.md), where a router has to show a second sign
+  that the route is on.
 - **Still about devices alone:** the matrix, the headline, the baseline checks and the
   diff ([#173](https://github.com/bulkhead-labs/tailsuite/issues/173),
   [#174](https://github.com/bulkhead-labs/tailsuite/issues/174),

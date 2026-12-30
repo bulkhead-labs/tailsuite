@@ -195,10 +195,13 @@ not built yet. What isn't proven is said too.
   ([0065](docs/decisions/0065-ssh-rules-change-only-logins.md)).
 
 - **Subnet routers.**
-  On `main`, on headscale: `lab.yaml` describes the network behind one, with its real
+  On `main`, on both engines: `lab.yaml` describes the network behind one, with its real
   IPv4 range and the machines on it, and `test` proves which devices reach a machine
   there and which don't
-  ([0069](docs/decisions/0069-what-proves-a-path-behind-a-router.md)). A route that
+  ([0069](docs/decisions/0069-what-proves-a-path-behind-a-router.md)).
+  It hasn't run on real Tailscale yet
+  ([what's left to show](docs/decisions/0070-subnet-routers-on-tailscale.md#not-yet-shown-on-real-tailscale)).
+  A route that
   `tofu/` doesn't turn on is never read as a deny. A mistyped route approver in the
   policy is a warning, on both engines.
   The lab's devices accept routes. A real Linux device does only after
@@ -207,10 +210,8 @@ not built yet. What isn't proven is said too.
   weren't tried ([#244](https://github.com/bulkhead-labs/tailsuite/issues/244)), and
   Podman can't hold such a network. Without it the run stops and says so. One lab at a
   time can have a range, and your computer may be on that network itself.
-  Still REFUSED: every such path on the Tailscale engine
-  ([#234](https://github.com/bulkhead-labs/tailsuite/issues/234)), IPv6 routes, and a
-  machine that two devices route to. The matrix, the baseline checks and the diff don't
-  cover these machines yet
+  Still REFUSED: IPv6 routes, and a machine that two devices route to. The matrix, the
+  baseline checks and the diff don't cover these machines yet
   ([#173](https://github.com/bulkhead-labs/tailsuite/issues/173)).
 
 - **Exit nodes.**

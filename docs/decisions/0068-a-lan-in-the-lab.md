@@ -30,8 +30,8 @@ every path to a machine behind a router is REFUSED
 ([0066](0066-tofus-list-says-which-routes-are-on.md)).
 
 **Amended by [0069](0069-what-proves-a-path-behind-a-router.md):** labs on
-headscale have them now. **And by [0070](0070-subnet-routers-on-tailscale.md):** on the
-Tailscale engine every device has the guard, in every lab.
+headscale have them now. **And by [0070](0070-subnet-routers-on-tailscale.md):** so has
+the Tailscale engine, and there every device has the guard, in every lab.
 
 ## Decision
 

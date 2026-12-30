@@ -17,8 +17,6 @@ var unreadParts = []part{
 		policy: `{"postures": {"posture:up": ["node:os == 'linux'"]}}`},
 	{at: "defaultSrcPosture", needs: engine.Posture,
 		policy: `{"defaultSrcPosture": ["posture:up"]}`},
-	{at: "ipsets", needs: engine.IPSets,
-		policy: `{"ipsets": {"ipset:x": ["add 192.0.2.0/24"]}}`},
 	{at: "grants.dst", needs: engine.IPSets,
 		policy: `{"grants": [{"src": ["alice@example.com"], "dst": ["ipset:x"], "ip": ["tcp:22"]}]}`},
 	{at: "grants.src", needs: engine.AutogroupShared,

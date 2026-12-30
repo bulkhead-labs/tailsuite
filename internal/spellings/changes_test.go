@@ -3,6 +3,7 @@ package spellings
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -24,6 +25,7 @@ const (
 	aclPorts
 	proto
 	word
+	everybody // where a text that could mean every device has no place
 )
 
 // change is one odd spelling: what it does to a part's policy, and how a
@@ -42,15 +44,75 @@ func spelled(text string) change {
 
 var (
 	entry = `"[^"§]*§[^"]*"` // the string the value is in, which may have a port too
+	list  = `\[(` + entry + `)\]`
 	null  = change{"null", replacing(entry, "null")}
 	// A list with only the value in it, and a field with only that.
-	nullList = change{"null for the list", replacing(`\[`+entry+`\]`, "null")}
+	nullList = change{"null for the list", replacing(list, "null")}
+	nobody   = change{"an empty list", replacing(list, "[]")}
 	leftOut  = change{"the field left out", replacing(`, "[^"]*": (\[`+entry+`\]|`+entry+`)|"[^"]*": (\[`+entry+`\]|`+entry+`)(, )?`, "")}
 )
 
 func replacing(pattern, with string) func(string) string {
 	re := regexp.MustCompile(pattern)
 	return func(policy string) string { return re.ReplaceAllLiteralString(policy, with) }
+}
+
+// seat is where a value is tried: alone, as its part has it, or in one list with
+// another valid entry. A reader that adds up what a list's entries open, or
+// stops at the first it knows, can be right about each of two and wrong about
+// both.
+type seat struct {
+	beside string // the other entry, as JSON
+	first  bool   // whether that one comes first
+}
+
+func (s seat) String() string {
+	if s.first {
+		return " after " + s.beside
+	}
+	return " before " + s.beside
+}
+
+var listOfOne = regexp.MustCompile(list)
+
+// in puts the other entry in the list.
+func (s seat) in(policy string) string {
+	switch {
+	case s.beside == "":
+		return policy
+	case s.first:
+		return listOfOne.ReplaceAllString(policy, "["+s.beside+", $1]")
+	}
+	return listOfOne.ReplaceAllString(policy, "[$1, "+s.beside+"]")
+}
+
+// without leaves only the other entry.
+func (s seat) without(policy string) string {
+	return listOfOne.ReplaceAllLiteralString(policy, "["+s.beside+"]")
+}
+
+// seats are where one value of a part is tried. In a list it's beside another
+// valid value, on both sides of it, beside the plain one, and, where the
+// entries have ports of their own, beside the plain one on another port. The
+// last is what a reader that adds entries up can get wrong.
+func seats(p part, v value) []seat {
+	out := []seat{{}}
+	found := listOfOne.FindStringSubmatch(p.policy)
+	if found == nil {
+		return out
+	}
+	with := func(text string) string { return strings.ReplaceAll(found[1], "§", text) }
+	if v.gone != "" {
+		out = append(out, seat{with(v.gone), true}, seat{with(v.gone), false})
+	}
+	out = append(out, seat{with(v.plain), false})
+	switch {
+	case strings.HasSuffix(found[1], `§:*"`):
+		out = append(out, seat{`"` + v.plain + `:22"`, true})
+	case strings.HasSuffix(found[1], `§:22"`):
+		out = append(out, seat{`"` + v.plain + `:9"`, true})
+	}
+	return out
 }
 
 // changes are every odd spelling tried for one value of a part. None is how
@@ -77,6 +139,9 @@ func changes(p part, v value) []change {
 // oddForms are written by hand, so that they never ask tailsuite's own readers
 // what's odd.
 func oddForms(k kind, v string) []string {
+	if k == everybody {
+		return []string{"", " ", " *", "* ", "\t*", "[*]", "'*'", "*,", "**", "*:*", "*@*", "any", "all", "everyone", "autogroup:*", "autogroup:everyone", "group:*", "tag:*", "host:*", "ipset:*", "0.0.0.0/00"}
+	}
 	upper := strings.ToUpper(v)
 	first := strings.ToUpper(v[:1]) + v[1:]
 	// The name after a prefix such as group:, in another case.
@@ -128,6 +193,7 @@ func TestChanges(t *testing.T) {
 		{null, `{"dst": ["§:22"]}`, `{"dst": [null]}`},
 		{null, `{"hosts": {"web": "§"}}`, `{"hosts": {"web": null}}`},
 		{nullList, `{"src": ["a"], "dst": ["tag:a:§"]}`, `{"src": ["a"], "dst": null}`},
+		{nobody, `{"src": ["§"], "dst": ["a"]}`, `{"src": [], "dst": ["a"]}`},
 		{leftOut, `{"src": ["§"], "dst": ["a"]}`, `{"dst": ["a"]}`},
 		{leftOut, `{"src": ["a"], "dst": ["§:22"]}`, `{"src": ["a"]}`},
 		{leftOut, `{"action": "§", "src": ["a"]}`, `{"src": ["a"]}`},
@@ -135,6 +201,36 @@ func TestChanges(t *testing.T) {
 	} {
 		if got := c.change.in(c.policy); got != c.want {
 			t.Errorf("%s in %s: %s, want %s", c.change.says, c.policy, got, c.want)
+		}
+	}
+}
+
+// A value in a list is tried beside every kind of valid entry, and one that's
+// in none is tried alone.
+func TestSeats(t *testing.T) {
+	both := value{plain: "*", gone: "tag:db"}
+	for _, c := range []struct {
+		policy string
+		v      value
+		want   []string
+	}{
+		{`{"src": ["§"], "dst": ["a"]}`, both, []string{`{"src": ["§"], "dst": ["a"]}`,
+			`{"src": ["tag:db", "§"], "dst": ["a"]}`, `{"src": ["§", "tag:db"], "dst": ["a"]}`, `{"src": ["§", "*"], "dst": ["a"]}`}},
+		{`{"dst": ["§:*"]}`, both, []string{`{"dst": ["§:*"]}`, `{"dst": ["tag:db:*", "§:*"]}`, `{"dst": ["§:*", "tag:db:*"]}`, `{"dst": ["§:*", "*:*"]}`, `{"dst": ["*:22", "§:*"]}`}},
+		{`{"dst": ["§:22"]}`, value{plain: "*"}, []string{`{"dst": ["§:22"]}`, `{"dst": ["§:22", "*:22"]}`, `{"dst": ["*:9", "§:22"]}`}},
+		{`{"dst": ["tag:a:§"]}`, value{plain: "22"}, []string{`{"dst": ["tag:a:§"]}`, `{"dst": ["tag:a:§", "tag:a:22"]}`}},
+		{`{"hosts": {"web": "§"}}`, both, []string{`{"hosts": {"web": "§"}}`}},
+		{`{"groups": {"§": ["a"]}}`, both, []string{`{"groups": {"§": ["a"]}}`}},
+	} {
+		var got []string
+		for _, s := range seats(part{policy: c.policy}, c.v) {
+			got = append(got, s.in(c.policy))
+			if want := strings.Replace(strings.Replace(s.in(c.policy), `"§:*", `, "", 1), `, "§:*"`, "", 1); s.beside != "" && strings.Contains(c.policy, `"§:*"`) && s.without(c.policy) != want {
+				t.Errorf("%s without the value: %s, want %s", s.in(c.policy), s.without(c.policy), want)
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.policy, got, c.want)
 		}
 	}
 }

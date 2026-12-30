@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
@@ -39,10 +40,16 @@ type part struct {
 	// unseen says nothing at all depends on the values: no reader tells one
 	// from another.
 	unseen bool
+	// could is the policy as the worst reading of an odd value would have it,
+	// where the plain one shows nothing: a host for * is every device. A reader
+	// that says "open" of it must be unable to tell for every odd value.
+	could string
 
-	// For a part with no values: what an engine would need to read it, and the
-	// policy without it, if that isn't an empty one.
-	needs   engine.Capability
+	// needs is what an engine would need to read a part with no values, or to run
+	// the policy's own test that the part is in.
+	needs engine.Capability
+	// without is the policy without a part with no values, if that isn't an empty
+	// one.
 	without string
 }
 
@@ -53,6 +60,9 @@ type value struct {
 	// gone is another valid spelling, which names somebody or something else. It
 	// proves that a true "nobody" still reads as one. "" when there's no other.
 	gone string
+	// nobody says that only an empty list takes the answer away, in place of
+	// gone: Funnel is allowed whoever it's for.
+	nobody bool
 	// needs is what the plain spelling needs of an engine, beyond grants-acls.
 	needs engine.Capability
 	// from and to are the path it opens on TCP 22: laptop to server when empty.
@@ -93,18 +103,30 @@ var notForms = map[engine.Capability]string{
 }
 
 // judge says whether a reader may answer got for an odd spelling, given its
-// answers for the plain one and for one that names somebody else. A path's
-// answer is a result, so an odd spelling there may only be "can't tell",
-// unless no path depends on the part. Another reader that shows nothing of the
-// plain spelling has nothing to be wrong about.
-func judge(r reader, apart bool, plain, gone, got saw) bool {
+// answers for the plain one and for one that names somebody else, or for what's
+// beside it alone. A path's answer is a result, so an odd spelling there may
+// only be "can't tell", unless settled says that something else opens the path:
+// then it stays as it was. For another reader, what something else opens stays
+// open, or can't be told. One that shows nothing of the plain spelling may show
+// nothing of an odd one, and never more.
+func judge(r reader, settled bool, plain, gone, got saw) bool {
 	switch {
 	case got == cantTell:
 		return true
 	case r.judgesPaths():
-		return apart && got == plain
+		return settled && got == plain
+	case plain == open && gone == open:
+		return got == open
 	}
-	return plain != open || gone == open
+	return plain != open && got != open
+}
+
+// settles says whether an entry beside an odd one still opens a path. It does
+// where the lab runs and it names the pair by itself. An odd port or protocol
+// refuses the run whatever is beside it (0055), and the planner looks at no
+// port, so its answer for the entry alone would say nothing.
+func settles(k kind, alone saw) bool {
+	return alone == open && k != grantPorts && k != aclPorts && k != proto
 }
 
 func TestJudge(t *testing.T) {
@@ -112,7 +134,7 @@ func TestJudge(t *testing.T) {
 	for _, c := range []struct {
 		name             string
 		r                reader
-		apart            bool
+		settled          bool
 		plain, gone, got saw
 		want             bool
 	}{
@@ -129,78 +151,147 @@ func TestJudge(t *testing.T) {
 		{"a check that's clean, where no path is read", check, true, open, nothing, nothing, false},
 		{"a check the value never shows in", check, false, nothing, nothing, nothing, true},
 		{"a check that something else settles", check, false, open, open, open, true},
+		{"a check that's clean, where something else is a finding", check, false, open, open, nothing, false},
+		{"a check that shows an odd spelling, and not the plain one", check, false, nothing, nothing, open, false},
+		{"a path another entry opens", path, true, open, open, open, true},
+		{"a path another entry opens, closed", path, true, open, open, nothing, false},
+		{"a path opened by an odd port, where the planner looks at none", path, false, open, open, open, false},
 	} {
-		if got := judge(c.r, c.apart, c.plain, c.gone, c.got); got != c.want {
+		if got := judge(c.r, c.settled, c.plain, c.gone, c.got); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
 }
 
 // A policy form nobody can read is REFUSED, "can't tell" or an error to
-// everything that reads it, and never closed, "no rule" or clean (0063).
+// everything that reads it, and never closed, "no rule" or clean (0063). Beside
+// a valid value in the same list, it neither hides what that one opens nor adds
+// to it.
 func TestSpellings(t *testing.T) {
+	type place struct{ file, at, says string }
+	var mu sync.Mutex
 	told := map[reader]bool{} // readers some value shows in
+	used := map[place]bool{}  // entries of a part's same
 	tried, count := 0, 0
+	t.Run("parts", func(t *testing.T) {
+		eachPart(func(file string, p part) {
+			count++
+			for _, v := range p.values {
+				t.Run(p.at+" "+v.plain, func(t *testing.T) {
+					t.Parallel()
+					r := try(t, file, p, v)
+					mu.Lock()
+					defer mu.Unlock()
+					tried += r.tried
+					for _, by := range r.told {
+						told[by] = true
+					}
+					for _, says := range r.used {
+						used[place{file, p.at, says}] = true
+					}
+				})
+			}
+		})
+	})
 	eachPart(func(file string, p part) {
-		count++
-		used := map[string]bool{}
-		for _, v := range p.values {
-			where := fmt.Sprintf("%s: %s, for %s", file, p.at, v.plain)
-			plainPolicy := spelled(v.plain).in(p.policy)
-			plain, gone := answers(t, whole(t, plainPolicy), v), answers(t, whole(t, spelled(v.gone).in(p.policy)), v)
-			checkPlain(t, where, p, v, plain)
-			seen := false
-			for r := range plain {
-				if plain[r] != gone[r] {
-					seen = true
-				}
-				if plain[r] == open && gone[r] != open {
-					told[r] = true
-				}
-			}
-			switch {
-			case !seen && !p.unseen:
-				t.Errorf("%s: no reader tells it from %q, so its spellings test nothing. Give it a policy where it matters (%s)", where, v.gone, record)
-			case seen && p.unseen:
-				t.Errorf("%s: a reader tells it from %q, so something reads it now. Take unseen off the part (%s)", where, v.gone, record)
-			}
-
-			wrong := map[string][]string{}
-			for _, c := range changes(p, v) {
-				odd := c.in(p.policy)
-				if odd == plainPolicy {
-					t.Errorf("%s: the change %s changes nothing", where, c.says)
-					continue
-				}
-				tried++
-				got := answers(t, whole(t, odd), v)
-				if _, ok := p.same[c.says]; ok {
-					used[c.says] = true
-					if !maps.Equal(got, plain) {
-						t.Errorf("%s: %s is in the part's same, and isn't read as the plain spelling: %v, not %v", where, c.says, got, plain)
-					}
-					continue
-				}
-				for r, s := range got {
-					if !judge(r, p.apart != "", plain[r], gone[r], s) {
-						key := fmt.Sprintf("%s says %q", r, s)
-						wrong[key] = append(wrong[key], c.says)
-					}
-				}
-			}
-			for _, key := range slices.Sorted(maps.Keys(wrong)) {
-				t.Errorf("%s: %s of a form tailsuite can't read: %s. Make that reader say it can't tell. If Tailscale's docs give the form, or it can only mean the plain one, put it in the part's same in %s, with why (%s)",
-					where, key, strings.Join(wrong[key], ", "), file, record)
-			}
-		}
 		for says, why := range p.same {
-			if !used[says] || why == "" {
+			if !used[place{file, p.at, says}] || why == "" {
 				t.Errorf("%s: %s: %s is in same, and is no change that's tried, or has no reason", file, p.at, says)
 			}
 		}
 	})
 	checkReaders(t, told)
 	t.Logf("%d parts, %d changes", count, tried)
+}
+
+// result is what came of trying one value, beside its failures.
+type result struct {
+	told  []reader // it shows in these
+	used  []string // the changes that are in the part's same
+	tried int
+}
+
+// try makes every change to one value of a part, in every seat.
+func try(t *testing.T, file string, p part, v value) result {
+	t.Helper()
+	var out result
+	where := fmt.Sprintf("%s: %s, for %s", file, p.at, v.plain)
+	ask := func(policy string) map[reader]saw { return answers(t, whole(t, policy), v) }
+	other := spelled(v.gone)
+	if v.nobody {
+		other = nobody
+	}
+	plainPolicy := spelled(v.plain).in(p.policy)
+	plain, gone := ask(plainPolicy), ask(other.in(p.policy))
+	checkPlain(t, where, p, v, plain)
+	var could map[reader]saw
+	if p.could != "" {
+		could = ask(p.could)
+	}
+	seen := false
+	for r := range plain {
+		if plain[r] != gone[r] || could != nil && plain[r] != could[r] {
+			seen = true
+		}
+		if plain[r] == open && gone[r] != open {
+			out.told = append(out.told, r)
+		}
+	}
+	switch {
+	case !seen && !p.unseen:
+		t.Errorf("%s: no reader tells it from %q, so its spellings test nothing. Give it a policy where it matters (%s)", where, v.gone, record)
+	case seen && p.unseen:
+		t.Errorf("%s: a reader tells it from %q, so something reads it now. Take unseen off the part (%s)", where, v.gone, record)
+	}
+
+	for _, s := range seats(p, v) {
+		where, full, base := where, plain, gone
+		if s.beside != "" {
+			where += s.String()
+			full, base = ask(spelled(v.plain).in(s.in(p.policy))), ask(s.without(p.policy))
+			for r := range full {
+				if base[r] == open {
+					full[r] = open // two alike can be one too many: a suite takes a test once
+				}
+			}
+		}
+		wrong := map[string][]string{}
+		for _, c := range changes(p, v) {
+			odd := c.in(s.in(p.policy))
+			switch {
+			case s.beside != "" && strings.Contains(odd, "§"):
+				continue // it's for a list with nothing else in it
+			case odd == plainPolicy:
+				t.Errorf("%s: the change %s changes nothing", where, c.says)
+				continue
+			}
+			out.tried++
+			got := ask(odd)
+			if _, ok := p.same[c.says]; ok {
+				out.used = append(out.used, c.says)
+				if !maps.Equal(got, full) {
+					t.Errorf("%s: %s is in the part's same, and isn't read as the plain spelling: %v, not %v", where, c.says, got, full)
+				}
+				continue
+			}
+			for r, is := range got {
+				most := full[r]
+				if !r.judgesPaths() && could[r] == open {
+					most = open
+				}
+				settled := p.apart != "" || s.beside != "" && settles(v.kind, base[r])
+				if !judge(r, settled, most, base[r], is) {
+					key := fmt.Sprintf("%s says %q", r, is)
+					wrong[key] = append(wrong[key], c.says)
+				}
+			}
+		}
+		for _, key := range slices.Sorted(maps.Keys(wrong)) {
+			t.Errorf("%s: %s of a form tailsuite can't read: %s. Make that reader say it can't tell. If Tailscale's docs give the form, or it can only mean the plain one, put it in the part's same in %s, with why (%s)",
+				where, key, strings.Join(wrong[key], ", "), file, record)
+		}
+	}
+	return out
 }
 
 // checkPlain is the positive control: the plain spelling opens its path on
@@ -212,15 +303,18 @@ func checkPlain(t *testing.T, where string, p part, v value, plain map[reader]sa
 		t.Errorf("%s: the plain policy doesn't parse", where)
 	}
 	for _, e := range engines {
-		want, readers := open, []reader{{paths, e.name}}
-		switch {
-		case p.apart == "" && e.refused(v.needs):
-			want = cantTell
-		case p.apart != "" && !p.unseen:
-			readers = append(readers, reader{policyTests, e.name})
+		want := map[string]saw{paths: open}
+		if p.apart == "" && e.refused(v.needs) {
+			want[paths] = cantTell
 		}
-		for _, r := range readers {
-			if plain[r] != want {
+		if p.apart != "" && !p.unseen {
+			want[policyTests] = open
+			if e.refused(p.needs) {
+				want[policyTests] = cantTell
+			}
+		}
+		for name, want := range want {
+			if r := (reader{name, e.name}); plain[r] != want {
 				t.Errorf("%s: %s says %q of the plain spelling, want %q", where, r, plain[r], want)
 			}
 		}

@@ -3,6 +3,7 @@ package spellings
 import (
 	"cmp"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
@@ -33,6 +34,7 @@ const (
 	paths       = "paths"        // the matrix: the lowering and the planner
 	sshLogins   = "ssh"          // the same, for a test of an SSH login
 	policyTests = "policy tests" // the policy's own tests, as a suite plans them
+	expected    = "expected"     // whether one of those excuses the path being open
 	page        = "page"         // what the page says each rule opens
 	headline    = "headline"     // whether the policy is allow-all
 )
@@ -86,17 +88,29 @@ func answers(t *testing.T, src []byte, v value) map[reader]saw {
 	return out
 }
 
+// baselinePack is the pack, with the admin ports check kept to the one port
+// that's looked at: every other is planned the same way.
+var baselinePack = sync.OnceValues(func() ([]suite.Planned, error) {
+	pack, err := suite.BaselineTests()
+	for i := range pack {
+		if len(pack[i].Ports) > 0 {
+			pack[i].Ports = []int{22}
+		}
+	}
+	return pack, err
+})
+
 // engineSaw asks what depends on an engine's copy of the policy.
 func engineSaw(t *testing.T, p *project.Project, e labEngine, pair suite.Pair) map[string]saw {
 	t.Helper()
-	pack, err := suite.BaselineTests()
+	pack, err := baselinePack()
 	if err != nil {
 		t.Fatal(err)
 	}
 	low, err := e.lower(p.Tailnet)
 	if err != nil || low.Refused() {
 		// No lab starts, so nobody says anything.
-		out := map[string]saw{paths: cantTell, sshLogins: cantTell, policyTests: cantTell}
+		out := map[string]saw{paths: cantTell, sshLogins: cantTell, policyTests: cantTell, expected: cantTell}
 		for _, c := range pack {
 			out[c.Name] = cantTell
 		}
@@ -113,6 +127,12 @@ func engineSaw(t *testing.T, p *project.Project, e labEngine, pair suite.Pair) m
 	planned, err := suite.Build(p, suite.PolicyTests(p.Tailnet.Policy), e.caps, low)
 	out[policyTests] = testsSaw(planned, err, pair)
 	base := suite.BuildBaseline(p, e.caps, low, planned, pack)
+	// A path that no test expects is a finding when it's open, so that claims
+	// nothing. One that's expected isn't.
+	out[expected] = cantTell
+	if slices.ContainsFunc(base.Paths, func(b suite.BaselinePath) bool { return b.Pair == pair && b.Port == 22 && b.ExpectedBy != "" }) {
+		out[expected] = open
+	}
 	for _, c := range base.Checks {
 		out[c.Name] = checkSaw(t, base, c, pair)
 	}

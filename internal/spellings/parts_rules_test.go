@@ -10,6 +10,10 @@ const (
 	everyoneReaches = `"grants": [{"src": ["*"], "dst": ["*"], "ip": ["tcp:22"]}]`
 )
 
+// allowAll is what a rule from a name to every device would be, if the name
+// were every device too.
+const allowAll = `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`
+
 // Every kind of source and destination in 0056's closed list.
 var (
 	srcLogin     = value{kind: login, plain: "alice@example.com", gone: "bob@example.com"}
@@ -86,9 +90,14 @@ var ruleParts = []part{
 	{at: "acls.ports", values: []value{onPort22},
 		policy: `{"acls": [{"action": "accept", "users": ["alice@example.com"], "ports": ["tag:prod:§"]}]}`},
 
-	// The two parts of an allow-all ACL.
+	// The parts of an allow-all ACL. With a protocol it isn't one, unless nobody
+	// can read which.
 	{at: "acls.src", required: true, values: []value{srcEveryone, srcDangerAll},
 		policy: `{"acls": [{"action": "accept", "src": ["§"], "dst": ["*:*"]}]}`},
 	{at: "acls.dst", required: true, values: []value{dstEveryone},
 		policy: `{"acls": [{"action": "accept", "src": ["*"], "dst": ["§:*"]}]}`},
+	{at: "acls.dst", values: []value{{kind: aclPorts, plain: "*", gone: "9"}},
+		policy: `{"acls": [{"action": "accept", "src": ["*"], "dst": ["*:§"]}]}`},
+	{at: "acls.proto", values: []value{overTCP}, could: allowAll,
+		policy: `{"acls": [{"action": "accept", "proto": "§", "src": ["*"], "dst": ["*:*"]}]}`},
 }

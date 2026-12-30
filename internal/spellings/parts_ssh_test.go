@@ -12,5 +12,10 @@ var sshParts = []part{
 	{at: "ssh.recorder", needs: engine.SSHRecording,
 		policy: `{"ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"], "recorder": ["tag:db"], "enforceRecorder": true}]}`},
 	{at: "sshTests", needs: engine.SSH,
-		policy: `{"sshTests": [{"src": "alice@example.com", "dst": ["tag:prod"], "accept": ["root"]}]}`},
+		policy: `{"sshTests": [{"src": "alice@example.com", "dst": ["tag:prod"], "deny": ["root"]}]}`},
+	// Refused or not, a test that expects a login excuses the open path to it.
+	{at: "sshTests.src", required: true, needs: engine.SSH, apart: testsApart, values: []value{srcLogin, srcGroup},
+		policy: `{"sshTests": [{"src": "§", "dst": ["tag:prod"], "accept": ["root"]}], ` + everyoneReaches + `}`},
+	{at: "sshTests.dst", required: true, needs: engine.SSH, apart: testsApart, values: []value{dstTag},
+		policy: `{"sshTests": [{"src": "alice@example.com", "dst": ["§"], "accept": ["root"]}], ` + everyoneReaches + `}`},
 }

@@ -18,7 +18,8 @@ func TestEveryone(t *testing.T) {
 			"star": "*", "none": null, "empty": "", "spaced": " 100.64.0.1", "lo-hi": "100.64.0.1-100.64.0.9", "login": "alice@example.com", "other": "web", "zone": "fe80::1%eth0"},
 		"groups": {"group:eng": ["alice@example.com", "bob@github"], "group:empty": [], "group:none": null, "group:star": ["alice@example.com", "*"], "group:null": [null],
 			"group:domain": ["user:*@example.com"], "group:nested": ["group:eng"], "group:tag": ["tag:db"], "group:member": ["autogroup:member"], "group:spaced": [" alice@example.com"],
-			"group:ours@example.com": ["alice@example.com"], "group:odd@example.com": ["*"], "group:none@example.com": null},
+			"group:ours@example.com": ["alice@example.com"], "group:odd@example.com": ["*"], "group:none@example.com": null,
+			"group://partner/ours": ["alice@example.com"], "group://partner/odd": ["*"], "group://partner/none": null},
 		"externalTailnets": {"partner": {"externalID": "x", "allowIncomingConnections": true}},
 		"ipsets": {"ipset:x": ["add 192.0.2.0/24", "remove 192.0.2.33", "2001:db8::5-2001:db8::9", "host:web", "add autogroup:internet", "remove ipset:y"], "ipset:y": ["203.0.113.0/24"], "ipset:user": ["add alice@example.com", "bob@github"], "ipset:domain": ["user:*@example.com"],
 			"ipset:none": null, "ipset:star": ["*"], "ipset:add-star": ["192.0.2.0/24", "add *"], "ipset:tag": ["add tag:db"], "ipset:host": ["host:star"],
@@ -37,7 +38,7 @@ func TestEveryone(t *testing.T) {
 		// name or by ID, a host's name with anything but an @, and a login in an
 		// IP set, which the docs' selectors page allows.
 		"group:security-team@example.com": both, "group:all employees@example.com": both, "group:finance team@example.com": both, "group:Legal@example.com": both,
-		"group:3ac067a2-f424-87b0-14a3-926482d83980@example.com": both, "group:ours@example.com": both,
+		"group:3ac067a2-f424-87b0-14a3-926482d83980@example.com": both, "group:ours@example.com": both, "group://partner/ours": both,
 		"web server": both, "host:web server": both, "_büro/2": both, "ipset:user": both,
 		"group://partner/eng": source, "tag://partner/ci": source, "[1:2:3::4]:80": source,
 		"appc:github app":    destination,
@@ -52,7 +53,7 @@ func TestEveryone(t *testing.T) {
 		"star": "", "host:star": "", "none": "", "empty": "", "spaced": "", "lo-hi": "", "login": "", "other": "", "zone": "", "100.64.0.9": "",
 		"group:none": "", "group:star": "", "group:null": "", "group:domain": "", "group:nested": "", "group:tag": "", "group:member": "", "group:spaced": "",
 		"ipset:none": "", "ipset:star": "", "ipset:add-star": "", "ipset:tag": "", "ipset:host": "", "ipset:in": "", "ipset:loop": "", "ipset:undefined": "",
-		"group:odd@example.com": "", "group:none@example.com": "", "ipset:domain": "", "a:b": "", "a@b": "",
+		"group:odd@example.com": "", "group:none@example.com": "", "group://partner/odd": "", "group://partner/none": "", "ipset:domain": "", "a:b": "", "a@b": "",
 		// Close to a form the docs give, and in none.
 		"group:*@example.com": "", "group:eng*@example.com": "", "group: eng@example.com": "", "group:eng @example.com": "", "group:@example.com": "", "group:eng@": "",
 		"group:eng@example.com:22": "", "group:eng@*": "", "group:a@b@example.com": "", "group://partner": "", "group://partner/": "", "group:///eng": "", "group://*/eng": "",

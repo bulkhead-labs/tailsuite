@@ -77,8 +77,9 @@ func ExternalName(v string) (tailnet string, ok bool) {
 func (f *File) everySource(src []string) everyone {
 	return f.everyone(src, []string{"*", "autogroup:danger-all"}, func(v string) bool {
 		tailnet, isExternal := ExternalName(v)
-		_, defined := f.Policy.ExternalTailnets[tailnet]
-		return slices.Contains(sourceAutogroups, v) || isExternal && defined || addressAndPort(v)
+		_, known := f.Policy.ExternalTailnets[tailnet]
+		_, ours := f.Policy.Groups[v] // then it's whoever the policy says, as documented reads
+		return slices.Contains(sourceAutogroups, v) || isExternal && known && !ours || addressAndPort(v)
 	})
 }
 

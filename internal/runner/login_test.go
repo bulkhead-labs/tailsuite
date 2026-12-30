@@ -651,7 +651,7 @@ func TestCompareLogins(t *testing.T) {
 // Logins aren't compared until #173, and a diff that could hide one says so: in
 // its warnings, and on the job page, which shows no others.
 func TestDiffSaysLoginsArentCompared(t *testing.T) {
-	const says = "SSH logins aren't compared yet (#173): only who reaches port 22 is."
+	const says = "SSH logins aren't compared yet (#173): only who reaches port 22 of a device is."
 	with := func(ssh bool) DiffSide {
 		s := side([]string{"laptop", "server tcp:80"}, "laptop>server:80 open")
 		if ssh {

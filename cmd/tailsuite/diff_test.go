@@ -471,7 +471,7 @@ func TestDiffStops(t *testing.T) {
 // A diff that can't see who logs in says so to whoever runs it, and in its JSON
 // (#221).
 func TestDiffWarnsThatLoginsArentCompared(t *testing.T) {
-	const says = "SSH logins aren't compared yet (#173): only who reaches port 22 is."
+	const says = "SSH logins aren't compared yet (#173): only who reaches port 22 of a device is."
 	dir := committed(t, "wide-open", nil)
 	rewrite(t, filepath.Join(dir, project.LabFile), "  db:\n", "  db:\n    ssh: true\n")
 	f := &fakeLabs{t: t}

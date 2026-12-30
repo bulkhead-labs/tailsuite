@@ -255,8 +255,8 @@ Fields are only added:
 
 The terminal and the page say where a refused login stopped. **The page doesn't show
 `ssh` rules yet** (#174), so a login's row names none, and a login never counts as a
-test of the network rules on it. **The diff compares who reaches port 22, not who may
-log in**, and says so whenever either version has a server (#173).
+test of the network rules on it. **The diff compares who reaches port 22 of a device,
+not who may log in**, and says so whenever either version has a server (#173).
 
 ## Rejected
 

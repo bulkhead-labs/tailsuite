@@ -875,7 +875,8 @@ Couldn't be compared (never counted as unchanged):
   `summary`.
 - **`warnings`** also go to stderr, once each: the base has commits this branch lacks,
   its `tailnet.auto.tfvars` isn't committed, a lab wasn't fully removed, or either
-  version has a LAN, whose machines aren't compared.
+  version has a LAN, whose machines aren't compared, or an SSH server, whose logins
+  aren't.
 
 ### The GitHub Action
 

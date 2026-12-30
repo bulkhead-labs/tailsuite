@@ -278,9 +278,10 @@ it.
   shouldn't, or one of tailsuite's own checks finds it and the default profile
   in `lab.yaml` says `findings: fail`. Without that line, nothing those checks
   find fails the job.
-- **The comparison covers only the devices and the ports in `lab.yaml`**: those
+- **The comparison covers only the devices in `lab.yaml` and their ports**: those
   under `listen:`, over TCP and UDP, and on `main` also port 22 of a device with
-  `ssh: true`. It doesn't say who can ping what, or who may log in.
+  `ssh: true`. It doesn't say who can ping what, who may log in, or who reaches a
+  machine behind a subnet router.
 - **A green check helps you review. It doesn't stop the author.** A pull
   request can change the workflow, your tests and `lab.yaml` along with the
   policy. Read changes to `.github/` and to the project's folder as code, for

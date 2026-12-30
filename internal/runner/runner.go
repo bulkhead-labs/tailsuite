@@ -229,6 +229,7 @@ type runner struct {
 	missed   map[string]error         // who stopped answering: see ask
 	holds    map[string]bool          // see holdsItsAddress
 	busy     map[string]chan struct{} // see turn
+	tunnels  map[[2]string]*tunnel    // by the two devices' names, in order: see oneEndFirst
 	// replaced is why the matrix's checks found the lab no longer holds this
 	// run's policy, or "".
 	replaced string
@@ -260,7 +261,8 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	}
 	r := &runner{cfg: cfg, nodes: map[string]engine.Node{}, sessions: map[string]*control.Session{},
 		gens: map[string]uint64{}, silent: map[string]bool{}, controls: map[string]*Control{}, filters: map[string]engine.Filter{},
-		unread: map[string][]error{}, missed: map[string]error{}, holds: map[string]bool{}, busy: map[string]chan struct{}{}}
+		unread: map[string][]error{}, missed: map[string]error{}, holds: map[string]bool{}, busy: map[string]chan struct{}{},
+		tunnels: map[[2]string]*tunnel{}}
 	for _, n := range cfg.Lab.Nodes() {
 		r.nodes[n.Name] = n
 	}
@@ -690,7 +692,8 @@ func noListener(to string, port int, proto string) string {
 
 // probe sends one probe, through the tailnet or not at all: without Via, a
 // node with another way out could reach the target, or something else, past
-// the policy.
+// the policy. Every probe of a run goes through here, controls included, so
+// this is where two devices' first probes are put in order.
 func (r *runner) probe(ctx context.Context, from, to string, port int, probe string) (agent.ProbeResult, error) {
 	src, ok := r.sessions[from]
 	if !ok {
@@ -707,12 +710,19 @@ func (r *runner) probe(ctx context.Context, from, to string, port int, probe str
 	case "icmp":
 		spec.Port = 0
 	}
+	over := r.oneEndFirst(ctx, from, to) // before ask, whose limit is the node's own
 	var res agent.ProbeResult
 	err := r.ask(ctx, agentOf(from), r.cfg.ProbeTimeout+answerWait, func(ctx context.Context) error {
-		var err error
-		res, err = src.Probe(ctx, spec)
+		// The client may still send what's asked for once ctx is over, and
+		// this probe's turn may not have come.
+		err := ctx.Err()
+		if err == nil {
+			res, err = src.Probe(ctx, spec)
+		}
 		return err
 	})
+	// An error may be a probe that never left, as with no route.
+	over(err == nil && res.Outcome != agent.Error)
 	return res, err
 }
 

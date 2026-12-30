@@ -499,6 +499,11 @@ What follows from that:
   where no rule does, and for a ping the filter check counts every rule.
 - **A stray or rejected ping is an `error`**, never a `timeout`: something
   came back, so it wasn't silence.
+- **One end sends first.** Two devices that both start the tunnel between them
+  can block it for longer than a probe lasts. So when no probe has gone between
+  them for 30 s, one goes, and what goes the other way waits until it's over, or
+  for 1 s ([0062](decisions/0062-one-end-sends-first.md)). It's only an order: no
+  probe is added or repeated, and what proves a path is the same.
 - **A probe goes through `tailscale0` or isn't sent.** `no_route` means the
   node had no route there, so nothing left it.
 
@@ -558,7 +563,8 @@ pair is, with the listener's own protocol, and ends in one of four states:
   whatever goes wrong makes cells UNKNOWN.
 - **One cell for each pair of devices is probed first**, and then the rest,
   so that two devices never bring up the tunnel between them from both ends
-  at once (0051, #155).
+  at once (0051). Its positive controls are put in order too, like
+  [every probe](#what-a-probe-proves).
 - **Limits:** 64 cells at a time, five minutes in all. A page run also has
   its own 15 minutes, and the matrix stops probing a minute and a half
   before they end, so that the run can be checked and saved. A cell it had

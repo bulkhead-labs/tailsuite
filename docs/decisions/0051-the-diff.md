@@ -105,6 +105,9 @@ and what proves a path is the same. A path that's REFUSED without a probe
 never stands for its pair. #155 stays open for the tests' own probes, and for
 the positive controls.
 
+**Amended by [0062](0062-one-end-sends-first.md):** those are put in order too,
+so #155 is settled. The two waves stay.
+
 ### Reading the base
 
 `internal/gitbase` runs the `git` binary, with arguments and no shell, and

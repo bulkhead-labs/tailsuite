@@ -559,9 +559,11 @@ func (l *lowerer) hosts() {
 }
 
 // autoApprovers lowers role autogroups among route approvers to users,
-// and drops the services headscale doesn't have. These only keep headscale's
-// copy valid. An approver that's left out changes no test's path: a route is on
-// only when tofu/ lists it, whoever approves it (0066).
+// drops the services headscale doesn't have, and drops the approvers of a
+// first-last range, which headscale rejects a whole policy over here too. These
+// only keep headscale's copy valid. An approver that's left out changes no
+// test's path: a route is on only when tofu/ lists it, whoever approves it
+// (0066).
 func (l *lowerer) autoApprovers() {
 	lower := func(canonical string, values []string, c engine.Capability) {
 		out, changed, cant := l.lowerRoles(canonical, values, false)
@@ -574,7 +576,14 @@ func (l *lowerer) autoApprovers() {
 		}
 	}
 	for _, route := range sortedKeys(l.p.AutoApprovers.Routes) {
-		lower("/autoApprovers/routes/"+escape(route), l.p.AutoApprovers.Routes[route], engine.SubnetRoutes)
+		at := "/autoApprovers/routes/" + escape(route)
+		if _, ok := l.firstLast(route); ok {
+			const why = "headscale takes no range written as its first and last address"
+			l.out.Changes = append(l.out.Changes, engine.Change{Pointer: l.ptr(at), Kind: engine.Removed, Capability: engine.SubnetRoutes, Reason: why})
+			l.remove(at, why)
+			continue
+		}
+		lower(at, l.p.AutoApprovers.Routes[route], engine.SubnetRoutes)
 	}
 	if l.has("/autoApprovers/exitNode") {
 		lower("/autoApprovers/exitNode", l.p.AutoApprovers.ExitNode, engine.ExitNodes)

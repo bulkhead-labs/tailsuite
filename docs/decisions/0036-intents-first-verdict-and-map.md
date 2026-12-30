@@ -117,7 +117,8 @@ The design rounds on #93, against the synthetic startup template:
   that leaves out what it would take to try it.
 
   **Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** or `own-lan`, for a
-  router tested against its own LAN. A pair to a machine behind a router can be
+  router tested against its own LAN. An identity's kind can be `lan-source`,
+  `no-host` or `lan-conflict`. A pair to a machine behind a router can be
   `route-not-enabled`.
 
 - **The page's words have one home**: `internal/ui/assets/words.mjs`

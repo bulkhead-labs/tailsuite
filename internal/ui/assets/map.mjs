@@ -352,8 +352,8 @@ export function LabMap({ view, rows, policy, sel, hot, onPick }) {
     maybe: l.policies.length > 0 && l.policies.every((p) => p.maybe),
   });
   const pickDevice = (n) => onPick(sel && sel.device === n ? null : { device: n });
-  // These two name something that's on the map, and still have no pair.
-  const inLab = (r) => r.test.cause === "own-lan" || r.identity === "lan-source";
+  // These name something that's on the map, and still have no pair.
+  const inLab = (r) => r.test.cause === "own-lan" || ["lan-source", "lan-conflict", "conflict"].includes(r.identity);
   const ghosts = [];
   for (const r of rows || []) {
     if (r.loose && !inLab(r) && !ghosts.some((g) => g.testId === r.testId)) ghosts.push(r);

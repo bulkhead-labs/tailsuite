@@ -992,8 +992,10 @@ LAN: **every path to a machine behind a router is REFUSED on both engines**
 ([0066](decisions/0066-tofus-list-says-which-routes-are-on.md)). Until then:
 
 - **Rules, tests and the page name such a machine** by its name, its address, a
-  range or a host. It's only ever a destination. On the map it's a dashed box that
-  says which LAN it's on.
+  range or a host. It's only ever a destination. A test whose `to` is `*` or a range
+  has a path to each machine in it, and is otherwise what it was without the LAN:
+  only a test that names one machine needs it to listen on the port. On the map
+  it's a dashed box that says which LAN it's on.
 - **The matrix, the headline, the baseline checks and the diff are about devices
   alone.** For a project with a LAN, `up`, `test` and `diff` warn of it, and their
   sentences say "between devices".

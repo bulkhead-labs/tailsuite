@@ -227,15 +227,20 @@ func NewView(p *project.Project) View {
 		if id == "" && rule.Unread != "" {
 			return // a null, or nothing given, which the rule's Unread says
 		}
-		names := r.Naming(id, side)
+		devices, machines := r.Naming(id, side), []suite.Naming(nil)
 		if side == suite.AsDestination {
-			names = append(names, r.NamingMachines(id)...)
+			machines = r.NamingMachines(id)
 		}
 		id = visible(id)
 		list, why := &rule.Missing, id+" names no lab device"
-		if slices.Contains(names, suite.MayName) {
+		switch mayD, mayM := slices.Contains(devices, suite.MayName), slices.Contains(machines, suite.MayName); {
+		case mayD && mayM:
+			list, why = &rule.Unclear, "which lab devices "+id+" names, and which machines behind them"
+		case mayD:
 			list, why = &rule.Unclear, "which lab devices "+id+" names"
-		} else if slices.Contains(names, suite.Names) {
+		case mayM:
+			list, why = &rule.Unclear, "which machines behind a router "+id+" names"
+		case slices.Contains(devices, suite.Names), slices.Contains(machines, suite.Names):
 			return
 		}
 		if !slices.Contains(*list, why) {

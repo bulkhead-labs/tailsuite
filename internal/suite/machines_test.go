@@ -2,6 +2,7 @@ package suite
 
 import (
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -217,8 +218,9 @@ func TestATestsDestinationCanBeAMachine(t *testing.T) {
 	}
 	for id, want := range map[string]string{
 		"10.20.0.77":            "is on the LAN office, and no host has it; add one under lans.office.hosts",
+		"10.20.0.0/29":          "is on the LAN office, and no host is in that range; add one under lans.office.hosts",
 		"10.40.0.1":             "matches no device in the lab",
-		"10.20.0.10-10.20.0.20": "tailsuite can't tell whether that's printer",
+		"10.20.0.10-10.20.0.20": "names no machine for sure, and tailsuite can't tell whether that's printer",
 	} {
 		if _, err := r.Resolve(id, AsDestination); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", id, err, want)
@@ -235,9 +237,9 @@ func TestAMachineIsNeverASource(t *testing.T) {
 		"tests": [{"src": "10.20.0.15", "accept": ["tag:prod:443"]}, {"src": "print-server", "deny": ["tag:prod:443"]}],
 	}`)
 	r := NewResolver(p.Tailnet)
-	for _, id := range []string{"printer", "10.20.0.15", "print-server", "10.20.0.0/24", "10.20.0.10-10.20.0.20"} {
+	for id, who := range map[string]string{"printer": "is", "10.20.0.15": "is printer,", "print-server": "is printer,", "10.20.0.0/24": "has nas in it,", "10.20.0.10-10.20.0.20": "may name printer,"} {
 		m, err := r.Resolve(id, AsSource)
-		if re, ok := err.(*ResolveError); !ok || re.Kind != ResolveLANSource || !strings.Contains(err.Error(), "behind office-router, and the lab sends nothing from there") { //nolint:errorlint // Resolve's own
+		if re, ok := err.(*ResolveError); !ok || re.Kind != ResolveLANSource || !strings.HasSuffix(err.Error(), id+": "+who+" behind office-router, and the lab sends nothing from there") { //nolint:errorlint // Resolve's own
 			t.Errorf("%s: %+v, %v", id, m, err)
 		}
 	}
@@ -349,11 +351,12 @@ func TestRouteNotEnabled(t *testing.T) {
 		}
 		return out
 	}
-	const off = "office-router advertises 10.20.0.0/24, and tofu/ doesn't turn it on, so nobody reaches printer. Give office-router `routes = "
+	const off = "office-router advertises 10.20.0.0/24, and tofu/ doesn't turn it on, so nobody reaches printer through it. Give office-router `routes = "
 	for name, c := range map[string]struct {
 		advertised, enabled []netip.Prefix
 		approvers           string
 		route, why          string // the route it goes through, or why there's none
+		other               bool   // server has a wider route, which is on
 	}{
 		"on":                         {advertised: prefixes("10.20.0.0/24"), enabled: prefixes("10.20.0.0/24"), route: "10.20.0.0/24"},
 		"the narrowest of two":       {advertised: prefixes("10.0.0.0/8", "10.20.0.0/24"), enabled: prefixes("10.0.0.0/8", "10.20.0.0/24"), route: "10.20.0.0/24"},
@@ -363,6 +366,7 @@ func TestRouteNotEnabled(t *testing.T) {
 		"a narrower one is listed":   {advertised: prefixes("10.20.0.0/24"), enabled: prefixes("10.20.0.0/28"), why: off + "[\"10.20.0.0/24\", \"10.20.0.0/28\"]` in tofu/tailnet.auto.tfvars"},
 		"approved, and another list": {advertised: prefixes("10.20.0.0/24"), enabled: prefixes("10.99.0.0/24"), approvers: `["tag:router"]`, why: "may have turned it on in production; OpenTofu turns it off again unless it's listed"},
 		"approved, and no list":      {advertised: prefixes("10.20.0.0/24"), approvers: `["tag:router"]`, why: "may have turned it on in production, and the lab goes by tofu/ alone"},
+		"another router's is on":     {advertised: prefixes("10.20.0.0/24"), other: true, why: "in tofu/tailnet.auto.tfvars. In production server may still lead there, by its route 10.0.0.0/8, which is on"},
 		"nobody can tell":            {advertised: prefixes("10.20.0.0/24"), approvers: `["tag:Router"]`, why: "tailsuite can't tell whether the policy's autoApprovers name office-router: 10.0.0.0/8 has tag:Router: it differs only in case"},
 	} {
 		p := office(t)
@@ -373,6 +377,10 @@ func TestRouteNotEnabled(t *testing.T) {
 		withPolicy(t, p, `{"autoApprovers": {"routes": {"10.0.0.0/8": `+approvers+`}}, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`)
 		i := slices.IndexFunc(p.Tailnet.Devices, func(d model.Device) bool { return d.Name == "office-router" })
 		p.Tailnet.Devices[i].Routes = model.Routes{Advertised: c.advertised, Enabled: c.enabled}
+		if c.other {
+			i := slices.IndexFunc(p.Tailnet.Devices, func(d model.Device) bool { return d.Name == "server" })
+			p.Tailnet.Devices[i].Routes = model.Routes{Advertised: prefixes("10.0.0.0/8"), Enabled: prefixes("10.0.0.0/8")}
+		}
 		for engineName, e := range both(t, p) {
 			planned, err := Build(p, []Test{{Name: "x", From: "laptop", To: "printer", Port: 22, Expect: Deny, Source: SourceTests, Protocols: []string{"tcp"}}}, building(e.caps), e.low)
 			if err != nil || len(planned[0].Pairs) != 1 {
@@ -382,7 +390,7 @@ func TestRouteNotEnabled(t *testing.T) {
 			if pp.Through == nil || *pp.Through != (Through{Router: "office-router", LAN: "office", Route: c.route}) {
 				t.Errorf("%s on %s: through %+v", name, engineName, pp.Through)
 			}
-			if (pp.NoRoute == "") != (c.why == "") || !strings.Contains(pp.NoRoute, c.why) || strings.Contains(pp.NoRoute, "autoApprovers") != (c.approvers != "") {
+			if (pp.NoRoute == "") != (c.why == "") || !strings.Contains(pp.NoRoute, c.why) || strings.Contains(pp.NoRoute, "autoApprovers") != (c.approvers != "") || strings.Contains(pp.NoRoute, "server") != c.other {
 				t.Errorf("%s on %s: %q, want %q", name, engineName, pp.NoRoute, c.why)
 			}
 		}
@@ -681,5 +689,187 @@ func TestNoLANInTheMatrixOrTheBaseline(t *testing.T) {
 	none, _ := startup(t)
 	if m, b := matrixOf(t, Options{}, nil), planBaseline(t, none, Options{}); m.LANs || b.LANs {
 		t.Errorf("with no LAN: %v, %v", m.LANs, b.LANs)
+	}
+}
+
+// lanTests are a suite with no LAN in mind, in tailsuite's words and in the
+// policy's own.
+func lanTests(p *project.Project) []Test {
+	var out []Test
+	for _, to := range []string{"*", "0.0.0.0/0", "100.0.0.0/8", "tag:prod", "autogroup:member", "server"} {
+		for _, probe := range [][]string{nil, {"tcp"}} {
+			out = append(out, Test{Name: fmt.Sprintf("%s over %v", to, probe), From: "*", To: to, Port: 443, Expect: Deny, Source: SourceTests, Protocols: probe})
+		}
+		out = append(out, Test{Name: "ping " + to, From: "laptop", To: to, Expect: Allow, Source: SourceTests, Protocols: []string{"icmp"}})
+	}
+	return append(out, PolicyTests(p.Tailnet.Policy)...)
+}
+
+// Describing a LAN changes nothing of what isn't about it, whatever its
+// machines are called and listen on: the suite loads, and each test between
+// devices has the same paths, protocol, listeners, needs and labels as before.
+// So does each path of the matrix and each check of the baseline pack.
+func TestALANChangesNothingBetweenDevices(t *testing.T) {
+	load := func(listen []project.Listen, lans bool) *project.Project {
+		p := withPolicy(t, office(t), `{
+			"tagOwners": {"tag:router": [], "tag:prod": []},
+			"hosts": {"printer": "100.64.0.9"},
+			"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}, {"src": ["alice@example.com"], "dst": ["printer"], "ip": ["tcp:443"]}, {"src": ["*"], "dst": ["printer"], "ip": ["tcp:443"]}],
+			"tests": [{"src": "alice@example.com", "proto": "tcp", "accept": ["*:443", "printer:443", "100.0.0.0/8:443"]}, {"src": "printer", "proto": "tcp", "deny": ["guest:443", "*:443"]}],
+		}`)
+		for name, d := range p.Lab.Devices {
+			d.Listen = []project.Listen{{Proto: "tcp", Port: 443}}
+			p.Lab.Devices[name] = d
+		}
+		i := slices.IndexFunc(p.Tailnet.Devices, func(d model.Device) bool { return d.Name == "server" })
+		p.Tailnet.Devices[i].IPv4 = "100.64.0.9"
+		for _, l := range p.Lab.LANs {
+			for name, h := range l.Hosts {
+				h.Listen = listen
+				l.Hosts[name] = h
+			}
+		}
+		if !lans {
+			p.Lab.LANs, p.Tailnet.LANs = nil, nil
+		}
+		return p
+	}
+	plan := func(p *project.Project, e labEngine) (out []string) {
+		planned, err := Build(p, lanTests(p), e.caps, e.low)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pt := range planned {
+			pairs := 0
+			for _, pp := range pt.Pairs {
+				if pp.Through == nil {
+					pairs++
+					out = append(out, fmt.Sprintf("%s: %+v", pt.Name, pp))
+				}
+			}
+			out = append(out, fmt.Sprintf("%s: %d pairs, %v %q %q %q %s", pt.Name, pairs, pt.Protocols, pt.AllLabels, pt.Cause, pt.Unknown, pt.Identity))
+		}
+		pack, _, err := SelectAll(planned, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range BuildMatrix(p, e.caps, e.low, Options{}).Cells {
+			out = append(out, fmt.Sprintf("cell %+v", c))
+		}
+		b := BuildBaseline(p, e.caps, e.low, planned, pack)
+		for _, c := range b.Paths {
+			out = append(out, fmt.Sprintf("path %+v", c))
+		}
+		for _, c := range b.Checks {
+			for _, r := range c.Rules {
+				if r.Reason == "it leads to scale, behind a subnet router, and these checks try devices alone (#173)" && len(r.Targets) > 0 {
+					r.Cause, r.Reason = "", "" // said of the LAN, and only when no device settles it
+				}
+				out = append(out, fmt.Sprintf("%s %+v", c.Name, r))
+			}
+		}
+		return out
+	}
+	for name, listen := range map[string][]project.Listen{
+		"nothing": nil, "another port": {{Proto: "tcp", Port: 9100}}, "the same": {{Proto: "tcp", Port: 443}}, "over HTTP": {{Proto: "http", Port: 443}},
+		"over UDP": {{Proto: "udp", Port: 443}}, "over both": {{Proto: "tcp", Port: 443}, {Proto: "udp", Port: 443}},
+	} {
+		p, bare := load(listen, true), load(nil, false)
+		with, without := both(t, p), both(t, bare)
+		for engineName := range with {
+			got, want := plan(p, with[engineName]), plan(bare, without[engineName])
+			if len(want) < 100 || !slices.Equal(got, want) {
+				t.Errorf("machines that listen on %s, on %s: %d lines and %d with no LAN", name, engineName, len(got), len(want))
+				for i := range min(len(got), len(want)) {
+					if got[i] != want[i] {
+						t.Errorf("got  %s\nwant %s", got[i], want[i])
+						break
+					}
+				}
+			}
+		}
+	}
+}
+
+// Only a test that names one machine asks for its listener. "*" and a range
+// take in whatever is there: a machine that doesn't listen keeps its path, with
+// nothing to probe, on an engine that builds routes and on one that doesn't.
+func TestAMachinesListenerIsAskedForByNameAlone(t *testing.T) {
+	p := office(t)
+	h := p.Lab.LANs["office"].Hosts["nas"]
+	h.Listen = append(h.Listen, project.Listen{Proto: "udp", Port: 9100})
+	p.Lab.LANs["office"].Hosts["nas"] = h
+	for name, e := range both(t, p) {
+		for _, caps := range []engine.Capabilities{e.caps, building(e.caps)} {
+			build := func(to string, port int, protocols ...string) ([]Planned, error) {
+				return Build(p, []Test{{Name: "x", From: "laptop", To: to, Port: port, Expect: Deny, Source: SourceTests, Protocols: protocols}}, caps, e.low)
+			}
+			for _, to := range []string{"printer", "10.20.0.15", "10.20.0.15/32", "print-server"} {
+				if _, err := build(to, 443); err == nil || !strings.Contains(err.Error(), "nothing listens on printer port 443 over TCP in the lab; add it to lab.yaml, such as `listen: [{ tcp: 443 }]` under lans.office.hosts.printer") {
+					t.Errorf("%s: to %s: %v", name, to, err)
+				}
+			}
+			for _, c := range []struct {
+				to        string
+				port      int
+				given     []string
+				protocols string
+				missing   map[string]string // what each machine has no listener for
+			}{
+				{"10.0.0.0/8", 22, nil, "tcp", map[string]string{"nas": "tcp", "printer": "", "scale": "tcp"}},
+				{"10.0.0.0/8", 5000, nil, "udp", map[string]string{"nas": "udp", "printer": "udp", "scale": ""}},
+				{"10.0.0.0/8", 1, nil, "tcp", map[string]string{"nas": "tcp", "printer": "tcp", "scale": "tcp"}},
+				// TCP on one and UDP on another, which may be another LAN's: about both.
+				{"10.20.0.0/24", 9100, nil, "tcp udp", map[string]string{"nas": "tcp", "printer": "udp"}},
+				{"10.20.0.0/24", 9100, []string{"tcp"}, "tcp", map[string]string{"nas": "tcp", "printer": ""}},
+			} {
+				planned, err := build(c.to, c.port, c.given...)
+				if err != nil {
+					t.Errorf("%s: %s: %v", name, c.to, err)
+					continue
+				}
+				got := map[string]string{}
+				for _, pp := range planned[0].Pairs {
+					got[pp.To] = strings.Join(pp.NoListener, " ")
+					if refused := caps.Support(engine.SubnetRoutes) == engine.Refused; (len(pp.Needs.Refused) > 0) != refused {
+						t.Errorf("%s: %s: %+v", name, c.to, pp)
+					}
+				}
+				if strings.Join(planned[0].Protocols, " ") != c.protocols || !maps.Equal(got, c.missing) {
+					t.Errorf("%s: %s on %d is over %q, and no listener for %q; want %q, %q", name, c.to, c.port, planned[0].Protocols, got, c.protocols, c.missing)
+				}
+				if !slices.Contains(planned[0].AllLabels, "needs:subnet-routes") {
+					t.Errorf("%s: a test of machines alone is labelled %q", name, planned[0].AllLabels)
+				}
+			}
+		}
+	}
+}
+
+// A machine and one of the policy's hosts with the same name and another
+// address: a suite's test of that name could mean either. In the policy's own
+// words it's the host, and only a host that's nothing in the lab leaves such a
+// test unresolved.
+func TestAMachineWithAHostsName(t *testing.T) {
+	p := withPolicy(t, office(t), `{
+		"hosts": {"printer": "10.30.4.9", "nas": "10.99.0.1"},
+		"grants": [{"src": ["alice@example.com"], "dst": ["printer"], "ip": ["*"]}, {"src": ["*"], "dst": ["tag:prod"], "ip": ["*"]}],
+		"tests": [{"src": "alice@example.com", "proto": "udp", "accept": ["printer:5000"]}, {"src": "alice@example.com", "proto": "tcp", "accept": ["nas:445"]}],
+	}`)
+	for name, e := range both(t, p) {
+		planned, err := Build(p, PolicyTests(p.Tailnet.Policy), e.caps, e.low)
+		if err != nil || len(planned) != 2 {
+			t.Fatalf("%s: %+v, %v", name, planned, err)
+		}
+		if pt := planned[0]; len(pt.Pairs) != 1 || pt.Pairs[0].To != "scale" {
+			t.Errorf("%s: the policy's printer is scale's address: %+v", name, pt)
+		}
+		if pt := planned[1]; pt.Cause != "unresolved" || pt.Identity != ResolveLANConflict || pt.Side != "to" ||
+			pt.Unknown != "to nas: is both a machine on the LAN office and a host (10.99.0.1) whose address isn't the machine's" {
+			t.Errorf("%s: %+v", name, pt)
+		}
+		if _, err := Build(p, []Test{{Name: "x", From: "laptop", To: "printer", Port: 9100, Expect: Allow, Source: SourceTests}}, e.caps, e.low); err == nil || !strings.Contains(err.Error(), "is both a machine on the LAN office and a host (10.30.4.9)") {
+			t.Errorf("%s: a suite's test: %v", name, err)
+		}
 	}
 }

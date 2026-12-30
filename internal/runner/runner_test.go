@@ -152,7 +152,7 @@ func TestPairAndHalfCauses(t *testing.T) {
 	// issue.
 	pp.Probe = ""
 	for proto, want := range map[string]string{"sctp": "has no probe for sctp", "gre": "has no probe for gre", "16": "has no probe for protocol 16"} {
-		h := r.half(t.Context(), pp, 5432, proto)
+		h := r.half(t.Context(), pt.Test, pp, proto)
 		if h.Saw != sawUnknown || h.Cause != "no-probe" || h.Issue != 0 || h.Probe != "" || !strings.HasSuffix(h.Reason, want) {
 			t.Errorf("%s half: %+v", proto, h)
 		}
@@ -165,12 +165,20 @@ func TestPairAndHalfCauses(t *testing.T) {
 	}
 	// A half nothing listens for says how to have it probed, and how to say
 	// that it doesn't matter.
-	for _, c := range []struct{ probe, missing, want string }{
-		{"tcp", "udp", "nothing listens on b UDP 5432 in the lab; add `{ udp: 5432 }` to devices.b.listen, or give the policy's test `\"proto\": \"tcp\"` if only TCP matters"},
-		{"udp", "tcp", "nothing listens on b TCP 5432 in the lab; add `{ tcp: 5432 }` to devices.b.listen, or give the policy's test `\"proto\": \"udp\"` if only UDP matters"},
+	policys := suite.Test{Port: 5432, Protocols: []string{"tcp", "udp"}, Source: suite.SourcePolicy}
+	own, one := policys, policys
+	own.Source, one.Protocols = suite.SourceTests, []string{"tcp"}
+	for _, c := range []struct {
+		pt                   suite.Test
+		probe, missing, want string
+	}{
+		{own, "udp", "tcp", "nothing listens on b TCP 5432 in the lab; add `{ tcp: 5432 }` to devices.b.listen, or give the test `probe: udp` if only UDP matters"},
+		{one, "", "tcp", "nothing listens on b TCP 5432 in the lab; add `{ tcp: 5432 }` to devices.b.listen"},
+		{policys, "tcp", "udp", "nothing listens on b UDP 5432 in the lab; add `{ udp: 5432 }` to devices.b.listen, or give the policy's test `\"proto\": \"tcp\"` if only TCP matters"},
+		{policys, "udp", "tcp", "nothing listens on b TCP 5432 in the lab; add `{ tcp: 5432 }` to devices.b.listen, or give the policy's test `\"proto\": \"udp\"` if only UDP matters"},
 	} {
 		pp.Probe, pp.NoListener = c.probe, []string{c.missing}
-		h := r.half(t.Context(), pp, 5432, c.missing)
+		h := r.half(t.Context(), c.pt, pp, c.missing)
 		if h.Saw != sawUnknown || h.Cause != "no-listener" || h.Issue != 0 || h.Probe != "" || h.Outcome != nil || h.Reason != c.want {
 			t.Errorf("no %s listener: %+v, want %q", c.missing, h, c.want)
 		}

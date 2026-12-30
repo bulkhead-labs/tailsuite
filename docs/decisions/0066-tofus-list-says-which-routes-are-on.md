@@ -62,10 +62,15 @@ devices = {
 - **Machines and devices share one set of names**, since tests, results and the
   page name both the same way.
 - **`lab.yaml` is checked as a whole**, and each problem says what to write. A
-  range has to be one a route can lead to, so none among Tailscale's own addresses,
-  and the router has to advertise a route to each host.
-- **`tofu/` takes any valid range**, IPv6 and exit routes included, because it's
-  production's. One that `lab.yaml` doesn't advertise gives a warning.
+  range has to be one the lab can build, so none that meets the addresses the
+  lab's own devices have. That leaves out a
+  [4via6](https://tailscale.com/docs/features/subnet-routers/4via6-subnets) route,
+  whose addresses are all in `fd7a:115c:a1e0:b1a::/64`: production can have one,
+  and the lab can't build it. The router has to advertise a route to each host.
+- **`tofu/` takes any valid range**, IPv6, 4via6 and exit routes included, because
+  it's production's. One that `lab.yaml` doesn't advertise gives a warning, which
+  says to add it there only when the lab can have it. **No message says to take a
+  route out of `tofu/`**, since the next apply would turn it off in production.
 
 ### Which routes are on
 
@@ -82,9 +87,10 @@ for that device.** Nothing else turns one on in the lab.
 
 - **A path over a route that isn't on is UNKNOWN**, with the cause
   `route-not-enabled`, whatever the test expects. It's no deny: the policy didn't
-  say no. The reason gives the line to add to `tofu/`, and says when an approver
-  may have turned the route on in production, or when nobody can tell. No run
-  shows this cause yet, because REFUSED comes first.
+  say no. The reason gives the line to add to `tofu/`. It says when another
+  router's route may lead there in production, and when an approver may have turned
+  this one on there, or nobody can tell. No run shows this cause yet, because
+  REFUSED comes first.
 - **Approvers are read by the one reader**, `Resolver.Approves` in
   `internal/suite`.
 
@@ -99,6 +105,9 @@ for that device.** Nothing else turns one on in the lab.
   `internal/tofu/shipped/<tag>/`, with its lock file. The release adds only the tag
   it builds, so a project with an older copy would be REFUSED otherwise. A test
   holds the released files' hashes.
+- **The Tailscale engine applies them too**, to its throwaway tailnet, also a route
+  that the lab's device doesn't advertise. Tailscale's API takes a route before
+  it's advertised, and it then leads nowhere (Evidence).
 - **Routes beside a module that ignores them are REFUSED**, and the message says to
   run `tailsuite upgrade tofu`.
 - **In production the client that runs OpenTofu also needs the `devices:routes`
@@ -125,8 +134,29 @@ name it. So `internal/suite/machines.go` has a closed list of its own, for a rul
 - **A machine is only ever a destination.** A test from one can't load, and is
   UNKNOWN in the policy's own tests. `from: "*"` is every device.
 - **A test can name one** by its name, its address, a range or a host.
+- **A rule never names one by its name in `lab.yaml`**, which the policy has never
+  heard of. A host that the policy defines is that host, in its rules and in its own
+  `tests`, whatever a LAN calls its machines. Only a suite's test of a name that both
+  have can't load, and a policy's test of a host that's nothing in the lab is
+  UNKNOWN (`lan-conflict`).
 - **A router is never tested against its own LAN**: what it sends there never
   meets the tailnet. The cause is `own-lan`.
+
+### A LAN changes nothing of a test that isn't about it
+
+`*` and a range name machines too, so describing a LAN gives a test like
+`to: "*"` more paths. Each is REFUSED, and so is the test when none of its other
+paths fails: a PASS would say that the printer was tried. Nothing else changes:
+
+- **The suite still loads.** Only a test that names one machine, by its name or its
+  own address, needs that machine to listen on its port. One that `*` or a range takes
+  in keeps its path, with nothing to probe. It will be UNKNOWN (`no-listener`) on an
+  engine that builds LANs, since silence there would look like a deny.
+- **The devices decide the protocol** of a test that has no `probe:`. When it's about
+  machines alone and they differ, it's about TCP and UDP, each for the machines that
+  listen for it.
+- **The devices decide its labels** too, so no profile leaves out a test for what a
+  LAN needs. A test of machines alone has theirs.
 
 ### `routing` becomes five capabilities
 
@@ -146,11 +176,14 @@ opens no path the lab could try.
 ### A first-last range
 
 **headscale's copy leaves out every rule with a range such as
-`10.20.0.10-10.20.0.20`**, and each host that is one, used or not. headscale
-0.29.6 rejects the whole policy over either, wherever the addresses are. Only the
-paths that the rule may touch are REFUSED. Tailscale's docs give such a range only
-for an IP set. Its copy keeps the rule as written, and nobody has asked its API
-about one.
+`10.20.0.10-10.20.0.20`**, each host that is one, used or not, and the approvers of
+a route written as one. headscale 0.29.6 rejects the whole policy over any of them,
+wherever the addresses are. An approver changes no path, so nothing is REFUSED for
+one that's left out. For a rule, only the paths that the rule may touch are REFUSED,
+unless it was the policy's only rule or no other is left. Then the whole run is, as
+[0016](0016-engine-interface-capabilities.md) has it for any rule: with none left,
+headscale would deny everything. Tailscale's docs give such a range only for an IP
+set. Its copy keeps the range as written, and nobody has asked its API about one.
 
 ### What a run says of a LAN
 
@@ -164,8 +197,10 @@ with a LAN, and only for one:
   printer to everyone would read as no change.
 - **Their sentences say "between devices"**, or "on a device", where they'd
   otherwise count every path or port the project declares.
-- **A `*` rule that leads to the LAN keeps the wildcard check from being clean**,
-  since nothing tried it there.
+- **A `*` rule that leads to a LAN alone is UNKNOWN** in the wildcard check, since
+  nothing tried it there. One that opens a device is judged by that device.
+- **A machine isn't called a device.** "A device" in a sentence is one that runs
+  Tailscale.
 
 ## Rejected
 
@@ -179,6 +214,9 @@ with a LAN, and only for one:
   would have to remember it, and the one that forgot would open or close a path.
 - **Keeping `routing` for whatever isn't built.** Its name says nothing about what
   is missing, and one row can't be native for one part and refused for the rest.
+- **Asking every machine that `*` takes in for a listener.** A project would stop
+  loading the day it described its printer, and the way out would be a listener that
+  the printer doesn't have.
 
 ## Evidence
 
@@ -186,7 +224,10 @@ with a LAN, and only for one:
   made-up ranges: the engines' table above, and each form in the table of names.
 - **What headscale rejects** (`headscale policy check`, 2026-12-30): a first-last
   range as a source or a destination, in a grant or an ACL, inside the tailnet's
-  range or outside it, IPv4 or IPv6, and as an unused host. An integration test
+  range or outside it, IPv4 or IPv6, as an unused host, and as a route in
+  `autoApprovers`. There it also rejects a bare address, a host's name and `*`, which
+  tailsuite leaves in: Tailscale's docs give only prefixes, and the run then stops
+  with headscale's error. An integration test
   gives headscale the copy of a policy with several, on every pull request.
 - **The module**, with the pinned provider and lock file, against a stand-in for the
   API on localhost, which shows only the calls: tags are sent first, then routes;
@@ -195,6 +236,11 @@ with a LAN, and only for one:
   alone. **No run has turned a route on in a real tailnet.** The third part of #171
   has to.
 - **The released module** is the same in v0.1.0, v0.2.0 and v0.2.1.
+- **A route that isn't advertised yet** (read 2026-12-30). Tailscale's
+  [API reference](https://tailscale.com/api#tag/devices/POST/device/{deviceId}/routes)
+  and the provider's page on `tailscale_device_subnet_routes` (0.29.2) both say that
+  routes can be enabled before they're advertised, and "are not available for routing
+  until the device in question" advertises them. No run has tried it.
 - **Tailscale's docs** (read 2026-12-30): the
   [policy file](https://tailscale.com/docs/reference/syntax/policy-file) for `*`
   and for approvers, the
@@ -204,8 +250,9 @@ with a LAN, and only for one:
 
 ## Consequences
 
-- A project can describe its LANs today, and its results between devices are what
-  they were. Its tests of a LAN are REFUSED, so they can't pass.
+- A project can describe its LANs today. Its suite loads as before, and each result
+  between two devices is what it was. A test of a LAN is REFUSED, and so is one that
+  takes a LAN in with `*`, so they can't pass.
 - `refusals[].capability` no longer says `routing` in the results.
 - Nothing says when a project loads that `autoApprovers` may turn on a route that
   `tofu/` doesn't list. That's

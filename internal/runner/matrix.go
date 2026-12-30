@@ -268,7 +268,7 @@ func (r *runner) cell(ctx context.Context, c *CellResult, late string) {
 		return
 	}
 	pp := suite.PlannedPair{Pair: suite.Pair{From: c.From, To: c.To}, Probe: c.Probe, Needs: c.needs}
-	h := r.half(ctx, pp, c.Port, c.Protocol)
+	h := r.half(ctx, suite.Test{Port: c.Port, Protocols: []string{c.Protocol}}, pp, c.Protocol)
 	if ctx.Err() == nil {
 		late = ""
 	}

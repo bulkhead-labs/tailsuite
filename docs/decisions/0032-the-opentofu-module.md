@@ -52,6 +52,11 @@ exported project's files are checked and copied the same way.
   (#2) adds `shipped/<version>/`. A `tailsuite.tf` that matches none,
   an edited one included, isn't shipped.
 
+  **Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** the release adds only
+  the tag it builds, so a pull request that changes the module commits the
+  released one, `shipped/<tag>/`, with its lock file. The module also takes
+  `routes`, and one that would ignore them is refused beside them.
+
 ### The allow-list
 
 `tofu.CheckProject` reads `tofu/` by OpenTofu **1.13.1**'s file rules

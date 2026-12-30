@@ -103,6 +103,11 @@ and macOS stays with #13.
   `internal/tofu/shipped/<tag>/` on release tags only (snapshots embed
   `current/` only); `TAILSUITE_REQUIRE_AGENT=1 go test ./...`;
   `scripts/build-helper.sh` builds the helper at `.tmp/tailsuite-release`.
+
+  **Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** snapshots also embed the
+  released modules that are committed. A change to `current/` commits the one
+  before it.
+
 - **Builds:** `cmd/tailsuite` for linux and darwin on amd64 and arm64,
   `CGO_ENABLED=0`, `GOAMD64=v1`, `GOARM64=v8.0`, `-trimpath`, stripped.
 - **Archives:** `tailsuite_<version>_<os>_<arch>.tar.gz` containing

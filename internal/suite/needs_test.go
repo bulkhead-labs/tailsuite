@@ -383,7 +383,7 @@ func TestAnUnreadRuleIsRefusedWhereItCouldMatch(t *testing.T) {
 		t.Errorf("a role bob doesn't have: %q", n.Refused)
 	}
 
-	// A name in via. Both engines leave such a rule out for its routing, which
+	// A name in via. Both engines leave such a rule out for its via, which
 	// is then the only reason given, so the planner is asked alone here too.
 	for via, unclear := range map[string]bool{"tag:prod": false, "tag:prod ": true} {
 		lab := nameLab()

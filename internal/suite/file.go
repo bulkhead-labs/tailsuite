@@ -74,15 +74,27 @@ type Test struct {
 	// which Build fills in.
 	Protocols []string `json:"protocols,omitempty"`
 
-	// Unread is why nobody can say what a policy test asserts, or "". Build makes
-	// it UNKNOWN.
-	Unread string `json:"-"`
+	// Unread is why nobody can say what a policy test asserts, if nobody can.
+	// Build makes it UNKNOWN.
+	Unread Unread `json:"-"`
 
 	// Ports and Policy are the baseline pack's alone (0053): a list of ports,
 	// each pair and port a path, or a check that reads the policy file.
 	Ports  []int  `json:"ports,omitempty"`
 	Policy string `json:"policy,omitempty"`
 }
+
+// Unread is why a test of the policy's own can't be read: a cause code, and the
+// same in words. The zero value is a test that can.
+type Unread struct{ Cause, Why string }
+
+// Why a test of the policy's own can't be read, as a cause code.
+const (
+	// CauseTwoSpellings: it gives one field in both its spellings (0063).
+	CauseTwoSpellings = "two-spellings"
+	// CauseIncomplete: it leaves out what it would take to try it (0065).
+	CauseIncomplete = "incomplete"
+)
 
 type fileDoc struct {
 	Version int        `yaml:"version"`

@@ -115,7 +115,8 @@ func TestPolicyTestsWithANull(t *testing.T) {
 	if want := []string{
 		"policy tests[0]: alice@example.com → nobody named, in its accept",
 		"policy tests[0]: alice@example.com → nobody named, in its deny",
-		"policy tests[2]: nobody named → nobody named, in its accept",
+		"policy tests[1]: alice@example.com → nobody named",
+		"policy tests[2]: nobody named → nobody named",
 	}; !slices.Equal(names, want) {
 		t.Fatalf("%q, want %q", names, want)
 	}
@@ -124,9 +125,85 @@ func TestPolicyTestsWithANull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, pt := range planned {
-		if pt.Unknown == "" || len(pt.Pairs) > 0 {
-			t.Errorf("%s: %+v", pt.Name, pt)
+	for i, pt := range planned {
+		why := []string{"its accept is null", "its deny is null", "it has no accept or deny", "it's null"}[i]
+		if !strings.Contains(pt.Unknown, why) || pt.Cause != CauseIncomplete || len(pt.Pairs) > 0 {
+			t.Errorf("%s: %+v, want %q", pt.Name, pt, why)
+		}
+	}
+}
+
+// Nothing in the policy's tests and sshTests vanishes, becomes another test or
+// stops the suite for being null, empty or given twice (0065).
+func TestSSHTestsNullsAndTwins(t *testing.T) {
+	p, low := startup(t)
+	caps := headscale.New(headscale.Config{}).Capabilities()
+	const (
+		plain      = `"src": "alice@example.com", "dst": ["tag:prod"], `
+		ssh        = "policy sshTests[0]: alice@example.com → tag:prod as "
+		incomplete = " | incomplete"
+		unresolved = " | unresolved"
+		runs       = " | " // no cause: it can be planned
+	)
+	for src, want := range map[string][]string{
+		// The control: each login in each list is a test of its own.
+		`"sshTests": [{` + plain + `"accept": ["root"], "check": ["ops"], "deny": ["deploy"]}]`: {ssh + "root" + runs, ssh + "ops" + runs, ssh + "deploy" + runs},
+		// Nothing at all.
+		`"sshTests": [null]`: {"policy sshTests[0]: nobody named → nobody named as nobody named" + incomplete},
+		`"sshTests": [{}]`:   {"policy sshTests[0]: nobody named → nobody named as nobody named" + incomplete},
+		`"sshTests": [{"src": "alice@example.com", "accept": ["root"]}]`:                       {"policy sshTests[0]: alice@example.com → nobody named as nobody named" + incomplete},
+		`"sshTests": [{"src": "alice@example.com", "dst": null, "accept": ["root"]}]`:          {"policy sshTests[0]: alice@example.com → nobody named as nobody named" + incomplete},
+		`"sshTests": [{"src": "alice@example.com", "dst": [], "accept": ["root"]}]`:            {"policy sshTests[0]: alice@example.com → nobody named as nobody named" + incomplete},
+		`"sshTests": [{` + plain + `"accept": [], "deny": []}]`:                                {"policy sshTests[0]: alice@example.com → nobody named as nobody named" + incomplete},
+		`"sshTests": [{"src": "alice@example.com", "dst": ["tag:prod"]}]`:                      {"policy sshTests[0]: alice@example.com → nobody named as nobody named" + incomplete},
+		`"sshTests": [{"dst": ["tag:prod"], "accept": ["root"]}]`:                              {"policy sshTests[0]: nobody named → tag:prod as root" + unresolved},
+		`"sshTests": [{"src": null, "dst": ["tag:prod"], "accept": ["root"]}]`:                 {"policy sshTests[0]: nobody named → tag:prod as root" + unresolved},
+		`"sshTests": [{"src": "alice@example.com", "dst": [null, "tag:prod"], "deny": ["x"]}]`: {"policy sshTests[0]: alice@example.com → nobody named as x" + unresolved, ssh + "x" + runs},
+		// A null or empty login was a test of plain TCP 22.
+		`"sshTests": [{` + plain + `"accept": [null]}]`:                       {ssh + "nobody named, in its accept" + incomplete},
+		`"sshTests": [{` + plain + `"deny": ["root", ""]}]`:                   {ssh + "root" + runs, ssh + "nobody named, in its deny" + incomplete},
+		`"sshTests": [{` + plain + `"check": [" "]}]`:                         {ssh + "nobody named, in its check" + incomplete},
+		`"sshTests": [{` + plain + `"accept": null, "deny": ["root"]}]`:       {ssh + "nobody named, in its accept" + incomplete, ssh + "root" + runs},
+		`"sshTests": [{` + plain + `"accept": [null], "deny": [null, null]}]`: {ssh + "nobody named, in its accept" + incomplete, ssh + "nobody named, in its deny" + incomplete},
+		// Twins, which took one name twice.
+		`"sshTests": [{` + plain + `"deny": ["root", "root"]}]`:                                                        {ssh + "root" + runs},
+		`"sshTests": [{` + plain + `"accept": ["root", "ops"], "deny": ["root"]}]`:                                     {ssh + "root, in its accept" + runs, ssh + "ops" + runs, ssh + "root, in its deny" + runs},
+		`"sshTests": [{"src": "alice@example.com", "dst": ["tag:prod", "tag:prod"], "deny": ["root"]}]`:                {ssh + "root" + runs},
+		`"sshTests": [{` + plain + `"accept": ["root", "root, in its accept"], "deny": ["root"]}]`:                     {ssh + "root, in its accept" + runs, ssh + "root, in its accept (2)" + runs, ssh + "root, in its deny" + runs},
+		`"tests": [{"src": "alice@example.com", "accept": ["tag:prod:80", "tag:prod:80"]}]`:                            {"policy tests[0]: alice@example.com → tag:prod:80" + runs},
+		`"tests": [{"src": "alice@example.com", "accept": ["tag:prod:80"], "deny": ["tag:prod:80", "tag:prod:9000"]}]`: {"policy tests[0]: alice@example.com → tag:prod:80, in its accept" + runs, "policy tests[0]: alice@example.com → tag:prod:80, in its deny" + runs, "policy tests[0]: alice@example.com → tag:prod:9000" + runs},
+		`"tests": [{"src": "alice@example.com", "accept": [null, null]}]`:                                              {"policy tests[0]: alice@example.com → nobody named, in its accept" + unresolved},
+		`"tests": [{}, {"src": "alice@example.com"}]`:                                                                  {"policy tests[0]: nobody named → nobody named" + incomplete, "policy tests[1]: alice@example.com → nobody named" + incomplete},
+		`"tests": [null]`: {"policy tests[0]: nobody named → nobody named" + incomplete},
+		`"tests": [{"src": "alice@example.com", "accept": null, "deny": ["tag:prod:80"]}]`:                                            {"policy tests[0]: alice@example.com → nobody named, in its accept" + incomplete, "policy tests[0]: alice@example.com → tag:prod:80" + runs},
+		`"tests": [{"src": "alice@example.com", "deny": []}]`:                                                                         {"policy tests[0]: alice@example.com → nobody named" + incomplete},
+		`"tests": [{"src": "alice@example.com", "accept": ["tag:prod:80"]}, {"src": "alice@example.com", "accept": ["tag:prod:80"]}]`: {"policy tests[0]: alice@example.com → tag:prod:80" + runs, "policy tests[1]: alice@example.com → tag:prod:80" + runs},
+	} {
+		f, err := policy.Parse([]byte("{" + src + "}"))
+		if err != nil {
+			t.Fatalf("%v\n%s", err, src)
+		}
+		planned, err := Build(p, PolicyTests(f), caps, low)
+		if err != nil {
+			t.Errorf("%s stops the suite: %v", src, err)
+			continue
+		}
+		var got []string
+		for _, pt := range planned {
+			got = append(got, pt.Name+" | "+pt.Cause)
+			if (pt.Unknown != "") != (pt.Cause != "") || pt.Unknown != "" && len(pt.Pairs) > 0 {
+				t.Errorf("%s: %s: unknown %q, with %d pairs", src, pt.Name, pt.Unknown, len(pt.Pairs))
+			}
+			if pt.SSH == "" && strings.Contains(pt.Name, "sshTests") && pt.Unknown == "" {
+				t.Errorf("%s: %s is a test of port 22 alone", src, pt.Name)
+			}
+			section, entry, _ := strings.Cut(strings.TrimPrefix(pt.Where, "/"), "/")
+			if !strings.Contains(pt.Name, section+"["+entry[:1]+"]") {
+				t.Errorf("%s: %s is at %s", src, pt.Name, pt.Where)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s:\n%s\nwant\n%s", src, strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
 	}
 }

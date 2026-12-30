@@ -303,6 +303,11 @@ export const CAUSE = {
     text: (row) => capFirst(stop(row.detail)) + ".",
     prove: () => "Leave one of the two out of the policy's test, then run the tests again.",
   },
+  incomplete: {
+    title: () => "The policy's test doesn't say enough to try it",
+    text: (row) => capFirst(stop(row.detail)) + ".",
+    prove: () => "Write what the policy's test leaves out, or remove the test, then run the tests again.",
+  },
   "no-port": {
     title: () => "The port can't be probed",
     text: () => "A test needs one port number to send traffic to.",

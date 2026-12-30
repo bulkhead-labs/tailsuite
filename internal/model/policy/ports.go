@@ -127,25 +127,29 @@ func takesPorts(protocol string) bool {
 }
 
 // UnreadableForm is a rule's action, protocol or port that isn't in a form
-// Tailscale's docs give (decisions 0055 and 0063).
+// Tailscale's docs give (decisions 0055 and 0063), or a form in an ssh rule that
+// 0065's table of refusals has.
 type UnreadableForm struct {
 	// Pointer is where it is, in the file's own spelling.
 	Pointer string
 	// Reason says what's there and what the docs give instead.
 	Reason string
+	// SSH says it's in an ssh rule.
+	SSH bool
 }
 
-// UnreadableForms lists them for every grant and ACL. An engine may take one
-// all the same, and then a lab would answer for a policy Tailscale may read
-// another way, or not at all.
+// UnreadableForms lists them for every grant, ACL and ssh rule. An engine may
+// take one all the same, and then a lab would answer for a policy Tailscale may
+// read another way, or not at all.
 func (f *File) UnreadableForms() []UnreadableForm {
 	var out []UnreadableForm
+	ssh := false
 	add := func(canonical, reason string) {
 		own, ok := f.FilePointer(canonical)
 		if !ok {
 			own = canonical
 		}
-		out = append(out, UnreadableForm{Pointer: own, Reason: reason})
+		out = append(out, UnreadableForm{Pointer: own, Reason: reason, SSH: ssh})
 	}
 	const null = " is null, which the docs give no meaning; write a value, or leave it out"
 	for i, g := range f.Policy.Grants {
@@ -212,6 +216,8 @@ func (f *File) UnreadableForms() []UnreadableForm {
 			}
 		}
 	}
+	ssh = true
+	f.unreadableSSH(add)
 	return out
 }
 

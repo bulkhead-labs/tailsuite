@@ -300,7 +300,14 @@ records are [0015](decisions/0015-test-file-labels-profiles.md),
 
 - One of the policy's own tests with a field in both its spellings, `src` and
   `user` or `accept` and `allow`, is UNKNOWN
-  ([0063](decisions/0063-unreadable-is-never-nobody.md)).
+  ([0063](decisions/0063-unreadable-is-never-nobody.md)). So is one that asserts
+  nothing, or has an empty login. One given twice in a list is one test
+  ([0065](decisions/0065-ssh-rules-change-only-logins.md)).
+
+- **An `ssh` rule that doesn't refuse the run changes only logins.** One an engine's
+  copy leaves out, or changes, refuses no plain test, matrix cell or baseline
+  check. The forms that refuse the run are in 0065's
+  [table of refusals](decisions/0065-ssh-rules-change-only-logins.md#rules-that-refuse-the-run).
 
 - Every deny gets a positive control, over its own protocol.
 
@@ -963,6 +970,9 @@ Not built yet ([#169](https://github.com/bulkhead-labs/tailsuite/issues/169), [M
 ### SSH logins
 
 Not built yet ([#59](https://github.com/bulkhead-labs/tailsuite/issues/59), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
+Until then every login is REFUSED, and an `ssh` rule that doesn't refuse the run
+changes nothing else
+([0065](decisions/0065-ssh-rules-change-only-logins.md)).
 
 ### Subnet routers
 

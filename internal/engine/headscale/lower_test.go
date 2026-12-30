@@ -2,12 +2,14 @@ package headscale
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/portforms"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/sshforms"
 	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 )
@@ -406,7 +408,7 @@ func TestLowerKeepsRulesThatOnlyCoverTheMarker(t *testing.T) {
 }
 
 func TestLowerEmptyPostureListsAreExact(t *testing.T) {
-	l := lower(t, `{"defaultSrcPosture": [], "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": []}], "ssh": [{"action": "accept", "src": ["tag:a"], "dst": ["tag:b"], "users": ["root"], "srcPosture": []}]}`)
+	l := lower(t, `{"defaultSrcPosture": [], "tagOwners": {"tag:a": [], "tag:b": []}, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": []}], "ssh": [{"action": "accept", "src": ["tag:a"], "dst": ["tag:b"], "users": ["root"], "srcPosture": []}]}`)
 	if l.Refused() || len(l.Changes) != 0 || len(l.Rewrites) != 3 {
 		t.Fatalf("refused %v changes %+v rewrites %+v", l.Err(), l.Changes, l.Rewrites)
 	}
@@ -593,6 +595,50 @@ func TestLowerNodeAttrsWithNoTarget(t *testing.T) {
 	for at, want := range map[string][]string{"/nodeAttrs/0": {"*"}, "/nodeAttrs/1": {"*"}, "/nodeAttrs/2": {}, "/nodeAttrs/3": {"tag:prod"}} {
 		if c, ok := ch[at]; !ok || !slices.Equal(c.Targets, want) {
 			t.Errorf("%s: %+v, want the targets %v", at, c, want)
+		}
+	}
+}
+
+// An ssh rule refuses the run only for a form in 0065's table of refusals. The
+// copy leaves out any other that headscale may not take, and says so.
+func TestLowerSSHForms(t *testing.T) {
+	plain := lower(t, string(sshforms.Policy()), sshforms.Users()...)
+	for _, c := range sshforms.Forms() {
+		t.Run(c.Name, func(t *testing.T) {
+			l := lower(t, string(sshforms.Policy(c.Rule)), sshforms.Users()...)
+			if l.Refused() != c.Refused() {
+				t.Fatalf("%s: refused: %v", c.Rule, l.Err())
+			}
+			if c.Refused() {
+				if r := l.Refusals[0]; r.Capability != engine.SSH || r.Pointer != strings.TrimSuffix("/ssh/0"+c.At, "/") || !strings.Contains(r.Reason, c.Why) {
+					t.Errorf("%s: %+v, want %s at %s", c.Rule, r, c.Why, c.At)
+				}
+				return
+			}
+			p := typed(t, l.Policy)
+			got, left := changes(l)["/ssh/0"]
+			// Nobody a rule names may be in the lab, which is exact.
+			gone := slices.ContainsFunc(l.Rewrites, func(r engine.Rewrite) bool { return r.Pointer == "/ssh/0" && r.Now == "(removed)" })
+			if got.Capability != c.Headscale || left && got.Kind != engine.Removed || (len(p.SSH) == 0) != (left || gone) {
+				t.Errorf("%s: change %+v, want %q; the copy has %+v", c.Rule, got, c.Headscale, p.SSH)
+			}
+			// Nothing else in the copy depends on it.
+			p.SSH = nil
+			if want := typed(t, plain.Policy); !reflect.DeepEqual(p, want) {
+				t.Errorf("%s: the rest of the copy is %+v, not %+v", c.Rule, p, want)
+			}
+		})
+	}
+}
+
+// headscale takes a user as an ssh rule's destination only when it's a source
+// too. The reason a copy gives says no more than that: with no source there's
+// none to be spelled differently from.
+func TestLowerSSHUserWhoIsNoSource(t *testing.T) {
+	for _, src := range []string{`["Alice@example.com"]`, `[]`} {
+		l := lower(t, string(sshforms.Policy(`{"action": "accept", "src": `+src+`, "dst": ["alice@example.com"], "users": ["root"]}`)), sshforms.Users()...)
+		if got := changes(l)["/ssh/0"]; !strings.Contains(got.Reason, `"alice@example.com" isn't written among its sources`) {
+			t.Errorf("%s: %+v", src, got)
 		}
 	}
 }

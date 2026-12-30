@@ -89,9 +89,14 @@ func Lower(t model.Tailnet) (engine.Lowering, error) {
 	}
 	// An ACL's action, a protocol or a port the docs give no form for refuses
 	// the run, whatever the engine makes of it: a lab would answer for a policy
-	// Tailscale may read another way, or not at all (0055, 0063).
+	// Tailscale may read another way, or not at all (0055, 0063). So does an ssh
+	// rule with a form in 0065's table of refusals.
 	for _, u := range l.f.UnreadableForms() {
-		l.refuse(engine.GrantsACLs, u.Pointer, u.Reason)
+		c := engine.GrantsACLs
+		if u.SSH {
+			c = engine.SSH
+		}
+		l.refuse(c, u.Pointer, u.Reason)
 	}
 	switch {
 	case len(l.p.DefaultSrcPosture) > 0:
@@ -256,6 +261,13 @@ func (l *lowerer) rule(section string, i int) ruleOutcome {
 		return ruleDropped
 	}
 
+	// An ssh rule that refuses the run already has, in Lower. No other does (0065).
+	if section == "ssh" {
+		if c, why := l.sshLeftOut(base, l.p.SSH[i]); why != "" {
+			return drop(c, why)
+		}
+	}
+
 	// Whole-rule removals and hard cases first: then nothing else in the
 	// rule matters.
 	for _, rl := range lists {
@@ -279,23 +291,6 @@ func (l *lowerer) rule(section string, i int) ruleOutcome {
 			case roleAutogroups[name] != "":
 				l.refuse(engine.RoleAutogroups, l.elemPtr(base, rl.field, rl.values, v), "it names "+name+", and API-only tailnets have no human users")
 				return ruleKept
-			}
-		}
-	}
-
-	// SSH rules Tailscale can't accept once users are tags.
-	if section == "ssh" {
-		r := l.p.SSH[i]
-		if strings.EqualFold(r.Action, "check") || r.CheckPeriod != "" {
-			change(engine.Removed, engine.SSHCheck, base, "Tailscale refuses check mode from a tagged source")
-			l.remove(base, "Tailscale refuses check mode from a tagged source")
-			return ruleDropped
-		}
-		for _, u := range r.Users {
-			if isLocalpartLogin(u) {
-				change(engine.Removed, engine.SSHLocalpart, base, "a tagged device has no login (localpart:"+u+")")
-				l.remove(base, "a tagged device has no login")
-				return ruleDropped
 			}
 		}
 	}
@@ -371,10 +366,6 @@ func (l *lowerer) rule(section string, i int) ruleOutcome {
 		}
 	}
 	return ruleKept
-}
-
-func isLocalpartLogin(u string) bool {
-	return strings.HasPrefix(u, "localpart:") || strings.Contains(u, "localpart:") || strings.Contains(u, "@")
 }
 
 // elemPtr is the file pointer of one value in a list, by its value.
@@ -453,10 +444,11 @@ func (l *lowerer) groupReason(name string) string {
 }
 
 // checkGroups refuses nested or unresolvable groups and user references
-// inside application payloads, which the rewrite can't see into.
+// inside application payloads, which the rewrite can't see into. An ssh rule
+// that names an undefined group is left out instead.
 func (l *lowerer) checkGroups() {
 	for _, r := range l.f.References() {
-		if r.Role == "defines" || r.Role == "member" || r.Role == "test-src" || l.underTests(r.Pointer) {
+		if r.Role == "defines" || r.Role == "member" || r.Role == "test-src" || l.underTests(r.Pointer) || l.underSSH(r.Pointer) {
 			continue
 		}
 		switch r.Kind {
@@ -484,6 +476,9 @@ func (l *lowerer) underTests(ptr string) bool {
 	lower := strings.ToLower(ptr)
 	return strings.HasPrefix(lower, "/tests") || strings.HasPrefix(lower, "/sshtests")
 }
+
+// underSSH says whether a place in the file is in an ssh rule.
+func (l *lowerer) underSSH(ptr string) bool { return strings.HasPrefix(ptr, l.ptr("/ssh")+"/") }
 
 func (l *lowerer) expandGroup(name string) ([]string, bool) {
 	if tags, ok := l.groupCache[name]; ok {
@@ -542,10 +537,11 @@ func (l *lowerer) srcPosture(base string, n int, change func(engine.ChangeKind, 
 
 // markerSource refuses a policy with a rule whose source is exactly the
 // readiness marker's address, bare or /32, or a host for it: the wait
-// couldn't tell that rule from the marker.
+// couldn't tell that rule from the marker. An ssh rule is no matter: the wait
+// reads what the network rules let through.
 func (l *lowerer) markerSource() {
 	for _, r := range l.f.References() {
-		if r.Role == "src" && engine.IsMarkerSource(r.Value, l.p.Hosts) {
+		if r.Role == "src" && !l.underSSH(r.Pointer) && engine.IsMarkerSource(r.Value, l.p.Hosts) {
 			l.refuse("", r.Pointer, "the rule's source is "+r.Value+", tailsuite's readiness marker's address; the lab couldn't tell the rule from the marker")
 		}
 	}
@@ -683,11 +679,14 @@ func (l *lowerer) tagOwners() {
 	}
 }
 
-// policyTags are all tags named in the policy.
+// policyTags are the tags the policy names, but for those in its tests and ssh
+// rules. The copy has no tests, and only ssh rules whose tags the policy defines
+// itself. A tag defined for one that's left out could be a name Tailscale
+// doesn't take, and then it would refuse the whole copy.
 func (l *lowerer) policyTags() []string {
 	var out []string
 	for _, r := range l.f.References() {
-		if r.Kind == policy.Tag {
+		if r.Kind == policy.Tag && !l.underTests(r.Pointer) && !l.underSSH(r.Pointer) {
 			out = append(out, r.Value)
 		}
 	}

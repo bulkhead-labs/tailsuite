@@ -263,7 +263,8 @@ All on a real headscale 0.29.6 lab with the `startup` template, on
   here.
 - **A left-out SSH rule makes blocked TCP cells between its devices
   REFUSED**, though it could never allow TCP on that port. Tests have the
-  same over-approximation (0026).
+  same over-approximation (0026). **Amended by [0065](0065-ssh-rules-change-only-logins.md):**
+  neither does. A left-out `ssh` rule refuses only logins.
 - **Runs take longer**: three seconds for each round of 64 dropped probes.
 - **A page run whose tests end after 8½ minutes gets a shorter matrix.**
   After 13½ minutes it gets none: no cell is proven.

@@ -131,6 +131,46 @@ func TestPolicyTestsWithANull(t *testing.T) {
 	}
 }
 
+// A policy test with a field in both its spellings is UNKNOWN, as an ACL with
+// both is: nobody says which one counts (0063). The rest of it still runs.
+func TestPolicyTestsWithBothSpellings(t *testing.T) {
+	p, low := startup(t)
+	const from, allowed = "its source as both src and user", "its allowed destinations as both accept and allow"
+	// What each test it makes says, and "" for one that runs.
+	for src, want := range map[string][]string{
+		`{"src": "alice@example.com", "user": "bob@example.com", "accept": ["tag:prod:80"], "deny": ["tag:db:5432"]}`:   {from, from},
+		`{"src": "alice@example.com", "user": "alice@example.com", "deny": ["tag:db:5432"]}`:                            {from},
+		`{"src": "alice@example.com", "user": null, "deny": ["tag:db:5432"]}`:                                           {from},
+		`{"src": "", "user": "alice@example.com", "deny": ["tag:db:5432"]}`:                                             {from},
+		`{"src": "alice@example.com", "accept": ["tag:prod:80"], "allow": ["tag:prod:443"], "deny": ["tag:db:5432"]}`:   {allowed, allowed, ""},
+		`{"src": "alice@example.com", "accept": [], "allow": ["tag:prod:80"]}`:                                          {allowed},
+		`{"src": "alice@example.com", "user": "bob@example.com", "accept": ["tag:prod:80"], "allow": ["tag:prod:443"]}`: {from, from},
+		`{"user": "alice@example.com", "allow": ["tag:prod:80"], "deny": ["tag:db:5432"]}`:                              {"", ""},
+	} {
+		f, err := policy.Parse([]byte(`{"tests": [` + src + `]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		planned, err := Build(p, PolicyTests(f), headscale.New(headscale.Config{}).Capabilities(), low)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(planned) != len(want) {
+			t.Errorf("%s: %d tests, want %d", src, len(planned), len(want))
+			continue
+		}
+		for i, why := range want {
+			pt, cause := planned[i], ""
+			if why != "" {
+				cause = "two-spellings"
+			}
+			if pt.Cause != cause || !strings.Contains(pt.Unknown, why) || (pt.Unknown == "") != (why == "") || (len(pt.Pairs) == 0) != (why != "") {
+				t.Errorf("%s: test %d is %q, %q, with %d pairs; want %q", src, i, pt.Cause, pt.Unknown, len(pt.Pairs), why)
+			}
+		}
+	}
+}
+
 func TestResolve(t *testing.T) {
 	p, _ := startup(t)
 	r := NewResolver(p.Tailnet)

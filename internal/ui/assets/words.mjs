@@ -298,6 +298,11 @@ export const CAUSE = {
       return `Add a device for ${id} to lab.yaml, or fix the test's ${side}.`;
     },
   },
+  "two-spellings": {
+    title: () => "The policy's test gives one field twice",
+    text: (row) => capFirst(stop(row.detail)) + ".",
+    prove: () => "Leave one of the two out of the policy's test, then run the tests again.",
+  },
   "no-port": {
     title: () => "The port can't be probed",
     text: () => "A test needs one port number to send traffic to.",

@@ -67,7 +67,9 @@ hides what that one opens nor adds to it.
   (0025) however the name is written, since headscale trims it.
 - **The policy's own `tests`**: a port is read only as the docs write one, and
   brackets only around an IPv6 address. A `null` for a test, or where its
-  destinations belong, makes it UNKNOWN; it was left out without a word.
+  destinations belong, makes it UNKNOWN; it was left out without a word. So does
+  a field in both its spellings, `src` and `user` or `accept` and `allow`, for
+  what that field is about: nobody says which one counts.
 - **A `null` for a grant's `via`** is none. It's the one `null` the docs give a
   meaning: leave `via` out, "or set it to `[]` or `null`" ([grants][4]).
 

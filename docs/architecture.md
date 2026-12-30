@@ -298,6 +298,10 @@ records are [0015](decisions/0015-test-file-labels-profiles.md),
 - The planner computes each test's needs, and turns a missing capability into
   REFUSED or UNKNOWN before anything runs.
 
+- One of the policy's own tests with a field in both its spellings, `src` and
+  `user` or `accept` and `allow`, is UNKNOWN
+  ([0063](decisions/0063-unreadable-is-never-nobody.md)).
+
 - Every deny gets a positive control, over its own protocol.
 
 - **One Go test holds every part of the policy to "never nobody"**

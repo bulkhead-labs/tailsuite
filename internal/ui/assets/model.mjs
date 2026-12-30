@@ -4,7 +4,7 @@
 // skipped, waiting); nothing unproven ever becomes held (0001).
 import {
   CAUSE, refusedCause, MEANING, PING_RULE, protocols, onWords, isPing, isPingPort, verb, up, unique, andList, stop, capFirst, lowFirst,
-  orList, ruleAt, portLabel, untested, sideSelector,
+  orList, ruleAt, sshRuleAt, portLabel, untested, sideSelector, isLogin, isSSH, tail,
 } from "./words.mjs";
 
 const VERDICT = { PASS: "held", FAIL: "failed", UNKNOWN: "untested", REFUSED: "untested" };
@@ -84,14 +84,16 @@ export function verdictWords(row) {
 }
 
 export function sentence(row) {
-  return `${row.from} should ${row.deny ? "not " : ""}${row.verb} ${row.to}${row.on && ` on ${row.on}`}`;
+  return `${row.from} should ${row.deny ? "not " : ""}${row.verb} ${row.to}${row.tail}`;
 }
 
 // opensOf is what the view reads each rule as opening on t's port, from one
 // device to another, for any protocol t names. Go reads the policy
 // (policy.Ports); the page only compares numbers and names. A ping has no
-// port, and whatever a rule opens lets one through (0049).
+// port, and whatever a rule opens lets one through (0049). None is named for a
+// login: it's an ssh rule that lets one in, and the view has none yet (#174).
 function opensOf(view, from, to, t) {
+  if (isLogin(t)) return [];
   const read = (view.reads || []).find((r) => r.from === from && r.to === to);
   const opens = (read && read.opens) || [];
   if (isPing(t)) return opens;
@@ -186,6 +188,13 @@ function didWords(row, protos, got, how = "") {
   return `${row.from} ${got ? "connected" : "couldn't connect"} to ${row.to}${how} on ${onWords({ port: row.port, protocols: protos })}`;
 }
 
+// ownWord is what shows that an SSH server was running when its device's filter
+// lets no other device in: nobody was answered (Control.SSHServer).
+export const ownWord = (to) =>
+  `${to}'s filter lets no other device of this lab in on TCP 22, so all that shows its SSH server was running is its own Tailscale client's word.`;
+
+const byOwnWord = (h) => !!(h.control && h.control.sshServer);
+
 // upWords says who the target answered while it blocked the test's source.
 // A control stands for its own protocol only, so two protocols whose
 // controls differ are both named.
@@ -202,6 +211,33 @@ function upWords(row, halves) {
 }
 
 const isUp = (h) => !!(h.control && h.control.alive);
+
+// blockText is why a block is real: what showed that the target was up, for each
+// half.
+function blockText(row, halves) {
+  const [asked, shown] = [halves.filter(byOwnWord), halves.filter((h) => !byOwnWord(h))];
+  const on = asked.length && shown.length ? ` on ${andList(shown.map((h) => up(h.protocol)))}` : "";
+  return (shown.length ? ` ${row.to} was up${on} (${upWords(row, shown)}), so the block is real.` : "")
+    + (asked.length ? ` ${ownWord(row.to)}` : "");
+}
+
+// loginText is what came of a login that held or failed: which of the policy's
+// two rules stopped it, and what shows that it was the policy.
+function loginText(row, pair) {
+  const h = (pair.halves || [])[0] || {};
+  const did = (got) => `${row.from} ${got ? "logged in" : "couldn't log in"} to ${row.to}${row.tail}.`;
+  if (h.saw === "reached") {
+    return did(true) + (row.deny ? " The page doesn't list the policy's ssh rules yet, so it can't say which one lets it in." : "");
+  }
+  if (h.stoppedAt === "ssh") {
+    return `${did(false)} It was refused at the SSH rule: ${row.to}'s SSH server answered ${row.from}, and turned this login down.`;
+  }
+  if (h.stoppedAt === "network" && isUp(h)) {
+    return `${did(false)} It was refused at the network: nothing from ${row.from} gets through to port 22. `
+      + (byOwnWord(h) ? ownWord(row.to) : `${row.to}'s SSH server was up: it answered ${h.control.from}.`);
+  }
+  return did(false);
+}
 
 // restText is what the halves that didn't decide the row saw, so no
 // protocol the test covers goes unsaid.
@@ -232,6 +268,7 @@ function allowsText(view, row, through) {
 // the protocols that decided it: a deny fails on the one that got through.
 function saysText(view, row, pair) {
   if (!pair) return "";
+  if (isLogin(row.test)) return loginText(row, pair);
   const t = row.test, halves = pair.halves || [];
   const reached = halves.filter((h) => h.saw === "reached");
   const some = (hs) => (hs.length > 0 ? hs.map((h) => h.protocol) : protocols(t));
@@ -242,7 +279,7 @@ function saysText(view, row, pair) {
   if (row.state === "held") {
     const did = didWords(row, some(halves), false);
     if (halves.length === 0 || !halves.every(isUp)) return did + ".";
-    return `${did}. ${row.to} was up (${upWords(row, halves)}), so the block is real.`;
+    return `${did}.${blockText(row, halves)}`;
   }
   if (row.state === "failed" && row.deny) {
     const through = some(reached);
@@ -260,8 +297,9 @@ function saysText(view, row, pair) {
 // a verdict: the row stays untested.
 function partText(row) {
   const seen = ((row.pair && row.pair.halves) || []).filter((h) => h !== row.half && h.saw === "blocked" && isUp(h));
-  return seen.map((h) =>
-    `On ${up(h.protocol)}, ${row.from} was blocked (${row.to} was up: ${upWords(row, [h])}).`).join(" ");
+  return seen.map((h) => (byOwnWord(h)
+    ? `On ${up(h.protocol)}, ${row.from} was blocked. ${ownWord(row.to)}`
+    : `On ${up(h.protocol)}, ${row.from} was blocked (${row.to} was up: ${upWords(row, [h])}).`)).join(" ");
 }
 
 function causeKey(row, code) {
@@ -273,7 +311,8 @@ function causeKey(row, code) {
     return `skipped:${b.flag || ""}:${b.value || ""}:${row.test.skipped || ""}`;
   }
   if (refusedCause(code)) {
-    const r = row.refusal || {};
+    if (!row.refusal) return `${code}:${row.detail || ""}`; // a login no account can have
+    const r = row.refusal;
     const es = row.refusals && row.refusals.length
       ? row.refusals
       : [{ refusal: r, rule: row.rule }];
@@ -282,8 +321,10 @@ function causeKey(row, code) {
     return `${code}:${r.engine || ""}:${reasons.join("|")}`;
   }
   if (code === "no-listener" && row.half) return `no-listener:${row.to}:${row.half.protocol}:${row.port}`;
+  if (code === "no-account") return `no-account:${row.to}:${row.test.ssh}`;
+  if (code === "no-ssh-server") return `no-ssh-server:${row.half ? row.to : row.detail}`;
   if (code === "no-probe") return `no-probe:${row.half.protocol}:${row.half.issue || ""}:${protocols(row.test).join("+")}`;
-  if (row.half) return `${code}:${row.half.protocol}`;
+  if (row.half) return `${code}:${isSSH(row.half) ? "ssh" : row.half.protocol}`;
   if (code === "unproved" || code === "moved" || code === "two-spellings" || code === "incomplete") return `${code}:${row.detail || ""}`;
   return code;
 }
@@ -337,7 +378,7 @@ export function refusalOf(pair, view) {
     const k = (r.rule || "").toLowerCase() + " " + (r.capability || "") + " " + (r.reason || "");
     if (seen.has(k)) continue;
     seen.add(k);
-    refusals.push({ refusal: r, rule: r.rule ? ruleAt(view, r.rule) || null : null });
+    refusals.push({ refusal: r, rule: r.rule ? ruleAt(view, r.rule) || sshRuleAt(r.rule) : null });
   }
   const first = refusals.find((x) => x.rule) || refusals[0] || null;
   return {
@@ -378,7 +419,7 @@ function causeOf(row, view) {
       }
     } else if (t.cause) {
       if (t.cause === "two-spellings" || t.cause === "incomplete" || t.cause === "unresolved" || t.cause === "no-port" || t.cause === "same-device" ||
-          t.cause === "no-listener" || t.cause === "tofu" || t.cause === "unproved") {
+          t.cause === "no-listener" || t.cause === "no-ssh-server" || t.cause === "unclear-name" || t.cause === "tofu" || t.cause === "unproved") {
         code = t.cause;
       }
     } else if (pair && (pair.refusals || []).length) {
@@ -454,7 +495,7 @@ export function rows(view, run) {
         deny: t.expect === "deny",
         word: t.expect === "deny" ? "block" : "allow",
         verb: verb(t),
-        on: onWords(t),
+        tail: tail(t),
         port: t.port,
         protocols: protocols(t),
         state, verdict,
@@ -541,13 +582,14 @@ export function counts(list) {
 
 // policyOnly lists the ports a policy path allows that no test on that
 // pair asks about: a bare port is TCP and UDP, so proving TCP leaves UDP.
-// A rule for ICMP is about pings, which have no port.
+// A rule for ICMP is about pings, which have no port. A login asks about more
+// than the port, so it leaves the port's rule here.
 export function policyOnly(view, list) {
   const out = [];
   for (const path of view.paths || []) {
     const seen = new Set();
     for (const r of list) {
-      if (r.loose || r.from !== path.from || r.to !== path.to) continue;
+      if (r.loose || isLogin(r.test) || r.from !== path.from || r.to !== path.to) continue;
       for (const proto of protocols(r.test)) seen.add(proto + ":" + r.test.port);
     }
     for (const p of untested(path.ports || [], seen)) {

@@ -353,7 +353,9 @@ export function LabMap({ view, rows, policy, sel, hot, onPick }) {
   const pickDevice = (n) => onPick(sel && sel.device === n ? null : { device: n });
   const ghosts = [];
   for (const r of rows || []) {
-    if (r.loose && !ghosts.some((g) => g.testId === r.testId)) ghosts.push(r);
+    // A test can have no pair and still name devices of the lab, as one of a
+    // login nobody can try does. Only an identity that names none is a ghost.
+    if (r.loose && (r.identity || !r.test.cause) && !ghosts.some((g) => g.testId === r.testId)) ghosts.push(r);
   }
   return html`<div class="labmap" ref=${box}>
     <svg viewBox=${`${x0} ${y0} ${vw} ${vh}`} style=${{ maxWidth: Math.round(vw * (down ? 1.3 : 1.45)) + "px" }}

@@ -699,8 +699,8 @@ with sync_playwright() as p:
         return {
             rangeSay, exactSay, aclDenyRules, aclAllowRules, aclAllow80Rules,
             coversBare, coversRange, coversOutside,
-            zeroOn: zeroRows[0].on, zeroSentence: sentence(zeroRows[0]),
-            zeroTcpOn: zeroTcp.on, zeroChip,
+            zeroOn: zeroRows[0].tail, zeroSentence: sentence(zeroRows[0]),
+            zeroTcpOn: zeroTcp.tail, zeroChip,
             toTitle: toRow.why.title, toText: toRow.why.text, toProve: toRow.why.prove,
             toWho: who, toPick: picked({intent: 't', who}),
             groupCount: gs.length,
@@ -761,7 +761,7 @@ with sync_playwright() as p:
     check("port 0" not in edges["zeroSentence"] and "TCP 0" not in edges["zeroSentence"]
           and "can't be probed" in edges["zeroSentence"], "port 0 sentence = %s" % edges["zeroSentence"])
     check("TCP 0" not in edges["zeroTcpOn"] and "port 0" not in edges["zeroTcpOn"],
-          "port 0 onWords = %s" % edges["zeroTcpOn"])
+          "port 0 tail = %s" % edges["zeroTcpOn"])
     check(edges["zeroChip"] == ["no port"], "port 0 map chip = %s" % edges["zeroChip"])
     check(edges["toWho"] == "tag:db" and edges["toTitle"] == "No device for tag:db in this lab"
           and "nowhere for this traffic to go" in edges["toText"]

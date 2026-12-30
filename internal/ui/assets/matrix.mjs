@@ -7,8 +7,8 @@
 import { h } from "./vendor/preact.mjs";
 import { useEffect, useRef } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
-import { rulesFor, mayAllow, whyFor, refusalOf } from "./model.mjs";
-import { up, ruleSays, protocols, refusedCause } from "./words.mjs";
+import { rulesFor, mayAllow, whyFor, refusalOf, ownWord } from "./model.mjs";
+import { up, ruleSays, protocols, refusedCause, isLogin, isSSH } from "./words.mjs";
 
 const html = htm.bind(h);
 
@@ -71,7 +71,7 @@ export function matrixOf(view, run, older) {
   const cells = Array.isArray(m.cells) ? m.cells : [];
   if (cells.length === 0) {
     out.kind = "empty";
-    out.text = "No path to check: that takes two devices, and a listen: entry in lab.yaml.";
+    out.text = "No path to check: that takes two devices, and a listen: entry or ssh: true in lab.yaml.";
     return out;
   }
 
@@ -193,12 +193,15 @@ export function cellSays(view, cell, rows, older) {
     ? { label: "tailsuite can't say whether these allow it:", rules: may }
     : { label, rules: [] });
   if (state === "open") {
-    traffic = `${from} reached ${to} on ${up(protocol)} ${port}${String(cell.probe) === "http" ? ", over HTTP" : ""}. ${to} answered by its own name.`;
+    // An SSH server gives no name: its address says whose it is.
+    traffic = `${from} reached ${to} on ${up(protocol)} ${port}${String(cell.probe) === "http" ? ", over HTTP" : ""}. ${isSSH(cell)
+      ? "Its Tailscale SSH server answered. Who may log in is for a test to say."
+      : `${to} answered by its own name.`}`;
     rules = covering.length
       ? { label: "Rules that allow it:", rules: covering }
       : none("No rule on the page explains it.");
     const test = (rows || []).find((r) => {
-      if (!r || r.from !== from || r.to !== to || Number(r.port) !== port || !refusedCause(r.causeCode)) return false;
+      if (!r || r.from !== from || r.to !== to || Number(r.port) !== port || !refusedCause(r.causeCode) || isLogin(r.test || {})) return false;
       return (Array.isArray(r.protocols) && r.protocols.length ? r.protocols : protocols(r.test || {})).includes(protocol);
     });
     if (test) {
@@ -211,7 +214,9 @@ export function cellSays(view, cell, rows, older) {
     // The filter was read for this protocol alone: the port can be open over
     // the other.
     let s = `${from} couldn't reach ${to} on ${up(protocol)} ${port}. ${to}'s filter lets nothing from ${from} in on ${up(protocol)} ${port}`;
-    if (ctl && ctl.from === to) {
+    if (ctl && ctl.sshServer) {
+      s += `. ${ownWord(to)}`;
+    } else if (ctl && ctl.from === to) {
       s += `, and ${to} was up: it answered itself. That shows the service was running, not that any device can reach it.`;
     } else if (ctl) {
       s += `, and ${to} was up: it answered ${ctl.from} in ${older ? "that" : "this"} run.`;

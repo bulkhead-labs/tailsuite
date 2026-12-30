@@ -2,8 +2,12 @@ package docker
 
 import (
 	"archive/tar"
+	"context"
 	"errors"
 	"io"
+	"maps"
+	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -88,6 +92,53 @@ func TestCreateOptionsService(t *testing.T) {
 	}
 	if opts.HostConfig.Memory != 256<<20 {
 		t.Errorf("Memory = %d", opts.HostConfig.Memory)
+	}
+}
+
+// A router gets one setting of its own network namespace, and otherwise what
+// every tailnet node gets.
+func TestRouterOptions(t *testing.T) {
+	office, tailnet := sandbox.Network{Name: "lan-office", ID: "net-office"}, sandbox.Network{Name: "tailnet", ID: "net-tailnet"}
+	at := netip.MustParseAddr("10.20.0.254")
+	device := sandbox.NodeSpec{Name: "office-router", Role: sandbox.RoleTailnetNode, Image: image, Networks: []sandbox.Network{tailnet}}
+	router := device
+	router.Forward = true
+	router.Networks = []sandbox.Network{office, tailnet}
+	router.Addrs = map[string]netip.Addr{"lan-office": at}
+	plain, opts := createOptions("0a1b2c3d", device), createOptions("0a1b2c3d", router)
+
+	if !maps.Equal(opts.HostConfig.Sysctls, map[string]string{"net.ipv4.ip_forward": "1"}) || plain.HostConfig.Sysctls != nil {
+		t.Errorf("Sysctls = %v, and %v for a device that isn't a router", opts.HostConfig.Sysctls, plain.HostConfig.Sysctls)
+	}
+	opts.HostConfig.Sysctls = nil
+	if !reflect.DeepEqual(opts.HostConfig, plain.HostConfig) {
+		t.Errorf("a router's container is\n%+v\nand another device's\n%+v", opts.HostConfig, plain.HostConfig)
+	}
+	if ep := opts.NetworkingConfig.EndpointsConfig["net-office"]; ep == nil || ep.IPAMConfig == nil || ep.IPAMConfig.IPv4Address != at {
+		t.Errorf("the router's address on the LAN: %+v", ep)
+	}
+	if ep := endpoint(router, tailnet); ep.IPAMConfig != nil {
+		t.Errorf("an address nobody asked for on the tailnet network: %+v", ep.IPAMConfig)
+	}
+}
+
+// A machine on a LAN gets less than any other node: no device, and none of
+// Docker's own capabilities.
+func TestMachineOptions(t *testing.T) {
+	office := sandbox.Network{Name: "lan-office", ID: "net-office"}
+	at := netip.MustParseAddr("10.20.0.15")
+	opts := createOptions("0a1b2c3d", sandbox.NodeSpec{
+		Name: "printer", Role: sandbox.RoleMachine, Image: image, Networks: []sandbox.Network{office}, Addrs: map[string]netip.Addr{"lan-office": at},
+	})
+	h := opts.HostConfig
+	if len(h.CapAdd) != 0 || !slices.Equal(h.CapDrop, []string{"ALL"}) || len(h.Devices) != 0 || h.Privileged || len(h.Sysctls) != 0 {
+		t.Errorf("CapAdd %q, CapDrop %q, devices %+v, privileged %v, sysctls %v", h.CapAdd, h.CapDrop, h.Devices, h.Privileged, h.Sysctls)
+	}
+	if ep := opts.NetworkingConfig.EndpointsConfig["net-office"]; ep == nil || ep.IPAMConfig == nil || ep.IPAMConfig.IPv4Address != at {
+		t.Errorf("the machine's address: %+v", ep)
+	}
+	if opts.Config.Labels[sandbox.LabelRole] != "machine" {
+		t.Errorf("labels = %v", opts.Config.Labels)
 	}
 }
 
@@ -271,5 +322,28 @@ func TestNetworkCreateOptions(t *testing.T) {
 	old := networkCreateOptions(sandbox.NetworkSpec{Name: "lan"}, labLabels, false)
 	if !old.Internal || len(old.Options) != 0 {
 		t.Errorf("older engine network options = %+v, want internal with no unsupported option", old)
+	}
+}
+
+// A LAN's network is the same on every Docker version, and leaves the host no
+// address in its range.
+func TestLANNetworkOptions(t *testing.T) {
+	r, spare := netip.MustParsePrefix("10.20.0.0/24"), netip.MustParseAddr("10.20.0.253")
+	for _, isolated := range []bool{false, true} {
+		o := networkCreateOptions(sandbox.NetworkSpec{Name: "lan-office", Range: r, Spare: spare}, labels("0a1b2c3d", "lan-office", ""), isolated)
+		if !o.Internal || o.Driver != "bridge" || !maps.Equal(o.Options, map[string]string{networkInhibitIPv4: "true"}) {
+			t.Errorf("isolated %v: %+v", isolated, o)
+		}
+		if o.IPAM == nil || len(o.IPAM.Config) != 1 || o.IPAM.Config[0].Subnet != r || o.IPAM.Config[0].Gateway != spare {
+			t.Errorf("isolated %v: addresses %+v", isolated, o.IPAM)
+		}
+	}
+	if o := networkCreateOptions(sandbox.NetworkSpec{Name: "tailnet"}, nil, true); o.IPAM != nil {
+		t.Errorf("a network without a range asks for one: %+v", o.IPAM)
+	}
+	// Podman puts the host on every network, so it gets no LAN.
+	s := &Sandbox{podman: true}
+	if _, err := s.CreateNetwork(context.Background(), sandbox.NetworkSpec{Name: "lan-office", Range: r, Spare: spare}); !errors.Is(err, errPodmanLAN) {
+		t.Errorf("a LAN on Podman: %v", err)
 	}
 }

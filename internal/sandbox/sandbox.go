@@ -18,6 +18,7 @@ import (
 	"net/netip"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -86,6 +87,16 @@ type NetworkSpec struct {
 	// caller warns where a lab starts (#54, decision 0042). Only the
 	// Tailscale engine needs Internet, to reach Tailscale's control plane.
 	Internet bool
+
+	// Range makes it a LAN with these IPv4 addresses, the real ones of the
+	// network it stands for (decision 0068). It's internal, and on every Docker
+	// version the host has no address and no route in it. Every node on it needs
+	// an address in NodeSpec.Addrs.
+	Range netip.Prefix
+
+	// Spare is an address in Range that no node will have. Docker keeps one
+	// back for a gateway, and takes the first unless it's told which.
+	Spare netip.Addr
 }
 
 // A Network is one the sandbox created.
@@ -105,6 +116,10 @@ const (
 	// RoleService is a lab machine that isn't on the tailnet, such as the
 	// control plane or a DERP server. It gets no TUN device.
 	RoleService Role = "service"
+
+	// RoleMachine is a machine on a LAN behind a subnet router. It gets no TUN
+	// device, and none of the capabilities Docker gives by default.
+	RoleMachine Role = "machine"
 )
 
 // NodeSpec describes one node.
@@ -121,6 +136,15 @@ type NodeSpec struct {
 
 	// Networks the node joins, in order. At least one.
 	Networks []Network
+
+	// Addrs are the addresses the node has to have, by network name, on
+	// networks with a Range. Docker picks the others.
+	Addrs map[string]netip.Addr
+
+	// Forward makes the node pass IPv4 packets on between its networks, as a
+	// subnet router does. It's a setting of the node's own network namespace,
+	// so it needs no privilege.
+	Forward bool
 
 	Env        map[string]string
 	Entrypoint []string // empty keeps the image's
@@ -187,6 +211,7 @@ func Run(ctx context.Context, sb Sandbox, fn func(context.Context) error) (err e
 var (
 	runIDPattern  = regexp.MustCompile(`^[0-9a-f]{8}$`)
 	namePattern   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	netPattern    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,125}[a-z0-9])?$`)
 	digestPattern = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
 )
 
@@ -207,10 +232,32 @@ func CheckRunID(id string) error {
 	return nil
 }
 
-// CheckName checks that a network or node name is a DNS label.
+// CheckName checks that a node's name is a DNS label.
 func CheckName(name string) error {
 	if !namePattern.MatchString(name) {
 		return fmt.Errorf("name %q: want 1 to 63 lower-case letters, digits or hyphens, not starting or ending with a hyphen", name)
+	}
+	return nil
+}
+
+// CheckNetworkSpec checks a network spec before anything is created. A
+// network's name is no hostname, so it can be longer than a node's: a LAN's
+// own name may already be as long as a DNS label.
+func CheckNetworkSpec(spec NetworkSpec) error {
+	if !netPattern.MatchString(spec.Name) {
+		return fmt.Errorf("network name %q: want 1 to 127 lower-case letters, digits or hyphens, not starting or ending with a hyphen", spec.Name)
+	}
+	switch r := spec.Range; {
+	case !r.IsValid():
+		if spec.Spare.IsValid() {
+			return fmt.Errorf("network %s: a spare address without a range", spec.Name)
+		}
+	case !r.Addr().Is4() || r != r.Masked():
+		return fmt.Errorf("network %s: range %s: want an IPv4 range, written from its first address", spec.Name, r)
+	case spec.Internet:
+		return fmt.Errorf("network %s: a network with a range can't have internet: the lab would hold a real network's addresses with a way out", spec.Name)
+	case !r.Contains(spec.Spare):
+		return fmt.Errorf("network %s: its spare address has to be in %s", spec.Name, r)
 	}
 	return nil
 }
@@ -239,6 +286,11 @@ func CheckNodeSpec(spec NodeSpec) error {
 	if len(spec.Networks) == 0 {
 		return fmt.Errorf("node %s: no networks", spec.Name)
 	}
+	for name, addr := range spec.Addrs {
+		if !addr.Is4() || !slices.ContainsFunc(spec.Networks, func(n Network) bool { return n.Name == name }) {
+			return fmt.Errorf("node %s: address %s on network %s: want an IPv4 address on a network it joins", spec.Name, addr, name)
+		}
+	}
 	if spec.Memory < 0 {
 		return fmt.Errorf("node %s: negative memory limit", spec.Name)
 	}
@@ -250,7 +302,10 @@ func CheckNodeSpec(spec NodeSpec) error {
 	switch spec.Role {
 	case "", RoleTailnetNode:
 		return checkKernelMode(spec)
-	case RoleService:
+	case RoleService, RoleMachine:
+		if spec.Forward {
+			return fmt.Errorf("node %s: only a device on the tailnet forwards", spec.Name)
+		}
 		return nil
 	default:
 		return fmt.Errorf("node %s: unknown role %q", spec.Name, spec.Role)

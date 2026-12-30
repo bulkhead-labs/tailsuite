@@ -133,8 +133,8 @@ tests named here also run in CI, on every pull request that's ready.
   deny and an allow. None reads as blocked.
 - **The old wait isn't enough.** With the policy set before the route was turned on, and
   nothing else to wait for, the lab was ready 3 times of 3 while the router's filter had
-  nothing for a path that the policy allows. The machine's marker was missing each time.
-  Both were there within half a second of turning the route on.
+  nothing for a path that the policy allows. The machine's marker was missing each time,
+  and came within half a second of turning the route on.
 - **Measured while planning**, 2026-12-29 and 30, the same versions: with the route turned
   on first, the marker came with the policy's own rules within 0.24 s, 3 times of 3.
 

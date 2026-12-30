@@ -1129,8 +1129,8 @@ route to.
   | Nothing in the filter might let the source in to this address and port | `filter-may-admit` |
 
 - **Nothing goes past the LANs.** Before a device joins, `engine.Guard` gives its kernel
-  the rules for that, and `CheckGuard` asks for them at the start, whenever a command
-  attaches to the lab, and after each blocked probe.
+  the rules for that. `CheckGuard` asks every device for them at the start and whenever a
+  command attaches to the lab, and a machine's router after each blocked probe to it.
 - **`up`, `test` and `diff` stop before they create anything when another Docker network
   has the range**, with exit 3. They name the range, the network and the fix. A computer
   that's on that very network is no clash. One lab at a time can have a range.

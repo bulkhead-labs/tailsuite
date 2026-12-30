@@ -2,12 +2,14 @@ package tailscale
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/portforms"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/sshforms"
 	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 )
@@ -521,5 +523,43 @@ func TestLowerNeverCallsAnOddLoginExact(t *testing.T) {
 	l, err := Lower(guest)
 	if err != nil || l.Refused() || !strings.Contains(reason(l, "alice#ext#@example.com"), "every user becomes one tag") || !strings.Contains(reason(l, "group:eng"), "a group becomes") {
 		t.Errorf("a login lab.yaml has: %+v, %v", l, err)
+	}
+}
+
+// An ssh rule refuses the run only when Tailscale wouldn't save it. The copy
+// leaves out any other that Tailscale may not take, and says so (0065).
+func TestLowerSSHForms(t *testing.T) {
+	plain := lower(t, string(sshforms.Policy()), sshforms.Users()...)
+	for _, c := range sshforms.Forms() {
+		t.Run(c.Name, func(t *testing.T) {
+			l := lower(t, string(sshforms.Policy(c.Rule)), sshforms.Users()...)
+			if l.Refused() != c.Refused() {
+				t.Fatalf("%s: refused: %v", c.Rule, l.Err())
+			}
+			if c.Refused() {
+				if r := l.Refusals[0]; r.Capability != engine.SSH || r.Pointer != strings.TrimSuffix("/ssh/0"+c.At, "/") || !strings.Contains(r.Reason, c.Why) {
+					t.Errorf("%s: %+v, want %s at %s", c.Rule, r, c.Why, c.At)
+				}
+				return
+			}
+			p := typed(t, l.Policy)
+			got, left := changes(l)["/ssh/0"]
+			// Nobody a rule names may be in the lab, which is exact.
+			gone := slices.ContainsFunc(l.Rewrites, func(r engine.Rewrite) bool { return r.Pointer == "/ssh/0" && r.Now == "(removed)" })
+			if got.Capability != c.Tailscale || left && got.Kind != engine.Removed || (len(p.SSH) == 0) != (left || gone) {
+				t.Errorf("%s: change %+v, want %q; the copy has %+v", c.Rule, got, c.Tailscale, p.SSH)
+			}
+			// Nothing else in the copy depends on it.
+			p.SSH = nil
+			want := typed(t, plain.Policy)
+			for tag := range p.TagOwners {
+				if _, ok := want.TagOwners[tag]; !ok && strings.HasPrefix(tag, "tag:tu-") {
+					delete(p.TagOwners, tag) // it stands for a login only this rule names
+				}
+			}
+			if !reflect.DeepEqual(p, want) {
+				t.Errorf("%s: the rest of the copy is %+v, not %+v", c.Rule, p, want)
+			}
+		})
 	}
 }

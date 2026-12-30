@@ -4,6 +4,7 @@ package headscale
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/agent/control"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/sshforms"
 	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
@@ -422,6 +424,62 @@ func TestHeadscaleTakesTheLoweredEverything(t *testing.T) {
 	// condition is gone, and the tests it touches are REFUSED).
 	if r := l.probe("laptop", "web", 443); r.Outcome != agent.Success {
 		t.Errorf("laptop → web:443: %+v", r)
+	}
+	takesTheLoweredSSHRules(t, l)
+}
+
+// headscale takes its copy of every ssh rule that doesn't refuse the run, and
+// rejects a whole policy over any of those its copy leaves out for what headscale
+// itself doesn't take (0065).
+func takesTheLoweredSSHRules(t *testing.T, l *testLab) {
+	t.Helper()
+	check := func(policy []byte) string {
+		_, err := l.headscale(t.Context(), policy, "policy", "check", "-f", "/dev/stdin")
+		var ee *execError
+		if err != nil && !errors.As(err, &ee) {
+			t.Fatal(err)
+		}
+		if ee == nil {
+			return ""
+		}
+		return ee.stderr
+	}
+	// headscale's copy of the policy with no ssh rule, and one rule put in it as
+	// written: the only thing headscale could reject.
+	plain, err := Lower(tailnet(t, string(sshforms.Policy()), sshforms.Users()...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asWritten := func(rule string) []byte {
+		out, err := engine.ApplyPatch(plain.Policy, []engine.PatchOp{{Op: "add", Path: "/ssh", Value: json.RawMessage("[" + rule + "]")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if said := check(asWritten(sshforms.Default)); said != "" {
+		t.Fatalf("the control: headscale rejects Tailscale's default ssh rule: %s", said)
+	}
+	var rules []string
+	left := ""
+	for _, c := range sshforms.Forms() {
+		if c.Refused() {
+			continue
+		}
+		rules = append(rules, c.Rule)
+		if c.Headscale == engine.SSH {
+			left = c.Rule
+		}
+	}
+	low, err := Lower(tailnet(t, string(sshforms.Policy(rules...)), sshforms.Users()...))
+	if err != nil || low.Refused() {
+		t.Fatalf("%v %v", err, low.Err())
+	}
+	if said := check(low.Policy); said != "" {
+		t.Errorf("headscale rejects its copy of the ssh rules: %s\n%s", said, low.Policy)
+	}
+	if check(asWritten(left)) == "" {
+		t.Errorf("headscale takes %s, which its copy leaves out", left)
 	}
 }
 

@@ -429,8 +429,8 @@ func TestHeadscaleTakesTheLoweredEverything(t *testing.T) {
 }
 
 // headscale takes its copy of every ssh rule that doesn't refuse the run, and
-// rejects a whole policy over any of those its copy leaves out for what headscale
-// itself doesn't take (0065).
+// rejects a whole policy over each one its copy leaves out as an ssh rule that
+// headscale itself doesn't take (0065).
 func takesTheLoweredSSHRules(t *testing.T, l *testLab) {
 	t.Helper()
 	check := func(policy []byte) string {
@@ -460,15 +460,14 @@ func takesTheLoweredSSHRules(t *testing.T, l *testLab) {
 	if said := check(asWritten(sshforms.Default)); said != "" {
 		t.Fatalf("the control: headscale rejects Tailscale's default ssh rule: %s", said)
 	}
-	var rules []string
-	left := ""
+	var rules, left []string
 	for _, c := range sshforms.Forms() {
 		if c.Refused() {
 			continue
 		}
 		rules = append(rules, c.Rule)
 		if c.Headscale == engine.SSH {
-			left = c.Rule
+			left = append(left, c.Rule)
 		}
 	}
 	low, err := Lower(tailnet(t, string(sshforms.Policy(rules...)), sshforms.Users()...))
@@ -478,8 +477,13 @@ func takesTheLoweredSSHRules(t *testing.T, l *testLab) {
 	if said := check(low.Policy); said != "" {
 		t.Errorf("headscale rejects its copy of the ssh rules: %s\n%s", said, low.Policy)
 	}
-	if check(asWritten(left)) == "" {
-		t.Errorf("headscale takes %s, which its copy leaves out", left)
+	if len(left) == 0 {
+		t.Error("no rule is left out")
+	}
+	for _, rule := range left {
+		if check(asWritten(rule)) == "" {
+			t.Errorf("headscale takes %s, which its copy leaves out", rule)
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 package sshlogins
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"net/netip"
@@ -11,6 +12,17 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/publiclog"
 )
+
+// Held is a line for a test's log on what a node's own client says of its SSH server.
+// When it couldn't be read, ok is false and the line says only why: an empty answer
+// isn't a server that's off, with no rules.
+func Held(ctx context.Context, lab engine.Lab, n engine.Node) (line string, ok bool) {
+	s, err := lab.SSHServer(ctx, n)
+	if err != nil {
+		return n.Name + "'s SSH server couldn't be read: " + Clean(err.Error(), lab.Nodes()), false
+	}
+	return n.Name + "'s SSH server: " + Describe(s, lab.Nodes()), true
+}
 
 // Describe is what a server's client says of it, for a test's log: which rules it
 // decides logins by, and how they name their sources. An address reads as its

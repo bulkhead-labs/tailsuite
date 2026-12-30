@@ -3,10 +3,8 @@
 package tailscale
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -123,25 +121,14 @@ func (s *sshSteps) node(t *testing.T, name string) engine.Node {
 // said is an error for the log, with each device's name for its addresses.
 func (s *sshSteps) said(err error) string { return sshlogins.Clean(said(err), s.lab.Nodes()) }
 
-// whatEachNodeHolds logs every server's SSH policy as it was compiled, which shows
-// how its rules name their sources, and whether the other nodes are sent one. It
-// fails only for what can't be read.
+// whatEachNodeHolds logs what nodesHold finds. It fails only for what can't be read.
 func (s *sshSteps) whatEachNodeHolds(ctx context.Context, t *testing.T) {
-	for _, n := range s.lab.Nodes() {
-		if n.SSH {
-			server, err := s.lab.SSHServer(ctx, n)
-			if err != nil {
-				t.Errorf("%s: %s", n.Name, s.said(err))
-			}
-			t.Logf("%s's SSH server: %s", n.Name, sshlogins.Describe(server, s.lab.Nodes()))
-			continue
-		}
-		var out bytes.Buffer
-		if code, err := s.sb.Exec(ctx, n.Sandbox, sandbox.ExecSpec{Cmd: []string{"tailscale", "debug", "netmap"}, Stdout: &out}); err != nil || code != 0 {
-			t.Error(sshlogins.Clean(fmt.Sprintf("%s's netmap: exit %d, %v", n.Name, code, err), s.lab.Nodes()))
-			continue
-		}
-		t.Logf("%s runs no SSH server, and its SSH policy is: %s", n.Name, sshPolicyIn(out.Bytes()))
+	held, problems := nodesHold(ctx, s.sb, s.lab)
+	for _, line := range held {
+		t.Log(line)
+	}
+	for _, problem := range problems {
+		t.Error(problem)
 	}
 }
 

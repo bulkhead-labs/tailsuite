@@ -119,8 +119,8 @@ func (c *Checker) Rows(ctx context.Context, t *testing.T, rows []Row) {
 				t.Error(c.clean(p))
 			}
 			if len(problems) > 0 {
-				s, err := c.lab.SSHServer(ctx, c.nodes[r.To])
-				t.Logf("%s's SSH server: %s (%s)", r.To, Describe(s, c.lab.Nodes()), c.clean(fmt.Sprint(err)))
+				held, _ := Held(ctx, c.lab, c.nodes[r.To])
+				t.Log(held)
 				t.Logf("tried again: %s", c.clean(fmt.Sprintf("%q", c.row(ctx, t, r))))
 			}
 		})

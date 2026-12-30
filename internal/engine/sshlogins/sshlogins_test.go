@@ -1,6 +1,7 @@
 package sshlogins
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"slices"
@@ -86,6 +87,31 @@ func TestDescribe(t *testing.T) {
 	got := Describe(engine.SSHServer{Policy: engine.SSHPolicy{Unreadable: errors.New("not a list")}}, nil)
 	if want := "off, with a policy of 0 rules, without the last apply's marker\nit can't be read: not a list"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// serverLab is a lab whose servers give one answer.
+type serverLab struct {
+	engine.Lab
+	server engine.SSHServer
+	err    error
+}
+
+func (l serverLab) Nodes() []engine.Node { return described }
+
+func (l serverLab) SSHServer(context.Context, engine.Node) (engine.SSHServer, error) {
+	return l.server, l.err
+}
+
+// A server that couldn't be read isn't one that's off, with no rules.
+func TestHeld(t *testing.T) {
+	line, ok := Held(t.Context(), serverLab{server: engine.SSHServer{On: true}}, described[0])
+	if want := "laptop's SSH server: on, with a policy of 0 rules, without the last apply's marker"; line != want || !ok {
+		t.Errorf("got %q, %t; want %q", line, ok, want)
+	}
+	line, ok = Held(t.Context(), serverLab{err: errors.New("netmap of 100.64.0.12: exit 1")}, described[0])
+	if want := "laptop's SSH server couldn't be read: netmap of phone: exit 1"; line != want || ok {
+		t.Errorf("got %q, %t; want %q", line, ok, want)
 	}
 }
 

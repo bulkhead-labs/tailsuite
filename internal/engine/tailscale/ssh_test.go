@@ -17,6 +17,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/agent/control"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/sshlogins"
 	"github.com/bulkhead-labs/tailsuite/internal/login"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
@@ -318,6 +319,61 @@ func sshPolicyIn(netmap []byte) string {
 		return "one with no list of rules"
 	default:
 		return fmt.Sprintf("one with %d rules", len(*nm.SSHPolicy.Rules))
+	}
+}
+
+// nodesHold is what every server's SSH policy says as it was compiled, which shows how
+// its rules name their sources, and whether each other node is sent one. What can't be
+// read is a problem, and nothing is said of what it holds.
+func nodesHold(ctx context.Context, sb sandbox.Sandbox, lab engine.Lab) (held, problems []string) {
+	for _, n := range lab.Nodes() {
+		if n.SSH {
+			line, ok := sshlogins.Held(ctx, lab, n)
+			if !ok {
+				problems = append(problems, line)
+				continue
+			}
+			held = append(held, line)
+			continue
+		}
+		var out bytes.Buffer
+		if code, err := sb.Exec(ctx, n.Sandbox, sandbox.ExecSpec{Cmd: []string{"tailscale", "debug", "netmap"}, Stdout: &out}); err != nil || code != 0 {
+			problems = append(problems, sshlogins.Clean(fmt.Sprintf("%s's netmap: exit %d, %v", n.Name, code, err), lab.Nodes()))
+			continue
+		}
+		held = append(held, fmt.Sprintf("%s runs no SSH server, and its SSH policy is: %s", n.Name, sshPolicyIn(out.Bytes())))
+	}
+	return held, problems
+}
+
+// A node that couldn't be read is a problem, and isn't described as one that holds
+// nothing.
+func TestNodesHold(t *testing.T) {
+	m := newMarkedLab(t)
+	m.apply(t, 41000, 41000)
+	l := m.attach(t, 41000)
+	held, problems := nodesHold(t.Context(), m, l)
+	if len(held) != len(sshDevices) || len(problems) != 0 {
+		t.Fatalf("held %q, problems %q", held, problems)
+	}
+	answer := m.exec
+	m.exec = func(ctx context.Context, n sandbox.Node, spec sandbox.ExecSpec) (int, error) {
+		if n.Name == "laptop" || n.Name == "server" {
+			return 1, errors.New("no answer from 100.64.0.1")
+		}
+		return answer(ctx, n, spec)
+	}
+	rest, problems := nodesHold(t.Context(), m, l)
+	if len(rest) != len(sshDevices)-2 || len(problems) != 2 {
+		t.Errorf("held %q, problems %q", rest, problems)
+	}
+	for _, line := range rest {
+		if !slices.Contains(held, line) {
+			t.Errorf("another node's line became %q", line)
+		}
+	}
+	if all := strings.Join(problems, "\n"); strings.Contains(all, "100.64.") || strings.Contains(all, "0 rules") || !strings.Contains(all, "no answer from laptop") {
+		t.Errorf("the problems are %q", problems)
 	}
 }
 

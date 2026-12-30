@@ -356,17 +356,8 @@ func (l *lowerer) srcPosture(base string, n int, change func(engine.ChangeKind, 
 // couldn't tell that rule from the marker. Wider prefixes, and
 // destinations, are different rules to the wait and to headscale.
 func (l *lowerer) markerSource() {
-	marker := netip.MustParsePrefix(engine.MarkerSource).Addr()
 	for _, r := range l.f.References() {
-		if r.Role != "src" {
-			continue
-		}
-		a := r.Value
-		if h, ok := l.p.Hosts[a]; ok {
-			a = h
-		}
-		// headscale reads a name without the spaces around it.
-		if a = strings.TrimSpace(a); a == marker.String() || a == engine.MarkerSource {
+		if r.Role == "src" && engine.IsMarkerSource(r.Value, l.p.Hosts) {
 			l.refuse("", r.Pointer, "the rule's source is "+r.Value+", tailsuite's readiness marker's address; the lab couldn't tell the rule from the marker")
 		}
 	}

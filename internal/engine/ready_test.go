@@ -90,3 +90,36 @@ func TestWaitReadyCancellationReturnsContextCanceled(t *testing.T) {
 		t.Errorf("cancellation took %s, not prompt", time.Since(start))
 	}
 }
+
+// A rule from the marker's own address would satisfy the wait for the marker,
+// however its name is written.
+func TestIsMarkerSource(t *testing.T) {
+	for _, c := range []struct {
+		source string
+		hosts  map[string]string
+		want   bool
+	}{
+		{"192.0.2.77", nil, true},
+		{"192.0.2.77/32", nil, true},
+		{" 192.0.2.77\t", nil, true},
+		{"doc", map[string]string{"doc": "192.0.2.77"}, true},
+		{"doc", map[string]string{"doc": " 192.0.2.77/32 "}, true},
+		{" doc", map[string]string{"doc": "192.0.2.77"}, true},
+		{"doc\u00a0", map[string]string{"doc": "192.0.2.77"}, true},
+		{"doc", map[string]string{"doc ": "192.0.2.77"}, true},
+		{"host:doc", map[string]string{"doc": "192.0.2.77"}, true},
+		{"Doc", map[string]string{"doc": "192.0.2.77"}, true},
+		{"doc", map[string]string{"doc": "192.0.2.78", " doc": "192.0.2.77"}, true},
+
+		{"192.0.2.0/24", nil, false},
+		{"192.0.2.78", nil, false},
+		{"*", nil, false},
+		{"", nil, false},
+		{"doc", nil, false},
+		{"doc", map[string]string{"doc": "192.0.2.0/24", "other": "192.0.2.77"}, false},
+	} {
+		if got := IsMarkerSource(c.source, c.hosts); got != c.want {
+			t.Errorf("%q with hosts %q: %v, want %v", c.source, c.hosts, got, c.want)
+		}
+	}
+}

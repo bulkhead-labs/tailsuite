@@ -227,8 +227,10 @@ func TestLowerRefuses(t *testing.T) {
 		"marker address": `{"hosts": {"doc": "192.0.2.77"}, "grants": [{"src": ["doc"], "dst": ["*"], "ip": ["*"]}]}`,
 		"marker as /32":  `{"grants": [{"src": ["192.0.2.77/32"], "dst": ["*"], "ip": ["*"]}]}`,
 		// headscale trims the spaces, and then it's the marker's too.
-		"marker with a space":   `{"grants": [{"src": [" 192.0.2.77"], "dst": ["*"], "ip": ["*"]}]}`,
-		"marker's host, spaced": `{"hosts": {"doc": "192.0.2.77/32 "}, "grants": [{"src": ["doc"], "dst": ["*"], "ip": ["*"]}]}`,
+		"marker with a space":             `{"grants": [{"src": [" 192.0.2.77"], "dst": ["*"], "ip": ["*"]}]}`,
+		"marker's host, spaced":           `{"hosts": {"doc": "192.0.2.77/32 "}, "grants": [{"src": ["doc"], "dst": ["*"], "ip": ["*"]}]}`,
+		"a space, then the host":          `{"hosts": {"doc": "192.0.2.77"}, "grants": [{"src": [" doc"], "dst": ["*"], "ip": ["*"]}]}`,
+		"an ACL's, in the older spelling": `{"hosts": {"doc": "192.0.2.77"}, "acls": [{"action": "accept", "users": ["doc "], "ports": ["*:*"]}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := lower(t, src)

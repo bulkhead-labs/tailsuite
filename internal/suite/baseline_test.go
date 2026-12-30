@@ -207,6 +207,10 @@ func TestBaselineExpectedPaths(t *testing.T) {
 		"a policy test over UDP alone": {allowDB + `"tests": [{"src": "tag:prod", "proto": "udp", "accept": ["tag:db:6379"]}]}`, noTests, Options{}, "server>db:6379", ""},
 		"a test that pins a condition": {allowDB + `}`, test("from: server, to: db, port: 5432, expect: allow, when: {os: windows}"), Options{}, "server>db:5432", ""},
 		"a policy test over both":      {allowDB + `"tests": [{"src": "tag:prod", "accept": ["tag:db:5432"]}]}`, noTests, Options{}, "server>db:5432", "policy tests[0]: tag:prod → tag:db:5432"},
+		"a source as src and user":     {allowDB + `"tests": [{"src": "tag:prod", "user": "bob@example.com", "accept": ["tag:db:6379"]}]}`, noTests, Options{}, "server>db:6379", ""},
+		"accept, with an allow":        {allowDB + `"tests": [{"src": "tag:prod", "accept": ["tag:db:6379"], "allow": ["tag:db:80"]}]}`, noTests, Options{}, "server>db:6379", ""},
+		"allow, with an accept":        {allowDB + `"tests": [{"src": "tag:prod", "accept": ["tag:db:80"], "allow": ["tag:db:6379"]}]}`, noTests, Options{}, "server>db:6379", ""},
+		"the older spellings alone":    {allowDB + `"tests": [{"user": "tag:prod", "allow": ["tag:db:6379"]}]}`, noTests, Options{}, "server>db:6379", "policy tests[0]: tag:prod → tag:db:6379"},
 		"a policy test of a ping":      {allowDB + `"tests": [{"src": "tag:prod", "proto": "icmp", "accept": ["tag:db:6379"]}]}`, noTests, Options{}, "server>db:6379", ""},
 		"a ping":                       {allowDB + `}`, test("from: server, to: db, probe: icmp, expect: allow"), Options{}, "server>db:22", ""},
 	} {

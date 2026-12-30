@@ -69,7 +69,8 @@ hides what that one opens nor adds to it.
   brackets only around an IPv6 address. A `null` for a test, or where its
   destinations belong, makes it UNKNOWN; it was left out without a word. So does
   a field in both its spellings, `src` and `user` or `accept` and `allow`, for
-  what that field is about: nobody says which one counts.
+  what that field is about: nobody says which one counts. Such a test excuses no
+  open admin port either.
 - **A `null` for a grant's `via`** is none. It's the one `null` the docs give a
   meaning: leave `via` out, "or set it to `[]` or `null`" ([grants][4]).
 

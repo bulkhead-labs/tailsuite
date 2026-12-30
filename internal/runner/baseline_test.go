@@ -160,6 +160,30 @@ func TestBaselineOnTheTemplates(t *testing.T) {
 	}
 }
 
+// A policy test that nobody can read excuses no open admin port. One that says
+// the same in one spelling does.
+func TestBaselineUnreadTestExcusesNothing(t *testing.T) {
+	for test, want := range map[string]BaselineResult{
+		`{"src": "alice@example.com", "user": "bob@example.com", "accept": ["tag:prod:22"]}`: Finding,
+		`{"src": "alice@example.com", "accept": ["tag:prod:80"], "allow": ["tag:prod:22"]}`:  Finding,
+		`{"src": "alice@example.com", "accept": ["tag:prod:22"]}`:                            Clean,
+	} {
+		p := loadTemplate(t, "startup", func(policy string) string {
+			policy = strings.Replace(withoutIPSet(policy), `"grants": [`, `"grants": [{"src": ["alice@example.com"], "dst": ["tag:prod"], "ip": ["tcp:22"]},`, 1)
+			return strings.Replace(policy, `"tests": [`, `"tests": [`+test+`,`, 1)
+		})
+		for engineName := range lowered(t, p) {
+			run := newPackRun(t, p, engineName, suite.Options{}, func(from, to string, port int) bool {
+				return startupPaths(from, to, port) || from == "laptop" && to == "server" && port == 22
+			}).run(t)
+			c := checkOf(t, run, "admin-ports")
+			if got := pathOf(t, c, "laptop>server:22"); c.Result != want || got.State != CellOpen || (got.ExpectedBy == "") != (want == Finding) {
+				t.Errorf("%s on %s: %s, %s, expected by %q; want %s", test, engineName, c.Result, got.State, got.ExpectedBy, want)
+			}
+		}
+	}
+}
+
 // Each admin port, declared or on a stand-in, is flagged alone, and nothing
 // else is.
 func TestBaselineAdminPorts(t *testing.T) {

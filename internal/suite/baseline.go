@@ -174,11 +174,12 @@ type baselineBuilder struct {
 // it expects none. It reads what a test says, not what was planned
 // for it: a policy test's port may have no listener in the lab, and a test a
 // profile skips still says what's meant. A test that pins a condition (when)
-// speaks only for devices that meet it, so it doesn't count.
+// speaks only for devices that meet it, so it doesn't count, and nor does one
+// nobody can say the meaning of (Unread).
 func (b *baselineBuilder) expect(tests []Planned) {
 	b.expected = map[pathKey]string{}
 	for _, t := range tests {
-		if t.Expect != Allow || t.Port == 0 || len(t.When) > 0 {
+		if t.Expect != Allow || t.Port == 0 || len(t.When) > 0 || t.Unread != "" {
 			continue
 		}
 		for _, pair := range b.pairs(t.From, t.To) {

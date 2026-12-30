@@ -84,6 +84,10 @@ what's intended. One with a `when:` doesn't, because it speaks for some of the
 devices only. Without this, a team whose web tier uses Postgres could never
 turn `findings: fail` on.
 
+**Amended by [0063](0063-unreadable-is-never-nobody.md):** nor does a policy test
+with a field in both its spellings, for what that field is about, since nobody
+can say what it expects.
+
 ### Wildcard sources
 
 - **The rules** are those in `grants` or `acls` that accept, with `*` or

@@ -98,3 +98,22 @@ func TestAnAbandonedRequestIsWrittenWhole(t *testing.T) {
 		_ = toHost.Close()
 	})
 }
+
+// answering is a client of an agent that gives every request the same answer.
+func answering(t *testing.T, resp Response) *Client {
+	t.Helper()
+	fromAgent, toHost := io.Pipe()
+	toAgent, fromHost := io.Pipe()
+	go func() {
+		defer func() { _ = toHost.Close() }()
+		for lines := bufio.NewScanner(toAgent); lines.Scan(); {
+			var req Request
+			_ = json.Unmarshal(lines.Bytes(), &req)
+			resp.ID = req.ID
+			_ = json.NewEncoder(toHost).Encode(resp)
+		}
+	}()
+	c := NewClient(fromAgent, fromHost)
+	t.Cleanup(func() { _ = c.Close(); <-c.Done() })
+	return c
+}

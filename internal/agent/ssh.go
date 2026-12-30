@@ -35,8 +35,8 @@ const (
 	sshCheck = "requires an additional check"
 )
 
-// maxDetail bounds what a result quotes. A response has to fit in one line of
-// maxLine.
+// maxDetail bounds what a result or an account quotes. A response has to fit in
+// one line of maxLine.
 const maxDetail = 512
 
 // probeSSH tries one login as Tailscale SSH takes them, with no credential, and
@@ -117,8 +117,8 @@ type replayed struct {
 
 func (c replayed) Read(b []byte) (int, error) { return c.r.Read(b) }
 
-// clean makes text from a server fit for a result: one line of printable text,
-// cut at maxDetail, with every link taken out.
+// clean makes text from a server or a command fit for a result: one line of
+// printable text, cut at maxDetail, with every link taken out.
 func clean(text string) string {
 	words := strings.Fields(strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) || unicode.IsSpace(r) {

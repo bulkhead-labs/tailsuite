@@ -50,6 +50,12 @@ func newAgent(t *testing.T, node string) *Agent {
 	t.Helper()
 	a := New(node)
 	t.Cleanup(a.Close)
+	// Whatever a test asks for, it never makes an account on this machine.
+	a.accounts.etc = t.TempDir()
+	a.accounts.adduser = func(context.Context, ...string) error {
+		t.Error("the test ran adduser")
+		return errors.New("not in a test")
+	}
 	return a
 }
 

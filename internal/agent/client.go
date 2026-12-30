@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 )
 
@@ -169,6 +170,20 @@ func (c *Client) SetListeners(ctx context.Context, want []Listener) ([]Listener,
 func (c *Client) Listeners(ctx context.Context) ([]Listener, uint64, error) {
 	resp, err := c.call(ctx, Request{Op: OpListeners})
 	return resp.Listeners, resp.Generation, err
+}
+
+// MakeAccounts makes sure the node has an account for each name, and says of each
+// whether it does, in the order asked. An account that couldn't be made is in the
+// answer, with the reason. A non-nil error means that nothing is known of any.
+func (c *Client) MakeAccounts(ctx context.Context, names []string) ([]Account, error) {
+	resp, err := c.call(ctx, Request{Op: OpAccounts, Names: names})
+	if err != nil {
+		return nil, err
+	}
+	if !slices.EqualFunc(resp.Accounts, names, func(a Account, name string) bool { return a.Name == name }) {
+		return nil, fmt.Errorf("agent: asked for the accounts %q, and it answered for others: %+v", names, resp.Accounts)
+	}
+	return resp.Accounts, nil
 }
 
 // Probe runs a probe from the agent's node. A non-nil error means the probe

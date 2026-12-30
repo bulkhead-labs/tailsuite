@@ -27,12 +27,13 @@ type Agent struct {
 	listeners  map[Listener]io.Closer
 	generation uint64 // counts changes to listeners
 
-	ports sourcePorts // for UDP probes
+	ports    sourcePorts // for UDP probes
+	accounts accounts    // for SSH logins
 }
 
 // New returns the agent for the node with the given name.
 func New(node string) *Agent {
-	return &Agent{node: node, listeners: map[Listener]io.Closer{}}
+	return &Agent{node: node, listeners: map[Listener]io.Closer{}, accounts: accounts{etc: "/etc", adduser: adduser}}
 }
 
 // Close closes every listener.
@@ -260,6 +261,8 @@ func (a *Agent) handle(ctx context.Context, req Request) Response {
 		}
 	case OpListeners:
 		resp.Listeners, resp.Generation = a.Listeners()
+	case OpAccounts:
+		resp.Accounts = a.MakeAccounts(ctx, req.Names)
 	case OpProbe:
 		if req.Probe == nil {
 			resp.Error = "probe: no spec"

@@ -30,6 +30,7 @@ const (
 	OpHello        = "hello"
 	OpSetListeners = "set_listeners"
 	OpListeners    = "listeners"
+	OpAccounts     = "accounts"
 	OpProbe        = "probe"
 )
 
@@ -37,7 +38,8 @@ const (
 type Request struct {
 	ID    uint64     `json:"id"`
 	Op    string     `json:"op"`
-	Want  []Listener `json:"want,omitempty"` // set_listeners
+	Want  []Listener `json:"want,omitempty"`  // set_listeners
+	Names []string   `json:"names,omitempty"` // accounts
 	Probe *ProbeSpec `json:"probe,omitempty"`
 }
 
@@ -53,6 +55,7 @@ type Response struct {
 	// listeners under them, and the probes prove nothing (#8). It restarts
 	// with the agent, so a lost session makes the results UNKNOWN too.
 	Generation uint64       `json:"generation,omitempty"`
+	Accounts   []Account    `json:"accounts,omitempty"` // accounts
 	Probe      *ProbeResult `json:"probe,omitempty"`
 }
 
@@ -64,6 +67,16 @@ type Hello struct {
 	// answers. They show whether a node really holds the address a probe
 	// was sent to.
 	Addrs map[string][]netip.Addr `json:"addrs,omitempty"`
+}
+
+// Account is what became of one name that an accounts request asked for.
+type Account struct {
+	Name string `json:"name"`
+	// Exists says the node's own list of accounts has it, read after any
+	// attempt to make it.
+	Exists bool `json:"exists"`
+	// Detail says why it doesn't.
+	Detail string `json:"detail,omitempty"`
 }
 
 // Protocols a listener serves or a probe speaks. ICMP is a probe's only: a

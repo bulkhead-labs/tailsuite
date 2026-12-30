@@ -172,6 +172,9 @@ func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWa
 	router := false
 	for _, l := range s.plan {
 		r := l.Range.String()
+		// With this one, the node itself answers a ping for the machine.
+		machine := "local " + l.Machines[0].IP.String() + " dev lo table local"
+		ahead("route", machine, "its kernel has \""+machine)
 		without("throw "+r+" metric 4096", "route", "throw "+r+" metric 4096")
 		if l.Router != n.Name {
 			ahead("route", r+" dev "+iface(lab), "the LAN "+l.Name+" ("+r+") out of "+iface(lab)+" by table main, past the tunnel")
@@ -180,6 +183,8 @@ func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWa
 		router = true
 		via := iface(l.RouterIP)
 		without(r+" dev "+via+" table 171 scope link src "+l.RouterIP.String(), "route", r+" dev "+via+" src "+l.RouterIP.String()+" table 171")
+		part := "local " + netip.PrefixFrom(l.Range.Addr(), 25).String() + " dev lo table local"
+		ahead("route", part, "its kernel has \""+part)
 		without("101: from all to "+r+" lookup 171", "rule", "pref 101 to "+r+" lookup 171")
 		ahead("rule", "pref 50 to "+r+" iif lo lookup main", "from all to "+r+" iif lo lookup main\", which goes before")
 		ahead("route", netip.PrefixFrom(l.Range.Addr(), 28).String()+" dev "+iface(lab)+" table 171", "/28 dev "+iface(lab)+" table 171 scope link\", which goes before")
@@ -262,9 +267,10 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 	sb := &lanSandbox{Sandbox: base, plan: plan}
 	lab := &testLab{Lab: &Lab{sb: sb, wait: DefaultWait}, t: t, nodes: map[string]engine.Node{}}
 	if err := lab.start(ctx, engine.LabPlan{Devices: []engine.PlanDevice{
-		{Name: "laptop", User: "alice@example.com"},
+		// Two run an SSH server too, whose client may set up more in the kernel.
+		{Name: "laptop", User: "alice@example.com", SSH: true},
 		{Name: "phone", User: "alice@example.com"}, // it leaves
-		{Name: "office-router", Tags: []string{"tag:router"}},
+		{Name: "office-router", Tags: []string{"tag:router"}, SSH: true},
 		{Name: "annex-router", Tags: []string{"tag:router"}},
 	}}, agentBinary); err != nil {
 		t.Fatal(err)
@@ -336,6 +342,17 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 	for _, n := range sb.devices {
 		if err := engine.CheckGuard(ctx, base, n, plan); err != nil {
 			t.Error(err)
+		}
+		// What CheckGuard has to take for sound, for whoever reads the log.
+		out, err := sb.exec(ctx, n, "ip -4 route show table local")
+		if err != nil {
+			t.Error(err)
+		}
+		t.Logf("%s's own addresses, in its kernel's first table:\n%s", n.Name, out)
+	}
+	for _, n := range []engine.Node{lab.nodes["laptop"], lab.nodes["office-router"]} {
+		if s, err := lab.SSHServer(ctx, n); err != nil || !s.On || !s.Current {
+			t.Errorf("%s runs no SSH server with this policy: %+v, %v", n.Name, s, err)
 		}
 	}
 	// The computer is on none of the lab's networks, its own included, so it

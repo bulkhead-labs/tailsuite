@@ -231,12 +231,22 @@ throw 100.64.0.0/10 metric 4096
 5270:	from all lookup 52
 32766:	from all lookup main
 `
+	// The kernel's own, for the node's addresses. An older kernel also has each
+	// network's first address, as it has here for the lab's.
+	ownListed = `local 100.64.0.2 dev tailscale0 table local proto kernel scope host src 100.64.0.2 
+local 127.0.0.0/8 dev lo table local proto kernel scope host src 127.0.0.1 
+local 127.0.0.1 dev lo table local proto kernel scope host src 127.0.0.1 
+broadcast 127.255.255.255 dev lo table local proto kernel scope link src 127.0.0.1 
+broadcast 172.18.0.0 dev eth0 table local proto kernel scope link src 172.18.0.4 
+local 172.18.0.4 dev eth0 table local proto kernel scope host src 172.18.0.4 
+broadcast 172.18.255.255 dev eth0 table local proto kernel scope link src 172.18.0.4 
+`
 	routerRoutes = `10.20.0.0/24 dev eth7 table 171 scope link src 10.20.0.254 
 unreachable default table 171 
 10.20.0.0/24 dev eth7 proto kernel scope link src 10.20.0.254 
 local 10.20.0.254 dev eth7 table local proto kernel scope host src 10.20.0.254 
 broadcast 10.20.0.255 dev eth7 table local proto kernel scope link src 10.20.0.254 
-` + throwsListed
+` + throwsListed + ownListed
 )
 
 // guarded answers as the kernels of a lab with twoLANs do, with the guard in
@@ -255,7 +265,7 @@ func guarded(node string) func(string) (string, string, int) {
 			if router {
 				return routerRules + routerRoutes, "", 0
 			}
-			return "0:	from all lookup local\n5270:	from all lookup 52\n32766:	from all lookup main\n" + throwsListed, "", 0
+			return "0:	from all lookup local\n5270:	from all lookup 52\n32766:	from all lookup main\n" + throwsListed + ownListed, "", 0
 		case "ip route get 10.20.0.253 mark 0x80000":
 			if !router {
 				return reject("Network unreachable")
@@ -366,8 +376,26 @@ func TestCheckGuardMissesNothingBeforeIt(t *testing.T) {
 		inIt  = "10.20.0.128/25 dev eth0 table 171 scope link"
 		local = "10.99.0.0/16 dev eth0 table local scope link"
 	)
+	// The node would take these packets itself, and answer a ping in the place of
+	// whoever has the address.
+	takes := []string{
+		"local 10.20.0.0/25 dev lo table local scope host", // a part of a LAN
+		"local 10.20.0.15 dev lo table local scope host",   // the printer
+		"local 10.99.0.1 dev lo table local scope host",    // past the LANs
+		"local 172.18.0.5 dev eth0 table local scope host", // another node
+		"local 172.18.0.0/16 dev lo table local scope host",
+		"local 127.0.0.0/7 dev lo table local scope host",
+		"local default dev lo table local scope host",
+		"local 10.20.0.255 dev lo table local scope host", // only ever a broadcast
+		"broadcast 10.20.0.15 dev eth0 table local scope link",
+		"broadcast 10.20.0.0/25 dev eth0 table local scope link",
+	}
 	for node, lines := range map[string][]string{"laptop": {tcp, first, local}, "office-router": {tcp, first, inIt, local, "101: from all to 10.99.0.0/16 lookup main"}} {
-		for _, line := range lines {
+		if node == "laptop" {
+			// The router's own address is the router's alone.
+			lines = append(lines, "local 10.20.0.254 dev lo table local scope host")
+		}
+		for _, line := range slices.Concat(lines, takes) {
 			inPlace := guarded(node)
 			sb := &ipSandbox{say: func(command string) (string, string, int) {
 				out, stderr, code := inPlace(command)
@@ -382,7 +410,7 @@ func TestCheckGuardMissesNothingBeforeIt(t *testing.T) {
 		}
 	}
 	for _, after := range []string{"0: from all lookup local", "5210: from all fwmark 0x80000/0xff0000 lookup main", "default via 172.18.0.1 dev eth0", "10.0.0.0/8 dev tailscale0 table 52", "local 100.64.0.2 dev tailscale0 table local proto kernel scope host src 100.64.0.2"} {
-		if goesBefore(after) {
+		if goesBefore(after, []nodeAddr{{"tailscale0", netip.MustParsePrefix("100.64.0.2/32")}}) {
 			t.Errorf("%q is taken for one that goes before the guard", after)
 		}
 	}

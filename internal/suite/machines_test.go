@@ -702,6 +702,10 @@ func lanTests(p *project.Project) []Test {
 		}
 		out = append(out, Test{Name: "ping " + to, From: "laptop", To: to, Expect: Allow, Source: SourceTests, Protocols: []string{"icmp"}})
 	}
+	for _, to := range []string{"*", "0.0.0.0/0", "100.0.0.0/8", "tag:router", "server"} {
+		out = append(out, Test{Name: "log in to " + to, From: "laptop", To: to, Port: 22, SSH: "root", Expect: Deny, Source: SourceTests, Protocols: []string{"tcp"}},
+			Test{Name: "port 22 of " + to, From: "laptop", To: to, Port: 22, Expect: Allow, Source: SourceTests})
+	}
 	return append(out, PolicyTests(p.Tailnet.Policy)...)
 }
 
@@ -715,11 +719,14 @@ func TestALANChangesNothingBetweenDevices(t *testing.T) {
 			"tagOwners": {"tag:router": [], "tag:prod": []},
 			"hosts": {"printer": "100.64.0.9"},
 			"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}, {"src": ["alice@example.com"], "dst": ["printer"], "ip": ["tcp:443"]}, {"src": ["*"], "dst": ["printer"], "ip": ["tcp:443"]}],
+			"ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:router", "alice@example.com"], "users": ["root"]}],
 			"tests": [{"src": "alice@example.com", "proto": "tcp", "accept": ["*:443", "printer:443", "100.0.0.0/8:443"]}, {"src": "printer", "proto": "tcp", "deny": ["guest:443", "*:443"]}],
+			"sshTests": [{"src": "alice@example.com", "dst": ["tag:router", "tag:prod"], "accept": ["root"], "deny": ["ops"]}],
 		}`)
 		for name, d := range p.Lab.Devices {
 			d.Listen = []project.Listen{{Proto: "tcp", Port: 443}}
 			p.Lab.Devices[name] = d
+			runsSSH(p, name)
 		}
 		i := slices.IndexFunc(p.Tailnet.Devices, func(d model.Device) bool { return d.Name == "server" })
 		p.Tailnet.Devices[i].IPv4 = "100.64.0.9"
@@ -772,7 +779,7 @@ func TestALANChangesNothingBetweenDevices(t *testing.T) {
 	}
 	for name, listen := range map[string][]project.Listen{
 		"nothing": nil, "another port": {{Proto: "tcp", Port: 9100}}, "the same": {{Proto: "tcp", Port: 443}}, "over HTTP": {{Proto: "http", Port: 443}},
-		"over UDP": {{Proto: "udp", Port: 443}}, "over both": {{Proto: "tcp", Port: 443}, {Proto: "udp", Port: 443}},
+		"port 22": {{Proto: "tcp", Port: 22}}, "over UDP": {{Proto: "udp", Port: 443}}, "over both": {{Proto: "tcp", Port: 443}, {Proto: "udp", Port: 443}},
 	} {
 		p, bare := load(listen, true), load(nil, false)
 		with, without := both(t, p), both(t, bare)

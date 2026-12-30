@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +21,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
+	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox/docker"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
@@ -50,10 +53,11 @@ func TestLogins(t *testing.T) {
 	login := func(name, from, to, as, expect string) suite.Test {
 		return suite.Test{Name: name, From: from, To: to, Port: 22, SSH: as, Expect: expect, Source: suite.SourceTests, Where: "test", Protocols: []string{"tcp"}}
 	}
-	f := startProject(t, "../suite/testdata/logins",
+	f := startLabFor(t, behindTheServer(t),
 		login(wrongIn, "phone", "server", "root", suite.Allow),
 		login(wrongOut, "laptop", "server", "root", suite.Deny),
-		login(wrongVault, "laptop", "vault", "root", suite.Allow))
+		login(wrongVault, "laptop", "vault", "root", suite.Allow),
+		login(printerOut, "laptop", "10.20.0.0/24", "root", suite.Deny))
 	t.Run("TestTheSSHSuite", f.theSSHSuite)
 	t.Run("TestAcceptedLoginOpensAShell", f.acceptedLoginOpensAShell)
 	t.Run("TestAMissingAccountIsNeverADeny", f.aMissingAccountIsNeverADeny)
@@ -62,6 +66,45 @@ func TestLogins(t *testing.T) {
 	t.Run("TestAPausedNodeIsNeverADeny", f.aPausedNodeIsNeverADeny)
 	t.Run("TestAStoppedServerIsNeverADeny", f.aStoppedServerIsNeverADeny)
 }
+
+// behindTheServer is testdata/logins with a LAN behind server, so the lab's SSH
+// server is a subnet router too, and every result there is one of both (0066).
+func behindTheServer(t *testing.T) *project.Project {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("../suite/testdata/logins")); err != nil {
+		t.Fatal(err)
+	}
+	for file, change := range map[string][2]string{
+		project.LabFile:    {"  server: { os: linux, ssh: true }\n", "  server: { os: linux, ssh: true, routes: [10.20.0.0/24] }\n"},
+		project.TFVarsFile: {`{ tags = ["tag:prod"] }`, `{ tags = ["tag:prod"], routes = ["10.20.0.0/24"] }`},
+	} {
+		path := filepath.Join(dir, file)
+		b, err := os.ReadFile(path) //nolint:gosec // G304: the test's own copy
+		if err != nil || strings.Count(string(b), change[0]) != 1 {
+			t.Fatalf("%s has no %q to change (%v)", file, change[0], err)
+		}
+		text := strings.Replace(string(b), change[0], change[1], 1)
+		if file == project.LabFile {
+			text += "lans:\n  office: { range: 10.20.0.0/24, router: server, hosts: { printer: { ip: 10.20.0.15, listen: [{ tcp: 22 }] } } }\n"
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := project.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := p.Tailnet.Device("server"); !d.SSH || len(d.Routes.On()) != 1 || len(p.Tailnet.LANs) != 1 {
+		t.Fatalf("server is %+v, with the LANs %+v", d, p.Tailnet.LANs)
+	}
+	return p
+}
+
+// printerOut would be a proven deny, had the lab taken the machine for a device with
+// no SSH server.
+const printerOut = "nobody logs in to the office behind the server"
 
 // Tests that are wrong about the policy, which must fail.
 const (
@@ -135,6 +178,7 @@ func (f *fixture) theSSHSuite(t *testing.T) {
 		deskIn:       "PASS",
 		vaultOut:     "PASS network by vault's client: on",
 		opsHeldUp:    "REFUSED engine",
+		printerOut:   "REFUSED engine",
 		policyIn:     "PASS",
 		policyOut:    "PASS ssh by phone",
 		wrongIn:      "FAIL ssh by phone",

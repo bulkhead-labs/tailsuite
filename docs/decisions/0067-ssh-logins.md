@@ -311,7 +311,8 @@ timing are the same.
   7 of the 10 logins got the old policy's answer (2026-12-30). With it, none did.
 - **`TestLogins`** (headscale, on every pull request) runs a synthetic project through
   the runner: accepted, refused at the SSH rule, refused at the network, and a server
-  that nobody may reach. Tests that are wrong about the policy fail.
+  that nobody may reach. Tests that are wrong about the policy fail. One of its
+  servers is a subnet router too, and a login to the LAN behind it is REFUSED.
 - **"Accepted" means it.** Three of its accepted logins, with no credential, open a
   shell as that account on that device. A refused one opens none.
 - **What must never pass a deny**, on the same lab: an account deleted during the run,

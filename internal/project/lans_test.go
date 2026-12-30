@@ -13,7 +13,7 @@ import (
 const office = `version: 1
 devices:
   laptop: { user: alice@example.com }
-  office-router: { os: linux, routes: [10.20.0.0/24, 10.0.0.0/8] }
+  office-router: { os: linux, ssh: true, routes: [10.20.0.0/24, 10.0.0.0/8] }
 lans:
   office:
     range: 10.20.0.0/24
@@ -74,6 +74,10 @@ func TestLANs(t *testing.T) {
 	if got := p.Lab.Listeners("printer"); !slices.Equal(got, []Listen{{"tcp", 9100}, {"udp", 161}}) {
 		t.Errorf("printer's listeners = %v", got)
 	}
+	// Its router is a device, and an SSH server besides.
+	if got := p.Lab.Listeners("office-router"); !router.SSH || !slices.Equal(got, []Listen{{"ssh", 22}}) {
+		t.Errorf("office-router's listeners = %v, and its SSH server %v", got, router.SSH)
+	}
 	if a, b := p.Lab.ListenField("printer"), p.Lab.ListenField("laptop"); a != "lans.office.hosts.printer" || b != "devices.laptop" {
 		t.Errorf("ListenField = %s, %s", a, b)
 	}
@@ -132,6 +136,9 @@ func TestLANProblems(t *testing.T) {
 		"a LAN's name":      {strings.Replace(in("range: 10.20.0.0/24, router: office-router"), "office:", "The Office:", 1), []string{`lan "The Office": a name is lower-case letters, digits and hyphens`}},
 		"listeners, as a device's": {in("range: 10.20.0.0/24, router: office-router, hosts: { printer: { ip: 10.20.0.15, listen: [{ https: 443 }, { icmp: 0 }, { tcp: 80 }, { http: 80 }, { tcp: 0 }] } }"), []string{
 			"lan office: host printer: listen https isn't supported yet", "host printer: listen icmp: every device answers pings", "host printer: two listeners on port 80, both over TCP", "host printer: listen tcp port 0 out of range"}},
+		"a router that's an SSH server": {"version: 1\ndevices:\n  office-router: { user: a@example.com, os: windows, ssh: true, listen: [{ tcp: 22 }], routes: [10.20.0.5/24] }\nlans:\n  office: { range: 10.20.0.0/24 }\n", []string{
+			"device office-router: ssh: true, and Tailscale has no SSH server for windows", "device office-router: listen tcp on port 22, where its SSH server already listens",
+			"device office-router: route 10.20.0.5/24 isn't the first address of its range", "lan office: it has no router:"}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -152,6 +159,10 @@ func TestLANProblems(t *testing.T) {
 	// An unknown key is a typo, here too.
 	if _, err := ReadLab(strings.NewReader(in("range: 10.20.0.0/24, router: office-router, gateway: 10.20.0.1"))); err == nil || !strings.Contains(err.Error(), "gateway") {
 		t.Errorf("a key lab.yaml doesn't have: %v", err)
+	}
+	// Nor can a machine be an SSH server: it runs no Tailscale.
+	if _, err := ReadLab(strings.NewReader(in("range: 10.20.0.0/24, router: office-router, hosts: { printer: { ip: 10.20.0.15, ssh: true } }"))); err == nil || !strings.Contains(err.Error(), "ssh") {
+		t.Errorf("a machine with an SSH server: %v", err)
 	}
 	// tofu/'s own problems come with the device's name.
 	_, err := Load(project(t, map[string]string{TFVarsFile: `devices = {

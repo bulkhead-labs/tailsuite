@@ -181,7 +181,8 @@ func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWa
 		near := netip.PrefixFrom(lab, 24).Masked().String()
 		ahead("rule", "pref 50 iif tailscale0 to "+near+" lookup main", "past its LANs, for ")
 	}
-	const all = "(ip -4 rule show; ip -4 route show table all) | sort"
+	// All but Tailscale's own table, 52, which it changes whenever it likes.
+	const all = "(ip -4 rule show; ip -4 route show table all | grep -v ' table 52') | sort"
 	whole := run(all)
 	if err := engine.CheckGuard(ctx, s.Sandbox, n, s.plan); err != nil {
 		t.Errorf("%s, with the guard whole: %v", what, err)
@@ -447,7 +448,9 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 	wayOut("del")
 	broken("no way out, two routers' routes", false)
 	eventually(t, "headscale turns off the route of annex-router", func() bool { return turnOn("annex-router", "") })
-	eventually(t, "office-router has its own route alone", func() bool { return leavesBy(office, "10.99.0.1") != engine.TailnetInterface })
+	eventually(t, "nobody has the route of annex-router", func() bool {
+		return leavesBy(office, "10.99.0.1") != engine.TailnetInterface && leavesBy(laptop, "10.99.0.1") != engine.TailnetInterface
+	})
 	broken("no way out, one router's route", false)
 	wayOut("add")
 	broken("a way out, one router's route", true)

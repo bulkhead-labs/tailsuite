@@ -156,6 +156,7 @@ SSH (#59), routes (#171) and exit nodes (#172) each change their own.
   | A host's name with anything but an `@` | Either side, a target | The policy file |
   | `appc:` and an app's name, which can have a space | A destination | [MagicIP mode][8], [app connectors][9] |
   | A user in an IP set | An IP set | The selectors. The IP sets page says users can't be in one. A login isn't every device either way |
+  | `"ip": ["*:*"]` | A grant | One example, on the [subnet routers][10] page, with no word on what it means. It still refuses the run (0055), and the refusal says so |
 
 - **headscale 0.29.6** trims a name in a rule
   ([types.go](https://github.com/juanfont/headscale/blob/v0.29.6/hscontrol/policy/v2/types.go#L1095-L1104)),
@@ -191,6 +192,7 @@ SSH (#59), routes (#171) and exit nodes (#172) each change their own.
 [7]: https://tailscale.com/docs/features/declarative-node-sharing
 [8]: https://tailscale.com/docs/features/app-connectors/magicip-mode
 [9]: https://tailscale.com/docs/features/app-connectors/how-to/setup
+[10]: https://tailscale.com/docs/features/subnet-routers
 
 ## What the test can't catch
 

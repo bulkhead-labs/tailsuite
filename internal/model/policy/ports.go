@@ -161,6 +161,8 @@ func (f *File) UnreadableForms() []UnreadableForm {
 			entry := at + "/ip/" + strconv.Itoa(j)
 			if f.IsNull(entry) {
 				add(entry, "an entry of the grant's ip"+null)
+			} else if e == "*:*" {
+				add(entry, `the grant's ip has "*:*", which Tailscale's docs show in one example, and give no meaning; write "*" for every port and protocol`)
 			} else if _, why := readGrant(e); why != "" {
 				add(entry, "the grant's ip has "+strconv.Quote(e)+", which isn't a form Tailscale's docs give: "+why)
 			}

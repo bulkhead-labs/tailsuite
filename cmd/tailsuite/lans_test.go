@@ -110,8 +110,12 @@ func TestCommandsWarnOfLANsAndRoutes(t *testing.T) {
 		t.Errorf("%d tests, %d pairs refused, want 5 and 6", len(planned), refused)
 	}
 
-	if _, _, errOut := runCmd(t, "up", "--dir", dir); !strings.Contains(errOut, "tailsuite: warning: "+notInTheMatrix+"\n") || !strings.Contains(errOut, noSuchRoute) {
-		t.Errorf("up says:\n%s", errOut)
+	// A build with the node agent in it would start a lab and hold it. The
+	// Tailscale engine stops before that when it has no credentials.
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
+	if code, _, errOut := runCmd(t, "up", "--dir", dir, "--engine", "tailscale"); code != exitCouldNotRun || !strings.Contains(errOut, "tailsuite: warning: "+notInTheMatrix+"\n") || !strings.Contains(errOut, noSuchRoute) {
+		t.Errorf("up: exit %d, and says:\n%s", code, errOut)
 	}
 	if code, _, errOut := runCmd(t, "export", "tofu", "--dir", dir, t.TempDir()); code != 0 || !strings.Contains(errOut, noSuchRoute) || strings.Contains(errOut, notInTheMatrix) {
 		t.Errorf("export: exit %d, and says:\n%s", code, errOut)

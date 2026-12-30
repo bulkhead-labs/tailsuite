@@ -147,19 +147,22 @@ func TestHeadscaleTriesLogins(t *testing.T) {
 	}
 }
 
+// able is an engine's capabilities when it can do everything, so that only what its
+// copy of the policy leaves out, and what nobody can read, refuses a pair.
+func able(caps engine.Capabilities) engine.Capabilities {
+	caps = slices.Clone(caps)
+	for i := range caps {
+		caps[i].Support = engine.Native
+	}
+	return caps
+}
+
 // Where an engine can try a login, a rule its copy leaves out, or changes, still
 // refuses every login it could be about, and the result says which rule. A login
 // that gets in past a rule left out is proven, unless the rule demands a check, or
 // could: Tailscale reads those first, so the copy lets in what the policy holds up.
 func TestAChangedSSHRuleRefusesItsLogins(t *testing.T) {
 	login, laptop, bobs := Test{SSH: "root", Port: 22, Expect: Allow}, Pair{From: "laptop", To: "server"}, Pair{From: "bobs-laptop", To: "server"}
-	able := func(caps engine.Capabilities) engine.Capabilities {
-		caps = slices.Clone(caps)
-		for i := range caps {
-			caps[i].Support = engine.Native
-		}
-		return caps
-	}
 	const accept = `{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"]}`
 	for _, e := range bothEngines {
 		for _, c := range sshforms.Forms() {
@@ -208,11 +211,7 @@ func TestAGroupAsAnSSHDestinationRefusesItsLogins(t *testing.T) {
 	login := Test{SSH: "root", Port: 22, Expect: Allow}
 	for _, e := range bothEngines {
 		p, caps, low := sshLab(t, e, sshforms.Policy(rule))
-		caps = slices.Clone(caps)
-		for i := range caps {
-			caps[i].Support = engine.Native
-		}
-		pl := NewPlanner(p.Tailnet, caps, low)
+		pl := NewPlanner(p.Tailnet, able(caps), low)
 		// alice is in group:eng, and laptop is hers.
 		if n := pl.Needs(login, Pair{From: "bobs-laptop", To: "laptop"}); !strings.Contains(strings.Join(n.Refused, "; "), "/ssh/0") {
 			t.Errorf("%s: a login the rule is about: %+v", e, n)

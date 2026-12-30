@@ -1,6 +1,7 @@
 package suite
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,6 +11,8 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/sshforms"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
+	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 )
@@ -111,6 +114,196 @@ func TestNeedsByLogin(t *testing.T) {
 	if got := fmt.Sprint(n.Refusals); !strings.Contains(got, "ssh-check /ssh/1") || !strings.Contains(got, "ssh-localpart") {
 		t.Errorf("a login tied to its source: %s", got)
 	}
+}
+
+// An ssh rule with a localpart: login reaches further than its dst says: headscale
+// 0.29.6 gives it to the source's own devices too, with every login it names (0067).
+// So on both engines it refuses the logins between two devices of one user that its
+// src may both name, and no others outside its dst.
+func TestLocalpartRulesReachTheSourcesOwnDevices(t *testing.T) {
+	const own = "laptop>desk desk>laptop"
+	leftOut := 0
+	for name, c := range map[string]struct {
+		src, dst, users string
+		// refused are the pairs whose logins the rule refuses, out of every pair.
+		refused string
+	}{
+		"one user":              {`"alice@example.com"`, `"tag:prod"`, `"localpart:*@example.com", "root"`, own + " laptop>server desk>server laptop>vault desk>vault"},
+		"one user, no root":     {`"alice@example.com"`, `"tag:prod"`, `"localpart:*@example.com"`, own + " laptop>server desk>server laptop>vault desk>vault"},
+		"a domain nobody has":   {`"alice@example.com"`, `"tag:prod"`, `"localpart:*@elsewhere.example", "root"`, own + " laptop>server desk>server laptop>vault desk>vault"},
+		"a tag nothing has":     {`"alice@example.com"`, `"tag:spare"`, `"localpart:*@example.com", "root"`, own},
+		"a group":               {`"group:eng"`, `"tag:spare"`, `"localpart:*@example.com"`, own},
+		"every member":          {`"autogroup:member"`, `"tag:spare"`, `"localpart:*@example.com"`, own},
+		"a source left out":     {`"*"`, `"tag:spare"`, `"localpart:*@example.com"`, own},
+		"a space before it":     {`"alice@example.com"`, `"tag:spare"`, `" localpart:*@example.com", "root"`, own},
+		"a domain with a _":     {`"alice@example.com"`, `"tag:spare"`, `"root", "localpart:*@exa_mple.com"`, own},
+		"a person nobody knows": {`"alice "`, `"tag:spare"`, `"localpart:*@example.com"`, own},
+		// Its src has to name both, and by an address it names one.
+		"one device's address": {`"100.101.102.103"`, `"tag:spare"`, `"localpart:*@example.com"`, ""},
+		// A user's one device, and tagged ones: nobody's own, whoever added them.
+		"one device":  {`"bob@example.com"`, `"tag:spare"`, `"localpart:*@example.com"`, ""},
+		"tagged ones": {`"tag:prod"`, `"tag:spare"`, `"localpart:*@example.com", "root"`, ""},
+		// The controls: without such a login, or with nobody as its dst, a rule is
+		// only about its dst.
+		"no such login":          {`"alice@example.com"`, `"tag:spare"`, `"root", "autogroup:nonroot"`, ""},
+		"nobody's to get in":     {`"alice@example.com"`, ``, `"localpart:*@example.com", "root"`, ""},
+		"no such login, its dst": {`"alice@example.com"`, `"tag:prod"`, `"root"`, ""},
+	} {
+		for _, e := range bothEngines {
+			p, err := project.Load("testdata/logins")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range p.Tailnet.Devices {
+				switch d := &p.Tailnet.Devices[i]; d.Name {
+				case "vault":
+					d.Tags = []string{"tag:prod"} // as server's
+				case "kiosk":
+					d.User = "alice@example.com" // who added it
+				case "laptop":
+					d.IPv4 = "100.101.102.103"
+				}
+			}
+			if p.Tailnet.Policy, err = policy.Parse(fmt.Appendf(nil, `{"tagOwners": {"tag:prod": [], "tag:db": [], "tag:kiosk": [], "tag:spare": []},
+				"groups": {"group:eng": ["alice@example.com", "bob@example.com"]}, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}],
+				"ssh": [{"action": "accept", "src": ["tag:kiosk"], "dst": ["tag:db"], "users": ["root"]}, {"action": "accept", "src": [%s], "dst": [%s], "users": [%s]}]}`, c.src, c.dst, c.users)); err != nil {
+				t.Fatal(err)
+			}
+			lower, caps := headscale.Lower, headscale.New(headscale.Config{}).Capabilities()
+			if e == tailscale.Name {
+				lower, caps = tailscale.Lower, tailscale.New(tailscale.Config{}).Capabilities()
+			}
+			low, err := lower(p.Tailnet)
+			if err != nil || low.Refused() {
+				t.Fatal(name, e, err, low.Err())
+			}
+			engines := map[string]engine.Capabilities{e: withSSH(caps)}
+			// A rule that the copy leaves out refuses the same logins on an engine
+			// that takes such a login.
+			if slices.ContainsFunc(low.Changes, func(c engine.Change) bool { return c.Kind == engine.Removed && c.Pointer == "/ssh/1" }) {
+				engines[e+", able"] = able(caps)
+				leftOut++
+			}
+			for e, caps := range engines {
+				pl := NewPlanner(p.Tailnet, caps, low)
+				for _, from := range p.Tailnet.Devices {
+					for _, to := range p.Tailnet.Devices {
+						if from.Name == to.Name {
+							continue
+						}
+						at := from.Name + ">" + to.Name
+						for _, login := range []string{"root", "alice"} {
+							n := pl.Needs(Test{SSH: login, Port: 22, Expect: Deny}, Pair{From: from.Name, To: to.Name})
+							want := slices.Contains(strings.Fields(c.refused), at)
+							if len(n.Refused) > 0 != want || want && !strings.Contains(strings.Join(n.Refused, "; "), "/ssh/1") {
+								t.Errorf("%s on %s, %s as %s: refused for %q, want it refused: %v", name, e, at, login, n.Refused, want)
+							}
+							if want != slices.Contains(n.SSHRules, "/ssh/1") && c.users != `"root"` {
+								t.Errorf("%s on %s, %s as %s: the rules that could let it in are %q", name, e, at, login, n.SSHRules)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if leftOut == 0 {
+		t.Error("no engine's copy leaves out a rule")
+	}
+}
+
+// The runner compares what a server does with the rules that a login's needs list
+// (0067). So for each login that headscale's lab tries, they have to be exactly the
+// ones that let it in as they're written. And where headscale 0.29.6 compiles one into
+// more than that, no login is tried. gives is the only such difference: all of its
+// compileSSHPolicy was compared with the rules' text over 43,920 policies like
+// these (2026-12-30).
+func TestTheRulesOfALoginThatRunsLetItIn(t *testing.T) {
+	p, err := project.Load("testdata/logins")
+	if err != nil {
+		t.Fatal(err)
+	}
+	devices, groups := p.Tailnet.Devices, map[string][]string{"group:eng": {"alice@example.com", "bob@example.com"}}
+	mine := func(a, b model.Device) bool { return len(a.Tags)+len(b.Tags) == 0 && a.User == b.User }
+	names := func(list []string, d model.Device) bool {
+		return slices.ContainsFunc(list, func(n string) bool {
+			switch n {
+			case "autogroup:member":
+				return len(d.Tags) == 0
+			case "autogroup:tagged":
+				return len(d.Tags) > 0
+			}
+			return slices.Contains(d.Tags, n) || len(d.Tags) == 0 && (n == d.User || slices.Contains(groups[n], d.User))
+		})
+	}
+	asLogin := func(users []string, from model.Device, login string) bool {
+		return slices.ContainsFunc(users, func(u string) bool {
+			return u == login || u == "autogroup:nonroot" && login != "root" || u == "localpart:*@example.com" && len(from.Tags) == 0 && strings.HasPrefix(from.User, login+"@")
+		})
+	}
+	choices := func(names ...string) (out [][]string) {
+		for i, a := range names {
+			out = append(out, []string{a})
+			for _, b := range names[i+1:] {
+				out = append(out, []string{a, b})
+			}
+		}
+		return out
+	}
+	caps := headscale.New(headscale.Config{}).Capabilities()
+	tried, letIn, more := 0, 0, 0
+	for _, src := range choices("alice@example.com", "group:eng", "tag:kiosk", "autogroup:member", "autogroup:tagged") {
+		for _, dst := range choices("tag:prod", "tag:db", "alice@example.com", "autogroup:self", "autogroup:member") {
+			for _, users := range choices("root", "deploy", "autogroup:nonroot", "localpart:*@example.com") {
+				rule, err := json.Marshal(map[string]any{"action": "accept", "src": src, "dst": dst, "users": users})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if p.Tailnet.Policy, err = policy.Parse(fmt.Appendf(nil, `{"tagOwners": {"tag:prod": [], "tag:db": [], "tag:kiosk": []}, "groups": {"group:eng": ["alice@example.com", "bob@example.com"]},
+					"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}], "ssh": [%s]}`, rule)); err != nil {
+					t.Fatal(err)
+				}
+				low, err := headscale.Lower(p.Tailnet)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if low.Refused() {
+					continue
+				}
+				pl := NewPlanner(p.Tailnet, caps, low)
+				for _, from := range devices {
+					for _, to := range devices {
+						if from.Name == to.Name {
+							continue
+						}
+						for _, login := range []string{"root", "deploy", "alice"} {
+							n := pl.Needs(Test{SSH: login, Port: 22}, Pair{From: from.Name, To: to.Name})
+							said := names(src, from) && asLogin(users, from, login)
+							written := said && (names(dst, to) || slices.Contains(dst, "autogroup:self") && mine(from, to))
+							gives := said && names(src, to) && mine(from, to) && slices.Contains(users, "localpart:*@example.com") && !slices.Equal(dst, []string{"autogroup:self"})
+							if gives && !written {
+								more++
+							}
+							if len(n.Refused) > 0 {
+								continue
+							}
+							tried++
+							if written {
+								letIn++
+							}
+							if gives && !written || written != (len(n.SSHRules) > 0) {
+								t.Errorf("%s: %s to %s as %s runs; written %v, compiled %v, and the rules that let it in are %q", rule, from.Name, to.Name, login, written, gives, n.SSHRules)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if tried == 0 || letIn == 0 || more == 0 {
+		t.Errorf("%d logins tried, %d of them let in, and %d that headscale lets in beyond the text: it shows nothing", tried, letIn, more)
+	}
+	t.Logf("%d logins tried, %d of them let in, and %d that headscale lets in beyond the text", tried, letIn, more)
 }
 
 // The rules that could let a login in are listed, whatever they need of an

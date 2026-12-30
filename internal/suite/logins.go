@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/login"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 )
@@ -72,6 +73,28 @@ func readUsers(users []string, name string) usersReading {
 		}
 	}
 	return out
+}
+
+// reachesOwn says whether an ssh rule could let one of a user's devices log in to
+// another that its dst doesn't name. One with a localpart: login could, when its src
+// may name both. headscale 0.29.6 gives such a rule to the source's own devices too,
+// for every login in it (compileSSHPolicy, "Self-access"). Tailscale's control plane
+// gives it to the source device, and nobody has shown it with a user's second one
+// (0067). It's the only way that a rule headscale compiles lets in more than it
+// says. However odd the entry, it's one: headscale takes spaces around it, and any
+// domain. A tagged device is nobody's own, and a rule for nobody reaches nobody.
+func (pl *Planner) reachesOwn(r rule, p Pair) bool {
+	from, isFrom := pl.t.Device(p.From)
+	to, isTo := pl.t.Device(p.To)
+	return isFrom && isTo && len(to.Tags) == 0 && sameUser(from, to).Naming != NamesNot && len(r.dst.names) > 0 &&
+		slices.ContainsFunc(pl.t.Policy.Policy.SSH[r.index].Users, func(u string) bool { return strings.HasPrefix(strings.TrimSpace(u), "localpart:") }) &&
+		pl.side(r.src, AsSource, p.From).Naming != NamesNot && pl.side(r.src, AsSource, p.To).Naming != NamesNot
+}
+
+// changeReachesOwn is changeTouches for the devices that only reachesOwn finds.
+func (pl *Planner) changeReachesOwn(c engine.Change, p Pair) bool {
+	i, ok := pl.sshRuleAt(c.Pointer)
+	return ok && pl.reachesOwn(pl.sshRule(i), p)
 }
 
 // asksForACheck says whether an ssh rule holds a login up until its user signs in

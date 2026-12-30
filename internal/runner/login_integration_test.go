@@ -18,6 +18,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
+	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox/docker"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
@@ -56,6 +57,7 @@ func TestLogins(t *testing.T) {
 	t.Run("TestTheSSHSuite", f.theSSHSuite)
 	t.Run("TestAcceptedLoginOpensAShell", f.acceptedLoginOpensAShell)
 	t.Run("TestAMissingAccountIsNeverADeny", f.aMissingAccountIsNeverADeny)
+	t.Run("TestALocalpartRuleReachesItsSourcesOwnDevices", f.aLocalpartRuleReachesItsSourcesOwnDevices)
 	t.Run("TestAReplacedSSHPolicyProvesNothing", f.aReplacedSSHPolicyProvesNothing)
 	t.Run("TestAPausedNodeIsNeverADeny", f.aPausedNodeIsNeverADeny)
 	t.Run("TestAStoppedServerIsNeverADeny", f.aStoppedServerIsNeverADeny)
@@ -290,6 +292,86 @@ func (f *fixture) aMissingAccountIsNeverADeny(t *testing.T) {
 	expectAll(t, f.run(t, f.config(), f.only(names...)), map[string]string{adminIn: "PASS", deployIn: "PASS", phoneOut: "PASS ssh by phone"})
 }
 
+// headscale gives a rule with a localpart: login to its source's own devices too, so
+// one that's only for tag:prod lets alice in to her desk, as root as well. The planner
+// refuses those logins. Planned by rules that don't say so, each still gets in, and
+// proves nothing: that's what a difference nobody knows of would look like (0067).
+func (f *fixture) aLocalpartRuleReachesItsSourcesOwnDevices(t *testing.T) {
+	const (
+		bobs      = `{"action": "accept", "src": ["bob@example.com"], "dst": ["tag:prod"], "users": ["autogroup:nonroot"]}`
+		alices    = `{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["localpart:*@example.com", "root"]}`
+		bobAsRoot = `{"action": "accept", "src": ["bob@example.com"], "dst": ["tag:prod"], "users": ["root"]}`
+
+		deskAlice, deskRoot, serverRoot = "laptop logs in to the desk as alice", "laptop can't log in to the desk as root", "laptop logs in to the server as root"
+		phoneDeploy, phoneRoot, bobsOut = "phone logs in to the server as deploy", "phone can't log in to the server as root", "phone can't log in to the desk as root"
+	)
+	caps := headscale.New(headscale.Config{}).Capabilities()
+	// plan reads a policy with these ssh rules, and lowers it.
+	plan := func(rules ...string) ([]suite.Planned, engine.Lowering) {
+		t.Helper()
+		p := *f.project
+		pol, err := policy.Parse(fmt.Appendf(nil, `{"tagOwners": {"tag:prod": []}, "grants": [{"src": ["alice@example.com", "bob@example.com"],
+			"dst": ["tag:prod", "alice@example.com"], "ip": ["tcp:22"]}], "ssh": [%s]}`, strings.Join(rules, ", ")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Tailnet.Policy = pol
+		low, err := headscale.Lower(p.Tailnet)
+		if err != nil || low.Refused() {
+			t.Fatal(err, low.Err())
+		}
+		var tests []suite.Test
+		for _, l := range [][5]string{
+			{deskAlice, "laptop", "desk", "alice", suite.Allow}, {deskRoot, "laptop", "desk", "root", suite.Deny}, {serverRoot, "laptop", "server", "root", suite.Allow},
+			{phoneDeploy, "phone", "server", "deploy", suite.Allow}, {phoneRoot, "phone", "server", "root", suite.Deny}, {bobsOut, "phone", "desk", "root", suite.Deny},
+		} {
+			tests = append(tests, suite.Test{Name: l[0], From: l[1], To: l[2], Port: 22, SSH: l[3], Expect: l[4], Source: suite.SourceTests, Where: "test", Protocols: []string{"tcp"}})
+		}
+		planned, err := suite.Build(&p, tests, caps, low)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return planned, low
+	}
+	apply := func(low engine.Lowering) {
+		t.Helper()
+		if _, err := f.lab.(*headscale.Lab).Apply(context.Background(), low.Policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	planned, low := plan(bobs, alices)
+	apply(low)
+	// Bob's logins are nothing to do with alice's rule, so they run.
+	expectAll(t, f.run(t, f.config(), planned), map[string]string{
+		deskAlice: "REFUSED engine", deskRoot: "REFUSED engine", serverRoot: "REFUSED engine",
+		phoneDeploy: "PASS", phoneRoot: "PASS ssh by phone", bobsOut: "PASS ssh by phone",
+	})
+	// The lab holds alice's rule, and the plan doesn't know. The other way round,
+	// the plan has a rule for bob as root that the lab doesn't hold.
+	unforeseen, _ := plan(bobs, bobAsRoot)
+	run := f.run(t, f.config(), unforeseen)
+	expectAll(t, run, map[string]string{
+		deskAlice: "UNKNOWN ssh-rules-differ", deskRoot: "UNKNOWN ssh-rules-differ", serverRoot: "UNKNOWN ssh-rules-differ",
+		phoneDeploy: "PASS", phoneRoot: "UNKNOWN ssh-rules-differ", bobsOut: "PASS ssh by phone",
+	})
+	for name, want := range map[string]agent.Outcome{deskAlice: agent.Success, deskRoot: agent.Success, serverRoot: agent.Success, phoneRoot: agent.Denied} {
+		if o := test(t, run, name).Pairs[0].Halves[0].Outcome; o == nil || o.Outcome != want {
+			t.Errorf("%s: the server's answer is %+v, want %s", name, o, want)
+		}
+	}
+	if t.Failed() {
+		s, err := f.lab.SSHServer(context.Background(), node(t, f, "desk"))
+		t.Logf("desk's SSH server: %+v %v", s, err)
+	}
+
+	// The project's own policy again.
+	low, err := headscale.Lower(f.project.Tailnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(low)
+}
+
 // Another process that applies its own SSH policy during the run takes back every
 // login, refused and accepted. This one lets phone in as root, and nobody else.
 func (f *fixture) aReplacedSSHPolicyProvesNothing(t *testing.T) {
@@ -315,7 +397,10 @@ func (f *fixture) aReplacedSSHPolicyProvesNothing(t *testing.T) {
 	}
 	run := f.run(t, cfg, f.only(names...))
 	for _, name := range names {
-		if got := became(t, run, name); got != "UNKNOWN unproved" && got != "UNKNOWN ssh-unreadable" && got != "UNKNOWN control-dead" && got != "UNKNOWN filter-may-admit" {
+		got := became(t, run, name)
+		// phone gets in, and no rule of this project's says so.
+		if name == phoneOut && got != "UNKNOWN ssh-rules-differ" ||
+			name != phoneOut && got != "UNKNOWN unproved" && got != "UNKNOWN ssh-unreadable" && got != "UNKNOWN control-dead" && got != "UNKNOWN filter-may-admit" {
 			t.Errorf("%s: %s (%s)", name, got, test(t, run, name).Reason)
 		}
 		if at := test(t, run, name).Pairs[0].stoppedAt(); at != "" {

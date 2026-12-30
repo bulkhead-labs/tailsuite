@@ -227,7 +227,8 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 				users = readUsers(pol.SSH[r.index].Users, t.SSH)
 			}
 			src, dst := pl.side(r.src, AsSource, p.From), pl.side(r.dst, AsDestination, p.To)
-			if src.Naming == NamesNot || dst.Naming == NamesNot {
+			own := dst.Naming == NamesNot && r.section == "ssh" && pl.reachesOwn(r, p)
+			if src.Naming == NamesNot || dst.Naming == NamesNot && !own {
 				continue
 			}
 			if r.section == "ssh" {
@@ -237,7 +238,11 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 				add(c, why, r.pointer())
 			}
 			if users.ownName != "" {
-				add(engine.SSHLocalpart, fmt.Sprintf("SSH rule %s ties logins to the source's own (%s)", r.pointer(), users.ownName), r.pointer())
+				why := fmt.Sprintf("SSH rule %s ties logins to the source's own (%s)", r.pointer(), users.ownName)
+				if own {
+					why += ", and may let them in to that user's other devices too"
+				}
+				add(engine.SSHLocalpart, why, r.pointer())
 			}
 			u := unread{rule: r}
 			if users.why != "" {
@@ -287,7 +292,7 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 		if pl.otherLogin(t, c.Pointer) {
 			continue
 		}
-		if pl.changeTouches(c, p) {
+		if pl.changeTouches(c, p) || pl.changeReachesOwn(c, p) {
 			if c.Capability == UnclearName {
 				// The name's own reason, below, says more.
 				if !slices.ContainsFunc(unclear, func(u unread) bool { return pl.filePointer(u.rule.pointer()) == c.Pointer }) {
@@ -404,12 +409,17 @@ func (pl *Planner) rules(p *policy.Policy) []rule {
 		r.src, r.dst = pl.entries(r.pointer(), "src", g.Src, "", nil), pl.entries(r.pointer(), "dst", g.Dst, "", nil)
 		out = append(out, r)
 	}
-	for i, s := range p.SSH {
-		r := rule{section: "ssh", index: i, posture: len(s.SrcPosture) > 0, check: asksForACheck(s)}
-		r.src, r.dst = pl.entries(r.pointer(), "src", s.Src, "", nil), pl.entries(r.pointer(), "dst", s.Dst, "", nil)
-		out = append(out, r)
+	for i := range p.SSH {
+		out = append(out, pl.sshRule(i))
 	}
 	return out
+}
+
+func (pl *Planner) sshRule(i int) rule {
+	s := pl.t.Policy.Policy.SSH[i]
+	r := rule{section: "ssh", index: i, posture: len(s.SrcPosture) > 0, check: asksForACheck(s)}
+	r.src, r.dst = pl.entries(r.pointer(), "src", s.Src, "", nil), pl.entries(r.pointer(), "dst", s.Dst, "", nil)
+	return r
 }
 
 // pointer is the rule's place in the policy: /grants/2.

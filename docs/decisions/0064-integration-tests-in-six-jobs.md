@@ -53,9 +53,17 @@ it runs on every push, drafts included. It needs no Docker.
   reads the functions from the files that `go list -tags integration` gives. It
   names any that is in no part or in two.
 - **Each name in a pattern must be a test that exists.**
-- **Nothing may switch a part off, or hide that it failed.** The job's `if:` and
-  its command are held to their exact text. A setting the test doesn't know fails
-  it, such as `continue-on-error`, `exclude` or another variable.
+- **`journey.yml` may not switch a part off, or hide that it failed.** The test
+  holds the workflow's `on` and the job's name, `if:`, runner, actions with their
+  versions, and command to what they are now. A setting it doesn't know fails it,
+  such as `continue-on-error`, `exclude` or another variable. It lets
+  `permissions`, `concurrency`, `fail-fast`, `persist-credentials`, the job's time
+  limit, and the names of the workflow and the steps change, since none can turn
+  a failure green.
+- **The script must pass a failure on.** The test runs it with one package that
+  fails and one that passes, and wants exit 1.
+- **It doesn't read** the workflow's other jobs, `flake.nix`, or what the script
+  does to the arguments after `--list` prints them.
 
 **The limits:**
 

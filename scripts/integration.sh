@@ -59,6 +59,8 @@ case $part in
     ;;
 esac
 
+# scripts/integration_test.go reads the arguments as they are here. Don't change
+# them below: it wouldn't see that.
 if [ "$list" -eq 1 ]; then
   printf '%s\n' "$@"
   exit

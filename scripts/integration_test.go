@@ -27,10 +27,21 @@ import (
 // What journey.yml's integration job has to say (decision 0064). A change to
 // one of these is a change to what every pull request must pass.
 const (
-	integrationIf  = "github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false"
-	integrationRun = `nix develop .#ci --command bash scripts/integration.sh "$PART" -timeout 10m`
-	module         = "github.com/bulkhead-labs/tailsuite"
+	journeyOn = `{"pull_request":{"types":["opened","synchronize","reopened","ready_for_review"]},"workflow_dispatch":null}`
+	// Six jobs of one name would show as one in `gh pr checks`.
+	integrationName   = "Integration (${{ matrix.part }})"
+	integrationIf     = "github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false"
+	integrationRunsOn = "ubuntu-24.04"
+	integrationRun    = `nix develop .#ci --command bash scripts/integration.sh "$PART" -timeout 10m`
+	module            = "github.com/bulkhead-labs/tailsuite"
 )
+
+// The actions the job uses, in order. Another one, or another version, could
+// check out other code or set GOFLAGS.
+var integrationUses = []string{
+	"actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+	"cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24",
+}
 
 // TestEveryTestRunsInOneJob proves that journey.yml's integration jobs run
 // every test between them, and none twice. It has no build tag, so it runs on
@@ -43,6 +54,8 @@ func TestEveryTestRunsInOneJob(t *testing.T) {
 
 // integrationJob has every setting the job may have. Reading it fails on any
 // other: a matrix `include`, `continue-on-error`, `needs`, a step's `if`, …
+// The values that workflowParts doesn't hold are the time limit, fail-fast,
+// persist-credentials and the steps' names: none can turn a failure green.
 type integrationJob struct {
 	Name     string `yaml:"name"`
 	If       string `yaml:"if"`
@@ -122,8 +135,9 @@ func checkParts(t *testing.T, root string) []string {
 	return problems
 }
 
-// workflowParts reads the parts from journey.yml, and says what in the
-// workflow could keep one from running, or from failing.
+// workflowParts reads the parts from journey.yml, and says what in its `on` or
+// its integration job could keep one from running, or hide that it failed. It
+// doesn't read the other jobs.
 func workflowParts(t *testing.T, root string) (parts, problems []string) {
 	t.Helper()
 	var workflow map[string]yaml.Node
@@ -131,13 +145,23 @@ func workflowParts(t *testing.T, root string) (parts, problems []string) {
 		t.Fatal(err)
 	}
 	for _, key := range slices.Sorted(maps.Keys(workflow)) {
-		// `env` could set GOFLAGS, and `defaults` the shell.
+		// `env` could set GOFLAGS, and `defaults` the shell. `on` is read below.
+		// `permissions` and `concurrency` can only make a run fail or be
+		// cancelled, and neither is green.
 		if !slices.Contains([]string{"name", "on", "permissions", "concurrency", "jobs"}, key) {
 			problems = append(problems, fmt.Sprintf("journey.yml: this test doesn't know what %q does to the integration job", key))
 		}
 	}
+	node := workflow["on"]
+	var on any
+	if err := node.Decode(&on); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := json.Marshal(on); err != nil || string(got) != journeyOn {
+		problems = append(problems, fmt.Sprintf("journey.yml: on is %s, want %s", got, journeyOn))
+	}
 	var jobs map[string]yaml.Node
-	node := workflow["jobs"]
+	node = workflow["jobs"]
 	if err := node.Decode(&jobs); err != nil {
 		t.Fatal(err)
 	}
@@ -152,12 +176,24 @@ func workflowParts(t *testing.T, root string) (parts, problems []string) {
 	if err := strict.Decode(&job); err != nil {
 		problems = append(problems, fmt.Sprintf("journey.yml: the integration job has a setting this test doesn't know: %v", err))
 	}
-	if job.If != integrationIf {
-		problems = append(problems, fmt.Sprintf("journey.yml: the integration job's if is %q, want %q", job.If, integrationIf))
+	for _, held := range []struct{ key, got, want string }{
+		{"name", job.Name, integrationName},
+		{"if", job.If, integrationIf},
+		{"runs-on", job.RunsOn, integrationRunsOn},
+	} {
+		if held.got != held.want {
+			problems = append(problems, fmt.Sprintf("journey.yml: the integration job's %s is %q, want %q", held.key, held.got, held.want))
+		}
 	}
 	runs := 0
+	var uses []string
 	for _, step := range job.Steps {
 		if step.Run == "" {
+			uses = append(uses, step.Uses)
+			// INPUT_REF would be the checkout's `ref`.
+			if len(step.Env) > 0 {
+				problems = append(problems, fmt.Sprintf("journey.yml: the integration job gives %s the env %q, want none", step.Uses, step.Env))
+			}
 			continue
 		}
 		runs++
@@ -170,6 +206,9 @@ func workflowParts(t *testing.T, root string) (parts, problems []string) {
 	}
 	if runs != 1 {
 		problems = append(problems, fmt.Sprintf("journey.yml: the integration job has %d run steps, want 1", runs))
+	}
+	if !slices.Equal(uses, integrationUses) {
+		problems = append(problems, fmt.Sprintf("journey.yml: the integration job uses %q, want %q", uses, integrationUses))
 	}
 	return job.Strategy.Matrix.Part, problems
 }
@@ -245,7 +284,13 @@ func testFunctions(t *testing.T, root string) map[string][]string {
 			if err != nil {
 				t.Fatal(err)
 			}
-			tests[pkg.ImportPath] = append(tests[pkg.ImportPath], functionsIn(file)...)
+			for _, function := range functionsIn(file) {
+				// A package and its _test package may each have a test of one
+				// name. A part runs both or neither, so they count as one.
+				if !slices.Contains(tests[pkg.ImportPath], function) {
+					tests[pkg.ImportPath] = append(tests[pkg.ImportPath], function)
+				}
+			}
 		}
 	}
 	return tests
@@ -363,6 +408,7 @@ func newMadeUp(t *testing.T) *madeUp {
 	}
 	m.write("internal/engine/headscale/lab_test.go", testFile("TestLab"))
 	m.write("internal/added/added_test.go", addedTests)
+	m.write("internal/added/outside_test.go", strings.Replace(testFile("TestAdded"), "package p\n", "package added_test\n", 1))
 	return m
 }
 
@@ -403,6 +449,9 @@ func TestALeftOutTestIsReported(t *testing.T) {
 		matrix   = "part: [cli-1, cli-2, runner-1, runner-2, headscale, rest]"
 		runLine  = `scripts/integration.sh "$PART" -timeout 10m`
 		partEnv  = "PART: ${{ matrix.part }}"
+		// Each with what's beside it only in the integration job.
+		checkout = "persist-credentials: false\n      # Installs Nix 2.35.2 (same pinned action as ci.yml)."
+		nix      = "      # Installs Nix 2.35.2 (same pinned action as ci.yml).\n      - uses: cachix/install-nix-action"
 	)
 	for _, tc := range []struct {
 		name           string
@@ -438,6 +487,13 @@ func TestALeftOutTestIsReported(t *testing.T) {
 		{"a flag that leaves tests out", script, "-tags integration \"$@\"", "-tags integration -short \"$@\"",
 			[]string{"part rest: its arguments are"}},
 
+		{"a filter on paths", workflow, "ready_for_review]", "ready_for_review]\n    paths: [docs/**]", []string{"journey.yml: on is"}},
+		{"one name for every job", workflow, "name: Integration (${{ matrix.part }})", "name: Integration", []string{"the integration job's name is"}},
+		{"another runner", workflow, matrix + "\n    runs-on: ubuntu-24.04", matrix + "\n    runs-on: macos-15", []string{"the integration job's runs-on is"}},
+		{"another action", workflow, nix, "      - uses: actions/setup-go@v6\n" + nix, []string{"the integration job uses"}},
+		{"another version of an action", workflow, nix + "@13d8dd58da0234aa297dedd986986ccb8e7f3e24", nix + "@v31", []string{"the integration job uses"}},
+		{"a checkout of other code", workflow, checkout, checkout + "\n          ref: main", []string{"field ref not found"}},
+		{"a checkout of other code, by its env", workflow, checkout, checkout + "\n        env:\n          INPUT_REF: main", []string{"want none"}},
 		{"another condition on the job", workflow, "name: Integration (${{ matrix.part }})\n    if: github.event_name", "name: Integration\n    if: matrix.part != 'rest' && github.event_name",
 			[]string{"the integration job's if is"}},
 		{"a job that may fail", workflow, matrix, matrix + "\n    continue-on-error: true", []string{"field continue-on-error not found"}},
@@ -491,6 +547,9 @@ func TestAPartThatRunsNothingFails(t *testing.T) {
 		{"a failing test", "headscale", func(m *madeUp) {
 			m.write("internal/engine/headscale/lab_test.go", "package p\n\nimport \"testing\"\n\nfunc TestLab(t *testing.T) { t.Fatal(\"broken\") }\n")
 		}, 1, []string{"--- FAIL: TestLab", "FAIL\t" + module}},
+		{"a failing package beside one that passes", "rest", func(m *madeUp) {
+			m.write("internal/failing/failing_test.go", "package failing\n\nimport \"testing\"\n\nfunc TestFailing(t *testing.T) { t.Fatal(\"broken\") }\n")
+		}, 1, []string{"--- FAIL: TestFailing", "FAIL\t" + module + "/internal/failing\t", "ok  \t" + module + "/internal/added\t"}},
 		{"a package that go list can't read", "rest", func(m *madeUp) {
 			m.write("internal/broken/broken.go", "not Go\n")
 		}, 1, []string{"broken.go"}},

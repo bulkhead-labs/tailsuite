@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
@@ -25,9 +26,10 @@ func TestThePageNamesRulesForAMachine(t *testing.T) {
 		t.Errorf("machines %+v, devices %+v", v.Machines, v.Devices)
 	}
 	for _, c := range []struct {
-		dst            string
-		paths, unsure  []string
-		missing, blurs int
+		dst           string
+		paths, unsure []string
+		missing       int
+		blurs         string
 	}{
 		{dst: "10.20.0.0/24", paths: []string{"laptop>nas", "laptop>printer"}},
 		{dst: "print-server", paths: []string{"laptop>printer"}},
@@ -35,7 +37,7 @@ func TestThePageNamesRulesForAMachine(t *testing.T) {
 		{dst: "*", paths: []string{"laptop>depot-router", "laptop>guest", "laptop>nas", "laptop>office-router", "laptop>printer", "laptop>scale", "laptop>server"}},
 		{dst: "autogroup:tagged", paths: []string{"laptop>office-router", "laptop>server"}},
 		{dst: "10.20.0.0/29", missing: 1},
-		{dst: "10.20.0.10-10.20.0.20", unsure: []string{"laptop>printer"}, blurs: 1},
+		{dst: "10.20.0.10-10.20.0.20", unsure: []string{"laptop>printer"}, blurs: "which machines behind a router 10.20.0.10-10.20.0.20 names"},
 	} {
 		f, err := policy.Parse([]byte(fmt.Sprintf(`{"hosts": {"print-server": "10.20.0.15"}, "grants": [{"src": ["alice@example.com"], "dst": [%q], "ip": ["tcp:22"]}]}`, c.dst)))
 		if err != nil {
@@ -52,7 +54,7 @@ func TestThePageNamesRulesForAMachine(t *testing.T) {
 				unsure = append(unsure, r.From+">"+r.To)
 			}
 		}
-		if !slices.Equal(paths, c.paths) || !slices.Equal(unsure, c.unsure) || len(v.Rules[0].Missing) != c.missing || len(v.Rules[0].Unclear) != c.blurs {
+		if !slices.Equal(paths, c.paths) || !slices.Equal(unsure, c.unsure) || len(v.Rules[0].Missing) != c.missing || strings.Join(v.Rules[0].Unclear, "; ") != c.blurs {
 			t.Errorf("%s: paths %q, unsure %q, rule %+v", c.dst, paths, unsure, v.Rules[0])
 		}
 	}

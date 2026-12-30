@@ -32,6 +32,14 @@ func TestAPairToAMachine(t *testing.T) {
 		t.Errorf("with the route off: %+v", off)
 	}
 
+	// On an engine that builds LANs, a machine that "*" took in and that doesn't
+	// listen is UNKNOWN: silence there would look like a deny.
+	silent := r.pair(t.Context(), pt, suite.PlannedPair{Pair: pair, Through: behindRouter, NoListener: []string{"tcp"}})
+	if silent.Result != Unknown || len(silent.Halves) != 1 || silent.Halves[0].Cause != "no-listener" ||
+		silent.Halves[0].Reason != "nothing listens on printer TCP 9100 in the lab; add `{ tcp: 9100 }` to lans.office.hosts.printer.listen" {
+		t.Errorf("with no listener: %+v", silent)
+	}
+
 	b, err := json.Marshal(refused)
 	if err != nil || !strings.Contains(string(b), `"through":{"router":"office-router","lan":"office","route":"10.20.0.0/24"}`) {
 		t.Errorf("%s, %v", b, err)
@@ -91,6 +99,15 @@ func TestSentencesWithALAN(t *testing.T) {
 	for _, s := range []PathSummary{{}, {Open: 1}, {Unknown: 1}, {Unknown: 1, Closed: 1}, {Open: 1, Expected: 1}, {Closed: 2}} {
 		if with, without := adminTitle(s, between(true)), adminTitle(s, between(false)); !strings.Contains(with, " between devices") || strings.Replace(with, " between devices", "", 1) != without {
 			t.Errorf("%+v: %q, and with no LAN %q", s, with, without)
+		}
+	}
+	// And of the tables under it, in the terminal and on a CI job's page.
+	for lans, want := range map[bool][2]string{true: {"Which device reaches which: 1 open", "Paths between devices: 1 open"}, false: {"What reaches what: 1 open", "Paths: 1 open"}} {
+		m := &Matrix{Cells: []CellResult{cell("server", 443, open)}, lans: lans}
+		m.count()
+		var page bytes.Buffer
+		if err := WriteMarkdown(&page, &Run{Matrix: m}); err != nil || !strings.Contains(page.String(), "\n"+want[0]) || !strings.Contains(page.String(), "\n"+want[1]) {
+			t.Errorf("LANs %v: %v\n%s", lans, err, page.String())
 		}
 	}
 	if w := LANWarnings(project.Lab{}); len(w) != 0 {

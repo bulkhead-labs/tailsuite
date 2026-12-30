@@ -249,24 +249,34 @@ func isAddress(host string, ip netip.Addr) bool {
 // noDevice is why an identity that names no device names nothing on that side
 // of a test: it's a machine as a source, an address of a LAN that no host has,
 // or nothing in the lab.
-func (r *Resolver) noDevice(id string, side Side, hosts map[string]string) *ResolveError {
+func (r *Resolver) noDevice(id string, side Side) *ResolveError {
+	a := r.addressOf(id)
 	if side == AsSource {
 		for _, l := range r.t.LANs {
 			for _, m := range l.Machines {
-				if r.namesMachine(id, side, m).Naming != NamesNot {
-					return &ResolveError{Identity: id, Kind: ResolveLANSource, Reason: fmt.Sprintf("is %s, behind %s, and the lab sends nothing from there", m.Name, l.Router)}
+				in := r.namesMachine(id, side, m).Naming
+				if in == NamesNot {
+					continue
 				}
+				who := "has " + m.Name + " in it"
+				switch {
+				case in == MayName:
+					who = "may name " + m.Name
+				case isAddress(a, m.IP):
+					who = "is " + m.Name
+				}
+				return &ResolveError{Identity: id, Kind: ResolveLANSource, Reason: fmt.Sprintf("%s, behind %s, and the lab sends nothing from there", who, l.Router)}
 			}
 		}
-	}
-	a := id
-	if h, ok := hosts[id]; ok {
-		a = h
 	}
 	if p, ok := asPrefix(a); ok {
 		for _, l := range r.t.LANs {
 			if l.Range.Bits() <= p.Bits() && l.Range.Contains(p.Addr()) {
-				return &ResolveError{Identity: id, Kind: ResolveNoHost, Reason: fmt.Sprintf("is on the LAN %s, and no host has it; add one under lans.%s.hosts", l.Name, l.Name)}
+				none := "no host has it"
+				if !p.IsSingleIP() {
+					none = "no host is in that range"
+				}
+				return &ResolveError{Identity: id, Kind: ResolveNoHost, Reason: fmt.Sprintf("is on the LAN %s, and %s; add one under lans.%s.hosts", l.Name, none, l.Name)}
 			}
 		}
 	}

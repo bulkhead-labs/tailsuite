@@ -21,9 +21,10 @@ def check(cond, what):
 # Each group of unproven rows: its title, and words its text has to have.
 GROUPS = {
     "headscale doesn't support subnet routes": "This lab runs on headscale. It doesn't support subnet routes, which this needs.",
-    "The route to scale isn't on": "depot-router advertises 10.30.0.0/16, and tofu/ doesn't turn it on, so nobody reaches scale.",
+    "The route to scale isn't on": "depot-router advertises 10.30.0.0/16, and tofu/ doesn't turn it on, so nobody reaches scale through it.",
     "The source is the router of that LAN": "office-router is the router of the LAN office",
     "The lab sends nothing from printer": "printer is behind a subnet router, and the lab sends nothing from there.",
+    "nas is both a machine on a LAN and a host": "nas names a machine on one of lab.yaml's LANs and a policy host whose address isn't the machine's, so it's ambiguous.",
 }
 
 with sync_playwright() as p:
@@ -51,6 +52,8 @@ with sync_playwright() as p:
     expect(page.locator('.line[data-from="laptop"][data-to="nas"][data-policy="true"]')).to_have_count(1)
     check("names no lab device" not in page.locator(".ui").inner_text(), "a rule for a LAN's range names nothing")
 
+    expect(page.locator(".A-map .A-hint")).to_have_text("Pick a line, a device or a machine to see its intents.")
+
     shutil.copy("/out/run.json", "/out/results.json.tmp")
     os.replace("/out/results.json.tmp", "/out/results.json")
     expect(page.locator(".state")).to_contain_text("results", timeout=10000)
@@ -60,6 +63,7 @@ with sync_playwright() as p:
         check(text in group.text_content(), "%r doesn't say %r: %s" % (title, text, group.text_content()))
     check(page.locator('.row-held[data-to="printer"], .row-failed[data-to="printer"]').count() == 0, "a path to printer has a verdict")
     check(page.locator('.row-held[data-from="laptop"][data-to="server"]').count() == 1, "the path between devices didn't hold")
+    expect(page.locator(".A-tally + .A-unit")).to_contain_text("An intent is one device reaching one other, or a machine behind one, on one port")
     # What's counted is said to be between devices, and the run says what isn't.
     # A router, and a machine behind one, are in the lab whatever a test of them says.
     check(page.locator(".ghosts").count() == 0, "a box of the map is said not to be in the lab")

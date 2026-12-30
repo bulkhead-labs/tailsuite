@@ -155,9 +155,13 @@ func (r *Resolver) matching(id string, side Side) (Match, error) {
 		return m, nil
 	}
 	if unclear := slices.Concat(m.Unclear, m.UnclearMachines); len(unclear) > 0 {
-		return Match{}, &ResolveError{Identity: id, Kind: ResolveUnclear, Reason: whether("names no device for sure", unclear[0].Device, unclear[0].Why)}
+		what := "names no device for sure"
+		if len(m.Unclear) == 0 {
+			what = "names no machine for sure"
+		}
+		return Match{}, &ResolveError{Identity: id, Kind: ResolveUnclear, Reason: whether(what, unclear[0].Device, unclear[0].Why)}
 	}
-	return Match{}, r.noDevice(id, side, hosts)
+	return Match{}, r.noDevice(id, side)
 }
 
 func asPrefix(s string) (netip.Prefix, bool) {

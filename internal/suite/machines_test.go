@@ -218,8 +218,9 @@ func TestATestsDestinationCanBeAMachine(t *testing.T) {
 	}
 	for id, want := range map[string]string{
 		"10.20.0.77":            "is on the LAN office, and no host has it; add one under lans.office.hosts",
+		"10.20.0.0/29":          "is on the LAN office, and no host is in that range; add one under lans.office.hosts",
 		"10.40.0.1":             "matches no device in the lab",
-		"10.20.0.10-10.20.0.20": "tailsuite can't tell whether that's printer",
+		"10.20.0.10-10.20.0.20": "names no machine for sure, and tailsuite can't tell whether that's printer",
 	} {
 		if _, err := r.Resolve(id, AsDestination); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", id, err, want)
@@ -236,9 +237,9 @@ func TestAMachineIsNeverASource(t *testing.T) {
 		"tests": [{"src": "10.20.0.15", "accept": ["tag:prod:443"]}, {"src": "print-server", "deny": ["tag:prod:443"]}],
 	}`)
 	r := NewResolver(p.Tailnet)
-	for _, id := range []string{"printer", "10.20.0.15", "print-server", "10.20.0.0/24", "10.20.0.10-10.20.0.20"} {
+	for id, who := range map[string]string{"printer": "is", "10.20.0.15": "is printer,", "print-server": "is printer,", "10.20.0.0/24": "has nas in it,", "10.20.0.10-10.20.0.20": "may name printer,"} {
 		m, err := r.Resolve(id, AsSource)
-		if re, ok := err.(*ResolveError); !ok || re.Kind != ResolveLANSource || !strings.Contains(err.Error(), "behind office-router, and the lab sends nothing from there") { //nolint:errorlint // Resolve's own
+		if re, ok := err.(*ResolveError); !ok || re.Kind != ResolveLANSource || !strings.HasSuffix(err.Error(), id+": "+who+" behind office-router, and the lab sends nothing from there") { //nolint:errorlint // Resolve's own
 			t.Errorf("%s: %+v, %v", id, m, err)
 		}
 	}

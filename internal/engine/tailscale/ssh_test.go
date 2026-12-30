@@ -3,6 +3,7 @@ package tailscale
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -300,4 +301,38 @@ func writeProjectWith(t *testing.T, values, policy string) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+// sshPolicyIn says whether what `tailscale debug netmap` printed has an SSH policy.
+// The engine reads none and an empty one alike.
+func sshPolicyIn(netmap []byte) string {
+	var nm struct {
+		SSHPolicy *struct{ Rules *[]json.RawMessage }
+	}
+	switch err := json.Unmarshal(netmap, &nm); {
+	case err != nil:
+		return "one that can't be read"
+	case nm.SSHPolicy == nil:
+		return "none"
+	case nm.SSHPolicy.Rules == nil:
+		return "one with no list of rules"
+	default:
+		return fmt.Sprintf("one with %d rules", len(*nm.SSHPolicy.Rules))
+	}
+}
+
+func TestSSHPolicyIn(t *testing.T) {
+	for netmap, want := range map[string]string{
+		`{}`:                                   "none",
+		`{"SSHPolicy": null}`:                  "none",
+		`{"SSHPolicy": {}}`:                    "one with no list of rules",
+		`{"SSHPolicy": {"rules": null}}`:       "one with no list of rules",
+		`{"SSHPolicy": {"rules": []}}`:         "one with 0 rules",
+		`{"SSHPolicy": {"rules": [{}, {}]}}`:   "one with 2 rules",
+		`{"SSHPolicy": {"rules": {"a": "b"}}}`: "one that can't be read",
+	} {
+		if got := sshPolicyIn([]byte(netmap)); got != want {
+			t.Errorf("%s: %s, want %s", netmap, got, want)
+		}
+	}
 }

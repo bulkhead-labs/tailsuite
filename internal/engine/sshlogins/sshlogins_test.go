@@ -1,7 +1,10 @@
 package sshlogins
 
 import (
+	"errors"
+	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
@@ -54,5 +57,45 @@ func TestTheTableFitsTheLab(t *testing.T) {
 	}
 	if vault, _ := device("vault"); f.Policy.TagOwners[vault.Tags[0]] != nil {
 		t.Error("the policy defines vault's tag, so no server's marker needs it defined")
+	}
+}
+
+var described = []engine.Node{
+	{Name: "laptop", IPv4: netip.MustParseAddr("100.64.0.1"), IPv6: netip.MustParseAddr("fd7a:115c:a1e0::1")},
+	{Name: "phone", IPv4: netip.MustParseAddr("100.64.0.12"), IPv6: netip.MustParseAddr("fd7a:115c:a1e0::12")},
+}
+
+// The log says everything about a policy but what a reader could use.
+func TestDescribe(t *testing.T) {
+	s := engine.SSHServer{On: true, Current: true, Policy: engine.SSHPolicy{Rules: []engine.SSHRule{
+		{Principals: []map[string]any{{"nodeIP": "100.64.0.1"}, {"nodeIP": "fd7a:115c:a1e0::12"}}, Users: map[string]string{"root": "", "*": "="}, Action: &engine.SSHAction{Accept: true}},
+		{Principals: []map[string]any{{"nodeIP": "100.64.0.9"}, {"node": "nSECRET", "any": true}, {}}, Users: map[string]string{"ops": "ops"}, Action: &engine.SSHAction{HoldAndDelegate: "https://login.example.com/SECRET"}},
+		{Action: &engine.SSHAction{Reject: true}},
+		{Action: &engine.SSHAction{}},
+		{},
+	}}}
+	const want = `on, with a policy of 5 rules, with the last apply's marker
+  1. accept from [nodeIP laptop's IPv4, nodeIP phone's IPv6] as {"*": "=", "root": ""}
+  2. hold and delegate from [nodeIP (no device's address), any (bool), node (no address), (2 fields in one), (0 fields in one)] as {"ops": "ops"}
+  3. reject from [] as {}
+  4. an action that does nothing from [] as {}
+  5. no action from [] as {}`
+	if got := Describe(s, described); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	got := Describe(engine.SSHServer{Policy: engine.SSHPolicy{Unreadable: errors.New("not a list")}}, nil)
+	if want := "off, with a policy of 0 rules, without the last apply's marker\nit can't be read: not a list"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestClean(t *testing.T) {
+	const text = "100.64.0.1:22 and 100.64.0.12, [fd7a:115c:a1e0::1]:22, fd7a:115c:a1e0::12, 100.64.0.123: visit https://login.example.com/a/SECRET now"
+	want := "laptop:22 and phone, [laptop]:22, phone, 100.64.0.123: visit (a link) now"
+	if got := clean(text, described); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := clean("one\nssh://x/y\"", described); strings.Contains(got, "x/y") {
+		t.Errorf("a link is left in %q", got)
 	}
 }

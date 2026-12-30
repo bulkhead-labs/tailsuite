@@ -135,7 +135,35 @@ var (
 			{Outcome: agent.Refused},
 			{Outcome: agent.Error, Detail: "the agent's session ended"},
 		})
+
+	// bothMarkers is what every SSH server has to show after an apply.
+	bothMarkers = newWait("both markers",
+		func(s shown) bool { return s.filter && s.ssh },
+		[]shown{
+			markersIn(netmap(`{"PacketFilterRules": [`+filterMarker+`], "SSHPolicy": {"rules": [`+sshMarker+`]}}`), 41000),
+			markersIn(netmap(`{"PacketFilterRules": [`+filterMarker+`], "SSHPolicy": {"rules": [{}, `+sshMarker+`]}}`), 41000),
+		},
+		[]shown{
+			markersIn(netmap(`{}`), 41000),
+			markersIn(netmap(`{"PacketFilterRules": [`+filterMarker+`]}`), 41000),
+			markersIn(netmap(`{"PacketFilterRules": [`+filterMarker+`], "SSHPolicy": {"rules": []}}`), 41000),
+			markersIn(netmap(`{"PacketFilterRules": [], "SSHPolicy": {"rules": [`+sshMarker+`]}}`), 41000),
+			markersIn(netmap(`{"PacketFilterRules": [`+filterMarker+`], "SSHPolicy": {"rules": [`+sshMarker+`]}}`), 41001),
+		})
 )
+
+// The markers of the apply on port 41000, as Tailscale compiles them.
+const (
+	filterMarker = `{"SrcIPs": ["192.0.2.77"], "IPProto": [6], "DstPorts": [{"IP": "*", "Ports": {"First": 41000, "Last": 41000}}]}`
+	sshMarker    = `{"principals": [{"nodeIP": "100.64.0.1"}], "sshUsers": {"root": "", "tailsuite-marker-41000": "tailsuite-marker-41000"}, "action": {"accept": true}}`
+)
+
+// shown says which of an apply's markers a node shows.
+type shown struct{ filter, ssh bool }
+
+func markersIn(nm engine.Netmap, port uint16) shown {
+	return shown{nm.Filter.HasMarker(port), nm.SSH.HasMarker(port)}
+}
 
 // blocked says whether a probe ended as a deny does: dropped in silence, or
 // never sent because the tailnet has no route.

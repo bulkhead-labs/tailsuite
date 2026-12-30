@@ -120,6 +120,25 @@ func (e *Engine) Capabilities() engine.Capabilities { return slices.Clone(capabi
 // Start brings up the lab and returns once it's ready. If it fails, it
 // tears down what it made, including the throwaway tailnet.
 func (e *Engine) Start(ctx context.Context, plan engine.LabPlan, l engine.Lowering) (_ engine.Lab, err error) {
+	lab, err := e.newLab(plan, l)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandbox.TeardownTimeout)
+			defer cancel()
+			err = errors.Join(err, lab.Teardown(tctx))
+		}
+	}()
+	if err := lab.start(ctx, plan, l.Policy, e.cfg.Agent); err != nil {
+		return nil, err
+	}
+	return lab, nil
+}
+
+// newLab checks what a lab needs before anything is started.
+func (e *Engine) newLab(plan engine.LabPlan, l engine.Lowering) (*Lab, error) {
 	if l.Engine != Name {
 		return nil, fmt.Errorf("tailscale: a lowering for %q", l.Engine)
 	}
@@ -142,25 +161,14 @@ func (e *Engine) Start(ctx context.Context, plan engine.LabPlan, l engine.Loweri
 	if err != nil {
 		return nil, err
 	}
-	lab := &Lab{
+	return &Lab{
 		sb:         e.cfg.Sandbox,
 		wait:       e.cfg.Wait,
 		org:        org,
 		tofuBin:    e.cfg.Tofu,
 		projectDir: e.cfg.ProjectDir,
 		deviceIDs:  map[string]string{},
-	}
-	defer func() {
-		if err != nil {
-			tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandbox.TeardownTimeout)
-			defer cancel()
-			err = errors.Join(err, lab.Teardown(tctx))
-		}
-	}()
-	if err := lab.start(ctx, plan, l.Policy, e.cfg.Agent); err != nil {
-		return nil, err
-	}
-	return lab, nil
+	}, nil
 }
 
 func checkPlan(plan engine.LabPlan) error {

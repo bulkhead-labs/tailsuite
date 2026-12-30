@@ -1,12 +1,14 @@
 package tailscale
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
@@ -61,6 +63,51 @@ func sshCopies(t *testing.T) []namedCopy {
 		add(fmt.Sprintf("the logins' policy %d", i+1), p)
 	}
 	return out
+}
+
+// unaskedForms are policies that each have one ssh rule that no copy holds and that
+// Tailscale's API isn't known to have been asked about, by the rule. The rest of each
+// is the engine's copy, which has alice and bob as tags.
+func unaskedForms(t *testing.T) map[string][]byte {
+	t.Helper()
+	low, err := sshCopy(string(sshforms.Policy()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := strings.NewReplacer("alice@example.com", TagForUser("alice@example.com"), "bob@example.com", TagForUser("bob@example.com"))
+	out := map[string][]byte{}
+	for _, f := range sshforms.Forms() {
+		if f.Saved || !f.Refused() && f.Tailscale == "" {
+			continue
+		}
+		rule := users.Replace(f.Rule)
+		pol, err := engine.ApplyPatch(low.Policy, []engine.PatchOp{
+			{Op: "add", Path: "/ssh", Value: json.RawMessage("[" + rule + "]")},
+			{Op: "add", Path: "/tagOwners/" + TagForUser("bob@example.com"), Value: json.RawMessage("[]")},
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", f.Name, err)
+		}
+		out[f.Name+" "+rule] = pol
+	}
+	return out
+}
+
+func TestUnaskedForms(t *testing.T) {
+	forms := unaskedForms(t)
+	if len(forms) == 0 {
+		t.Fatal("no forms")
+	}
+	for name, pol := range forms {
+		f, err := policy.Parse(pol)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if _, has := f.Policy.TagOwners[TagForUser("alice@example.com")]; !has || len(f.Policy.SSH) != 1 || f.Policy.Tests != nil {
+			t.Errorf("%s: %s", name, pol)
+		}
+	}
 }
 
 var (

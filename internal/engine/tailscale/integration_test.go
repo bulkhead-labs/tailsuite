@@ -6,8 +6,6 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -43,22 +41,6 @@ func orgCreds(t *testing.T) OAuthClient {
 		t.Skip("real Tailscale credentials not set (TAILSCALE_OAUTH_CLIENT_ID/SECRET); structural tests are the per-PR proof")
 	}
 	return OAuthClient{ID: id, Secret: secret}
-}
-
-func buildAgent(t *testing.T) []byte {
-	t.Helper()
-	dir := t.TempDir()
-	out := filepath.Join(dir, "tailsuite-agent")
-	build := exec.Command("go", "build", "-trimpath", "-o", out, "github.com/bulkhead-labs/tailsuite/cmd/tailsuite-agent") //nolint:gosec,noctx // G204: this test's own temporary file; no deadline to honour
-	build.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0")
-	if b, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("building the agent: %v\n%s", err, b)
-	}
-	agentBinary, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return agentBinary
 }
 
 func writeProject(t *testing.T) string {

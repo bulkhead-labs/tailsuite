@@ -87,6 +87,7 @@ spot. So:
 | Why, and what a run proved | Its [decision record](decisions/README.md) |
 | The user journey's steps | [`internal/journey/journey.go`](../internal/journey/journey.go) |
 | The checks on real Tailscale | [`.github/workflows/tailscale.yml`](../.github/workflows/tailscale.yml) |
+| What each integration job runs | [`scripts/integration.sh`](../scripts/integration.sh) |
 | When the plan was last checked | The top of `plan.md`; only a `post-merge` pull request changes it |
 
 - **The docs pull request that starts a milestone** gives every feature
@@ -106,9 +107,11 @@ and the DCO sign-off check run on every push to a pull request
 ([0018](decisions/0018-go-toolchain-flake-ci.md),
 [0040](decisions/0040-dco-check-in-ci.md)). On ready PRs, pushes to ready
 PRs and manual dispatch, `.github/workflows/journey.yml` runs integration
-on headscale, the built-artifact user journey, the Playwright UI smoke
-tier and the GitHub Action's own steps
-([0052](decisions/0052-the-github-action.md)) with no secrets; `.github/workflows/tailscale.yml` runs the
+on headscale in six jobs
+([0064](decisions/0064-integration-tests-in-six-jobs.md)), the
+built-artifact user journey, the Playwright UI smoke tier and the GitHub
+Action's own steps ([0052](decisions/0052-the-github-action.md)) with no
+secrets; `.github/workflows/tailscale.yml` runs the
 checks on real Tailscale nightly on
 `main`, and for a branch only in `branch-run` with the maintainer's
 approval each run (the branch job also runs the full `tailscale`-tagged
@@ -143,7 +146,8 @@ reviewer agent still check the run on the head commit
    tier: `high`, or `xhigh` for critical paths
    ([0028](decisions/0028-review-tiers.md)).
 4. **Fix the findings, then mark it ready.** The integration,
-   user-journey, UI smoke and GitHub Action tiers run and must pass.
+   user-journey, UI smoke and GitHub Action tiers run and must pass,
+   every integration job included.
    When the last PR of a group is ready, the **`review-artifact` skill**
    builds one review page for a group of PRs that deliver one piece
    together, once all are ready: the scope against the issues, what it

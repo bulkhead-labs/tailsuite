@@ -200,7 +200,8 @@ not built yet. What isn't proven is said too.
   IPv4 range and the machines on it, and `test` proves which devices reach a machine
   there and which don't
   ([0069](docs/decisions/0069-what-proves-a-path-behind-a-router.md)). A route that
-  `tofu/` doesn't turn on is never read as a deny.
+  `tofu/` doesn't turn on is never read as a deny. A mistyped route approver in the
+  policy is a warning, on both engines.
   The lab's devices accept routes. A real Linux device does only after
   `tailscale set --accept-routes`.
   Docker has to be able to make `macvlan` networks. Docker Desktop and rootless Docker

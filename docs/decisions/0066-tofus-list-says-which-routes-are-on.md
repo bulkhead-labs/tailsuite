@@ -96,7 +96,8 @@ for that device.** Nothing else turns one on in the lab.
   this one on there, or nobody can tell. No run shows this cause yet, because
   REFUSED comes first.
 - **Approvers are read by the one reader**, `Resolver.Approves` in
-  `internal/suite`.
+  `internal/suite`. **Amended by [0069](0069-what-proves-a-path-behind-a-router.md):**
+  a broken one is warned of when a project is read.
 
 ### The module, and the released one beside it
 
@@ -192,6 +193,8 @@ unless it was the policy's only rule or no other is left. Then the whole run is,
 [0016](0016-engine-interface-capabilities.md) has it for any rule: with none left,
 headscale would deny everything. Tailscale's docs give such a range only for an IP
 set. Its copy keeps the range as written, and nobody has asked its API about one.
+**Amended by [0069](0069-what-proves-a-path-behind-a-router.md):** headscale's copy
+leaves out every route's approvers, however the route is written.
 
 ### What a run says of a LAN
 
@@ -233,9 +236,10 @@ with a LAN, and only for one:
 - **What headscale rejects** (`headscale policy check`, 2026-12-30): a first-last
   range as a source or a destination, in a grant or an ACL, inside the tailnet's
   range or outside it, IPv4 or IPv6, as an unused host, and as a route in
-  `autoApprovers`. There it also rejects a bare address, a host's name and `*`, which
-  tailsuite leaves in: Tailscale's docs give only prefixes, and the run then stops
-  with headscale's error. An integration test
+  `autoApprovers`. There it also rejects a bare address, a host's name and `*`:
+  Tailscale's docs give only prefixes. (**Amended by
+  [0069](0069-what-proves-a-path-behind-a-router.md):** its copy has no route approvers
+  now, so none of these stops a run. tailsuite warns of them.) An integration test
   gives headscale the copy of a policy with several, on every pull request.
 - **The module**, with the pinned provider and lock file, against a stand-in for the
   API on localhost, which shows only the calls: tags are sent first, then routes;

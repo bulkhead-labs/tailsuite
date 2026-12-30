@@ -11,7 +11,19 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/runner"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox/docker"
+	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
+
+// readProject loads a project, and adds to its warnings what the policy's own
+// reader finds in it.
+func readProject(dir string) (*project.Project, error) {
+	p, err := project.Load(dir)
+	if err != nil {
+		return nil, err
+	}
+	p.Warnings = append(p.Warnings, suite.NewResolver(p.Tailnet).ApproverWarnings()...)
+	return p, nil
+}
 
 // projectWarnings are what's right in each of a project's files and doesn't fit
 // together, and what a run on this engine leaves out for its LANs (0066).

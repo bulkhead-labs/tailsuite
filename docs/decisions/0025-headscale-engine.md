@@ -180,8 +180,9 @@ common policy can't run on headscale without them: headscale rejects
 - **As tag owners**, every role autogroup becomes the lab's admin. Tags
   come from `tofu/` and the engine, never from a device asking, so a
   tag's owners can't change who reaches what. That's exact.
-- **In rules and route approvers**, `autogroup:<role>` becomes the users
-  lab.yaml gives that role (0022). That's exact only when the lab knows
+- **In rules and exit node approvers**, `autogroup:<role>` becomes the users
+  lab.yaml gives that role (0022). Route approvers did too, until
+  [0069](0069-what-proves-a-path-behind-a-router.md) left them all out. That's exact only when the lab knows
   every role, so it happens only when:
   - **every user has their roles listed.** A user with none could be an
     admin in production;

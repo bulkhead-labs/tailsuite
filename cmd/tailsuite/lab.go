@@ -267,7 +267,7 @@ func load(dir string, flags suite.Options) (*project.Project, suite.Options, err
 	if err := projectProblem(dir); err != nil {
 		return nil, suite.Options{}, err
 	}
-	p, err := project.Load(dir)
+	p, err := readProject(dir)
 	if err != nil {
 		return nil, suite.Options{}, err
 	}

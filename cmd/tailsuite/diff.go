@@ -198,7 +198,7 @@ func versionOf(name, dir, owner string, p *project.Project, e engine.Engine, o s
 // on another one, what differs could be the engine's doing. Its errors name
 // the files as git does.
 func baseVersion(b *gitbase.Base, dir string, e engine.Engine, o suite.Options) (diffVersion, error) {
-	p, err := project.Load(b.Dir)
+	p, err := readProject(b.Dir)
 	var v diffVersion
 	if err == nil {
 		v, err = versionOf("the base, "+b.String(), b.Dir, dir, p, e, o)

@@ -137,7 +137,8 @@ its capability.
 - **Route approvers** go through the same rewrite, and only approve routes, which
   both engines refuse. #171 has to read them with this reader.
 
-  **Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** they are now. So are
+  **Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** they are now, and
+  since [0069](0069-what-proves-a-path-behind-a-router.md) headscale's copy has none. So are
   machines behind subnet routers, by a closed list of their own, since they have
   no tags and no user.
 

@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -126,6 +128,84 @@ func TestCommandsWarnOfLANsAndRoutes(t *testing.T) {
 	}
 	if code, _, errOut := runCmd(t, "export", "tofu", "--dir", dir, t.TempDir()); code != 0 || !strings.Contains(errOut, noSuchRoute) || strings.Contains(errOut, notInTheMatrix) {
 		t.Errorf("export: exit %d, and says:\n%s", code, errOut)
+	}
+}
+
+// A route approver that's mistyped stops no lab: headscale's copy has none, and the
+// Tailscale engine defines the tags its lab needs. So every command that reads the
+// project says it, on both engines and wherever a warning shows, and no result
+// changes.
+func TestCommandsWarnOfApprovers(t *testing.T) {
+	const (
+		noTag   = "policy.hujson, line 6: autoApprovers.routes has tag:typo for 10.0.0.0/8, and tagOwners doesn't define that tag, so no device can have it. Define it there, or fix its spelling"
+		noRange = "policy.hujson, line 6: autoApprovers.routes has office, which isn't an address range. Write one, such as 10.20.0.0/24"
+	)
+	fine, dir := officeProject(t, nil), officeProject(t, nil)
+	mistype := func(dir string) {
+		rewrite(t, filepath.Join(dir, project.PolicyFile), `{ "10.0.0.0/8": ["tag:router"] }`, `{ "10.0.0.0/8": ["tag:typo"], "office": ["tag:router"] }`)
+	}
+	mistype(dir)
+	for _, name := range []string{headscale.Name, tailscale.Name} {
+		run := func(dir string) (*runner.Run, []suite.Planned) {
+			var planned []suite.Planned
+			sr, err := runSuite(t.Context(), dir, suite.Options{Engine: name}, func(_ context.Context, _ string, _ *project.Project, _ suite.Options, _ engine.Lowering, p []suite.Planned, _ *suite.Baseline) (*runner.Run, error) {
+				planned = p
+				return &runner.Run{}, nil
+			})
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return sr.Run, planned
+		}
+		good, before := run(fine)
+		if strings.Contains(strings.Join(good.Warnings, "\n"), "autoApprovers") {
+			t.Errorf("%s warns of an approver that's fine: %q", name, good.Warnings)
+		}
+		bad, after := run(dir)
+		if !reflect.DeepEqual(before, after) {
+			t.Errorf("%s: the tests changed:\n%+v\n%+v", name, before, after)
+		}
+		for what, write := range map[string]func(io.Writer, *runner.Run) error{"the terminal": runner.WriteText, "the JSON": runner.WriteJSON, "a job's page": runner.WriteMarkdown} {
+			var out bytes.Buffer
+			if err := write(&out, bad); err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range []string{noTag, noRange} {
+				if strings.Count(html.UnescapeString(out.String()), w) != 1 {
+					t.Errorf("%s, on %s, hasn't %q once:\n%s", what, name, w, out.String())
+				}
+			}
+		}
+	}
+
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
+	base := committedIn(t, func(dir string) {
+		if err := os.CopyFS(dir, os.DirFS(fine)); err != nil {
+			t.Fatal(err)
+		}
+	}, nil)
+	mistype(base)
+	f := &fakeLabs{t: t}
+	diffed, out, diffErr := f.diff(t.Context(), base, "--base", "HEAD", "--json")
+	var d runner.Diff
+	if err := json.Unmarshal([]byte(out), &d); err != nil {
+		t.Fatalf("diff: exit %d, %v\n%s\n%s", diffed, err, out, diffErr)
+	}
+	_, _, upErr := runCmd(t, "up", "--dir", dir, "--engine", tailscale.Name)
+	exported, _, exportErr := runCmd(t, "export", "tofu", "--dir", dir, t.TempDir())
+	if diffed != 0 || exported != 0 {
+		t.Errorf("diff exit %d, export exit %d", diffed, exported)
+	}
+	for _, w := range []string{noTag, noRange} {
+		if !slices.Contains(d.Warnings, "this version: "+w) || strings.Contains(strings.Join(d.Warnings, "\n"), "HEAD") {
+			t.Errorf("diff's JSON warns %q, want %q of this version alone", d.Warnings, w)
+		}
+		for what, said := range map[string]string{"up": upErr, "export": exportErr, "diff": diffErr} {
+			if strings.Count(said, w+"\n") != 1 {
+				t.Errorf("%s hasn't %q once:\n%s", what, w, said)
+			}
+		}
 	}
 }
 

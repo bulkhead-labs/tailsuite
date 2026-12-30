@@ -374,16 +374,12 @@ func (r *Resolver) Approves(d model.Device, route netip.Prefix) (who Naming, why
 	}
 	approvers := r.t.Policy.Policy.AutoApprovers.Routes
 	for _, at := range slices.Sorted(maps.Keys(approvers)) {
-		p, ok := asPrefix(at)
-		written, _ := netip.ParsePrefix(at)
+		p, why := approvedRange(at)
 		switch {
-		case !ok || strings.Contains(at, "%") || p.Overlaps(mappedV4) && p.Bits() >= mappedV4.Bits():
-			unclear(cantTell("%s isn't an address range it can read", quoteOdd(at)))
-			continue
-		case !p.Contains(route.Addr()) || p.Bits() > route.Bits():
+		case p.IsValid() && (!p.Contains(route.Addr()) || p.Bits() > route.Bits()):
 			continue // Tailscale approves the listed range, or a part of it
-		case written != p && !p.IsSingleIP():
-			unclear(cantTell("%s isn't the first address of its range", at))
+		case why != "":
+			unclear(cantTell("%s %s", quoteOdd(at), why))
 			continue
 		case approvers[at] == nil:
 			unclear(cantTell("%s has null where its approvers belong", at))
@@ -401,15 +397,46 @@ func (r *Resolver) Approves(d model.Device, route netip.Prefix) (who Naming, why
 	return out.Naming, out.why
 }
 
+// approvedRange reads a range in autoApprovers.routes. Tailscale's docs give only
+// prefixes there. why is what's wrong with another form, as the rest of a sentence
+// that begins with it, and p is then what it seems to mean, if anything.
+func approvedRange(at string) (p netip.Prefix, why string) {
+	p, ok := asPrefix(at)
+	written, err := netip.ParsePrefix(at)
+	_, _, firstLast := policy.FirstLast(at)
+	switch {
+	case firstLast:
+		return netip.Prefix{}, "is a range by its first and last address, and Tailscale's docs give only prefixes there. Write one, such as 10.20.0.0/24"
+	case !ok || strings.Contains(at, "%"):
+		return netip.Prefix{}, "isn't an address range. Write one, such as 10.20.0.0/24"
+	case p.Overlaps(mappedV4) && p.Bits() >= mappedV4.Bits():
+		return netip.Prefix{}, "is an IPv4 range written as an IPv6 one. Write the IPv4 range"
+	case err != nil:
+		return p, fmt.Sprintf("is an address without a prefix length, and Tailscale's docs give only prefixes there. Write %s", p)
+	case written != p:
+		return p, fmt.Sprintf("doesn't begin with its range's first address. Write %s, or the range you mean", p)
+	}
+	return p, ""
+}
+
 // approver reads one approver: a login, a group, an autogroup or a tag, each as
 // a rule's source is read. The docs give no other form (#187).
 func (r *Resolver) approver(id string, d model.Device) reading {
-	switch kind := policy.KindOf(id, r.t.Policy.Policy.Hosts); {
-	case kind == policy.User, kind == policy.Group, kind == policy.Tag, id == "",
-		kind == policy.Autogroup && id != "autogroup:danger-all":
+	ok := id == ""
+	switch policy.KindOf(id, r.t.Policy.Policy.Hosts) {
+	case policy.User:
+		ok = r.t.OneLogin(id) || policy.OneWayLogin(id) || policy.DomainLogins(id)
+	case policy.Group:
+		ok = true
+	case policy.Tag:
+		ok = policy.PlainTag(id)
+	case policy.Autogroup:
+		ok = policy.PeopleOrDevices(id)
+	}
+	if ok {
 		return r.names(id, AsSource, d)
 	}
-	return cantTell("Tailscale's docs give an approver as a login, a group, an autogroup or a tag. Write one of those")
+	return cantTell("Tailscale's docs give an approver as a login, a group, an autogroup or a tag, and it can't be read as any of them. Write one of those")
 }
 
 // reader is how a rule's entries are read against one of the lab's devices, or

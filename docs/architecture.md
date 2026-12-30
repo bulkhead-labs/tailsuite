@@ -1114,6 +1114,10 @@ route to.
 - **A route is on when `lab.yaml` advertises it and `tofu/` lists exactly that range.**
   Each apply turns on those and no others, then sets the policy. A path over a route
   that isn't on is UNKNOWN (`route-not-enabled`), never a deny.
+- **`autoApprovers.routes` turns nothing on in the lab**, and headscale's copy leaves it
+  out. A route there that isn't a range, or an approver that the policy doesn't settle,
+  such as a tag that isn't in `tagOwners`, is a warning on both engines
+  ([0069](decisions/0069-what-proves-a-path-behind-a-router.md#consequences)).
 - **No probe starts before the routes are there.** Each machine has a marker of its own,
   which its router's filter holds only while it serves that machine. The lab waits for
   those, and until each device that may reach one has the route in its kernel.

@@ -32,7 +32,7 @@ func cmdExport(args []string, stdout, stderr io.Writer) int {
 	if err := projectProblem(*dir); err != nil {
 		return fail(stderr, err)
 	}
-	p, err := project.Load(*dir)
+	p, err := readProject(*dir)
 	if err != nil {
 		return fail(stderr, err)
 	}

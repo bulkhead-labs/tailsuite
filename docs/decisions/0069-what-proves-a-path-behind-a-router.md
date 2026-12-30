@@ -135,6 +135,19 @@ tests named here also run in CI, on every pull request that's ready.
   nothing else to wait for, the lab was ready 3 times of 3 while the router's filter had
   nothing for a path that the policy allows. The machine's marker was missing each time,
   and came within half a second of turning the route on.
+- **Route approvers** (headscale's `policy check`, 2026-12-30):
+
+  | In `autoApprovers.routes` | headscale 0.29.6 |
+  |---|---|
+  | A tag that isn't in `tagOwners`, one that differs in case from one there, or a group that isn't in `groups` | Rejects the policy |
+  | `*`, an address, `autogroup:member` or a mistyped autogroup as an approver | Rejects the policy |
+  | A route that's a bare address, a host's name, `*` or a first-last range | Rejects the policy |
+  | A login that no user has, a group in an identity provider, `user:*@example.com`, `[]`, an IPv6 range | Accepts it |
+  | `null` for the approvers, `10.20.0.5/24`, `::ffff:10.20.0.0/120` | Accepts it |
+
+  Nobody has asked Tailscale's API. Its [docs](https://tailscale.com/docs/reference/syntax/policy-file)
+  (read the same day) give an approver as a login, a group, an autogroup or a tag, and
+  a route only as a prefix.
 - **Measured while planning**, 2026-12-29 and 30, the same versions: with the route turned
   on first, the marker came with the policy's own rules within 0.24 s, 3 times of 3.
 
@@ -151,6 +164,16 @@ tests named here also run in CI, on every pull request that's ready.
   say so.
 - **`diff` builds the LANs too**, though it doesn't compare them, so that its labs are
   the ones that `test` proves. So beside an `up` with the same LAN it stops (0068).
+- **headscale no longer checks route approvers**, since its copy has none, and one
+  mistake there used to stop the run. So tailsuite reads them when it reads the project
+  (`Resolver.ApproverWarnings`), and **warns** of an approver or a route that the policy
+  doesn't settle, with its line and the fix. It's no error: it changes no path in the
+  lab.
+  - A name it can't tell is said to be one, never to be nobody's.
+  - It doesn't warn of a form that Tailscale's docs give, such as a login or a role that
+    `lab.yaml` says nothing of, nor look into a group's members.
+  - It does warn of the last row in the evidence above: the docs don't say what
+    those mean.
 - **Each blocked probe costs two more questions** to the router, one for its filter and
   one for its kernel.
 - **A change to a LAN in `lab.yaml` needs a new lab**, as any change to a device does. A

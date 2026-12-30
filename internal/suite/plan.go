@@ -309,11 +309,7 @@ func labels(pt Planned) []string {
 	for _, l := range pt.Labels {
 		set[l] = true
 	}
-	pairs := slices.DeleteFunc(slices.Clone(pt.Pairs), func(p PlannedPair) bool { return p.Through != nil })
-	if len(pairs) == 0 {
-		pairs = pt.Pairs // it's about machines alone
-	}
-	for _, p := range pairs {
+	for _, p := range pt.devicePairs() {
 		for _, proto := range pt.Protocols {
 			if probe := p.ProbeFor(proto); probe != "" {
 				set["probe:"+probe] = true
@@ -329,6 +325,16 @@ func labels(pt Planned) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// devicePairs are the test's paths between devices, which describing a LAN must
+// change nothing of (0066), or all its paths when it's about machines alone.
+func (pt Planned) devicePairs() []PlannedPair {
+	pairs := slices.DeleteFunc(slices.Clone(pt.Pairs), func(p PlannedPair) bool { return p.Through != nil })
+	if len(pairs) == 0 {
+		return pt.Pairs
+	}
+	return pairs
 }
 
 // Options choose what runs (0015). Flags override the profile.
@@ -496,6 +502,9 @@ func Warnings(tests []Planned, lab project.Lab, engineName string) []string {
 		if len(t.Pairs) == 0 {
 			continue
 		}
+		// Whom the test is about is asked of its devices alone, so a LAN takes no
+		// warning away.
+		unsure := !slices.ContainsFunc(t.devicePairs(), func(p PlannedPair) bool { return !p.Needs.unclear() })
 		pairs, unclear := 0, 0
 		for _, p := range t.Pairs {
 			if p.Needs.unclear() {
@@ -506,7 +515,7 @@ func Warnings(tests []Planned, lab project.Lab, engineName string) []string {
 			}
 		}
 		switch {
-		case unclear == len(t.Pairs):
+		case unsure:
 			out = append(out, fmt.Sprintf("test %q: tailsuite can't tell who it, or a rule it depends on, is about, so no engine ever proves it", t.Name))
 		case !sameEngine || pairs < len(t.Pairs):
 		case unclear > 0:

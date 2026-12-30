@@ -545,6 +545,20 @@ func TestWarnings(t *testing.T) {
 			t.Errorf("warnings with another implicit default engine = %v", w)
 		}
 	})
+	// Nor does a LAN's machine take that warning away (0066).
+	t.Run("a machine behind a router doesn't hide a name nobody can tell", func(t *testing.T) {
+		tst := byName(t, planned, "engineers reach the web tier")
+		unclear := PlannedPair{Needs: Needs{Refused: []string{"synthetic"}, Refusals: []Refusal{{Capability: UnclearName}}}}
+		machine := PlannedPair{Through: &Through{}, Needs: Needs{Refused: []string{"synthetic"}, Refusals: []Refusal{{Capability: engine.SubnetRoutes}}}}
+		for _, e := range []string{"headscale", "tailscale"} {
+			lab := project.Lab{Profiles: map[string]project.Profile{"nightly": {Engine: e}}}
+			without := Warnings([]Planned{{Test: tst.Test, Pairs: []PlannedPair{unclear}}}, lab, "headscale")
+			with := Warnings([]Planned{{Test: tst.Test, Pairs: []PlannedPair{unclear, machine}}}, lab, "headscale")
+			if len(without) != 1 || !strings.Contains(without[0], "no engine ever proves it") || !slices.Equal(with, without) {
+				t.Errorf("%s: warnings = %v with a LAN, and %v without", e, with, without)
+			}
+		}
+	})
 	// A name nobody can tell isn't the engine's doing, and another engine
 	// wouldn't prove it (0056).
 	t.Run("a name nobody can tell warns whatever the engines are", func(t *testing.T) {

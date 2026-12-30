@@ -62,7 +62,7 @@ func Lower(t model.Tailnet) (engine.Lowering, error) {
 	// An ACL's action, a protocol or a port the docs give no form for refuses
 	// the run, whatever the engine makes of it: a lab would answer for a policy
 	// Tailscale may read another way, or not at all (0055, 0063). So does an ssh
-	// rule that its API or docs rule out (0065).
+	// rule with a form in 0065's table of refusals.
 	for _, u := range l.f.UnreadableForms() {
 		c := engine.GrantsACLs
 		if u.SSH {

@@ -8,8 +8,8 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 )
 
-// Every ssh form that Tailscale's API or docs rule out is listed with its place
-// and what's wrong, and no other is.
+// Every ssh form in 0065's table of refusals is listed with its place and what's
+// wrong, and no other is.
 func TestUnreadableSSHForms(t *testing.T) {
 	for _, c := range sshforms.Forms() {
 		t.Run(c.Name, func(t *testing.T) {

@@ -526,8 +526,8 @@ func TestLowerNeverCallsAnOddLoginExact(t *testing.T) {
 	}
 }
 
-// An ssh rule refuses the run only when Tailscale wouldn't save it. The copy
-// leaves out any other that Tailscale may not take, and says so (0065).
+// An ssh rule refuses the run only for a form in 0065's table of refusals. The
+// copy leaves out any other that Tailscale may not take, and says so.
 func TestLowerSSHForms(t *testing.T) {
 	plain := lower(t, string(sshforms.Policy()), sshforms.Users()...)
 	for _, c := range sshforms.Forms() {

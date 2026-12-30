@@ -306,10 +306,10 @@ records are [0015](decisions/0015-test-file-labels-profiles.md),
   nothing, or has an empty login. One given twice in a list is one test
   ([0065](decisions/0065-ssh-rules-change-only-logins.md)).
 
-- **An `ssh` rule changes only logins** (0065). One an engine's copy leaves out, or
-  changes, refuses no plain test, matrix cell or baseline check. One that
-  Tailscale's API or docs rule out refuses the run, but for a domain that isn't
-  the tailnet's, which tailsuite can't tell.
+- **An `ssh` rule that doesn't refuse the run changes only logins.** One an engine's
+  copy leaves out, or changes, refuses no plain test, matrix cell or baseline
+  check. The forms that refuse the run are in 0065's
+  [table of refusals](decisions/0065-ssh-rules-change-only-logins.md#rules-that-refuse-the-run).
 
 - Every deny gets a positive control, over its own protocol.
 
@@ -972,7 +972,8 @@ Not built yet ([#169](https://github.com/bulkhead-labs/tailsuite/issues/169), [M
 ### SSH logins
 
 Not built yet ([#59](https://github.com/bulkhead-labs/tailsuite/issues/59), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
-Until then every login is REFUSED, and an `ssh` rule changes nothing else
+Until then every login is REFUSED, and an `ssh` rule that doesn't refuse the run
+changes nothing else
 ([0065](decisions/0065-ssh-rules-change-only-logins.md)).
 
 ### Subnet routers

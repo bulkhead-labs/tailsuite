@@ -70,9 +70,9 @@ func networkResults(t *testing.T, engineName string, src []byte) string {
 	return b.String()
 }
 
-// No ssh rule changes a result that isn't a login: it refuses the run before a
-// lab starts, because Tailscale wouldn't save it, or everything else is planned
-// as if it weren't there (0065). Tailscale's own default rule is the first.
+// An ssh rule refuses the run before a lab starts, for a form in 0065's table of
+// refusals, or it changes only logins: everything else is planned as if it weren't
+// there. Tailscale's own default rule is the first.
 func TestSSHRulesNeverChangeANetworkResult(t *testing.T) {
 	for _, e := range bothEngines {
 		plain := networkResults(t, e, sshforms.Policy())

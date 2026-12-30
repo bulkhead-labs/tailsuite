@@ -21,14 +21,14 @@ const (
 // maxCheckPeriod is the longest checkPeriod Tailscale takes.
 const maxCheckPeriod = 168 * time.Hour
 
-// unreadableSSH gives add every place in an ssh rule that Tailscale wouldn't
-// save the policy with: what its API is known to reject, and the destinations
-// its docs rule out (decision 0065). It reads an action, a user, a source and a
-// destination without the spaces around them, so those are no reason. What
-// nobody has checked isn't here: an engine leaves such a rule out instead. Nor
-// is a domain that isn't the tailnet's, which its API rejects: nothing in a
-// project says which are. One name is here for tailsuite's own sake: a login that
-// starts as its SSH marker's do, which would pass for one (#221).
+// unreadableSSH gives add every place in an ssh rule that has a form in decision
+// 0065's table of refusals: one that Tailscale's API is known to reject, a
+// destination that its docs don't allow, or a login that starts as tailsuite's own
+// SSH marker's do, which would pass for one (#221). It reads an action, a user, a
+// source and a destination without the spaces around them, so those are no reason.
+// Tailscale says no to some other forms too, such as a source of *, and 0065 says
+// why they aren't here. Where an engine may not take one, its copy leaves the rule
+// out.
 func (f *File) unreadableSSH(add func(canonical, reason string)) {
 	for i, r := range f.Policy.SSH {
 		at := "/ssh/" + strconv.Itoa(i)
@@ -123,8 +123,8 @@ func (f *File) quoted(at, value string) string {
 }
 
 // sshDestination says what's wrong with an ssh rule's destination, or "". An
-// autogroup or a group is never wrong here: Tailscale's docs disagree about
-// which it takes. Nor is a tag with an odd name, which nobody has asked its API
+// autogroup or a group with no port is never wrong here: Tailscale's docs disagree
+// about which it takes. Nor is a tag with an odd name, which nobody has asked its API
 // about.
 func sshDestination(dst string, src []string, hosts map[string]string) string {
 	kind, name := KindOf(dst, hosts), dst

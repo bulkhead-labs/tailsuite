@@ -291,7 +291,10 @@ The tiers are in [the plan](docs/plan.md#test-and-release-tiers) and
   release scripts as CI runs them.
 - **Integration on headscale:** `nix develop .#ci --command sh -c 'go
   generate ./internal/agentbin && go test -count=1 -p 1 -tags integration ./...'`
-  with Docker.
+  with Docker. CI runs the same tests in six jobs
+  ([0064](docs/decisions/0064-integration-tests-in-six-jobs.md)). To run one
+  job's part: `nix develop .#ci --command bash scripts/integration.sh runner-1`.
+  The parts are in [the script](scripts/integration.sh).
 - **User journey (headscale, no credentials):**
   `nix develop .#default --command sh scripts/journey.sh` builds and
   verifies the GoReleaser snapshot archive, then uses the extracted binary as

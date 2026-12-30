@@ -126,9 +126,11 @@ func (f *File) RuleHasNull(at string) bool {
 
 // FunnelEntries lists the nodeAttrs entries that let a device turn on
 // Funnel, as pointers in the file's own spelling. Whether a device has it on
-// is set on the device, and no policy file says. A cause means nobody can tell:
-// the file can't be vouched for, as in WildcardRules, or no entry is exactly
-// funnel and an attribute could be one (CauseForm).
+// is set on the device, and no policy file says. An entry counts only when it
+// has funnel, and a target in a form the docs give. A cause means nobody can
+// tell: the file can't be vouched for, as in WildcardRules, or no entry counts
+// and one could, but for an attribute or a target that's missing or in no such
+// form (CauseForm). One with an empty list of targets is for nobody.
 func (f *File) FunnelEntries() (entries []string, cause string) {
 	if cause := f.unreadable("/nodeAttrs"); cause != "" {
 		return nil, cause
@@ -139,21 +141,28 @@ func (f *File) FunnelEntries() (entries []string, cause string) {
 		if f.hasNull(at, "attr", "target") {
 			return nil, CauseNull
 		}
-		if !slices.Contains(a.Attr, "funnel") {
-			if slices.ContainsFunc(a.Attr, mayBeFunnel) {
-				unclear = CauseForm
+		funnel := slices.Contains(a.Attr, "funnel")
+		switch {
+		case a.Target != nil && len(a.Target) == 0:
+		case funnel && slices.ContainsFunc(a.Target, f.targets):
+			if own, ok := f.FilePointer(at); ok {
+				at = own
 			}
-			continue
+			entries = append(entries, at)
+		case funnel || slices.ContainsFunc(a.Attr, mayBeFunnel):
+			unclear = CauseForm
 		}
-		if own, ok := f.FilePointer(at); ok {
-			at = own
-		}
-		entries = append(entries, at)
 	}
 	if len(entries) > 0 {
 		return entries, ""
 	}
 	return nil, unclear
+}
+
+// targets says whether a nodeAttrs target is in a form the docs give: *, or a
+// name that both sides of a rule take.
+func (f *File) targets(v string) bool {
+	return f.everyone([]string{v}, []string{"*"}, func(v string) bool { return slices.Contains(eitherSideAutogroups, v) }) != mayBeEveryone
 }
 
 // attribute is a node attribute as Tailscale's docs write every one of theirs:

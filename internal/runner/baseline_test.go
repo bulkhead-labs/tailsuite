@@ -629,7 +629,7 @@ func TestBaselineFunnel(t *testing.T) {
 	}
 	c = BaselineCheck{}
 	judgeFunnel(&c, suite.BaselineCheck{Unreadable: policy.CauseForm})
-	if c.Result != BaselineUnknown || c.Cause != policy.CauseForm || c.Proof != ProofConfig || c.Title != "Can't tell whether the policy file allows Funnel: a nodeAttrs entry has an attribute that isn't in a form Tailscale's docs give, or that has the word funnel in it." {
+	if c.Result != BaselineUnknown || c.Cause != policy.CauseForm || c.Proof != ProofConfig || c.Title != "Can't tell whether the policy file allows Funnel: a nodeAttrs entry could, and its attribute or its target is missing or isn't in a form Tailscale's docs give." {
 		t.Errorf("form: %+v", c)
 	}
 }

@@ -157,7 +157,7 @@ func unreadable(cause string) string {
 	case policy.CauseNull:
 		return "the policy file has a null where a value belongs."
 	case policy.CauseForm:
-		return "a nodeAttrs entry has an attribute that isn't in a form Tailscale's docs give, or that has the word funnel in it."
+		return "a nodeAttrs entry could, and its attribute or its target is missing or isn't in a form Tailscale's docs give."
 	}
 	return "tailsuite couldn't read the policy file."
 }

@@ -196,7 +196,8 @@ type HalfResult struct {
 	Reason string `json:"reason,omitempty"`
 	// Cause is why an unknown half is unknown: no-probe, no-listener,
 	// probe-error, other-peer, silent, target-refused, filter-may-admit,
-	// filter-unreadable or control-dead. On an SSH server also no-ssh-server, and
+	// filter-unreadable, control-dead or, for a machine behind a router,
+	// route-down. On an SSH server also no-ssh-server, and
 	// for a login no-account, check-demanded, ssh-may-accept, ssh-unreadable or
 	// ssh-rules-differ (#221). Issue is the one that brings what's missing, if one does.
 	Cause   string             `json:"cause,omitempty"`
@@ -224,6 +225,10 @@ type Control struct {
 	// since that server can't answer its own node (#221). Then nobody was
 	// answered: the client's word is all there is.
 	SSHServer string `json:"sshServer,omitempty"`
+	// OnLAN says that From is the router in front of the target, which reached it
+	// from its own side of the LAN: the policy lets no other device in. It's the
+	// weaker control, since that traffic never met the tailnet.
+	OnLAN bool `json:"onLAN,omitempty"`
 }
 
 // What a half saw.
@@ -236,7 +241,8 @@ const (
 type runner struct {
 	cfg      Config
 	nodes    map[string]engine.Node
-	sessions map[string]*control.Session
+	machines map[string]engine.LANNode   // behind routers: see lan.go
+	sessions map[string]*control.Session // the nodes' and the machines'
 	gens     map[string]uint64
 	silent   map[string]bool // nodes that never said what they opened for the pack
 	// accounts are what each SSH server's agent said of the accounts it was asked
@@ -248,29 +254,32 @@ type runner struct {
 	controls map[string]*Control // by "to:port:probe"
 	filters  map[string]engine.Filter
 	servers  map[string]engine.SSHServer
-	unread   map[string][]error       // the failed reads of each: see readOnce
-	missed   map[string]error         // who stopped answering: see ask
-	holds    map[string]bool          // see holdsItsAddress
-	busy     map[string]chan struct{} // see turn
-	tunnels  map[[2]string]*tunnel    // by the two devices' names, in order: see oneEndFirst
+	unread   map[string][]error                 // the failed reads of each: see readOnce
+	missed   map[string]error                   // who stopped answering: see ask
+	addrs    map[string]map[string][]netip.Addr // see addrsOf
+	busy     map[string]chan struct{}           // see turn
+	tunnels  map[[2]string]*tunnel              // by the two devices' names, in order: see oneEndFirst
 	// replaced is why the matrix's checks found the lab no longer holds this
 	// run's policy, or "".
 	replaced string
 }
 
 func newRunner(cfg Config) *runner {
-	r := &runner{cfg: cfg, nodes: map[string]engine.Node{}, sessions: map[string]*control.Session{},
+	r := &runner{cfg: cfg, nodes: map[string]engine.Node{}, machines: map[string]engine.LANNode{}, sessions: map[string]*control.Session{},
 		gens: map[string]uint64{}, silent: map[string]bool{}, accounts: map[string]map[string]agent.Account{}, controls: map[string]*Control{},
 		filters: map[string]engine.Filter{}, servers: map[string]engine.SSHServer{},
-		unread: map[string][]error{}, missed: map[string]error{}, holds: map[string]bool{}, busy: map[string]chan struct{}{},
+		unread: map[string][]error{}, missed: map[string]error{}, addrs: map[string]map[string][]netip.Addr{}, busy: map[string]chan struct{}{},
 		tunnels: map[[2]string]*tunnel{}}
 	for _, n := range cfg.Lab.Nodes() {
 		r.nodes[n.Name] = n
 	}
+	for _, m := range cfg.Lab.Machines() {
+		r.machines[m.Name] = m
+	}
 	return r
 }
 
-// names are the lab's nodes, sorted.
+// names are the lab's nodes, sorted, and not the machines behind them.
 func (r *runner) names() []string { return slices.Sorted(maps.Keys(r.nodes)) }
 
 // Execute runs the planned tests, then the matrix, then the baseline pack.
@@ -572,11 +581,15 @@ func (p *PairResult) notProven(cause, reason string) {
 	}
 }
 
-// declare makes every node's listeners exactly lab.yaml's, on one session
-// per node that lasts the run, and records each set's generation.
+// declare makes every node's and machine's listeners exactly lab.yaml's, on one
+// session per node that lasts the run, and records each set's generation.
 func (r *runner) declare(ctx context.Context) error {
-	for _, name := range r.names() {
-		s, err := control.Start(ctx, r.cfg.Sandbox, r.nodes[name].Sandbox)
+	for _, name := range slices.Concat(r.names(), slices.Sorted(maps.Keys(r.machines))) {
+		in := r.nodes[name].Sandbox
+		if m, ok := r.machines[name]; ok {
+			in = m.Sandbox
+		}
+		s, err := control.Start(ctx, r.cfg.Sandbox, in)
 		if err != nil {
 			return fmt.Errorf("runner: %w", err)
 		}
@@ -600,7 +613,11 @@ func (r *runner) declare(ctx context.Context) error {
 // server isn't one: Tailscale's own client runs that.
 func (r *runner) declared(name string) []agent.Listener {
 	want := []agent.Listener{}
-	for _, l := range r.cfg.Project.Lab.Devices[name].Listen {
+	listen := r.cfg.Project.Lab.Devices[name].Listen
+	if _, ok := r.machines[name]; ok {
+		listen = r.cfg.Project.Lab.Listeners(name)
+	}
+	for _, l := range listen {
 		want = append(want, agent.Listener{Proto: l.Proto, Port: l.Port})
 	}
 	return want
@@ -722,6 +739,10 @@ func (r *runner) half(ctx context.Context, pt suite.Test, pp suite.PlannedPair, 
 // block asks for the rest of what shows that the policy blocked a probe, and
 // makes the half unknown when some of it is missing.
 func (r *runner) block(ctx context.Context, pp suite.PlannedPair, port int, h *HalfResult) {
+	if m, ok := r.machines[pp.To]; ok {
+		r.blockOnLAN(ctx, pp, m, port, h)
+		return
+	}
 	// A block the target's own filter says shouldn't happen isn't the
 	// policy's: it's the lab (a peer not yet set up, a lost packet). It
 	// can't be a proven deny.
@@ -733,6 +754,11 @@ func (r *runner) block(ctx context.Context, pp suite.PlannedPair, port int, h *H
 	if h.Control = r.control(ctx, pp, port, h.Protocol, h.Probe); h.Control.Alive {
 		return
 	}
+	h.controlDead(pp.To)
+}
+
+// controlDead makes a blocked half unknown, for a control that didn't answer.
+func (h *HalfResult) controlDead(to string) {
 	dead := map[string]string{
 		"tcp":  " alive on that port, so a dead service",
 		"udp":  " alive on that UDP port, so a dead service",
@@ -741,7 +767,7 @@ func (r *runner) block(ctx context.Context, pp suite.PlannedPair, port int, h *H
 	if h.Probe == agent.ProtoSSH {
 		dead = "'s SSH server running, so a dead one"
 	}
-	h.Saw, h.Reason, h.Cause = sawUnknown, "blocked, but the positive control couldn't show "+pp.To+dead+" can't be ruled out", "control-dead"
+	h.Saw, h.Reason, h.Cause = sawUnknown, "blocked, but the positive control couldn't show "+to+dead+" can't be ruled out", "control-dead"
 }
 
 // noListener says why one half of a test wasn't probed, and the ways out: have
@@ -780,19 +806,34 @@ func (r *runner) probe(ctx context.Context, from, to string, port int, probe str
 
 // send sends a probe through the tailnet or not at all: without Via, a
 // node with another way out could reach the target, or something else, past
-// the policy. Every probe of a run goes through here, controls and logins
-// included, so this is where two devices' first probes are put in order.
+// the policy. The one exception is a router's control of a machine on its own
+// LAN, which goes through its interface there or not at all. Every probe of a run
+// goes through here, controls and logins included, so this is where two devices'
+// first probes are put in order.
 func (r *runner) send(ctx context.Context, from, to string, spec agent.ProbeSpec) (agent.ProbeResult, error) {
 	src, ok := r.sessions[from]
 	if !ok {
 		return agent.ProbeResult{}, fmt.Errorf("no session with %s", from)
 	}
-	dst, ok := r.nodes[to]
-	if !ok || !dst.IPv4.IsValid() {
-		return agent.ProbeResult{}, fmt.Errorf("%s has no tailnet address in the lab", to)
+	// end is the device at the other end of the tunnel: the router, for a machine.
+	addr, end, via := r.nodes[to].IPv4, to, engine.TailnetInterface
+	if m, ok := r.machines[to]; ok {
+		addr, end = m.IPv4, m.Router
+		if from == m.Router {
+			addrs, err := r.addrsOf(ctx, from)
+			if err != nil {
+				return agent.ProbeResult{}, err
+			}
+			if via = interfaceWith(addrs, m.RouterIP); via == "" {
+				return agent.ProbeResult{}, fmt.Errorf("%s has no interface on the LAN %s", from, m.LAN)
+			}
+		}
 	}
-	spec.Host, spec.Via, spec.Timeout = dst.IPv4.String(), engine.TailnetInterface, agent.Duration(r.cfg.ProbeTimeout)
-	over := r.oneEndFirst(ctx, from, to) // before ask, whose limit is the node's own
+	if !addr.IsValid() {
+		return agent.ProbeResult{}, fmt.Errorf("%s has no address in the lab", to)
+	}
+	spec.Host, spec.Via, spec.Timeout = addr.String(), via, agent.Duration(r.cfg.ProbeTimeout)
+	over := r.oneEndFirst(ctx, from, end) // before ask, whose limit is the node's own
 	var res agent.ProbeResult
 	err := r.ask(ctx, agentOf(from), r.cfg.ProbeTimeout+answerWait, func(ctx context.Context) error {
 		// The client may still send what's asked for once ctx is over, and
@@ -827,21 +868,41 @@ func (r *runner) saw(ctx context.Context, probe string, res agent.ProbeResult, t
 	return sawReached, "", ""
 }
 
-// holdsItsAddress asks a node's own agent, through the sandbox and never the
-// network, whether the address the lab gives the node is on its tailnet
-// interface. It asks once per run; a question that failed is asked again,
-// unless the agent stopped answering.
+// holdsItsAddress says whether a node has the address the lab gives it: on its
+// tailnet interface or, for a machine behind a router, which has no such
+// interface, on any.
 func (r *runner) holdsItsAddress(ctx context.Context, name string) (bool, error) {
+	addrs, err := r.addrsOf(ctx, name)
+	if m, ok := r.machines[name]; ok {
+		return interfaceWith(addrs, m.IPv4) != "", err
+	}
+	return slices.Contains(addrs[engine.TailnetInterface], r.nodes[name].IPv4), err
+}
+
+// interfaceWith is the interface that has an address, or "".
+func interfaceWith(addrs map[string][]netip.Addr, addr netip.Addr) string {
+	for _, iface := range slices.Sorted(maps.Keys(addrs)) {
+		if slices.Contains(addrs[iface], addr) {
+			return iface
+		}
+	}
+	return ""
+}
+
+// addrsOf asks a node's own agent, through the sandbox and never the network,
+// for the addresses of each of its interfaces. It asks once per run; a question
+// that failed is asked again, unless the agent stopped answering.
+func (r *runner) addrsOf(ctx context.Context, name string) (map[string][]netip.Addr, error) {
 	defer r.turn("address " + name)()
 	r.mu.Lock()
-	holds, ok := r.holds[name]
+	addrs, ok := r.addrs[name]
 	r.mu.Unlock()
 	if ok {
-		return holds, nil
+		return addrs, nil
 	}
 	s, ok := r.sessions[name]
 	if !ok {
-		return false, fmt.Errorf("no session with %s", name)
+		return nil, fmt.Errorf("no session with %s", name)
 	}
 	var hello agent.Hello
 	if err := r.ask(ctx, agentOf(name), answerWait, func(ctx context.Context) error {
@@ -849,13 +910,12 @@ func (r *runner) holdsItsAddress(ctx context.Context, name string) (bool, error)
 		hello, err = s.Hello(ctx)
 		return err
 	}); err != nil {
-		return false, err
+		return nil, err
 	}
-	holds = slices.Contains(hello.Addrs[engine.TailnetInterface], r.nodes[name].IPv4)
 	r.mu.Lock()
-	r.holds[name] = holds
+	r.addrs[name] = hello.Addrs
 	r.mu.Unlock()
-	return holds, nil
+	return hello.Addrs, nil
 }
 
 // read turns an agent's outcome into what the traffic did, and a cause
@@ -904,16 +964,7 @@ func (r *runner) control(ctx context.Context, pp suite.PlannedPair, port int, pr
 	r.mu.Unlock()
 
 	c := &Control{}
-	try := func(from string) bool {
-		res, err := r.probe(ctx, from, pp.To, port, probe)
-		if err != nil {
-			return false
-		}
-		c.From, c.Outcome = from, &res
-		saw, _, _ := r.saw(ctx, probe, res, pp.To)
-		c.Alive = saw == sawReached
-		return c.Alive
-	}
+	try := func(from string) bool { return r.tryControl(ctx, c, from, pp.To, port, probe) }
 	if probe == agent.ProtoSSH {
 		r.sshControl(ctx, pp.To, c, try)
 	} else {
@@ -926,6 +977,19 @@ func (r *runner) control(ctx context.Context, pp suite.PlannedPair, port int, pr
 	r.controls[key] = c
 	r.mu.Unlock()
 	return c
+}
+
+// tryControl probes a target from one node, notes on the control what came of it,
+// and says whether the target answered.
+func (r *runner) tryControl(ctx context.Context, c *Control, from, to string, port int, probe string) bool {
+	res, err := r.probe(ctx, from, to, port, probe)
+	if err != nil {
+		return false
+	}
+	c.From, c.Outcome = from, &res
+	saw, _, _ := r.saw(ctx, probe, res, to)
+	c.Alive = saw == sawReached
+	return c.Alive
 }
 
 // admitted lists the lab nodes whose addresses the target's compiled
@@ -1009,23 +1073,11 @@ func labsFault(f engine.Filter, err error, proto string, port uint16, from, to n
 		"udp":  "the target's compiled filter may admit the source on that UDP port",
 		"icmp": "the target's compiled filter may admit the source to something, and a ping gets through wherever anything does",
 	}[proto]
-	for _, fr := range f.Rules {
-		// Tailscale lets a ping in for a source it admits by capability,
-		// whatever the rule's destination.
-		if proto == "icmp" && fr.SrcUnreadable() {
-			return "filter-may-admit", mayAdmit
-		}
-		if !carries(fr, proto) || !fr.SrcAdmits(from) {
-			continue
-		}
-		for _, d := range fr.DstPorts {
-			if !covers(d, proto, port) {
-				continue
-			}
-			if d.IP == "*" || (engine.FilterRule{SrcIPs: []string{d.IP}}).SrcAdmits(to) {
-				return "filter-may-admit", mayAdmit
-			}
-		}
+	// Tailscale lets a ping in for a source it admits by capability, whatever the
+	// rule's destination.
+	byCapability := proto == "icmp" && slices.ContainsFunc(f.Rules, engine.FilterRule.SrcUnreadable)
+	if byCapability || f.Admits(from, map[string]int{"tcp": 6, "udp": 17}[proto], port, to) {
+		return "filter-may-admit", mayAdmit
 	}
 	return "", ""
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	tsengine "github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
+	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox/docker"
@@ -43,10 +44,12 @@ type labState struct {
 	Dir    string `json:"dir"`
 	Engine string `json:"engine"`
 	Build  build  `json:"build"`
-	// Devices are the plan the lab was started with. A node's user, its tags
-	// and whether it runs an SSH server are fixed when it joins, so a changed
-	// plan needs a new lab.
+	// Devices and LANs are the plan the lab was started with. A node's user, its
+	// tags, whether it runs an SSH server and the routes it advertises are fixed
+	// when it joins, and a LAN when the lab starts, so a changed plan needs a new
+	// lab. Which routes are on isn't: the next test turns them on and off.
 	Devices []engine.PlanDevice `json:"devices"`
+	LANs    []model.LAN         `json:"lans,omitempty"`
 	// Holder is the process holding the lab: up, in the foreground or
 	// detached. Ready is set once the lab is up.
 	Holder int  `json:"holder,omitempty"`
@@ -111,11 +114,11 @@ func buildOf(agent []byte) build {
 	return build{Tailsuite: version.String(), Images: []string{headscale.HeadscaleImage, tsengine.TailscaleImage}, Agent: hex.EncodeToString(sum[:])}
 }
 
-// samePlan compares two plans device by device: name, user, tags, IPv4, and
-// whether it runs an SSH server.
+// samePlan compares two plans device by device: name, user, tags, IPv4, whether
+// it runs an SSH server, and the routes it advertises.
 func samePlan(a, b []engine.PlanDevice) bool {
 	return slices.EqualFunc(a, b, func(x, y engine.PlanDevice) bool {
-		return x.Name == y.Name && x.User == y.User && x.IPv4 == y.IPv4 && x.SSH == y.SSH && slices.Equal(x.Tags, y.Tags)
+		return x.Name == y.Name && x.User == y.User && x.IPv4 == y.IPv4 && x.SSH == y.SSH && slices.Equal(x.Tags, y.Tags) && slices.Equal(x.Routes.Advertised, y.Routes.Advertised)
 	})
 }
 
@@ -299,19 +302,19 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if problems := tofu.CheckProject(filepath.Join(p.Dir, "tofu")); len(problems) > 0 {
 		return fail(stderr, errors.New(refusedTofu(problems)))
 	}
+	e, err := engineFor(o.Engine)
+	if err != nil {
+		return fail(stderr, err)
+	}
 	holder := *token != ""
 	if !holder { // the up that started a holder has said them
-		sayWarnings(stderr, projectWarnings(p))
+		sayWarnings(stderr, projectWarnings(p, e))
 	}
 	// Refused before Docker is touched (0027).
 	if len(agentbin.Embedded()) == 0 {
 		return fail(stderr, agentbin.ErrNotEmbedded)
 	}
 	abs, err := projectDir(*dir)
-	if err != nil {
-		return fail(stderr, err)
-	}
-	e, err := engineFor(o.Engine)
 	if err != nil {
 		return fail(stderr, err)
 	}
@@ -348,6 +351,10 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return fail(stderr, fmt.Errorf("this project's lab is already up (run %s): tailsuite down tears it down, or up --clean replaces it", st.Run))
 		}
 	}
+	plan := planFor(e, p.Tailnet)
+	if err := checkRanges(ctx, plan); err != nil {
+		return fail(stderr, err)
+	}
 	if *detach && !holder {
 		return spawnHolder(ctx, *dir, abs, *prof, *eng, browserAllowed(*noBrowser), *noRedirect, stdout, stderr)
 	}
@@ -356,10 +363,9 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 	defer func() { _ = sb.Close() }()
-	warning := sb.HostGatewayWarning()
+	warning := gatewayWarning(sb, plan)
 	warnLabStart(warning, holder, stderr)
-	plan := planFor(e, p.Tailnet)
-	st := labState{Run: sb.RunID(), Dir: abs, Engine: o.Engine, Build: buildOf(agent), Devices: plan.Devices, Holder: os.Getpid(), Token: *token, Warning: warning, Policy: policyHash(low.Policy)}
+	st := labState{Run: sb.RunID(), Dir: abs, Engine: o.Engine, Build: buildOf(agent), Devices: plan.Devices, LANs: plan.LANs, Holder: os.Getpid(), Token: *token, Warning: warning, Policy: policyHash(low.Policy)}
 	// Written first, so a crash while starting still leaves the run ID
 	// for down.
 	if err := writeState(*dir, st); err != nil {
@@ -388,6 +394,11 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(&b, "The lab is up: run %s, %s, %d nodes.\n", sb.RunID(), e.Version(), len(lab.Nodes()))
 	for _, n := range lab.Nodes() {
 		fmt.Fprintf(&b, "  %-16s %s\n", n.Name, n.IPv4)
+		for _, m := range lab.Machines() {
+			if m.Router == n.Name {
+				fmt.Fprintf(&b, "    %-14s %s, on the LAN %s behind it\n", m.Name, m.IPv4, m.LAN)
+			}
+		}
 	}
 	for _, c := range low.Changes {
 		fmt.Fprintf(&b, "Changed for %s: %s (%s)\n", e.Name(), c.Pointer, c.Reason)

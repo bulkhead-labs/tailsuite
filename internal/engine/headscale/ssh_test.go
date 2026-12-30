@@ -28,7 +28,7 @@ func TestSSHServerFlags(t *testing.T) {
 		{true, up + " --ssh", daemon + " --statedir=/var/lib/tailscale"},
 	} {
 		d := engine.PlanDevice{Name: "db", Tags: []string{"tag:db"}, SSH: c.ssh}
-		if got := strings.Join(joinArgs(d), " "); got != c.up {
+		if got := strings.Join(joinArgs(d, false), " "); got != c.up {
 			t.Errorf("SSH %t: joins with\n%s\nwant\n%s", c.ssh, got, c.up)
 		}
 		if got := strings.Join(entrypoint(d), " "); got != c.daemon {
@@ -108,7 +108,7 @@ func attachMarked(t *testing.T, m *markedLab, devices []engine.PlanDevice) *Lab 
 	for _, d := range devices {
 		nodes = append(nodes, sandbox.Node{Name: d.Name, Role: sandbox.RoleTailnetNode})
 	}
-	l, err := New(Config{Sandbox: m, Wait: engine.Wait{Bound: 50 * time.Millisecond, Poll: 5 * time.Millisecond}}).Attach(t.Context(), nodes, devices)
+	l, err := New(Config{Sandbox: m, Wait: engine.Wait{Bound: 50 * time.Millisecond, Poll: 5 * time.Millisecond}}).Attach(t.Context(), nodes, engine.LabPlan{Devices: devices})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -51,6 +51,11 @@ type scripted struct {
 	// tailnet interface, in place of the one the lab gave it. Where that's "",
 	// the agent can't say.
 	holds map[string]string
+	// machines are behind routers, which are nodes. What reaches one is in open,
+	// and so in its router's filter. forwards, if set, is what a router's kernel
+	// says when it's asked.
+	machines []engine.LANNode
+	forwards func(router string) error
 	// hang are paths whose probe never answers.
 	hang []string
 	// unopened are the listeners a node can't open: "db:6379".
@@ -95,6 +100,31 @@ func (s *scripted) StartNode(context.Context, sandbox.NodeSpec) (sandbox.Node, e
 }
 func (s *scripted) Teardown(context.Context) error { return nil }
 
+// scriptedMarker is the port of the marker that a router's filter has for each
+// machine it serves.
+const scriptedMarker = 41001
+
+func (s *scripted) Machines() []engine.LANNode { return s.machines }
+func (s *scripted) Serves(f engine.Filter, m engine.LANNode) bool {
+	return f.HasMachineMarker(scriptedMarker, m.IPv4)
+}
+func (s *scripted) Forwards(ctx context.Context, m engine.LANNode) error {
+	s.note("forwards %s", m.Router)
+	if s.forwards == nil {
+		return ctx.Err()
+	}
+	return s.forwards(m.Router)
+}
+
+// machine is a machine by its name, and its place, or -1.
+func (s *scripted) machine(name string) (int, engine.LANNode) {
+	i := slices.IndexFunc(s.machines, func(m engine.LANNode) bool { return m.Name == name })
+	if i < 0 {
+		return i, engine.LANNode{}
+	}
+	return i, s.machines[i]
+}
+
 // addr6 is a node's other address, with the same last number.
 func (s *scripted) addr6(name string) netip.Addr {
 	b := netip.MustParseAddr("fd7a:115c:a1e0::").As16()
@@ -103,6 +133,9 @@ func (s *scripted) addr6(name string) netip.Addr {
 }
 
 func (s *scripted) addr(node string) netip.Addr {
+	if i, m := s.machine(node); i >= 0 {
+		return m.IPv4
+	}
 	return netip.AddrFrom4([4]byte{100, 64, 0, byte(slices.Index(s.nodes, node) + 1)}) //nolint:gosec // G115: a scripted lab has a handful of nodes
 }
 
@@ -152,8 +185,15 @@ func (s *scripted) CompiledFilter(ctx context.Context, n engine.Node) (engine.Fi
 		}
 	}
 	var f engine.Filter
+	for _, m := range s.machines {
+		if m.Router == n.Name {
+			f.Rules = append(f.Rules, engine.FilterRule{SrcIPs: []string{"192.0.2.77"}, IPProto: []int{6},
+				DstPorts: []engine.DstPort{{IP: m.IPv4.String() + "/32", Ports: engine.PortRange{First: scriptedMarker, Last: scriptedMarker}}}})
+		}
+	}
 	for _, p := range s.open {
-		if c := path(p); c.To == n.Name {
+		c := path(p)
+		if _, m := s.machine(c.To); c.To == n.Name || m.Router == n.Name {
 			port := uint16(c.Port) //nolint:gosec // G115: the tests' own
 			f.Rules = append(f.Rules, engine.FilterRule{SrcIPs: []string{s.addr(c.From).String()}, IPProto: []int{map[string]int{"tcp": 6, "udp": 17}[c.Protocol]},
 				DstPorts: []engine.DstPort{{IP: s.addr(c.To).String(), Ports: engine.PortRange{First: port, Last: port}}}})
@@ -209,7 +249,8 @@ func (s *scripted) probe(from string, spec agent.ProbeSpec) agent.ProbeResult {
 			return *res
 		}
 	}
-	through := from == to || slices.ContainsFunc(s.open, func(p string) bool {
+	_, m := s.machine(to)
+	through := from == to || from == m.Router || slices.ContainsFunc(s.open, func(p string) bool {
 		c := path(p)
 		if c.From != from || c.To != to {
 			return false
@@ -299,7 +340,16 @@ func (s *scripted) Exec(ctx context.Context, node sandbox.Node, spec sandbox.Exe
 				resp.Error = "a scripted failure"
 				break
 			}
-			resp.Hello = &agent.Hello{Version: agent.ProtocolVersion, Node: node.Name, Addrs: map[string][]netip.Addr{"eth0": {s.addr(node.Name)}, "tailscale0": {holds}}}
+			addrs := map[string][]netip.Addr{"eth0": {s.addr(node.Name)}, "tailscale0": {holds}}
+			if i, _ := s.machine(node.Name); i >= 0 {
+				addrs = map[string][]netip.Addr{"eth0": {holds}}
+			}
+			for _, m := range s.machines {
+				if m.Router == node.Name {
+					addrs["eth1"] = []netip.Addr{m.RouterIP}
+				}
+			}
+			resp.Hello = &agent.Hello{Version: agent.ProtocolVersion, Node: node.Name, Addrs: addrs}
 		case agent.OpAccounts:
 			s.note("accounts %s %s", node.Name, strings.Join(req.Names, ","))
 			if s.accounts != nil {
@@ -395,6 +445,11 @@ func (s *scripted) nameOf(host string) string {
 			return n
 		}
 	}
+	for _, m := range s.machines {
+		if m.IPv4.String() == host {
+			return m.Name
+		}
+	}
 	return host
 }
 
@@ -485,9 +540,14 @@ func execute(t *testing.T, cfg Config, planned ...suite.Planned) *Run {
 		t.Fatal(err)
 	}
 	// Whatever the test is about, nothing the runner sends may leave the
-	// tailnet (0049).
-	for _, p := range cfg.Sandbox.(*scripted).probes() {
-		if p.spec.Via != "tailscale0" {
+	// tailnet (0049), but for a router's control of a machine on its own LAN.
+	s := cfg.Sandbox.(*scripted)
+	for _, p := range s.probes() {
+		via := "tailscale0"
+		if _, m := s.machine(p.to); m.Router == p.from {
+			via = "eth1"
+		}
+		if p.spec.Via != via {
 			t.Errorf("the %s probe from %s to %s:%d isn't held to the tailnet: via %q", p.spec.Proto, p.from, p.to, p.spec.Port, p.spec.Via)
 		}
 	}

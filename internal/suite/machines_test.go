@@ -309,10 +309,10 @@ func TestARouterIsNeverPairedWithItsLAN(t *testing.T) {
 	}
 }
 
-// No engine builds a LAN yet. So every path to a machine is REFUSED, whether a
-// rule names it or not, and says what's missing. What's between devices is as
-// it would be with no LAN at all.
-func TestEveryPathToAMachineIsRefused(t *testing.T) {
+// Tailscale's engine doesn't build a LAN yet (#234). So every path to a machine is
+// REFUSED there, whether a rule names it or not, and says what's missing. On
+// headscale none is. What's between devices is as it would be with no LAN at all.
+func TestWhichEngineRefusesMachines(t *testing.T) {
 	p := office(t)
 	bare := office(t)
 	bare.Lab.LANs, bare.Tailnet.LANs = nil, nil
@@ -326,6 +326,12 @@ func TestEveryPathToAMachineIsRefused(t *testing.T) {
 			for _, l := range p.Tailnet.LANs {
 				for _, m := range l.Machines {
 					n := pl.Needs(Test{Port: 9100}, Pair{From: from.Name, To: m.Name})
+					if name == headscale.Name {
+						if !n.OpenProvable || len(n.Refused) != 0 {
+							t.Errorf("%s: %s → %s: %+v", name, from.Name, m.Name, n)
+						}
+						continue
+					}
 					if n.OpenProvable || n.Cause() != CauseEngine || !slices.Equal(refusedFor(n), []engine.Capability{engine.SubnetRoutes}) ||
 						n.Refused[0] != fmt.Sprintf("%s refuses subnet-routes: %s is behind the subnet router %s", name, m.Name, l.Router) {
 						t.Errorf("%s: %s → %s: %+v", name, from.Name, m.Name, n)
@@ -904,7 +910,7 @@ func TestNobodyLogsInToAMachine(t *testing.T) {
 						if pp.Probe != "" || pp.ProbeFor("tcp") != "" || len(pp.NoListener) > 0 {
 							t.Errorf("%s: %s to %s would be probed: %+v", name, expect, to, pp)
 						}
-						if !built && !slices.Contains(refusedFor(pp.Needs), engine.SubnetRoutes) || built && expect != Check && len(pp.Needs.Refused) > 0 {
+						if !built && !slices.Contains(refusedFor(pp.Needs), engine.SubnetRoutes) || built && caps.Support(engine.SSH) != engine.Refused && expect != Check && len(pp.Needs.Refused) > 0 {
 							t.Errorf("%s: %s to %s: %q", name, expect, to, pp.Needs.Refused)
 						}
 						if len(pp.Needs.SSHRules) > 0 {
@@ -944,7 +950,7 @@ func TestARouterThatRunsSSH(t *testing.T) {
 	}
 	for _, pt := range planned {
 		for _, pp := range pt.Pairs {
-			if refused := len(pp.Needs.Refused) > 0; refused != (pp.Through != nil) || pp.To == "office-router" && pp.Probe != "ssh" {
+			if len(pp.Needs.Refused) > 0 || pp.To == "office-router" && pp.Probe != "ssh" {
 				t.Errorf("%s: %+v", pt.Name, pp)
 			}
 		}

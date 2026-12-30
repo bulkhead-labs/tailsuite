@@ -54,6 +54,16 @@ type Lab interface {
 	// SSHServer is what the node's own Tailscale client says of its SSH
 	// server, and the SSH policy it holds.
 	SSHServer(ctx context.Context, n Node) (SSHServer, error)
+	// Machines are the machines behind the lab's subnet routers. They aren't on
+	// the tailnet, so Nodes doesn't have them.
+	Machines() []LANNode
+	// Serves says whether f, the filter of the machine's router, shows that the
+	// router carries traffic to that very address under the last applied policy.
+	Serves(f Filter, m LANNode) bool
+	// Forwards asks the kernel of a machine's router whether it would pass
+	// traffic on to its LANs, and nowhere else. An error says why not, or that it
+	// couldn't be asked.
+	Forwards(ctx context.Context, m LANNode) error
 	// Teardown removes the lab. It's idempotent.
 	Teardown(ctx context.Context) error
 }

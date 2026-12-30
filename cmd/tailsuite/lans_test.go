@@ -4,15 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/runner"
+	"github.com/bulkhead-labs/tailsuite/internal/sandbox/docker"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 	"github.com/bulkhead-labs/tailsuite/internal/tofu"
 )
@@ -73,7 +78,9 @@ func TestNamesAndAddressesTheLabKeeps(t *testing.T) {
 }
 
 const (
-	notInTheMatrix = "Machines behind routers aren't in the matrix or the baseline yet (#173), and a test of one is REFUSED until the lab can build a LAN (#171)."
+	notInTheMatrix = "Machines behind routers aren't in the matrix or the baseline yet (#173)"
+	onlyYourTests  = notInTheMatrix + ". Only your tests check the paths to them."
+	noLANHere      = notInTheMatrix + ", and a test of one is REFUSED until this engine can build a LAN (#234)."
 	notCompared    = "Paths to machines behind routers aren't compared yet (#173), so a change that opens or closes one isn't seen here."
 	noSuchRoute    = "tofu/tailnet.auto.tfvars turns on 10.99.0.0/24 for server, and lab.yaml doesn't say that it advertises exactly that range"
 )
@@ -91,30 +98,30 @@ func TestCommandsWarnOfLANsAndRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(sr.Run.Warnings, "\n"); !strings.Contains(got, notInTheMatrix) || !strings.Contains(got, noSuchRoute) {
+	if got := strings.Join(sr.Run.Warnings, "\n"); !strings.Contains(got, onlyYourTests) || !strings.Contains(got, noSuchRoute) {
 		t.Errorf("test warns:\n%s", got)
 	}
-	// The tests of the LAN are refused, and the rest of the suite runs.
-	refused := 0
+	// headscale's lab has the LAN, so its tests run.
+	toLAN := 0
 	for _, pt := range planned {
 		for _, pp := range pt.Pairs {
-			if (pp.Through != nil) != (len(pp.Needs.Refused) > 0) {
+			if len(pp.Needs.Refused) > 0 {
 				t.Errorf("%s: %+v", pt.Name, pp)
 			}
 			if pp.Through != nil {
-				refused++
+				toLAN++
 			}
 		}
 	}
-	if len(planned) != 5 || refused != 6 {
-		t.Errorf("%d tests, %d pairs refused, want 5 and 6", len(planned), refused)
+	if len(planned) != 5 || toLAN != 6 {
+		t.Errorf("%d tests, %d pairs to a machine, want 5 and 6", len(planned), toLAN)
 	}
 
 	// A build with the node agent in it would start a lab and hold it. The
 	// Tailscale engine stops before that when it has no credentials.
 	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
 	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
-	if code, _, errOut := runCmd(t, "up", "--dir", dir, "--engine", "tailscale"); code != exitCouldNotRun || !strings.Contains(errOut, "tailsuite: warning: "+notInTheMatrix+"\n") || !strings.Contains(errOut, noSuchRoute) {
+	if code, _, errOut := runCmd(t, "up", "--dir", dir, "--engine", "tailscale"); code != exitCouldNotRun || !strings.Contains(errOut, "tailsuite: warning: "+noLANHere+"\n") || !strings.Contains(errOut, noSuchRoute) {
 		t.Errorf("up: exit %d, and says:\n%s", code, errOut)
 	}
 	if code, _, errOut := runCmd(t, "export", "tofu", "--dir", dir, t.TempDir()); code != 0 || !strings.Contains(errOut, noSuchRoute) || strings.Contains(errOut, notInTheMatrix) {
@@ -143,5 +150,55 @@ func TestDiffWarnsThatLANsArentCompared(t *testing.T) {
 	}
 	if d.Title != "None of the 4 paths checked between devices opens, 0 close, 4 unchanged" {
 		t.Errorf("title %q", d.Title)
+	}
+}
+
+// An engine that can't build a LAN gets a plan without one, and so without a
+// route. Its lab is the one it had before there were LANs.
+func TestPlanForLeavesLANsOut(t *testing.T) {
+	p, err := project.Load(officeProject(t, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	on, off := planFor(headscale.New(headscale.Config{}), p.Tailnet), planFor(tailscale.New(tailscale.Config{}), p.Tailnet)
+	if len(on.LANs) != 2 || !on.HasRoutes() || !buildsLANs(on) {
+		t.Errorf("headscale: %+v", on)
+	}
+	if len(off.LANs) != 0 || off.HasRoutes() || buildsLANs(off) || len(off.Devices) != len(on.Devices) {
+		t.Errorf("Tailscale: %+v", off)
+	}
+	if !on.HasRoutes() {
+		t.Error("leaving them out of one plan changed the other")
+	}
+}
+
+// Both versions' ranges are checked before the first lab, so a diff never stops
+// half way. A clash is exit 3, with Docker's words, and no lab was started.
+func TestDiffChecksRangesFirst(t *testing.T) {
+	dir := committedIn(t, func(dir string) {
+		if err := os.CopyFS(dir, os.DirFS(officeProject(t, nil))); err != nil {
+			t.Fatal(err)
+		}
+	}, nil)
+	rewrite(t, filepath.Join(dir, project.LabFile), "range: 10.30.4.0/24", "range: 10.30.0.0/21")
+	var asked []string
+	clash := &docker.RangeError{Clashes: []docker.Clash{{LAN: "depot", Reason: "a synthetic clash."}}, Before: true}
+	var out, errOut bytes.Buffer
+	code := diffWith(t.Context(), []string{"--dir", dir, "--base", "HEAD"}, &out, &errOut, func(_ context.Context, plans ...engine.LabPlan) error {
+		for _, p := range plans {
+			for _, l := range p.LANs {
+				asked = append(asked, l.Name+" "+l.Range.String())
+			}
+		}
+		return clash
+	}, func(context.Context, diffVersion, io.Writer) (*runner.Run, error) {
+		t.Error("a lab was started")
+		return nil, errors.New("no lab")
+	})
+	if want := []string{"depot 10.30.4.0/24", "office 10.20.0.0/24", "depot 10.30.0.0/21", "office 10.20.0.0/24"}; !slices.Equal(asked, want) {
+		t.Errorf("asked about %q, want %q", asked, want)
+	}
+	if code != exitCouldNotRun || !strings.Contains(errOut.String(), "lan depot: a synthetic clash. Nothing was created.") || out.Len() != 0 {
+		t.Errorf("exit %d, and says\n%s%s", code, out.String(), errOut.String())
 	}
 }

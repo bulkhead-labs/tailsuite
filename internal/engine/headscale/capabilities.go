@@ -14,7 +14,7 @@ var capabilities = engine.Capabilities{
 	{Capability: engine.RoleAutogroups, Support: engine.Lowered, Note: "as tag owners, to the lab's admin, which can't change who reaches what; elsewhere, to the users lab.yaml gives that role, when every user has their roles listed (decision 0025)"},
 	{Capability: engine.Posture, Support: engine.Refused, Note: "declined upstream (headscale#2458)"},
 	{Capability: engine.IPSets, Support: engine.Refused, Target: engine.Lowered, Milestone: "M4", Note: "to be expanded to addresses (#144)"},
-	{Capability: engine.SubnetRoutes, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "#171"},
+	{Capability: engine.SubnetRoutes, Support: engine.Native, Note: "IPv4: the routes that tofu/ lists, and the machines on lab.yaml's lans (decisions 0066, 0068 and 0069)"},
 	{Capability: engine.ExitNodes, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "#172"},
 	{Capability: engine.Via, Support: engine.Refused, Target: engine.Native, Milestone: "M4", Note: "#178"},
 	{Capability: engine.IPv6Routes, Support: engine.Refused, Note: "the lab's probes are IPv4"},

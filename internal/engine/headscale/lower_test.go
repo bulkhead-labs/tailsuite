@@ -630,3 +630,15 @@ func TestLowerSSHForms(t *testing.T) {
 		})
 	}
 }
+
+// headscale takes a user as an ssh rule's destination only when it's a source
+// too. The reason a copy gives says no more than that: with no source there's
+// none to be spelled differently from.
+func TestLowerSSHUserWhoIsNoSource(t *testing.T) {
+	for _, src := range []string{`["Alice@example.com"]`, `[]`} {
+		l := lower(t, string(sshforms.Policy(`{"action": "accept", "src": `+src+`, "dst": ["alice@example.com"], "users": ["root"]}`)), sshforms.Users()...)
+		if got := changes(l)["/ssh/0"]; !strings.Contains(got.Reason, `"alice@example.com" isn't written among its sources`) {
+			t.Errorf("%s: %+v", src, got)
+		}
+	}
+}

@@ -45,7 +45,7 @@ func (l *lowerer) sshLeftOut(base string, r policy.SSHRule) (c engine.Capability
 			return engine.UnclearName, "its " + side.field + " is null, which Tailscale's docs give no meaning"
 		}
 		for _, v := range side.names {
-			if c, why := l.sshName(v); why != "" {
+			if c, why := l.sshName(v, side.field == "src"); why != "" {
 				return c, why
 			}
 		}
@@ -54,7 +54,7 @@ func (l *lowerer) sshLeftOut(base string, r policy.SSHRule) (c engine.Capability
 }
 
 // sshName is sshLeftOut for one name in an ssh rule's src or dst.
-func (l *lowerer) sshName(v string) (c engine.Capability, why string) {
+func (l *lowerer) sshName(v string, src bool) (c engine.Capability, why string) {
 	kind := policy.KindOf(v, l.p.Hosts)
 	switch {
 	case v == "autogroup:member" || v == "autogroup:self":
@@ -71,6 +71,8 @@ func (l *lowerer) sshName(v string) (c engine.Capability, why string) {
 		return engine.SSH, "it names " + v + ", and Tailscale's docs give an ssh rule only users, groups, tags and some autogroups"
 	case kind == policy.User:
 		return "", ""
+	case kind == policy.Group && !src:
+		return engine.SSH, "it names " + v + " as a destination, and Tailscale's docs disagree about a group there"
 	case kind == policy.Group:
 		if _, ok := l.p.Groups[v]; ok {
 			return "", ""

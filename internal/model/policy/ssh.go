@@ -7,11 +7,12 @@ import (
 	"time"
 )
 
-// What an ssh rule may say, for the reasons below.
+// What to write instead, for the reasons below. Each is a form Tailscale's
+// policy file page gives, and none says there's no other.
 const (
-	sshActions = "an ssh rule's action is accept or check"
-	sshUsers   = "an ssh rule's users are accounts on the host, such as root, or autogroup:nonroot for any but root"
-	sshDst     = "an ssh rule's destination is a tag, autogroup:self, or one user who is also its only source"
+	sshActions = "write accept or check"
+	sshUsers   = "write accounts on the host, such as root, or autogroup:nonroot for any but root"
+	sshDst     = "write a tag, autogroup:self, or one user who is also the rule's only source"
 )
 
 // maxCheckPeriod is the longest checkPeriod Tailscale takes.
@@ -19,14 +20,14 @@ const maxCheckPeriod = 168 * time.Hour
 
 // unreadableSSH gives add every place in an ssh rule that Tailscale wouldn't
 // save the policy with: what its API is known to reject, and the destinations
-// its docs rule out (decision 0065). It reads an action, a user and a
+// its docs rule out (decision 0065). It reads an action, a user, a source and a
 // destination without the spaces around them, so those are no reason. What
 // nobody has checked isn't here: an engine leaves such a rule out instead.
 func (f *File) unreadableSSH(add func(canonical, reason string)) {
 	for i, r := range f.Policy.SSH {
 		at := "/ssh/" + strconv.Itoa(i)
 		if f.IsNull(at) {
-			add(at, "the ssh rule is null, and it needs an action, a source, a destination and users; write them, or remove it")
+			add(at, "the ssh rule is null, and Tailscale needs an action and users in one: write them, or remove it")
 			continue
 		}
 		f.unreadableAction(at, r.Action, add)
@@ -56,7 +57,7 @@ func (f *File) unreadableAction(at, action string, add func(canonical, reason st
 			add(at, "the ssh rule has no action, and Tailscale needs one: "+sshActions)
 			return
 		}
-		add(at+"/action", "the ssh rule's action is "+f.quoted(at+"/action", action)+", which Tailscale doesn't take: "+sshActions)
+		add(at+"/action", "the ssh rule's action is "+f.quoted(at+"/action", action)+", and Tailscale takes only accept and check: "+sshActions)
 	}
 }
 
@@ -72,10 +73,17 @@ func (f *File) unreadableUsers(at string, users []string, add func(canonical, re
 		add(where, "the ssh rule "+what+", and Tailscale needs at least one: "+sshUsers)
 	}
 	for j, u := range users {
-		if name := strings.TrimSpace(u); name == "" || name == "*" {
-			entry := at + "/users/" + strconv.Itoa(j)
-			add(entry, "the ssh rule's users has "+f.quoted(entry, u)+", which Tailscale doesn't take: "+sshUsers)
+		why := ""
+		switch name := strings.TrimSpace(u); {
+		case name == "":
+			why = ", and Tailscale takes no empty name there: " + sshUsers
+		case name == "*":
+			why = ", and Tailscale takes no * there: " + sshUsers
+		default:
+			continue
 		}
+		entry := at + "/users/" + strconv.Itoa(j)
+		add(entry, "the ssh rule's users has "+f.quoted(entry, u)+why)
 	}
 }
 
@@ -88,18 +96,20 @@ func (f *File) quoted(at, value string) string {
 }
 
 // sshDestination says what's wrong with an ssh rule's destination, or "". An
-// autogroup is never wrong here: Tailscale's docs disagree about which it
-// takes. Nor is a tag with an odd name, which nobody has asked its API about.
+// autogroup or a group is never wrong here: Tailscale's docs disagree about
+// which it takes. Nor is a tag with an odd name, which nobody has asked its API
+// about.
 func sshDestination(dst string, src []string, hosts map[string]string) string {
 	kind, name := KindOf(dst, hosts), dst
-	if kind == Tag || kind == Autogroup {
+	switch kind {
+	case Tag, Autogroup, Group, IPSet:
 		_, name, _ = strings.Cut(dst, ":")
 		name = "-" + name // so tag:22 is a tag, whose name is a number
 	}
 	switch {
 	case kind != Address && portSuffix.MatchString(name):
 		return ", with a port, and an ssh rule takes none: Tailscale SSH is only on port 22"
-	case kind == Tag || kind == Autogroup:
+	case kind == Tag || kind == Autogroup || kind == Group:
 		return ""
 	case kind == User:
 		if slices.ContainsFunc(src, func(s string) bool { return !strings.EqualFold(strings.TrimSpace(s), dst) }) {
@@ -108,12 +118,12 @@ func sshDestination(dst string, src []string, hosts map[string]string) string {
 		return ""
 	case kind == Wildcard:
 		return ", and Tailscale's docs allow no wildcard there: " + sshDst
-	case kind == Host || kind == Address:
-		return ", and Tailscale takes no host or address there: " + sshDst
-	case kind == Group:
-		return ", and Tailscale's docs allow no group there: " + sshDst
+	case kind == Host:
+		return ", and Tailscale takes no host there: " + sshDst
+	case kind == Address:
+		return ", and Tailscale's docs allow no address there: " + sshDst
 	}
-	return ", which isn't a destination Tailscale takes: " + sshDst
+	return ", and Tailscale's docs give no such destination: " + sshDst
 }
 
 // checkPeriod says what's wrong with an ssh rule's checkPeriod, or "". The

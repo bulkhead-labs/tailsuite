@@ -54,7 +54,7 @@ func (l *lowerer) sshLeftOut(base string, r policy.SSHRule) (c engine.Capability
 			case tagged && (v == "autogroup:self" || v == "autogroup:member"):
 				return engine.AutogroupMember, "it lets a tag into " + v + ", and headscale lets no tagged device into a user's"
 			case strings.Contains(v, "@") && !slices.Contains(r.Src, v):
-				return engine.UnclearName, "its destination " + strconv.Quote(v) + " is spelled differently from its source"
+				return engine.UnclearName, "its destination " + strconv.Quote(v) + " isn't written among its sources"
 			}
 		}
 	}
@@ -80,6 +80,8 @@ func (l *lowerer) sshName(v string, src bool) (c engine.Capability, why string) 
 		return engine.SSH, "it names " + v + ", which headscale doesn't take in an ssh rule"
 	case kind == policy.User && l.model.OneLogin(v):
 		return "", ""
+	case kind == policy.Group && !src:
+		return engine.SSH, "it names " + v + " as a destination, which headscale doesn't take in an ssh rule"
 	case kind == policy.Group && policy.PlainGroup(v):
 		if _, ok := l.p.Groups[v]; ok {
 			return "", ""

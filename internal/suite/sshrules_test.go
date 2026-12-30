@@ -181,3 +181,25 @@ func TestAChangedSSHRuleRefusesItsLogins(t *testing.T) {
 		}
 	}
 }
+
+// A group as an ssh rule's destination is left out of both copies, and refuses
+// the logins into its members' devices, no others (0065).
+func TestAGroupAsAnSSHDestinationRefusesItsLogins(t *testing.T) {
+	const rule = `{"action": "accept", "src": ["bob@example.com"], "dst": ["group:eng"], "users": ["root"]}`
+	login := Test{SSH: "root", Port: 22, Expect: Allow}
+	for _, e := range bothEngines {
+		p, caps, low := sshLab(t, e, sshforms.Policy(rule))
+		caps = slices.Clone(caps)
+		for i := range caps {
+			caps[i].Support = engine.Native
+		}
+		pl := NewPlanner(p.Tailnet, caps, low)
+		// alice is in group:eng, and laptop is hers.
+		if n := pl.Needs(login, Pair{From: "bobs-laptop", To: "laptop"}); !strings.Contains(strings.Join(n.Refused, "; "), "/ssh/0") {
+			t.Errorf("%s: a login the rule is about: %+v", e, n)
+		}
+		if n := pl.Needs(login, Pair{From: "bobs-laptop", To: "server"}); len(n.Refused) != 0 {
+			t.Errorf("%s: a login it isn't about: %q", e, n.Refused)
+		}
+	}
+}

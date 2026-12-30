@@ -1,10 +1,11 @@
-// Package sshforms is the ssh rules that tests ask about: every form
-// Tailscale's API is known to save or to reject, and those nobody has asked it
-// about. Only tests use it.
+// Package sshforms is the ssh rules that tests ask about: every kind of rule
+// that Tailscale's API is known to save or to reject, and those nobody has asked
+// it about. Only tests use it.
 //
 // The answers are its API's own, from April and May 2026, as headscale 0.29.6
-// keeps them in hscontrol/policy/v2/testdata/ssh_results. Decision 0065 has
-// what they were used for.
+// keeps them in hscontrol/policy/v2/testdata/ssh_results. Four of its answers
+// are about a policy's groups or tagOwners, not its ssh rule, so they aren't
+// here. Decision 0065 has what the others were used for.
 package sshforms
 
 import (
@@ -194,7 +195,10 @@ func Forms() []Form {
 		unknown("the internet as a destination", rule("dst", `["autogroup:internet"]`), unclear, unclear),
 		unknown("a role as a destination", rule("dst", `["autogroup:owner"]`), engine.RoleAutogroups, engine.RoleAutogroups),
 
-		// What its API rejects, in its own words.
+		unknown("a group as a destination", rule("dst", `["group:eng"]`), engine.SSH, engine.SSH),
+		unknown("a group whose name is a number, as a destination", rule("dst", `["group:22"]`), engine.SSH, engine.SSH),
+
+		// What its API rejects.
 		refused("no action", rule("action", ""), "/", "has no action"),
 		refused("an empty action", rule("action", `""`), "/action", `action is ""`),
 		refused("a deny", rule("action", `"deny"`), "/action", `action is "deny"`),
@@ -202,8 +206,8 @@ func Forms() []Form {
 		refused("no users", rule("users", ""), "/", "has no users"),
 		refused("empty users", rule("users", `[]`), "/users", "has an empty users list"),
 		refused("null users", rule("users", `null`), "/users", "has null for its users"),
-		refused("an empty account", rule("users", `["root", ""]`), "/users/1", `users has ""`),
-		refused("every account", rule("users", `["root", "*"]`), "/users/1", `users has "*"`),
+		refused("an empty account", rule("users", `["root", ""]`), "/users/1", `users has "", and Tailscale takes no empty name there: write`),
+		refused("every account", rule("users", `["root", "*"]`), "/users/1", `users has "*", and Tailscale takes no * there: write`),
 		refused("a host as a destination", rule("dst", `["web"]`), "/dst/0", `dst has "web", and Tailscale takes no host`),
 		refused("an empty name in acceptEnv", rule("acceptEnv", `["TERM", ""]`), "/acceptEnv/1", `acceptEnv has ""`),
 		refused("a checkPeriod that's no time", rule("action", `"check"`, "checkPeriod", `"abc"`), "/checkPeriod", "isn't a time"),
@@ -211,7 +215,7 @@ func Forms() []Form {
 		refused("a negative checkPeriod", rule("action", `"check"`, "checkPeriod", `"-1m"`), "/checkPeriod", "is negative"),
 		refused("a checkPeriod that's too long", rule("action", `"check"`, "checkPeriod", `"168h0m1s"`), "/checkPeriod", "is more than"),
 		// The same, but for a null, which Go reads as an empty value.
-		refused("a null rule", `null`, "/", "is null"),
+		refused("a null rule", `null`, "/", "is null, and Tailscale needs an action and users in one"),
 		refused("an empty rule", `{}`, "/", "has no action"),
 		refused("a null action", rule("action", `null`), "/action", "action is null"),
 		refused("a null account", rule("users", `[null]`), "/users/0", "users has null"),
@@ -219,17 +223,19 @@ func Forms() []Form {
 		refused("an account that's a space", rule("users", `[" "]`), "/users/0", `users has " "`),
 		// What its docs rule out as a destination.
 		refused("everything as a destination", rule("dst", `["*"]`), "/dst/0", "allow no wildcard"),
-		refused("an address as a destination", rule("dst", `["100.64.0.10"]`), "/dst/0", "takes no host or address"),
-		refused("a prefix as a destination", rule("dst", `["192.0.2.0/24"]`), "/dst/0", "takes no host or address"),
-		refused("an IPv6 address as a destination", rule("dst", `["fd7a:115c:a1e0::22"]`), "/dst/0", "takes no host or address"),
+		refused("an address as a destination", rule("dst", `["100.64.0.10"]`), "/dst/0", "allow no address"),
+		refused("a prefix as a destination", rule("dst", `["192.0.2.0/24"]`), "/dst/0", "allow no address"),
+		refused("an IPv6 address as a destination", rule("dst", `["fd7a:115c:a1e0::22"]`), "/dst/0", "allow no address"),
 		refused("a port", rule("dst", `["tag:prod:22"]`), "/dst/0", "with a port"),
 		refused("every port", rule("dst", `["autogroup:self:*"]`), "/dst/0", "with a port"),
 		refused("an address and a port", rule("dst", `["100.64.0.10:22"]`), "/dst/0", "with a port"),
-		refused("a group as a destination", rule("dst", `["group:eng"]`), "/dst/0", "allow no group"),
+		refused("a group and a port", rule("dst", `["group:eng:22"]`), "/dst/0", "with a port"),
 		refused("another user as a destination", rule("dst", `["tag:prod", "bob@example.com"]`), "/dst/1", "isn't the rule's only source"),
 		refused("one of two users as a destination", rule("src", `["alice@example.com", "bob@example.com"]`, "dst", `["bob@example.com"]`), "/dst/0", "isn't the rule's only source"),
-		refused("a bare name as a destination", rule("dst", `["server"]`), "/dst/0", "isn't a destination"),
-		refused("an IP set as a destination", rule("dst", `["ipset:office"]`), "/dst/0", "isn't a destination"),
+		refused("a bare name as a destination", rule("dst", `["server"]`), "/dst/0", "give no such destination"),
+		refused("an IP set as a destination", rule("dst", `["ipset:office"]`), "/dst/0", "give no such destination"),
+		refused("a Service as a destination", rule("dst", `["svc:web"]`), "/dst/0", "give no such destination"),
+		refused("an IP set whose name is a number", rule("dst", `["ipset:22"]`), "/dst/0", "give no such destination"),
 		refused("an empty destination", rule("dst", `[""]`), "/dst/0", `dst has ""`),
 		refused("a null destination", rule("dst", `[null]`), "/dst/0", "dst has null"),
 	}

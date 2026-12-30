@@ -98,7 +98,7 @@ func TestBareGrantsCompiledFilter(t *testing.T) {
 			Name:       n.name,
 			Image:      TailscaleImage,
 			Networks:   []sandbox.Network{net},
-			Entrypoint: tailscaledEntrypoint(n.name),
+			Entrypoint: tailscaledEntrypoint(engine.PlanDevice{Name: n.name}),
 			Files:      []sandbox.File{control.AgentFile(agentBinary)},
 		})
 		if err != nil {
@@ -109,7 +109,7 @@ func TestBareGrantsCompiledFilter(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := execInNode(ctx, sb, n.node, []byte(key), joinArgs(n.name)...); err != nil {
+		if _, err := execInNode(ctx, sb, n.node, []byte(key), joinArgs(engine.PlanDevice{Name: n.name})...); err != nil {
 			t.Fatal(err)
 		}
 		if err := sandbox.CheckKernelTUN(ctx, sb, n.node, "tailscale0"); err != nil {

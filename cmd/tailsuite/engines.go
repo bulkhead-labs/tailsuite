@@ -93,7 +93,7 @@ func attachLab(ctx context.Context, sb sandbox.Sandbox, engineName string, nodes
 	case headscale.Name:
 		return headscale.New(headscale.Config{Sandbox: sb}).Attach(ctx, nodes, devices)
 	case tsengine.Name:
-		return tsengine.New(tsengine.Config{Sandbox: sb}).Attach(ctx, nodes, planNames(devices), marker)
+		return tsengine.New(tsengine.Config{Sandbox: sb}).Attach(ctx, nodes, devices, marker)
 	default:
 		return nil, fmt.Errorf("no engine %q", engineName)
 	}

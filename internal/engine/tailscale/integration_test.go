@@ -20,7 +20,6 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox/docker"
-	"github.com/bulkhead-labs/tailsuite/internal/tofu"
 )
 
 // Real-credential integration tests for the Tailscale engine. They create
@@ -65,25 +64,6 @@ func buildAgent(t *testing.T) []byte {
 func writeProject(t *testing.T) string {
 	t.Helper()
 	return writeProjectWith(t, "devices = {\n  server = { tags = [\"tag:prod\"] }\n  db     = { tags = [\"tag:db\"] }\n}\n", syntheticPolicy)
-}
-
-func writeProjectWith(t *testing.T, values, policy string) string {
-	t.Helper()
-	dir := t.TempDir()
-	tofuDir := filepath.Join(dir, "tofu")
-	if err := os.MkdirAll(tofuDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(tofuDir, tofu.ModuleFile), tofu.Current().Module, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(tofuDir, tofu.ValuesFile), []byte(values), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "policy.hujson"), []byte(policy), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return dir
 }
 
 const syntheticPolicy = `// Synthetic: the startup lab with a user lowered to a tag.

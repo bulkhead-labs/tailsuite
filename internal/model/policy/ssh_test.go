@@ -35,6 +35,20 @@ func TestUnreadableSSHForms(t *testing.T) {
 	}
 }
 
+// A login that starts as tailsuite's own marker does is refused with them, in a
+// rule that Tailscale would save (#221).
+func TestAMarkersLoginIsUnreadable(t *testing.T) {
+	for _, name := range []string{"tailsuite-marker-41234", " tailsuite-marker-"} {
+		f, err := policy.Parse(sshforms.Policy(`{"action": "accept", "src": ["tag:a"], "dst": ["tag:b"], "users": ["root", "` + name + `"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := f.UnreadableForms(); len(got) != 1 || got[0].Pointer != "/ssh/0/users/1" || !got[0].SSH || !strings.Contains(got[0].Reason, "tailsuite keeps the names that start with tailsuite-marker- for itself") {
+			t.Errorf("%q: %+v", name, got)
+		}
+	}
+}
+
 // One rule can have several, and each is named in the file's own spelling.
 func TestUnreadableSSHFormsNameEachPlace(t *testing.T) {
 	f, err := policy.Parse([]byte(`{"grants": [{"src": ["*"], "dst": ["*"]}], "SSH": [{}, {"Action": "deny", "src": ["tag:a"], "dst": ["*", "tag:b", "web"], "Users": ["*", "root", ""]}]}`))

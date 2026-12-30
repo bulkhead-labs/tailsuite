@@ -67,6 +67,11 @@ func TestReadFileRefusesWhatDoesntMakeSense(t *testing.T) {
 		"ping on a port": "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 53, probe: icmp, expect: allow}\n",
 		"ping over SSH":  "version: 1\ntests:\n  - {name: a, from: x, to: y, ssh: root, probe: icmp, expect: allow}\n",
 		"posture when":   "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 1, expect: allow, when: {custom:tier: gold}}\n",
+		"SSH port":       "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 2222, ssh: root, expect: allow}\n",
+		"empty login":    "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 22, ssh: \"\", expect: allow}\n",
+		"blank login":    "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 22, ssh: \" \", expect: allow}\n",
+		"null login":     "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 22, ssh: null, expect: allow}\n",
+		"login unsaid":   "version: 1\ntests:\n  - name: a\n    from: x\n    to: y\n    port: 22\n    expect: allow\n    ssh:\n",
 		"our label":      "version: 1\ntests:\n  - {name: a, from: x, to: y, port: 1, expect: allow, labels: [needs:ssh]}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -137,11 +142,13 @@ func TestPolicyTestsWithANull(t *testing.T) {
 // stops the suite for being null, empty or given twice (0065).
 func TestSSHTestsNullsAndTwins(t *testing.T) {
 	p, low := startup(t)
+	runsSSH(p, "server")
 	caps := headscale.New(headscale.Config{}).Capabilities()
 	const (
 		plain      = `"src": "alice@example.com", "dst": ["tag:prod"], `
 		ssh        = "policy sshTests[0]: alice@example.com → tag:prod as "
 		incomplete = " | incomplete"
+		unclear    = " | unclear-name"
 		unresolved = " | unresolved"
 		runs       = " | " // no cause: it can be planned
 	)
@@ -169,7 +176,7 @@ func TestSSHTestsNullsAndTwins(t *testing.T) {
 		`"sshTests": [{` + plain + `"deny": ["root", "root"]}]`:                                                        {ssh + "root" + runs},
 		`"sshTests": [{` + plain + `"accept": ["root", "ops"], "deny": ["root"]}]`:                                     {ssh + "root, in its accept" + runs, ssh + "ops" + runs, ssh + "root, in its deny" + runs},
 		`"sshTests": [{"src": "alice@example.com", "dst": ["tag:prod", "tag:prod"], "deny": ["root"]}]`:                {ssh + "root" + runs},
-		`"sshTests": [{` + plain + `"accept": ["root", "root, in its accept"], "deny": ["root"]}]`:                     {ssh + "root, in its accept" + runs, ssh + "root, in its accept (2)" + runs, ssh + "root, in its deny" + runs},
+		`"sshTests": [{` + plain + `"accept": ["root", "root, in its accept"], "deny": ["root"]}]`:                     {ssh + "root, in its accept" + runs, ssh + "root, in its accept (2)" + unclear, ssh + "root, in its deny" + runs},
 		`"tests": [{"src": "alice@example.com", "accept": ["tag:prod:80", "tag:prod:80"]}]`:                            {"policy tests[0]: alice@example.com → tag:prod:80" + runs},
 		`"tests": [{"src": "alice@example.com", "accept": ["tag:prod:80"], "deny": ["tag:prod:80", "tag:prod:9000"]}]`: {"policy tests[0]: alice@example.com → tag:prod:80, in its accept" + runs, "policy tests[0]: alice@example.com → tag:prod:80, in its deny" + runs, "policy tests[0]: alice@example.com → tag:prod:9000" + runs},
 		`"tests": [{"src": "alice@example.com", "accept": [null, null]}]`:                                              {"policy tests[0]: alice@example.com → nobody named, in its accept" + unresolved},

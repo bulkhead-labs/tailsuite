@@ -130,6 +130,7 @@ func WithSSHMarker(src []byte, port uint16, servers []string) ([]byte, []PatchOp
 	if hasRules && f.Policy.SSH == nil || hasOwners && f.Policy.TagOwners == nil {
 		return nil, nil, errors.New("the policy has an ssh section that isn't a list, or a tagOwners section that isn't an object")
 	}
+	// Lower refuses these too, before a lab starts.
 	for i, r := range f.Policy.SSH {
 		for _, name := range r.Users {
 			if strings.HasPrefix(strings.TrimSpace(name), login.MarkerPrefix) {

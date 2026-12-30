@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bulkhead-labs/tailsuite/internal/login"
 )
 
 // What to write instead, for the reasons below. Each is a form Tailscale's
@@ -25,7 +27,8 @@ const maxCheckPeriod = 168 * time.Hour
 // destination without the spaces around them, so those are no reason. What
 // nobody has checked isn't here: an engine leaves such a rule out instead. Nor
 // is a domain that isn't the tailnet's, which its API rejects: nothing in a
-// project says which are.
+// project says which are. One name is here for tailsuite's own sake: a login that
+// starts as its SSH marker's do, which would pass for one (#221).
 func (f *File) unreadableSSH(add func(canonical, reason string)) {
 	for i, r := range f.Policy.SSH {
 		at := "/ssh/" + strconv.Itoa(i)
@@ -90,6 +93,8 @@ func (f *File) unreadableUsers(at string, users []string, add func(canonical, re
 			why = ", and Tailscale takes no * there: " + sshUsers
 		case anyDomain(u, "localpart:*@"):
 			why = noDomain
+		case strings.HasPrefix(name, login.MarkerPrefix):
+			why = ", and tailsuite keeps the names that start with " + login.MarkerPrefix + " for itself: give the account another name"
 		default:
 			continue
 		}

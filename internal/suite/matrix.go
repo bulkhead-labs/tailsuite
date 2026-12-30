@@ -24,7 +24,7 @@ type Matrix struct {
 
 // Cell is one path: a device to one declared port of another.
 type Cell struct {
-	// PlannedPair's Probe is what listens on the port: tcp, http or udp.
+	// PlannedPair's Probe is what listens on the port: tcp, http, udp or ssh.
 	PlannedPair
 	// Protocol is what carries the traffic, and what a rule allows: tcp
 	// or udp.
@@ -33,7 +33,8 @@ type Cell struct {
 }
 
 // BuildMatrix plans a cell for every ordered pair of different devices and
-// every listen: entry of the destination. Both come from lab.yaml alone,
+// everything that listens on the destination: its listen: entries, and port 22
+// of a device with ssh: true. All of it comes from lab.yaml alone,
 // never from what happens to listen in the lab. A run narrowed to some
 // tests (Test, Run or Only) leaves the matrix out: whoever asks for one
 // test shouldn't wait for every pair. Skip leaves out tests, not paths.
@@ -50,7 +51,7 @@ func BuildMatrix(p *project.Project, caps engine.Capabilities, low engine.Loweri
 	pl := NewPlanner(p.Tailnet, caps, low)
 	m := &Matrix{}
 	for to, d := range p.Lab.Devices {
-		for _, l := range d.Listen {
+		for _, l := range d.Listeners() {
 			for from := range p.Lab.Devices {
 				if from == to {
 					continue // its traffic to itself never meets a filter

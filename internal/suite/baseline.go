@@ -239,9 +239,9 @@ func (b *baselineBuilder) path(pair Pair, protocol string, port int) int {
 }
 
 // listener is what lab.yaml declares on a device's port for a protocol, tcp
-// or udp.
+// or udp. Its SSH server is one.
 func (b *baselineBuilder) listener(device, protocol string, port int) (project.Listen, bool) {
-	for _, l := range b.p.Lab.Devices[device].Listen {
+	for _, l := range b.p.Lab.Devices[device].Listeners() {
 		if l.Port == port && l.Transport() == protocol {
 			return l, true
 		}
@@ -397,7 +397,7 @@ func opens(o policy.Opening, protocol string) bool {
 // when there's none.
 func (b *baselineBuilder) portFor(device string, open []policy.Opening) (protocol string, port int) {
 	declared := map[string][]int{}
-	for _, l := range b.p.Lab.Devices[device].Listen {
+	for _, l := range b.p.Lab.Devices[device].Listeners() {
 		declared[l.Transport()] = append(declared[l.Transport()], l.Port)
 	}
 	for _, try := range []struct {

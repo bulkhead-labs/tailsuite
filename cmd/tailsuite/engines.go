@@ -48,8 +48,8 @@ func tailscaleCredentials() (tsengine.OAuthClient, error) {
 }
 
 // planFor is the lab an engine runs for a model: every device. Where the engine
-// refuses SSH logins, no device runs an SSH server. No result could be about one,
-// and it would take port 22 from the listener that the baseline checks put there.
+// refuses SSH logins, no device runs an SSH server: every path to one is REFUSED
+// there, so no result could be about it.
 func planFor(e engine.Engine, t model.Tailnet) engine.LabPlan {
 	plan := engine.PlanEveryDevice(t)
 	if e.Capabilities().Support(engine.SSH) == engine.Refused {

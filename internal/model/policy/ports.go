@@ -128,7 +128,8 @@ func takesPorts(protocol string) bool {
 
 // UnreadableForm is a rule's action, protocol or port that isn't in a form
 // Tailscale's docs give (decisions 0055 and 0063), or a part of an ssh rule that
-// Tailscale wouldn't save the policy with (0065).
+// Tailscale wouldn't save the policy with (0065) or that takes a name of
+// tailsuite's own.
 type UnreadableForm struct {
 	// Pointer is where it is, in the file's own spelling.
 	Pointer string

@@ -2,7 +2,6 @@ package suite
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -26,10 +25,7 @@ func sshLab(t *testing.T, engineName string, src []byte) (*project.Project, engi
 		t.Fatalf("%v\n%s", err, src)
 	}
 	p.Tailnet.Policy, p.Tailnet.Users = f, sshforms.Users()
-	server := p.Lab.Devices["server"]
-	server.Listen = append(slices.Clone(server.Listen), project.Listen{Proto: "tcp", Port: 22})
-	p.Lab.Devices = maps.Clone(p.Lab.Devices)
-	p.Lab.Devices["server"] = server
+	listen(p, "server", project.Listen{Proto: "tcp", Port: 22})
 	lower, caps := headscale.Lower, headscale.New(headscale.Config{}).Capabilities()
 	if engineName == tailscale.Name {
 		lower, caps = tailscale.Lower, tailscale.New(tailscale.Config{}).Capabilities()
@@ -130,8 +126,8 @@ func TestALoginIsStillRefused(t *testing.T) {
 
 // Once an engine can try a login, a rule its copy leaves out, or changes, still
 // refuses every login it could be about, and the result says which rule. A login
-// that gets in past a rule left out is proven, unless the rule demands a check:
-// Tailscale reads those first, so the copy lets in what the policy holds up.
+// that gets in past a rule left out is proven, unless the rule demands a check, or
+// could: Tailscale reads those first, so the copy lets in what the policy holds up.
 func TestAChangedSSHRuleRefusesItsLogins(t *testing.T) {
 	login, laptop, bobs := Test{SSH: "root", Port: 22, Expect: Allow}, Pair{From: "laptop", To: "server"}, Pair{From: "bobs-laptop", To: "server"}
 	able := func(caps engine.Capabilities) engine.Capabilities {
@@ -161,7 +157,7 @@ func TestAChangedSSHRuleRefusesItsLogins(t *testing.T) {
 			if said := strings.Contains(strings.Join(n.Refused, "; "), "/ssh/1"); said != about {
 				t.Errorf("%s on %s: the login is refused for %q; the rule could be about it: %v", c.Name, e, n.Refused, about)
 			}
-			if want := !about || strings.TrimSpace(r.Action) == "accept"; n.OpenProvable != want {
+			if want := !about || strings.TrimSpace(r.Action) == "accept" && r.CheckPeriod == ""; n.OpenProvable != want {
 				t.Errorf("%s on %s: a login that gets in is proof: %v, want %v (%q)", c.Name, e, n.OpenProvable, want, n.Refused)
 			}
 		}

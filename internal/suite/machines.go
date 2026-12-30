@@ -333,15 +333,18 @@ func (r *Resolver) through(to string) (by *Through, noRoute string) {
 	off := routes(true)
 	router, isDevice := r.t.Device(lan.Router)
 	if !isDevice || len(off) == 0 { // a project with this doesn't load
-		return by, fmt.Sprintf("%s advertises no route to %s, so nobody reaches it", lan.Router, to)
+		return by, fmt.Sprintf("%s advertises no route to %s, so nobody reaches it through that router", lan.Router, to)
 	}
 	route := off[0].Route
 	list := []string{fmt.Sprintf("%q", route)}
 	for _, p := range router.Routes.Enabled {
 		list = append(list, fmt.Sprintf("%q", p))
 	}
-	noRoute = fmt.Sprintf("%s advertises %s, and tofu/ doesn't turn it on, so nobody reaches %s. Give %s `routes = [%s]` in tofu/tailnet.auto.tfvars",
+	noRoute = fmt.Sprintf("%s advertises %s, and tofu/ doesn't turn it on, so nobody reaches %s through it. Give %s `routes = [%s]` in tofu/tailnet.auto.tfvars",
 		router.Name, route, to, router.Name, strings.Join(list, ", "))
+	if other := r.t.RoutesTo(m.IP, false); len(other) > 0 { // all of them other devices'
+		noRoute += fmt.Sprintf(". In production %s may still lead there, by its route %s, which is on", other[0].Device, other[0].Route)
+	}
 	switch who, why := r.Approves(router, route); {
 	case who == MayName:
 		noRoute += fmt.Sprintf(". tailsuite can't tell whether the policy's autoApprovers name %s: %s", router.Name, why)

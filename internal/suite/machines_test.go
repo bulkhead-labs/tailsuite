@@ -351,11 +351,12 @@ func TestRouteNotEnabled(t *testing.T) {
 		}
 		return out
 	}
-	const off = "office-router advertises 10.20.0.0/24, and tofu/ doesn't turn it on, so nobody reaches printer. Give office-router `routes = "
+	const off = "office-router advertises 10.20.0.0/24, and tofu/ doesn't turn it on, so nobody reaches printer through it. Give office-router `routes = "
 	for name, c := range map[string]struct {
 		advertised, enabled []netip.Prefix
 		approvers           string
 		route, why          string // the route it goes through, or why there's none
+		other               bool   // server has a wider route, which is on
 	}{
 		"on":                         {advertised: prefixes("10.20.0.0/24"), enabled: prefixes("10.20.0.0/24"), route: "10.20.0.0/24"},
 		"the narrowest of two":       {advertised: prefixes("10.0.0.0/8", "10.20.0.0/24"), enabled: prefixes("10.0.0.0/8", "10.20.0.0/24"), route: "10.20.0.0/24"},
@@ -365,6 +366,7 @@ func TestRouteNotEnabled(t *testing.T) {
 		"a narrower one is listed":   {advertised: prefixes("10.20.0.0/24"), enabled: prefixes("10.20.0.0/28"), why: off + "[\"10.20.0.0/24\", \"10.20.0.0/28\"]` in tofu/tailnet.auto.tfvars"},
 		"approved, and another list": {advertised: prefixes("10.20.0.0/24"), enabled: prefixes("10.99.0.0/24"), approvers: `["tag:router"]`, why: "may have turned it on in production; OpenTofu turns it off again unless it's listed"},
 		"approved, and no list":      {advertised: prefixes("10.20.0.0/24"), approvers: `["tag:router"]`, why: "may have turned it on in production, and the lab goes by tofu/ alone"},
+		"another router's is on":     {advertised: prefixes("10.20.0.0/24"), other: true, why: "in tofu/tailnet.auto.tfvars. In production server may still lead there, by its route 10.0.0.0/8, which is on"},
 		"nobody can tell":            {advertised: prefixes("10.20.0.0/24"), approvers: `["tag:Router"]`, why: "tailsuite can't tell whether the policy's autoApprovers name office-router: 10.0.0.0/8 has tag:Router: it differs only in case"},
 	} {
 		p := office(t)
@@ -375,6 +377,10 @@ func TestRouteNotEnabled(t *testing.T) {
 		withPolicy(t, p, `{"autoApprovers": {"routes": {"10.0.0.0/8": `+approvers+`}}, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`)
 		i := slices.IndexFunc(p.Tailnet.Devices, func(d model.Device) bool { return d.Name == "office-router" })
 		p.Tailnet.Devices[i].Routes = model.Routes{Advertised: c.advertised, Enabled: c.enabled}
+		if c.other {
+			i := slices.IndexFunc(p.Tailnet.Devices, func(d model.Device) bool { return d.Name == "server" })
+			p.Tailnet.Devices[i].Routes = model.Routes{Advertised: prefixes("10.0.0.0/8"), Enabled: prefixes("10.0.0.0/8")}
+		}
 		for engineName, e := range both(t, p) {
 			planned, err := Build(p, []Test{{Name: "x", From: "laptop", To: "printer", Port: 22, Expect: Deny, Source: SourceTests, Protocols: []string{"tcp"}}}, building(e.caps), e.low)
 			if err != nil || len(planned[0].Pairs) != 1 {
@@ -384,7 +390,7 @@ func TestRouteNotEnabled(t *testing.T) {
 			if pp.Through == nil || *pp.Through != (Through{Router: "office-router", LAN: "office", Route: c.route}) {
 				t.Errorf("%s on %s: through %+v", name, engineName, pp.Through)
 			}
-			if (pp.NoRoute == "") != (c.why == "") || !strings.Contains(pp.NoRoute, c.why) || strings.Contains(pp.NoRoute, "autoApprovers") != (c.approvers != "") {
+			if (pp.NoRoute == "") != (c.why == "") || !strings.Contains(pp.NoRoute, c.why) || strings.Contains(pp.NoRoute, "autoApprovers") != (c.approvers != "") || strings.Contains(pp.NoRoute, "server") != c.other {
 				t.Errorf("%s on %s: %q, want %q", name, engineName, pp.NoRoute, c.why)
 			}
 		}

@@ -115,7 +115,8 @@ type Sandbox interface {
     if they get IPv6, `gateway_mode_ipv6=isolated` goes with it.
 
   **Amended by [0068](0068-a-lan-in-the-lab.md):** a LAN behind a subnet router has a range
-  of its own, and leaves the host no address on any Docker version.
+  of its own. It's a `macvlan` network that the host isn't on, on any Docker version, and
+  so is every internal network beside it.
 
 - **A node has 128 MiB of memory and no swap**, unless its spec says
   otherwise. The 2026-10-23 benchmark measured 20–31 MiB per tailscaled.

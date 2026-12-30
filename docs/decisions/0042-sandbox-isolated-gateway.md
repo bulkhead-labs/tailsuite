@@ -50,8 +50,9 @@ Status: **accepted** (2026-12-21). Settles #54. Amends
     left unchanged by `Attach`; a lab created before this change keeps
     its host gateway until `tailsuite down` and `up` recreate it.
 
-  **Amended by [0068](0068-a-lan-in-the-lab.md):** a LAN's network has `inhibit_ipv4` instead,
-  on every Docker version, and can't be made on Podman.
+  **Amended by [0068](0068-a-lan-in-the-lab.md):** in a lab with a LAN, the internal networks
+  are `macvlan` ones, which the host isn't on, on every Docker version. They can't be made
+  on Podman.
 
 - **Don't refuse older engines.** Docker 26 and 27 and Podman keep
   running, as they did before; tailsuite warns where a lab starts instead.

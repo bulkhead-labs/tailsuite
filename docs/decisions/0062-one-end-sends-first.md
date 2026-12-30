@@ -146,4 +146,5 @@ has the details.
   there may go through Tailscale's relays, and take longer.
 - **A control that collides was only seen in fake time**, not on a real lab.
 - **A run can take longer:** up to 1 s for each two devices tested both ways, when
-  nothing else can go meanwhile.
+  nothing else can go meanwhile. A cell still waiting when the matrix's time ends
+  is UNKNOWN (`out-of-time`).

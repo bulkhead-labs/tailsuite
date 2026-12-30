@@ -120,7 +120,7 @@ func Forms() []Form {
 		saved("an account with a space", rule("users", `[" root"]`), "", ""),
 		saved("an account with a tab", rule("users", `["\troot"]`), "", ""),
 		saved("an account that isn't in ASCII", rule("users", `["🚀"]`), "", ""),
-		saved("an autogroup as an account", rule("users", `["autogroup:member"]`), "", ""),
+		saved("autogroups as accounts", rule("users", `["autogroup:member", "autogroup:self", "autogroup:tagged", "autogroup:internet"]`), "", ""),
 		saved("a group as an account", rule("users", `["group:foo"]`), "", ""),
 		saved("a tag as an account", rule("users", `["tag:foo"]`), "", ""),
 		saved("an action with a space", rule("action", `" accept"`), "", ""),
@@ -139,6 +139,9 @@ func Forms() []Form {
 		saved("a null checkPeriod", rule("action", `"check"`, "checkPeriod", `null`), "", sshCheck),
 		saved("a login tied to the source's", rule("users", `["localpart:*@example.com"]`), "", localpart),
 		saved("a localpart with no address", rule("users", `["localpart:foo"]`), "", localpart),
+		saved("a localpart of one user", rule("users", `["localpart:foo@example.com"]`), "", localpart),
+		saved("a localpart with no domain", rule("users", `["localpart:*@"]`), "", localpart),
+		saved("an empty localpart", rule("users", `["localpart:"]`), "", localpart),
 		saved("every member", rule("src", `["autogroup:member"]`), "", member),
 		saved("every tagged device", rule("src", `["autogroup:tagged"]`), "", tagged),
 		saved("a user with a space", rule("src", `[" alice@example.com"]`), unclear, ""),
@@ -198,6 +201,12 @@ func Forms() []Form {
 		unknown("a group as a destination", rule("dst", `["group:eng"]`), engine.SSH, engine.SSH),
 		unknown("a group whose name is a number, as a destination", rule("dst", `["group:22"]`), engine.SSH, engine.SSH),
 
+		// What its API rejects and tailsuite can't tell: which domains are the
+		// tailnet's. In capitals, its own isn't.
+		unknown("a login tied to another domain's", rule("users", `["localpart:*@example.org"]`), "", localpart),
+		unknown("a login tied to a domain in capitals", rule("users", `["localpart:*@EXAMPLE.COM"]`), "", localpart),
+		unknown("another domain's users", rule("src", `["user:*@example.org"]`), unclear, ""),
+
 		// What its API rejects.
 		refused("no action", rule("action", ""), "/", "has no action"),
 		refused("an empty action", rule("action", `""`), "/action", `action is ""`),
@@ -208,12 +217,17 @@ func Forms() []Form {
 		refused("null users", rule("users", `null`), "/users", "has null for its users"),
 		refused("an empty account", rule("users", `["root", ""]`), "/users/1", `users has "", and Tailscale takes no empty name there: write`),
 		refused("every account", rule("users", `["root", "*"]`), "/users/1", `users has "*", and Tailscale takes no * there: write`),
+		refused("a login tied to any domain's", rule("users", `["root", "localpart:*@*"]`), "/users/1", `users has "localpart:*@*", and Tailscale takes only the tailnet's own domains`),
 		refused("a host as a destination", rule("dst", `["web"]`), "/dst/0", `dst has "web", and Tailscale takes no host`),
 		refused("an empty name in acceptEnv", rule("acceptEnv", `["TERM", ""]`), "/acceptEnv/1", `acceptEnv has ""`),
 		refused("a checkPeriod that's no time", rule("action", `"check"`, "checkPeriod", `"abc"`), "/checkPeriod", "isn't a time"),
 		refused("a checkPeriod in days", rule("action", `"check"`, "checkPeriod", `"7d"`), "/checkPeriod", "isn't a time"),
 		refused("a negative checkPeriod", rule("action", `"check"`, "checkPeriod", `"-1m"`), "/checkPeriod", "is negative"),
 		refused("a checkPeriod that's too long", rule("action", `"check"`, "checkPeriod", `"168h0m1s"`), "/checkPeriod", "is more than"),
+		// The same check, asked about other names: no tailnet has a domain with a *.
+		refused("a login tied to any domain's, with a space", rule("users", `[" localpart:*@*"]`), "/users/0", "only the tailnet's own domains"),
+		refused("a login tied to every domain under one", rule("users", `["localpart:*@*.example.com"]`), "/users/0", "only the tailnet's own domains"),
+		refused("any domain's users", rule("src", `["alice@example.com", "user:*@*"]`), "/src/1", `src has "user:*@*", and Tailscale takes only the tailnet's own domains`),
 		// The same, but for a null, which Go reads as an empty value.
 		refused("a null rule", `null`, "/", "is null, and Tailscale needs an action and users in one"),
 		refused("an empty rule", `{}`, "/", "has no action"),

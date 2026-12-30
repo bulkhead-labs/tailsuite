@@ -13,6 +13,7 @@ const (
 	sshActions = "write accept or check"
 	sshUsers   = "write accounts on the host, such as root, or autogroup:nonroot for any but root"
 	sshDst     = "write a tag, autogroup:self, or one user who is also the rule's only source"
+	sshDomain  = "write one of the tailnet's own domains"
 )
 
 // maxCheckPeriod is the longest checkPeriod Tailscale takes.
@@ -22,7 +23,9 @@ const maxCheckPeriod = 168 * time.Hour
 // save the policy with: what its API is known to reject, and the destinations
 // its docs rule out (decision 0065). It reads an action, a user, a source and a
 // destination without the spaces around them, so those are no reason. What
-// nobody has checked isn't here: an engine leaves such a rule out instead.
+// nobody has checked isn't here: an engine leaves such a rule out instead. Nor
+// is a domain that isn't the tailnet's, which its API rejects: nothing in a
+// project says which are.
 func (f *File) unreadableSSH(add func(canonical, reason string)) {
 	for i, r := range f.Policy.SSH {
 		at := "/ssh/" + strconv.Itoa(i)
@@ -32,6 +35,12 @@ func (f *File) unreadableSSH(add func(canonical, reason string)) {
 		}
 		f.unreadableAction(at, r.Action, add)
 		f.unreadableUsers(at, r.Users, add)
+		for j, s := range r.Src {
+			if anyDomain(s, "user:*@") {
+				entry := at + "/src/" + strconv.Itoa(j)
+				add(entry, "the ssh rule's src has "+f.quoted(entry, s)+noDomain)
+			}
+		}
 		for j, d := range r.Dst {
 			if why := sshDestination(strings.TrimSpace(d), r.Src, f.Policy.Hosts); why != "" {
 				add(at+"/dst/"+strconv.Itoa(j), "the ssh rule's dst has "+f.quoted(at+"/dst/"+strconv.Itoa(j), d)+why)
@@ -79,12 +88,25 @@ func (f *File) unreadableUsers(at string, users []string, add func(canonical, re
 			why = ", and Tailscale takes no empty name there: " + sshUsers
 		case name == "*":
 			why = ", and Tailscale takes no * there: " + sshUsers
+		case anyDomain(u, "localpart:*@"):
+			why = noDomain
 		default:
 			continue
 		}
 		entry := at + "/users/" + strconv.Itoa(j)
 		add(entry, "the ssh rule's users has "+f.quoted(entry, u)+why)
 	}
+}
+
+// noDomain is what's wrong with a name that anyDomain finds.
+const noDomain = ", and Tailscale takes only the tailnet's own domains there, never a *: " + sshDomain
+
+// anyDomain says whether a name is a form for a whole domain, such as
+// localpart:*@<domain>, with a * in its domain. Tailscale's API rejects a domain
+// that isn't the tailnet's, and none has a * in it.
+func anyDomain(name, form string) bool {
+	domain, ok := strings.CutPrefix(strings.TrimSpace(name), form)
+	return ok && strings.Contains(domain, "*")
 }
 
 // quoted is a value as a reason shows it: null when that's what's written.

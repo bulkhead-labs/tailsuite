@@ -181,8 +181,10 @@ not built yet. What isn't proven is said too.
   ([0067](docs/decisions/0067-ssh-logins.md)). The policy's `sshTests` run the same
   way. When nobody may reach a server at all, that it was running is only its own
   Tailscale client's word.
-  Still REFUSED: a login that a rule with a check or a `localpart:` could be about
-  (checks are [#170](https://github.com/bulkhead-labs/tailsuite/issues/170)), and
+  Still REFUSED: a login that a rule the lab can't show could be about, such as one with
+  a check ([#170](https://github.com/bulkhead-labs/tailsuite/issues/170)) or a
+  `localpart:` login
+  ([which logins](docs/decisions/0067-ssh-logins.md#which-logins-are-refused)), and
   every login on the Tailscale engine
   ([#222](https://github.com/bulkhead-labs/tailsuite/issues/222)). None has been
   tried on real Tailscale.

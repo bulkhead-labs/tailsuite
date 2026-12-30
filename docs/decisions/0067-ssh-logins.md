@@ -65,7 +65,7 @@ refusal.
 
 | The server's answer | The login is |
 |---|---|
-| It's let in | **Accepted**, once the device's own agent says that the address is its own |
+| It's let in | **Accepted**, once the device's own agent says that the address is its own, and only when an `ssh` rule lets it in as it's written. Else UNKNOWN: `other-peer`, `probe-error` or `ssh-rules-differ` |
 | One of the two refusals | **Refused at the SSH rule**, if all of the below holds |
 | No answer, or no route | **Refused at the network**, if all of the below holds |
 | It asks for a check | UNKNOWN, `check-demanded`. The link is never opened, kept or shown. #170 judges these |
@@ -85,7 +85,9 @@ refusal.
    could be read. Else `ssh-unreadable`.
 4. That policy has no rule that may let this source in as this login. Whatever
    tailsuite can't tell counts as one that may: `ssh-may-accept`.
-5. When the run ends, every marker is still there. Else `unproved`, as for any
+5. No `ssh` rule in the policy lets this source in as this login, as it's written.
+   Else `ssh-rules-differ`.
+6. When the run ends, every marker is still there. Else `unproved`, as for any
    result.
 
 **The login is then its own positive control**: on that connection, the server
@@ -96,6 +98,40 @@ compiled filter lets nothing from the source in on TCP 22, and a positive contro
 The control is another device that the filter lets in, or might, and that gets the
 server's first line. When there are some and none gets it, that's `control-dead`,
 whatever else is known.
+
+### The server and the rules' text have to agree
+
+**The server decides by the rules that headscale compiled, and those can let in more
+than the policy says.** headscale 0.29.6 gives a rule with a `localpart:` login to its
+source's own devices too. So a rule for `tag:prod` alone let alice in to her own desk,
+as `root` as well, and the result was a PASS or a FAIL (#238). **So the server's
+answer counts only when the policy's `ssh` rules, as the planner reads them, say the
+same.** When they don't, it's UNKNOWN, `ssh-rules-differ`, whichever way round:
+
+- **It got in, and no rule lets it in.** It never passes an `allow` or fails a `deny`.
+- **The server refused it, and a rule lets it in.** This is the worse one: a rule that
+  the engine loses would pass every `deny` it's about. No rule does that today.
+- **It got no answer:** nothing more is asked. That's for the network rules, and the
+  target's own filter is read for them.
+
+The rules' text only ever takes a result away. It never makes a PASS or a FAIL.
+
+**What headscale 0.29.6 makes of an `ssh` rule**, against its text and Tailscale's
+docs ([Tailscale SSH][1], [policy file][2], checked 2026-12-30). All of its compiler
+was read (`compileSSHPolicy`, `hscontrol/policy/v2/filter.go`):
+
+| In a rule | headscale | The docs | Such a login is |
+|---|---|---|---|
+| A `localpart:` login, and a `dst` other than `autogroup:self` | **More than the text.** Those of a user's devices that `src` names may also log in to each other, as every login in the rule. A tagged source gets only itself, which no login reaches | Nothing about it | REFUSED |
+| `localpart:*@example.com` as a login | What's before the `@` in the source's own, `root` too, if the domain is the same but for case. A tagged source has none | The same, but nothing about case | REFUSED, whichever login it is |
+| Another `localpart:`, such as `localpart:alice` | An account with that whole name | No such form | REFUSED |
+| `autogroup:self` as a destination | The source's own devices, none of them tagged | The same | REFUSED until #169 |
+| `autogroup:member`, `autogroup:tagged` | Every device without a tag, or with one | The same | REFUSED until #169, and M4 |
+| A check | Comes before every accept rule, wherever it's written | The same | REFUSED until #170 |
+| `root`, `autogroup:nonroot` and plain names | `root` only when it's named, `autogroup:nonroot` for every other account, a name for itself | The same | Tried |
+| A user or a group with several devices | Each device counts | The same | Tried |
+| A tagged device | Nobody's, whoever added it | The same | Tried |
+| Several accept rules | They add up | Its broadest example counts on that | Tried |
 
 ### What's weaker: a server nobody may reach
 
@@ -158,7 +194,8 @@ doesn't say that your real server has it.
 |---|---|---|---|
 | `Root`, `123`, `alice@example.com`, `tag:x` | An error | UNKNOWN, `unclear-name` | Every login between the rule's devices is REFUSED, `unclear-name` |
 | `autogroup:nonroot` | An error | UNKNOWN, `unclear-name` | It names every login but `root` |
-| `localpart:*@example.com` | REFUSED | REFUSED | Every login between the rule's devices is REFUSED |
+| `localpart:*@example.com` | REFUSED | REFUSED | Every login the rule could be about is REFUSED: [which](#which-logins-are-refused) |
+| Anything else that starts with `localpart:` | An error | UNKNOWN, `unclear-name` | The same logins are REFUSED, `unclear-name`. With a `*` in its domain it refuses the run (0065) |
 | One that starts with `tailsuite-marker-` | An error | UNKNOWN, `unclear-name` | Refuses the run (0065) |
 
 `123` is among them because Tailscale's server also looks a number up as a user ID,
@@ -166,21 +203,29 @@ and lets the login in as whoever has it (measured).
 
 ### Which logins are REFUSED
 
-**An `ssh` rule counts for a login only when it could be about that login**: it names
-it, or says `autogroup:nonroot` and the login isn't `root`, or has a `localpart:` or
-a name that nobody can read. So one rule that an engine can't show refuses the logins
-it could be about, and no others.
+**An `ssh` rule counts for a login only when it could be about that login.** All three
+have to hold:
 
-On headscale, a login is REFUSED when such a rule:
+| The login is | A rule could be about it when |
+|---|---|
+| From a device | `src` names the device, or may |
+| Into a device | `dst` names the device, or may. **Until #169, `autogroup:self` names every user's devices here**, not only the source's own. **With any `localpart:` login, also when** the two devices are one user's and `src` names both, or may, unless `dst` is an empty list |
+| As an account | `users` names it, or has `autogroup:nonroot` and it isn't `root`. **A `localpart:` login, or a name that nobody can read, could be any account** |
+
+A rule that an engine can't show refuses the logins it could be about, and no others.
+On headscale that's a rule that:
 
 - demands a check, or has a `checkPeriod` (#170);
-- has a `localpart:` login. headscale 0.29.6 takes those rules, but nobody has
-  checked whom they let in;
+- has a `localpart:` login. Whether Tailscale lets those in to the source's own
+  devices too, nobody has shown;
 - names an autogroup or a device posture that headscale's rows refuse, or asks for
   a recording;
+- has a name that nobody can read (0056);
 - is left out of headscale's copy (0065).
 
-So is every test with `expect: check`, until #170.
+A login needs the network rules as well, so what refuses a test of port 22 between two
+devices refuses their logins too. So is every test with `expect: check` REFUSED, until
+#170.
 
 **On the Tailscale engine every login is REFUSED, and so is every path to port 22 of
 a device with `ssh: true`** (#222). Its lab runs no server, so nothing of `lab.yaml`
@@ -196,8 +241,8 @@ Fields are only added:
   refusal.
 - `control.sshServer` is `on` or `off`, and is there only when the server's own
   client was asked.
-- New causes: `no-ssh-server`, `no-account`, `check-demanded`, `ssh-may-accept` and
-  `ssh-unreadable`.
+- New causes: `no-ssh-server`, `no-account`, `check-demanded`, `ssh-may-accept`,
+  `ssh-unreadable` and `ssh-rules-differ`.
 
 The terminal and the page say where a refused login stopped. **The page doesn't show
 `ssh` rules yet** (#174), so a login's row names none, and a login never counts as a
@@ -221,6 +266,16 @@ For a server that nobody may reach:
   test.
 - **An open policy first, to see the server answer.** It's one more apply and wait
   in every run, and the server could still stop right after.
+
+For a rule that headscale compiles into more than it says:
+
+- **Leaving it out of headscale's copy.** The logins that nobody can tell would then
+  read as proven refusals.
+- **Taking headscale's word for the source's own devices.** Tailscale's docs don't say
+  so, and nobody has shown that it does.
+- **Only the refusal, with no check in the runner.** It covers the one difference
+  that's known, in the version that was read.
+- **Letting the rules' text decide.** That's an evaluation, not a login (0001).
 
 For the wait:
 
@@ -254,7 +309,25 @@ timing are the same.
   or that can't be made; another process's SSH policy; a server whose client is stuck;
   one that's off; and one that's gone. Each is UNKNOWN. On a scripted lab,
   `TestSSHHalf` breaks conditions 1 to 4, and those of a refusal at the network, one
-  at a time.
+  at a time. `TestALoginTheRulesDontExplain` breaks condition 5, and its like for a
+  login that gets in.
+- **headscale's compiler was compared with the rules' text** (2026-12-30), by running
+  its own code at `v0.29.6` on 43,920 policies of one to three rules, for ten devices.
+  Of 23.7 million logins, 83,062 came out differently, each between two devices of one
+  user, by a rule with a `localpart:` login. 82,368 got in, or were asked for a check,
+  where the text lets nobody in. In the other 694 such a check came before an accept
+  rule. None was refused that the text lets in. That was a one-off.
+  `TestTheRulesOfALoginThatRunsLetItIn` holds the planner to its result, and to the
+  text for each login that runs.
+- **Tailscale's control plane gives such a rule to its source's device too.** That's
+  in the recordings of it that headscale's authors keep
+  ([ssh_results](https://github.com/juanfont/headscale/tree/v0.29.6/hscontrol/policy/v2/testdata/ssh_results),
+  read 2026-12-30). Every user in them has one device, so they don't show whether a
+  second one could log in.
+- **On a lab, alice gets in to her desk by a rule for `tag:prod`.** A step of
+  `TestLogins` tries it: those logins are REFUSED, and UNKNOWN when the plan is made
+  without that rule. So is a login that the server refuses and the plan's rules let in.
+  Bob's logins, which the rule isn't about, run.
 - **Condition 4 is needed.** With the account deleted, the server refused a login that
   its own policy allows, in the policy's words. Only `ssh-may-accept` caught it.
 
@@ -262,10 +335,18 @@ timing are the same.
 
 - **#222** runs the same table, `internal/engine/sshlogins`, on real Tailscale. If its
   compiled rules don't name sources by address, tailsuite can't tell whom a rule lets
-  in, and a refusal there is UNKNOWN wherever a rule names the login for anybody.
+  in, and a refusal there is UNKNOWN wherever a rule names the login for anybody. It
+  should also show whether a `localpart:` rule lets in one of a user's devices to
+  another.
+- **#169** has to read `autogroup:self` as the source's own devices for an `ssh` rule.
+  Until it does, a proven refusal between two users' devices would be
+  `ssh-rules-differ`.
 - **An upgrade of the pinned client can change the server's words.** `TestSSH` then
   fails, and until it's fixed a login refused at the SSH rule is UNKNOWN.
 - **The agent has a dependency outside the standard library**, `golang.org/x/crypto`,
   pinned in `go.mod` (0020).
 - **Whether a session works**, what somebody can do in it, and which variables
   `acceptEnv` lets through aren't tested.
+
+[1]: https://tailscale.com/docs/features/tailscale-ssh
+[2]: https://tailscale.com/docs/reference/syntax/policy-file

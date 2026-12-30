@@ -1028,11 +1028,15 @@ tests:
 
 | `stoppedAt` | What's shown |
 |---|---|
-| `ssh`, at the SSH rule | The server answered this device, and said that the policy doesn't let it log in. The address is the server's own, the account exists, and the SSH policy that the server holds is this run's and has no rule that may let this device in as that login |
+| `ssh`, at the SSH rule | The server answered this device, and said that the policy doesn't let it log in. The address is the server's own, the account exists, and the SSH policy that the server holds is this run's and has no rule that may let this device in as that login. And no `ssh` rule in your policy lets it in, as it's written |
 | `network` | There was no answer. The server's own filter lets nothing from this device in on port 22, and a positive control shows that the server is running |
 
 Anything less is UNKNOWN, since the server says the same when it has no policy yet,
 and can when it has no such account.
+
+**A login that gets in counts only when an `ssh` rule lets it in as it's written.** The
+server decides by the rules that headscale compiled, and those can let in more than
+the policy says. The rules' text never makes a PASS or a FAIL. It only takes one away.
 
 - **The control for port 22** is another device that the filter lets in, or might, and
   that gets the server's first line. **When it lets in no other device, it's the
@@ -1046,8 +1050,11 @@ and can when it has no such account.
   run's tests name. A result says what the policy allows, not that your real server
   has that account.
 - **An `ssh` rule that headscale's lab can't show**, such as one with a check, a
-  `localpart:` login or `autogroup:member`, refuses the logins it could be about and
-  no others. One that doesn't refuse the run changes nothing else
+  `localpart:` login or `autogroup:member`, refuses the logins it could be about.
+  Those aren't always only the ones into its `dst`: a rule with a `localpart:` login
+  could also let its source in to the same user's other devices.
+  [This table](decisions/0067-ssh-logins.md#which-logins-are-refused) says which. One
+  that doesn't refuse the run changes nothing else
   ([0065](decisions/0065-ssh-rules-change-only-logins.md)).
 - **A check is neither yes nor no** until
   [#170](https://github.com/bulkhead-labs/tailsuite/issues/170). Should a server
@@ -1056,7 +1063,8 @@ and can when it has no such account.
   matrix, the baseline checks and the diff ask only whether the server answers.
 - **Causes of its own:** `no-ssh-server` (the device has no `ssh: true`), `no-account`,
   `check-demanded`, `ssh-may-accept` (the server refused a login that its own policy may
-  allow) and `ssh-unreadable`.
+  allow), `ssh-unreadable` and `ssh-rules-differ` (the server let in a login that no
+  `ssh` rule lets in as it's written, or refused one that a rule does).
 
 In the JSON, the test has `ssh`, its login. A half that the server refused:
 

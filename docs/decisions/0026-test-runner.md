@@ -145,11 +145,12 @@ name nobody can tell has the cause `unclear-name`, not `engine`.
   says it holds the address.
 
   **Amended by [0067](0067-ssh-logins.md):** so does an SSH server
-  that answers, or that lets a login in. The three outcomes that only a login has:
+  that answers, or that lets a login in. A login that gets in also has to be one that
+  an `ssh` rule lets in as it's written. The three outcomes that only a login has:
 
   | Agent outcome | Read as |
   |---|---|
-  | `denied` | blocked, once the account, the address and the SSH policy that the server holds rule everything else out. Else UNKNOWN |
+  | `denied` | blocked, once the account, the address, the SSH policy that the server holds and the `ssh` rules as they're written rule everything else out. Else UNKNOWN |
   | `check` | UNKNOWN: neither yes nor no, until #170 |
   | `no-account` | UNKNOWN: nothing shows what the policy does |
 

@@ -118,7 +118,8 @@ tests:
   doesn't fail an `expect: allow`: it's UNKNOWN (`check-demanded`), and so it is
   for a `deny`. And what the server does isn't enough for a refusal. It says the
   same when the policy hasn't come yet or the account isn't there, so those are
-  ruled out first.
+  ruled out first. Nor is it enough alone for a login that gets in: an `ssh` rule has
+  to let it in as it's written.
 
 - **Every deny gets a positive control automatically** (0001).
 - **Conditions are tested both ways.** When a rule on the test's path

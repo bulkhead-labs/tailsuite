@@ -290,7 +290,7 @@ export const CAUSE = {
       if (kind === "not-a-group") return `The policy has no group named ${id}, so tailsuite can't tell who the test means.`;
       if (kind === "unbuildable") return `${id} isn't something the lab builds, such as an IP set or autogroup:internet.`;
       if (kind === "conflict") return `${id} names a lab device and a policy host whose address isn't the device's, so it's ambiguous.`;
-      if (kind === "lan-conflict") return `${id} names a machine on one of lab.yaml's LANs and a policy host whose address isn't the machine's, so it's ambiguous.`;
+      if (kind === "lan-conflict") return `In the policy's own tests, ${id} is the policy's host, and nothing in the lab has that host's address. The machine that lab.yaml calls ${id} is another one.`;
       if (kind === "lan-source") return `${id} is behind a subnet router, and the lab sends nothing from there.`;
       if (kind === "no-host") return `${id} is on one of lab.yaml's LANs, and none of its hosts is there.`;
       if (kind === "unclear") return row.detail ? capFirst(stop(row.detail)) + "." : `${id} names nothing in the lab for sure, and may name something.`;
@@ -304,7 +304,11 @@ export const CAUSE = {
       if (kind === "not-a-group") return `Add a group for ${id} to the policy, or fix the test's ${side}.`;
       if (kind === "unbuildable") return "Test a device, user, group or tag this lab has.";
       if (kind === "conflict") return "Make the host's address the device's, or rename one of them.";
-      if (kind === "lan-conflict") return "Make the host's address the machine's, or rename one of them.";
+      if (kind === "lan-conflict") {
+        return side === "to"
+          ? `Add a device with that host's address to lab.yaml, or a host on one of its LANs. If the policy means the machine, correct the machine's ip in lab.yaml.`
+          : `Add a device with that host's address to lab.yaml. The lab sends nothing from a LAN's machine.`;
+      }
       if (kind === "lan-source") return "Test what a device can reach. A LAN's machine can only be the test's to.";
       if (kind === "no-host") return `Add a host there to its LAN in lab.yaml, or fix the test's ${side}.`;
       if (kind === "unclear") return `Write the test's ${side} another way, such as by a name lab.yaml has, then run the tests again.`;

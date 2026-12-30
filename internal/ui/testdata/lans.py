@@ -24,7 +24,7 @@ GROUPS = {
     "The route to scale isn't on": "depot-router advertises 10.30.0.0/16, and tofu/ doesn't turn it on, so nobody reaches scale through it.",
     "The source is the router of that LAN": "office-router is the router of the LAN office",
     "The lab sends nothing from printer": "printer is behind a subnet router, and the lab sends nothing from there.",
-    "nas is both a machine on a LAN and a host": "nas names a machine on one of lab.yaml's LANs and a policy host whose address isn't the machine's, so it's ambiguous.",
+    "nas is both a machine on a LAN and a host": "In the policy's own tests, nas is the policy's host, and nothing in the lab has that host's address. The machine that lab.yaml calls nas is another one.",
 }
 
 # What the page says when the target may be a machine: the cause, which of its
@@ -32,7 +32,8 @@ GROUPS = {
 WORDS = [
     ("unresolved", "prove", {"identity": "no-device", "side": "to", "test": {"to": "x"}}, "Add a device for x to lab.yaml, or a host on one of its LANs, or fix the test's to."),
     ("unresolved", "prove", {"identity": "no-device", "side": "from", "test": {"from": "x"}}, "Add a device for x to lab.yaml, or fix the test's from."),
-    ("unresolved", "prove", {"identity": "lan-conflict", "side": "to", "test": {"to": "x"}}, "Make the host's address the machine's"),
+    ("unresolved", "prove", {"identity": "lan-conflict", "side": "to", "test": {"to": "x"}}, "Add a device with that host's address to lab.yaml, or a host on one of its LANs. If the policy means the machine, correct the machine's ip in lab.yaml."),
+    ("unresolved", "prove", {"identity": "lan-conflict", "side": "from", "test": {"from": "x"}}, "Add a device with that host's address to lab.yaml. The lab sends nothing from a LAN's machine."),
     ("unresolved", "title", {"identity": "no-host", "side": "to", "test": {"to": "10.20.0.0/29"}}, "No machine on that LAN is at 10.20.0.0/29"),
     ("unresolved", "text", {"identity": "no-host", "side": "to", "test": {"to": "10.20.0.0/29"}}, "none of its hosts is there"),
     ("unresolved", "prove", {"identity": "no-host", "side": "to", "test": {"to": "10.20.0.0/29"}}, "Add a host there to its LAN in lab.yaml"),

@@ -274,7 +274,7 @@ func TestBaselineWildcard(t *testing.T) {
 		// headscale reads " *" as *, and Tailscale's docs don't give it, so every
 		// path open is no finding and no clean result either.
 		"a * with a space": {grant(`{"src": [" *"], "dst": ["*"], "ip": ["*"]}`), everything, BaselineUnknown, policy.CauseForm, false,
-			"Can't tell whether grant 1 lets every device in: part of it, or of what it names, is missing or isn't in a form Tailscale's docs give."},
+			"Can't tell whether grant 1 lets every device in: part of it, or of what it names, is missing or isn't in a form Tailscale's docs give there."},
 		// A posture narrows it, so the source isn't every device.
 		"a posture": {func(s string) string {
 			return strings.Replace(grant(`{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": ["posture:mac"]}`)(s), `"groups"`, `"postures": {"posture:mac": ["node:os == 'macos'"]}, "groups"`, 1)
@@ -500,10 +500,10 @@ func TestWildcardTitle(t *testing.T) {
 		want  string
 	}{
 		{[]BaselineRule{form("/acls/0")},
-			"Can't tell whether acl 1 lets every device in: part of it, or of what it names, is missing or isn't in a form Tailscale's docs give."},
+			"Can't tell whether acl 1 lets every device in: part of it, or of what it names, is missing or isn't in a form Tailscale's docs give there."},
 		{[]BaselineRule{form("/acls/0"), null("/acls/1"), form("/grants/0")},
 			"Can't tell whether acl 2 lets every device in: it has a null where a value belongs. " +
-				"Can't tell whether 2 rules let every device in, because part of each, or of what it names, is missing or isn't in a form Tailscale's docs give: acl 1, grant 1."},
+				"Can't tell whether 2 rules let every device in, because part of each, or of what it names, is missing or isn't in a form Tailscale's docs give there: acl 1, grant 1."},
 		{[]BaselineRule{null("/acls/2"), found("/grants/0", "db", "web"), not("/grants/1")},
 			"Grant 1 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: db on 22, web on 22. " +
 				"Grant 2 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in. " +
@@ -629,7 +629,7 @@ func TestBaselineFunnel(t *testing.T) {
 	}
 	c = BaselineCheck{}
 	judgeFunnel(&c, suite.BaselineCheck{Unreadable: policy.CauseForm})
-	if c.Result != BaselineUnknown || c.Cause != policy.CauseForm || c.Proof != ProofConfig || c.Title != "Can't tell whether the policy file allows Funnel: a nodeAttrs entry could, and its attribute or its target is missing or isn't in a form Tailscale's docs give." {
+	if c.Result != BaselineUnknown || c.Cause != policy.CauseForm || c.Proof != ProofConfig || c.Title != "Can't tell whether the policy file allows Funnel: a nodeAttrs entry could, and its attribute or its target is missing or isn't in a form Tailscale's docs give there." {
 		t.Errorf("form: %+v", c)
 	}
 }

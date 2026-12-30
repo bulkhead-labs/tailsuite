@@ -114,9 +114,9 @@ func wildcardTitle(rules []BaselineRule) string {
 	switch len(form) {
 	case 0:
 	case 1:
-		out = append(out, "Can't tell whether "+form[0]+" lets every device in: part of it, or of what it names, is missing or isn't in a form Tailscale's docs give.")
+		out = append(out, "Can't tell whether "+form[0]+" lets every device in: part of it, or of what it names, is missing or isn't in a form Tailscale's docs give there.")
 	default:
-		out = append(out, fmt.Sprintf("Can't tell whether %d rules let every device in, because part of each, or of what it names, is missing or isn't in a form Tailscale's docs give: %s.", len(form), listed(form)))
+		out = append(out, fmt.Sprintf("Can't tell whether %d rules let every device in, because part of each, or of what it names, is missing or isn't in a form Tailscale's docs give there: %s.", len(form), listed(form)))
 	}
 	return strings.Join(out, " ")
 }
@@ -157,7 +157,7 @@ func unreadable(cause string) string {
 	case policy.CauseNull:
 		return "the policy file has a null where a value belongs."
 	case policy.CauseForm:
-		return "a nodeAttrs entry could, and its attribute or its target is missing or isn't in a form Tailscale's docs give."
+		return "a nodeAttrs entry could, and its attribute or its target is missing or isn't in a form Tailscale's docs give there."
 	}
 	return "tailsuite couldn't read the policy file."
 }

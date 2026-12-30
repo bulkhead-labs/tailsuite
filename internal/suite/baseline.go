@@ -277,7 +277,7 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 		problem(r.Cause, "it has a null where a value belongs")
 		return out
 	case policy.CauseForm:
-		problem(r.Cause, "part of it, or of what it names, is missing or isn't in a form Tailscale's docs give")
+		problem(r.Cause, "part of it, or of what it names, is missing or isn't in a form Tailscale's docs give there")
 		return out
 	}
 	if out.LeftOut, out.LeftOutCause = b.pl.whyLeftOut(r.Rule); out.LeftOut != "" {

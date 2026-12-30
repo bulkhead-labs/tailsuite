@@ -159,10 +159,12 @@ func (f *File) FunnelEntries() (entries []string, cause string) {
 	return nil, unclear
 }
 
-// targets says whether a nodeAttrs target is in a form the docs give: *, or a
-// name that both sides of a rule take.
+// targets says whether a nodeAttrs target is in a form the docs give for one: *,
+// or a name that both sides of a rule take, but for an IP set and every login in
+// a domain. The selectors page says no to a user as well, and the policy file
+// page names users as targets and shows one.
 func (f *File) targets(v string) bool {
-	return f.everyone([]string{v}, []string{"*"}, func(v string) bool { return slices.Contains(eitherSideAutogroups, v) }) != mayBeEveryone
+	return KindOf(v, nil) != IPSet && !DomainLogins(v) && f.everyone([]string{v}, []string{"*"}, func(v string) bool { return slices.Contains(eitherSideAutogroups, v) }) != mayBeEveryone
 }
 
 // attribute is a node attribute as Tailscale's docs write every one of theirs:

@@ -115,6 +115,17 @@ func TestFunnelEntries(t *testing.T) {
 		{"funnel, for text that names nobody we know", `{"nodeAttrs": [{"target": ["any"], "attr": ["funnel"]}]}`, nil, CauseForm},
 		{"funnel, for an autogroup that's no target", `{"nodeAttrs": [{"target": ["autogroup:danger-all"], "attr": ["funnel"]}]}`, nil, CauseForm},
 		{"funnel, for a group with * in it", `{"groups": {"group:eng": ["*"]}, "nodeAttrs": [{"target": ["group:eng"], "attr": ["funnel"]}]}`, nil, CauseForm},
+		{"funnel, for an IP set, which can't be a target", `{"ipsets": {"ipset:x": ["192.0.2.0/24"]}, "nodeAttrs": [{"target": ["ipset:x"], "attr": ["funnel"]}]}`, nil, CauseForm},
+		{"funnel, for every login in a domain, the same", `{"nodeAttrs": [{"target": ["user:*@example.com"], "attr": ["funnel"]}]}`, nil, CauseForm},
+		{"funnel, for a service, the same", `{"nodeAttrs": [{"target": ["svc:web"], "attr": ["funnel"]}]}`, nil, CauseForm},
+		{"funnel, for another tailnet's group, the same", `{"externalTailnets": {"partner": {"externalID": "x"}}, "nodeAttrs": [{"target": ["group://partner/eng"], "attr": ["funnel"]}]}`, nil, CauseForm},
+		{"funnel, for an IP set beside a tag", `{"ipsets": {"ipset:x": ["192.0.2.0/24"]}, "nodeAttrs": [{"target": ["ipset:x", "tag:db"], "attr": ["funnel"]}]}`, []string{"/nodeAttrs/0"}, ""},
+		// Every kind of target the docs give, each in an entry of its own.
+		{"funnel, for each kind of target", `{"hosts": {"my-prod-app": "100.64.0.1"}, "groups": {"group:dev": ["alice@example.com"]}, "nodeAttrs": [
+			{"target": ["*"], "attr": ["funnel"]}, {"target": ["tag:db"], "attr": ["funnel"]}, {"target": ["group:dev"], "attr": ["funnel"]}, {"target": ["group:security-team@example.com"], "attr": ["funnel"]},
+			{"target": ["alice@example.com"], "attr": ["funnel"]}, {"target": ["autogroup:member"], "attr": ["funnel"]}, {"target": ["autogroup:tagged"], "attr": ["funnel"]}, {"target": ["autogroup:admin"], "attr": ["funnel"]},
+			{"target": ["100.64.0.1"], "attr": ["funnel"]}, {"target": ["host:my-prod-app"], "attr": ["funnel"]}, {"target": ["my-prod-app"], "attr": ["funnel"]}]}`,
+			[]string{"/nodeAttrs/0", "/nodeAttrs/1", "/nodeAttrs/2", "/nodeAttrs/3", "/nodeAttrs/4", "/nodeAttrs/5", "/nodeAttrs/6", "/nodeAttrs/7", "/nodeAttrs/8", "/nodeAttrs/9", "/nodeAttrs/10"}, ""},
 		{"funnel, with no target", `{"nodeAttrs": [{"attr": ["funnel"]}]}`, nil, CauseForm},
 		{"funnel, for a tag beside text nobody can read", `{"nodeAttrs": [{"target": ["any", "tag:db"], "attr": ["funnel"]}]}`, []string{"/nodeAttrs/0"}, ""},
 		{"funnel, for nobody", `{"nodeAttrs": [{"target": [], "attr": ["funnel"]}]}`, nil, ""},

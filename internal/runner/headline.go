@@ -288,7 +288,7 @@ func policySentence(a policy.AllowAll, closed int) string {
 	case policy.CauseNull:
 		why = "it has a null where a value belongs."
 	case policy.CauseForm:
-		why = "part of " + ruleName(a.Rule) + ", or of what it names, is missing or isn't in a form Tailscale's docs give."
+		why = "part of " + ruleName(a.Rule) + ", or of what it names, is missing or isn't in a form Tailscale's docs give there."
 	case causeTofu:
 		why = "tofu/ isn't tailsuite's module alone, so this policy may not be what it applies."
 	case causeClosedPath:

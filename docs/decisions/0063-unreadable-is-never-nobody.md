@@ -58,8 +58,9 @@ hides what that one opens nor adds to it.
     these. Both engines refuse it, since nobody says which list counts.
 - **The Funnel check** says it can't tell when an attribute isn't in a form the
   docs give (lowercase, with a value after a colon), or has the word "funnel" in
-  it and isn't `funnel`. A finding also takes a target in a form the docs give.
-  An entry with an empty list of targets is for nobody.
+  it and isn't `funnel`. A finding also takes a target in a form the docs give
+  for one, which an IP set and `user:*@example.com` aren't. An entry with an empty
+  list of targets is for nobody.
 - **The page** lists a rule with a part missing, or with a list in both
   spellings, as one it can't read, and says which part.
 - **The readiness marker**: a rule from a host for its address refuses the run
@@ -158,6 +159,7 @@ SSH (#59), routes (#171) and exit nodes (#172) each change their own.
   | A host's name with anything but an `@` | Either side, a target | The policy file |
   | `appc:` and an app's name, which can have a space | A destination | [MagicIP mode][8], [app connectors][9] |
   | A user in an IP set | An IP set | The selectors. The IP sets page says users can't be in one. A login isn't every device either way |
+  | A user as a target | A target | The policy file. The selectors page says no |
   | `"via": null` | A grant | [Grants][4] |
   | `"ip": ["*:*"]` | A grant | One example, on the [subnet routers][10] page, with no word on what it means. It still refuses the run (0055), and the refusal says so |
 

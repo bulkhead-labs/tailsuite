@@ -30,13 +30,17 @@ func runsSSH(p *project.Project, devices ...string) {
 	}
 }
 
-// withSSH is an engine's capabilities once it can try a login, and nothing else
-// has changed.
-func withSSH(caps engine.Capabilities) engine.Capabilities {
+// withSSH is an engine's capabilities once it can try a login, and withoutSSH as
+// long as it can't. Nothing else changes, and neither asks what the engine's own
+// row says today.
+func withSSH(caps engine.Capabilities) engine.Capabilities    { return sshRow(caps, engine.Native) }
+func withoutSSH(caps engine.Capabilities) engine.Capabilities { return sshRow(caps, engine.Refused) }
+
+func sshRow(caps engine.Capabilities, s engine.Support) engine.Capabilities {
 	caps = slices.Clone(caps)
 	for i := range caps {
 		if caps[i].Capability == engine.SSH {
-			caps[i].Support = engine.Native
+			caps[i].Support = s
 		}
 	}
 	return caps
@@ -96,7 +100,7 @@ func TestNeedsByLogin(t *testing.T) {
 				t.Errorf("%s, as %s: refused for %q, want %q (%q)", name, login, got, want, n.Refused)
 			}
 			// The engine as it is refuses them all.
-			if n := NewPlanner(p.Tailnet, caps, low).Needs(Test{SSH: login, Port: 22, Expect: Deny}, Pair{From: "laptop", To: "server"}); !slices.ContainsFunc(n.Refusals, func(r Refusal) bool { return r.Capability == engine.SSH && r.Rule == "" }) {
+			if n := NewPlanner(p.Tailnet, withoutSSH(caps), low).Needs(Test{SSH: login, Port: 22, Expect: Deny}, Pair{From: "laptop", To: "server"}); !slices.ContainsFunc(n.Refusals, func(r Refusal) bool { return r.Capability == engine.SSH && r.Rule == "" }) {
 				t.Errorf("%s, as %s: not refused by an engine that has no SSH: %+v", name, login, n)
 			}
 		}
@@ -136,7 +140,7 @@ func TestSSHServerIsPort22(t *testing.T) {
 		if able {
 			caps = withSSH(caps)
 		} else {
-			caps = headscale.New(headscale.Config{}).Capabilities()
+			caps = withoutSSH(caps)
 		}
 		refused := func(n Needs) bool {
 			return slices.ContainsFunc(n.Refusals, func(r Refusal) bool {
@@ -287,17 +291,11 @@ func TestTheLoginsProjectLoads(t *testing.T) {
 	}
 	tests = append(tests, PolicyTests(p.Tailnet.Policy)...)
 	caps := headscale.New(headscale.Config{}).Capabilities()
-	refused := slices.Clone(caps)
-	for i := range refused {
-		if refused[i].Capability == engine.SSH {
-			refused[i].Support = engine.Refused
-		}
-	}
 	able, err := Build(p, tests, withSSH(caps), low)
 	if err != nil {
 		t.Fatal(err)
 	}
-	unable, err := Build(p, tests, refused, low)
+	unable, err := Build(p, tests, withoutSSH(caps), low)
 	if err != nil || len(able) != 15 {
 		t.Fatalf("%d tests, %v", len(able), err)
 	}

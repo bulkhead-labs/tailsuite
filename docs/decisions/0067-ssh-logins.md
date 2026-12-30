@@ -253,8 +253,17 @@ tags (0043):
   from a tag in the recordings below, and the compiled rule lets nobody in. Only a
   tailnet with real users can show it (#21).
 - **A policy that Tailscale's API rejects ends the run**, whichever rule it was about.
-  So the copy holds only `ssh` rules made of parts that the API is known to save
-  (0065), and of a tag to itself, which the first point needs.
+  So the copy leaves out each kind of `ssh` rule that the API isn't known to save
+  (0065). **It still holds these, which nobody is known to have asked it about.** But
+  for the first, each is there only when your own rule says it:
+  - a rule from a tag to itself, which the first point needs;
+  - an account that isn't plain and isn't in the recordings below, such as `Root`,
+    `db_admin`, `first.last`, `123`, `autogroup:admin` or `svc:x`, or that has more
+    than 32 characters;
+  - an `acceptEnv` with small letters or digits, with a `*` alone, or with any `?` but
+    one at the end of a name, and an empty one;
+  - a name twice in one list, which a group and a user in it become; a `null`
+    `checkPeriod` beside `accept`; and a space after the action.
 
 ### What a run records
 
@@ -360,8 +369,13 @@ Tailscale's own control plane compiled in the recordings below.
   tags and both markers, on a headscale lab. The eight logins that the engine tries, the
   changes and the runner's own suite come out as they do on headscale's copy
   (2026-12-30).
-- **Every `ssh` rule which that copy can hold is made of parts that Tailscale's API
-  saved in those recordings**, but for a tag to itself (`TestTailscaleSSHCopy`).
+- **What the Tailscale engine's copy holds was taken apart** (`TestTailscaleSSHCopy`):
+  the copies of the 59 rules in `sshforms` that it keeps, and of the policies that the
+  logins run under. Each part is in a rule that Tailscale's API saved in those
+  recordings, or is one of the exceptions listed [above](#on-the-tailscale-engine).
+  `TestACopysNames` puts some 3,000 other accounts and `acceptEnv` patterns in a rule,
+  and finds no other part. That the API judges a rule by such parts, and not by which
+  tag or account it names, is a guess. Its known answers fit it.
 - **Tailscale's compiled rules name their sources by address**, as condition 4 needs.
   They do in all 80 policies it saved in those recordings: 626 sources, each one
   address. Every device there got an SSH policy, an empty one where no rule was about

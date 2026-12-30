@@ -149,9 +149,10 @@ Where an engine may not take one, its copy leaves the rule out:
 
 Both control planes reject a whole policy over one `ssh` rule they don't take.
 That would end a run over a rule that could change no network result. So **a copy
-holds only the `ssh` rules its engine is sure to take**. Any other that doesn't
-refuse the run is left out whole, the patch and its changes say so, and its logins
-are REFUSED.
+leaves out each kind of `ssh` rule that its engine isn't known to take**, whole. The
+patch and its changes say so, and its logins are REFUSED. The Tailscale engine's copy
+still holds some accounts, and a few other things, that nobody is known to have asked
+its API about ([0067](0067-ssh-logins.md#on-the-tailscale-engine)).
 
 | In an `ssh` rule | headscale's copy | The Tailscale engine's copy |
 |---|---|---|
@@ -202,7 +203,7 @@ suite** for being `null`, empty or given twice.
   saves many of them, and a policy it saves should run.
 - **Passing any `ssh` rule on to Tailscale's API, to let it decide**, as the plan
   for #59 had it for `*`, an address or a host. A "no" would end the run.
-  `TestSSHForms` asks it about them (0067), and the copy can keep what it takes.
+  `TestSSHForms` asks it about such rules (0067), and the copy can keep what it takes.
 - **Leaving every `ssh` rule out of the copies until logins work.** The next part
   needs them there, and what a copy can't hold wouldn't show until then.
 
@@ -212,7 +213,7 @@ suite** for being `null`, empty or given twice.
   sent it in April and May 2026, kept with their answers in
   [ssh_results](https://github.com/juanfont/headscale/tree/v0.29.6/hscontrol/policy/v2/testdata/ssh_results)
   (read 2026-12-30). tailsuite hasn't asked it itself. `internal/engine/sshforms`
-  lists 133 rules, and says which its API is known to save.
+  lists 162 rules, and says which its API is known to save or to reject.
 - **All 108 were put through both engines' lowerings** (2026-12-30). Each of the
   24 it rejects over a form in the `ssh` section refuses the run, but for four that
   name a domain that isn't the tailnet's. No `ssh` rule it saves does. It rejects

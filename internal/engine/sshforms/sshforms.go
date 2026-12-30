@@ -32,8 +32,9 @@ type Form struct {
 	// Headscale and Tailscale are the capability for which that engine's copy
 	// leaves the rule out, or "" when the copy holds it.
 	Headscale, Tailscale engine.Capability
-	// Saved says Tailscale's API is known to save it.
-	Saved bool
+	// Saved and Rejected say what Tailscale's API is known to do with it. With
+	// neither, nobody is known to have asked it.
+	Saved, Rejected bool
 }
 
 // Refused says whether the form refuses the run.
@@ -49,8 +50,8 @@ func Users() []model.User {
 }
 
 // Policy is a policy with some ssh rules, in which alice reaches tag:prod on 22
-// and 80. It defines what the forms name, but for tag:undefined and
-// group:undefined.
+// and 80. It defines what most forms name. TestSSHForms defines the rest where it
+// asks Tailscale's API about them (internal/engine/tailscale).
 func Policy(rules ...string) []byte {
 	ssh := ""
 	if len(rules) > 0 {
@@ -105,8 +106,14 @@ func Forms() []Form {
 	unknown := func(name, rule string, headscale, tailscale engine.Capability) Form {
 		return Form{Name: name, Rule: rule, Headscale: headscale, Tailscale: tailscale}
 	}
+	rejected := func(name, rule string, headscale, tailscale engine.Capability) Form {
+		return Form{Name: name, Rule: rule, Headscale: headscale, Tailscale: tailscale, Rejected: true}
+	}
 	refused := func(name, rule, at, why string) Form {
 		return Form{Name: name, Rule: rule, At: at, Why: why}
+	}
+	refusedByAPI := func(name, rule, at, why string) Form {
+		return Form{Name: name, Rule: rule, At: at, Why: why, Rejected: true}
 	}
 	return []Form{
 		// What Tailscale saves.
@@ -127,6 +134,8 @@ func Forms() []Form {
 		saved("a tag as an account", rule("users", `["tag:foo"]`), "", ""),
 		saved("an action with a space", rule("action", `" accept"`), "", ""),
 		saved("acceptEnv", rule("acceptEnv", `["GIT_*", "CUSTOM_VAR_?", "**"]`), "", ""),
+		saved("a variable's name in acceptEnv", rule("acceptEnv", `["TERM"]`), "", ""),
+		saved("a * anywhere in acceptEnv", rule("acceptEnv", `["*X", "X*", "X*Y", "*X*"]`), "", ""),
 		saved("a null acceptEnv", rule("acceptEnv", `null`), "", ""),
 		saved("no src", rule("src", ""), "", ""),
 		saved("an empty src", rule("src", `[]`), "", ""),
@@ -150,12 +159,39 @@ func Forms() []Form {
 		saved("a domain's users", rule("src", `["user:*@example.com"]`), unclear, ""),
 		saved("a tag with a space", rule("dst", `["tag:prod "]`), unclear, unclear),
 
-		// What nobody has asked its API about. No engine is given one it might
-		// not take.
+		// What nobody is known to have asked its API about. An engine's copy holds
+		// those that have no capability for it here.
 		unknown("a tag to itself", rule("src", `["tag:prod"]`, "dst", `["tag:prod"]`), "", ""),
+		unknown("a group, and a user in it", rule("src", `["group:eng", "alice@example.com"]`), "", ""), // one tag twice, once users are tags
+		unknown("a tag twice, and an account", rule("dst", `["tag:prod", "tag:prod"]`, "users", `["root", "root"]`), "", ""),
 		unknown("a recorder", rule("recorder", `["tag:db"]`, "enforceRecorder", `true`), "", ""),
 		unknown("a posture", rule("srcPosture", `["posture:mac"]`), "", ""),
 		unknown("a posture and every member", rule("src", `["autogroup:member"]`, "srcPosture", `["posture:mac"]`), "", member),
+		unknown("an account in capitals", rule("users", `["Root"]`), "", ""),
+		unknown("an account with an underscore", rule("users", `["db_admin"]`), "", ""),
+		unknown("an account that's a number", rule("users", `["123"]`), "", ""),
+		unknown("an account that starts with a digit", rule("users", `["1password"]`), "", ""),
+		unknown("an account that starts with a dash", rule("users", `["-root"]`), "", ""),
+		unknown("an account with a dot", rule("users", `["first.last"]`), "", ""),
+		unknown("an account with a $", rule("users", `["web$"]`), "", ""),
+		unknown("an account with a backslash", rule("users", `["EXAMPLE\\alice"]`), "", ""),
+		unknown("an account with a * in it", rule("users", `["db-*"]`), "", ""),
+		unknown("an account with a space in it", rule("users", `["web admin"]`), "", ""),
+		unknown("an account with a space after it", rule("users", `["root "]`), "", ""),
+		unknown("an account with a control character", rule("users", `["a\u0007b"]`), "", ""),
+		unknown("accounts with all other punctuation", rule("users", `["a!", "a\"", "a#", "a%", "a&", "a'", "a(", "a)", "a+", "a,", "a/", "a;", "a<", "a=", "a>", "a?", "a[", "a]", "a^", "a{", "a|", "a}", "a~", "a`+"`"+`"]`), "", ""),
+		unknown("an account longer than Linux takes", rule("users", `["a23456789-123456789-123456789-123"]`), "", ""),
+		unknown("a role as an account", rule("users", `["autogroup:admin"]`), "", ""),
+		unknown("the other autogroups as accounts", rule("users", `["autogroup:shared", "autogroup:danger-all"]`), "", ""),
+		unknown("an autogroup that isn't one, as an account", rule("users", `["autogroup:nobody"]`), "", ""),
+		unknown("a Service as an account", rule("users", `["svc:x"]`), "", ""),
+		unknown("a * alone in acceptEnv", rule("acceptEnv", `["*"]`), "", ""),
+		unknown("a ? anywhere in acceptEnv", rule("acceptEnv", `["?X", "X?Y", "?", "*?"]`), "", ""),
+		unknown("small letters in acceptEnv", rule("acceptEnv", `["lang"]`), "", ""),
+		unknown("digits in acceptEnv", rule("acceptEnv", `["X11", "1"]`), "", ""),
+		unknown("an empty acceptEnv", rule("acceptEnv", `[]`), "", ""),
+		unknown("a null checkPeriod without a check", rule("checkPeriod", `null`), "", ""),
+		unknown("an action with a space after it", rule("action", `"accept "`), "", ""),
 		unknown("an action with a tab", rule("action", `"\taccept"`), engine.SSH, engine.SSH),
 		unknown("an action with an escape", rule("action", `"\u0061ccept"`), engine.SSH, ""),
 		unknown("a checkPeriod with an escape", rule("action", `"check"`, "checkPeriod", `"\u0031h"`), engine.SSH, sshCheck),
@@ -206,28 +242,28 @@ func Forms() []Form {
 
 		// What its API rejects and tailsuite can't tell: which domains are the
 		// tailnet's. In capitals, its own isn't.
-		unknown("a login tied to another domain's", rule("users", `["localpart:*@example.org"]`), "", localpart),
-		unknown("a login tied to a domain in capitals", rule("users", `["localpart:*@EXAMPLE.COM"]`), "", localpart),
-		unknown("another domain's users", rule("src", `["user:*@example.org"]`), unclear, ""),
+		rejected("a login tied to another domain's", rule("users", `["localpart:*@example.org"]`), "", localpart),
+		rejected("a login tied to a domain in capitals", rule("users", `["localpart:*@EXAMPLE.COM"]`), "", localpart),
+		rejected("another domain's users", rule("src", `["user:*@example.org"]`), unclear, ""),
 
 		// What its API rejects.
-		refused("no action", rule("action", ""), "/", "has no action"),
-		refused("an empty action", rule("action", `""`), "/action", `action is ""`),
-		refused("a deny", rule("action", `"deny"`), "/action", `action is "deny"`),
-		refused("an action in another case", rule("action", `"Accept"`), "/action", `action is "Accept"`),
-		refused("no users", rule("users", ""), "/", "has no users"),
-		refused("empty users", rule("users", `[]`), "/users", "has an empty users list"),
-		refused("null users", rule("users", `null`), "/users", "has null for its users"),
-		refused("an empty account", rule("users", `["root", ""]`), "/users/1", `users has "", and Tailscale takes no empty name there: write`),
-		refused("every account", rule("users", `["root", "*"]`), "/users/1", `users has "*", and Tailscale takes no * there: write`),
-		refused("a login tied to any domain's", rule("users", `["root", "localpart:*@*"]`), "/users/1", `users has "localpart:*@*", and Tailscale takes only the tailnet's own domains`),
-		refused("a host as a destination", rule("dst", `["web"]`), "/dst/0", `dst has "web", and Tailscale takes no host`),
-		refused("an empty name in acceptEnv", rule("acceptEnv", `["TERM", ""]`), "/acceptEnv/1", `acceptEnv has ""`),
-		refused("a checkPeriod that's no time", rule("action", `"check"`, "checkPeriod", `"abc"`), "/checkPeriod", "isn't a time"),
+		refusedByAPI("no action", rule("action", ""), "/", "has no action"),
+		refusedByAPI("an empty action", rule("action", `""`), "/action", `action is ""`),
+		refusedByAPI("a deny", rule("action", `"deny"`), "/action", `action is "deny"`),
+		refusedByAPI("an action in another case", rule("action", `"Accept"`), "/action", `action is "Accept"`),
+		refusedByAPI("no users", rule("users", ""), "/", "has no users"),
+		refusedByAPI("empty users", rule("users", `[]`), "/users", "has an empty users list"),
+		refusedByAPI("null users", rule("users", `null`), "/users", "has null for its users"),
+		refusedByAPI("an empty account", rule("users", `["root", ""]`), "/users/1", `users has "", and Tailscale takes no empty name there: write`),
+		refusedByAPI("every account", rule("users", `["root", "*"]`), "/users/1", `users has "*", and Tailscale takes no * there: write`),
+		refusedByAPI("a login tied to any domain's", rule("users", `["root", "localpart:*@*"]`), "/users/1", `users has "localpart:*@*", and Tailscale takes only the tailnet's own domains`),
+		refusedByAPI("a host as a destination", rule("dst", `["web"]`), "/dst/0", `dst has "web", and Tailscale takes no host`),
+		refusedByAPI("an empty name in acceptEnv", rule("acceptEnv", `["TERM", ""]`), "/acceptEnv/1", `acceptEnv has ""`),
+		refusedByAPI("a checkPeriod that's no time", rule("action", `"check"`, "checkPeriod", `"abc"`), "/checkPeriod", "isn't a time"),
+		refusedByAPI("a negative checkPeriod", rule("action", `"check"`, "checkPeriod", `"-1m"`), "/checkPeriod", "is negative"),
+		refusedByAPI("a checkPeriod that's too long", rule("action", `"check"`, "checkPeriod", `"168h0m1s"`), "/checkPeriod", "is more than"),
+		// The same checks, asked about other values: no tailnet has a domain with a *.
 		refused("a checkPeriod in days", rule("action", `"check"`, "checkPeriod", `"7d"`), "/checkPeriod", "isn't a time"),
-		refused("a negative checkPeriod", rule("action", `"check"`, "checkPeriod", `"-1m"`), "/checkPeriod", "is negative"),
-		refused("a checkPeriod that's too long", rule("action", `"check"`, "checkPeriod", `"168h0m1s"`), "/checkPeriod", "is more than"),
-		// The same check, asked about other names: no tailnet has a domain with a *.
 		refused("a login tied to any domain's, with a space", rule("users", `[" localpart:*@*"]`), "/users/0", "only the tailnet's own domains"),
 		refused("a login tied to every domain under one", rule("users", `["localpart:*@*.example.com"]`), "/users/0", "only the tailnet's own domains"),
 		refused("any domain's users", rule("src", `["alice@example.com", "user:*@*"]`), "/src/1", `src has "user:*@*", and Tailscale takes only the tailnet's own domains`),

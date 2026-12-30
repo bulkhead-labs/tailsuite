@@ -1,6 +1,7 @@
 package tofu
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclparse"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+
+	proj "github.com/bulkhead-labs/tailsuite/internal/project"
 )
 
 // Config file extensions OpenTofu loads from a module's folder, longest
@@ -64,8 +67,12 @@ func CheckProject(dir string) []string {
 		add("tofu/%s is missing: tailsuite upgrade tofu writes it", ModuleFile)
 	} else if b, err := os.ReadFile(filepath.Join(dir, ModuleFile)); err != nil { //nolint:gosec // G304: the user's own project
 		add("tofu/%s: %v", ModuleFile, err)
-	} else if _, ok := Shipped(b); !ok {
+	} else if r, ok := Shipped(b); !ok {
 		add("tofu/%s isn't one a tailsuite release shipped (edited?): tailsuite upgrade tofu replaces it, and keeps tailnet.auto.tfvars", ModuleFile)
+	} else if !takesRoutes(r) && listsRoutes(dir) {
+		// OpenTofu drops a value the module's type doesn't have, and says
+		// nothing: production would have no routes, and the lab would.
+		add("tofu/%s is %s's, and it would ignore the routes in %s: tailsuite upgrade tofu replaces it", ModuleFile, r.Name, ValuesFile)
 	}
 	sorted := make([]string, 0, len(names))
 	for n := range names {
@@ -93,6 +100,28 @@ func CheckProject(dir string) []string {
 		}
 	}
 	return problems
+}
+
+// takesRoutes says whether a shipped module turns a device's routes on. The
+// ones up to v0.2.1 know only tags (0066).
+func takesRoutes(r Release) bool {
+	return bytes.Contains(r.Module, []byte(`resource "tailscale_device_subnet_routes"`))
+}
+
+// listsRoutes says whether the project's values list a route for any device.
+// Values that can't be read stop the project from loading, which says why.
+func listsRoutes(dir string) bool {
+	src, err := os.ReadFile(filepath.Join(dir, ValuesFile)) //nolint:gosec // G304: the user's own project
+	if err != nil {
+		return false
+	}
+	vars, _ := proj.ReadTFVars(src, ValuesFile)
+	for _, d := range vars.Devices {
+		if len(d.Routes) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // ignored are the files OpenTofu skips: hidden ones and editor leftovers.

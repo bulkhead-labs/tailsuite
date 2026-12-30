@@ -1,0 +1,186 @@
+package project
+
+import (
+	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/bulkhead-labs/tailsuite/internal/model"
+)
+
+const office = `version: 1
+devices:
+  laptop: { user: alice@example.com }
+  office-router: { os: linux, routes: [10.20.0.0/24, 10.0.0.0/8] }
+lans:
+  office:
+    range: 10.20.0.0/24
+    router: office-router
+    hosts:
+      printer: { ip: 10.20.0.15, listen: [{ tcp: 9100 }, { udp: 161 }] }
+      nas: { ip: 10.20.0.16 }
+  annex: { range: "2001:db8:20::/64", router: six, hosts: { camera: { ip: "2001:db8:20::15" } } }
+`
+
+func prefixes(list ...string) []netip.Prefix {
+	var out []netip.Prefix
+	for _, s := range list {
+		out = append(out, netip.MustParsePrefix(s))
+	}
+	return out
+}
+
+// A project says which ranges a device advertises, which of them tofu/ turns on,
+// and what's behind it.
+func TestLANs(t *testing.T) {
+	p, err := Load(project(t, map[string]string{
+		LabFile: strings.Replace(office, "lans:", "  six: { user: bob@example.com, routes: [\"2001:db8:20::/64\"] }\nlans:", 1),
+		TFVarsFile: `devices = {
+  office-router = { tags = ["tag:router"], routes = ["10.20.0.0/24", "192.168.7.0/24", "0.0.0.0/0", "::/0"] }
+  six           = { routes = ["2001:DB8:20::/64"] }
+}
+`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, _ := p.Tailnet.Device("office-router")
+	if got, want := router.Routes.Advertised, prefixes("10.0.0.0/8", "10.20.0.0/24"); !slices.Equal(got, want) {
+		t.Errorf("office-router advertises %v, want %v", got, want)
+	}
+	// 10.0.0.0/8 isn't on, though it holds a range that is, and nor is a range
+	// that only tofu/ has.
+	if got, want := router.Routes.On(), prefixes("10.20.0.0/24"); !slices.Equal(got, want) {
+		t.Errorf("office-router's routes that are on: %v, want %v", got, want)
+	}
+	if six, _ := p.Tailnet.Device("six"); !slices.Equal(six.Routes.On(), prefixes("2001:db8:20::/64")) || len(six.Tags) != 0 {
+		t.Errorf("six = %+v; want its IPv6 route on, and no tags", six)
+	}
+	if len(p.Tailnet.LANs) != 2 || p.Tailnet.LANs[0].Name != "annex" {
+		t.Fatalf("LANs = %+v", p.Tailnet.LANs)
+	}
+	lan := p.Tailnet.LANs[1]
+	want := []model.Machine{{Name: "nas", IP: netip.MustParseAddr("10.20.0.16")}, {Name: "printer", IP: netip.MustParseAddr("10.20.0.15")}}
+	if lan.Router != "office-router" || lan.Range != netip.MustParsePrefix("10.20.0.0/24") || !slices.Equal(lan.Machines, want) || lan.Origin != model.Declared {
+		t.Errorf("the office = %+v", lan)
+	}
+	if m, on, ok := p.Tailnet.Machine("printer"); !ok || m.IP.String() != "10.20.0.15" || on.Name != "office" {
+		t.Errorf("Machine(printer) = %+v on %s, %v", m, on.Name, ok)
+	}
+	if _, ok := p.Tailnet.Device("printer"); ok {
+		t.Error("printer is a device")
+	}
+	if got := p.Lab.Listeners("printer"); !slices.Equal(got, []Listen{{"tcp", 9100}, {"udp", 161}}) {
+		t.Errorf("printer's listeners = %v", got)
+	}
+	if a, b := p.Lab.ListenField("printer"), p.Lab.ListenField("laptop"); a != "lans.office.hosts.printer" || b != "devices.laptop" {
+		t.Errorf("ListenField = %s, %s", a, b)
+	}
+	routes := p.Tailnet.RoutesTo(netip.MustParseAddr("10.20.0.15"), true)
+	if fmt.Sprint(routes) != "[{office-router 10.20.0.0/24} {office-router 10.0.0.0/8}]" {
+		t.Errorf("routes to printer, the narrowest first = %v", routes)
+	}
+	// Each route that only tofu/ has is a warning: exit routes and another
+	// office are production's, and right there.
+	for i, want := range []string{"0.0.0.0/0 for office-router, which makes it an exit node", "turns on 192.168.7.0/24 for office-router, and lab.yaml doesn't say", "::/0 for office-router, which makes it an exit node"} {
+		if len(p.Warnings) != 3 || !strings.Contains(p.Warnings[i], want) {
+			t.Fatalf("warnings = %q, want one with %q", p.Warnings, want)
+		}
+	}
+}
+
+// Every problem with a route or a LAN is reported at once, with its fix.
+func TestLANProblems(t *testing.T) {
+	const lan = "version: 1\ndevices:\n  office-router: { user: a@example.com, routes: [10.20.0.0/24] }\n  depot-router: { user: a@example.com, routes: [10.30.0.0/16] }\nlans:\n"
+	in := func(office string) string { return lan + "  office: { " + office + " }\n" }
+	routes := func(list string) string {
+		return "version: 1\ndevices:\n  office-router: { user: a@example.com, routes: [" + list + "] }\n"
+	}
+	cases := map[string]struct {
+		lab  string
+		want []string
+	}{
+		"host bits":               {routes("10.20.0.5/24"), []string{"device office-router: route 10.20.0.5/24 isn't the first address of its range; write 10.20.0.0/24"}},
+		"an address":              {routes("10.20.0.5"), []string{`route "10.20.0.5" isn't an address range, such as 10.20.0.0/24`}},
+		"an IPv4 address in IPv6": {routes(`"::ffff:10.20.0.0/120"`), []string{"isn't an address range"}},
+		"exit routes":             {routes(`0.0.0.0/0, "::/0"`), []string{"route 0.0.0.0/0 makes it an exit node, which the lab doesn't build yet (#172)", "route ::/0 makes it an exit node"}},
+		"a route twice":           {routes("10.20.0.0/24, 10.20.0.0/24"), []string{"route 10.20.0.0/24 twice"}},
+		"ranges no route leads to": {routes(`100.64.8.0/24, "fd7a:115c:a1e0:1::/64", 127.0.0.0/8, 169.254.1.0/24, "fe80::/64", 224.0.0.0/24, "ff02::/16", 192.0.2.0/24, 100.0.0.0/8`), []string{
+			"route 100.64.8.0/24 is among the addresses Tailscale gives devices, so no route can lead there", "route fd7a:115c:a1e0:1::/64 is among the addresses Tailscale",
+			"route 127.0.0.0/8 is among loopback", "route 169.254.1.0/24 is among link-local", "route fe80::/64 is among link-local", "route 224.0.0.0/24 is among multicast", "route ff02::/16 is among multicast",
+			"route 192.0.2.0/24 has 192.0.2.77/32 in it, the address tailsuite uses", "route 100.0.0.0/8 has 100.64.0.0/10 in it, the addresses Tailscale gives devices",
+		}},
+		"a LAN there":                  {in("range: 100.64.8.0/24, router: office-router"), []string{"lan office: 100.64.8.0/24 is among the addresses Tailscale gives devices, so no route can lead there"}},
+		"no range, router or address":  {in("hosts: { printer: {} }"), []string{"lan office: it has no range:", "lan office: it has no router:", "lan office: host printer has no ip:"}},
+		"a router that isn't a device": {in("range: 10.20.0.0/24, router: office-gw"), []string{"lan office: router office-gw isn't a device; add it under devices:"}},
+		"no route to a host": {in("range: 10.20.0.0/24, router: depot-router, hosts: { printer: { ip: 10.20.0.15 } }"), []string{
+			"lan office: depot-router advertises no route to printer (10.20.0.15); add 10.20.0.0/24 to devices.depot-router.routes"}},
+		"hosts outside, at its ends and twice": {in("range: 10.20.0.0/24, router: office-router, hosts: { a: { ip: 10.20.1.15 }, b: { ip: 10.20.0.0 }, c: { ip: 10.20.0.255 }, d: { ip: 10.20.0.9 }, e: { ip: 10.20.0.9 }, f: { ip: nine }, g: { ip: \"2001:db8::1\" } }"), []string{
+			"lan office: host a has 10.20.1.15, which isn't in 10.20.0.0/24", "host b has 10.20.0.0, which is the network's own address", "host c has 10.20.0.255, which is the network's own address or its broadcast",
+			"hosts d and e both have 10.20.0.9; give one another address", `host f: ip "nine"; want its address on the LAN`, "host g has 2001:db8::1, which isn't in 10.20.0.0/24"}},
+		"no room":           {in("range: 10.20.0.0/30, router: office-router, hosts: { a: { ip: 10.20.0.1 } }"), []string{"lan office: 10.20.0.0/30 has 2 addresses, and the lab needs one for each host and 2 for itself"}},
+		"no room for any":   {in("range: 10.20.0.0/31, router: office-router"), []string{"lan office: 10.20.0.0/31 has 0 addresses"}},
+		"LANs that overlap": {in("range: 10.20.0.0/24, router: office-router") + "  depot: { range: 10.20.0.128/25, router: depot-router }\n", []string{"lans depot and office overlap (10.20.0.128/25, 10.20.0.0/24), and Docker can't hold both; keep one"}},
+		"names used twice":  {in("range: 10.20.0.0/24, router: office-router, hosts: { office-router: { ip: 10.20.0.1 }, nas: { ip: 10.20.0.2 }, tailsuite-headscale: { ip: 10.20.0.3 }, Printer: { ip: 10.20.0.4 } }") + "  depot: { range: 10.30.0.0/24, router: depot-router, hosts: { nas: { ip: 10.30.0.2 } } }\n", []string{"office-router is both a device and a host on the LAN office; rename one", "nas is a host on both the LANs depot and office; rename one", "host tailsuite-headscale has the name of the lab's own control server; rename it", `host "Printer": a name is lower-case letters`}},
+		"a LAN's name":      {strings.Replace(in("range: 10.20.0.0/24, router: office-router"), "office:", "The Office:", 1), []string{`lan "The Office": a name is lower-case letters, digits and hyphens`}},
+		"listeners, as a device's": {in("range: 10.20.0.0/24, router: office-router, hosts: { printer: { ip: 10.20.0.15, listen: [{ https: 443 }, { icmp: 0 }, { tcp: 80 }, { http: 80 }, { tcp: 0 }] } }"), []string{
+			"lan office: host printer: listen https isn't supported yet", "host printer: listen icmp: every device answers pings", "host printer: two listeners on port 80, both over TCP", "host printer: listen tcp port 0 out of range"}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := ReadLab(strings.NewReader(c.lab))
+			if err == nil {
+				t.Fatalf("no problem in:\n%s", c.lab)
+			}
+			for _, want := range c.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("no %q in:\n%v", want, err)
+				}
+			}
+			if got := strings.Count(err.Error(), "\n") + 1; got != len(c.want) {
+				t.Errorf("%d problems, want %d:\n%v", got, len(c.want), err)
+			}
+		})
+	}
+	// An unknown key is a typo, here too.
+	if _, err := ReadLab(strings.NewReader(in("range: 10.20.0.0/24, router: office-router, gateway: 10.20.0.1"))); err == nil || !strings.Contains(err.Error(), "gateway") {
+		t.Errorf("a key lab.yaml doesn't have: %v", err)
+	}
+	// tofu/'s own problems come with the device's name.
+	_, err := Load(project(t, map[string]string{TFVarsFile: `devices = {
+  server = { tags = ["tag:prod"], routes = ["10.20.0.5/24", "10.30.0.0/16", "10.30.0.0/16", "all"] }
+  db     = { tags = ["tag:db"] }
+}
+`}))
+	for _, want := range []string{"tofu/tailnet.auto.tfvars: device server: route 10.20.0.5/24 isn't the first address of its range; write 10.20.0.0/24", "route 10.30.0.0/16 twice", `route "all" isn't an address range`} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("no %q in: %v", want, err)
+		}
+	}
+}
+
+// Rewriting the values keeps the routes, and a device may have only those.
+func TestSetDevicesKeepsRoutes(t *testing.T) {
+	src := []byte(`devices = {
+  office-router = { tags = ["tag:router"], routes = ["10.20.0.0/24", "0.0.0.0/0"] }
+  relay         = { routes = ["2001:db8:20::/64"] }
+  server        = { tags = ["tag:prod"] }
+}
+`)
+	before, err := ReadTFVars(src, "tailnet.auto.tfvars")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := SetDevices(src, "tailnet.auto.tfvars", before.Devices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := ReadTFVars(out, "tailnet.auto.tfvars")
+	if err != nil || fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Errorf("read back as %v, %v; want %v\n%s", after, err, before, out)
+	}
+	if n := strings.Count(string(out), "routes"); n != 2 {
+		t.Errorf("%d devices have routes, want 2:\n%s", n, out)
+	}
+}

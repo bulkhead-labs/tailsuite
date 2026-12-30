@@ -1,0 +1,12 @@
+// Synthetic: an office and a depot, each behind a subnet router.
+{
+  "groups": { "group:office": ["alice@example.com"] },
+  "tagOwners": { "tag:router": ["autogroup:admin"], "tag:prod": ["autogroup:admin"] },
+  "hosts": { "print-server": "10.20.0.15" },
+  "autoApprovers": { "routes": { "10.0.0.0/8": ["tag:router"] } },
+  "grants": [
+    // The office can print
+    { "src": ["group:office"], "dst": ["10.20.0.0/24"], "ip": ["tcp:9100"] },
+    { "src": ["group:office"], "dst": ["tag:prod"], "ip": ["tcp:443"] },
+  ],
+}

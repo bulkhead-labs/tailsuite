@@ -120,6 +120,10 @@ func (s *Sandbox) attach(ctx context.Context) error {
 	for _, n := range networks.Items {
 		name := n.Labels[sandbox.LabelName]
 		s.networks[name] = sandbox.Network{Name: name, ID: n.ID}
+		// Only a run with a LAN has such a network (networkCreateOptions).
+		if n.Driver == lanDriver {
+			s.lans = true
+		}
 	}
 	containers, err := s.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: filter})
 	if err != nil {

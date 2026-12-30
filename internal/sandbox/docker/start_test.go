@@ -58,3 +58,51 @@ func TestARunWithoutALANIsAsBefore(t *testing.T) {
 		}
 	}
 }
+
+// A later command knows by its networks' driver that a run has a LAN. What it
+// adds is then as the first one would have made it: the host isn't on a network,
+// and no node answers for another's address.
+func TestAttachToARunWithALAN(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, driver    string
+		endpointSysctls bool
+		network, arp    string // in what's asked for
+	}{
+		{"no LAN", "bridge", true, `"Driver":"bridge"`, ""},
+		{"a LAN, before Docker 27", "macvlan", false, `"Driver":"macvlan"`, `"net.ipv4.conf.eth1.proxy_arp":"0"`},
+		{"a LAN", "macvlan", true, `"Driver":"macvlan"`, `"DriverOpts":{"com.docker.network.endpoint.sysctls":"net.ipv4.conf.IFNAME.proxy_arp=0"}`},
+	} {
+		answers := map[string]string{
+			"/networks":        `[{"Id": "net-first", "Driver": "` + tc.driver + `", "Labels": {"` + sandbox.LabelName + `": "first"}}]`,
+			"/containers/json": `[{"Id": "old", "State": "running", "Labels": {"` + sandbox.LabelName + `": "printer", "` + sandbox.LabelRole + `": "machine"}}]`,
+			"/old/json":        `{"Id": "old"}`,
+		}
+		for path, body := range startAnswers {
+			answers[path] = body
+		}
+		cli, asked := engineRecords(t, answers)
+		s := &Sandbox{cli: cli, runID: "0a1b2c3d", endpointSysctls: tc.endpointSysctls, networks: map[string]sandbox.Network{}, nodes: map[string]sandbox.Node{}}
+		if err := s.attach(ctx); err != nil {
+			t.Fatal(err)
+		}
+		added, err := s.CreateNetwork(ctx, sandbox.NetworkSpec{Name: "added"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := asked(); !strings.Contains(got, tc.network) {
+			t.Errorf("%s: a network added later: %s", tc.name, got)
+		}
+		if _, err := s.StartNode(ctx, sandbox.NodeSpec{Name: "later", Image: image, Networks: []sandbox.Network{s.networks["first"], added}}); err != nil {
+			t.Fatal(err)
+		}
+		got := asked()
+		if tc.arp == "" && strings.Contains(got, "proxy_arp") || !strings.Contains(got, tc.arp) {
+			t.Errorf("%s: a node added later: %s; want %s", tc.name, got, tc.arp)
+		}
+		// Each of its interfaces: the first comes with the container, the next after.
+		if n := strings.Count(got, "IFNAME"); tc.arp != "" && tc.endpointSysctls && n != 2 {
+			t.Errorf("%s: %d of its 2 endpoints: %s", tc.name, n, got)
+		}
+	}
+}

@@ -40,7 +40,11 @@ func WriteText(w io.Writer, r *Run) error {
 			fmt.Fprintf(&b, "  %-7s %s (%s)\n", "skipped", OneLine(t.Name), OneLine(t.Skipped))
 			continue
 		}
-		fmt.Fprintf(&b, "  %-7s %s\n", t.Result, OneLine(t.Name))
+		where := t.refusedWhere()
+		if where != "" {
+			where = " (" + where + ")"
+		}
+		fmt.Fprintf(&b, "  %-7s %s%s\n", t.Result, OneLine(t.Name), where)
 		if t.Result == Fail {
 			fmt.Fprintf(&b, "          %s\n", OneLine(t.Reason))
 		}
@@ -154,9 +158,13 @@ func writeMatrix(b *strings.Builder, m *Matrix) {
 				}
 				from = append(from, c.From)
 				if state == CellClosed && c.Control != nil {
-					control = " (control: " + OneLine(c.Control.From) + ")"
-					if c.Control.From == c.To {
+					switch {
+					case c.Control.SSHServer != "": // it answered nobody
+						control = " (control: " + OneLine(c.To) + "'s own client says its SSH server is " + c.Control.SSHServer + ")"
+					case c.Control.From == c.To:
 						control = " (control: " + OneLine(c.To) + " itself)"
+					default:
+						control = " (control: " + OneLine(c.Control.From) + ")"
 					}
 				}
 			}

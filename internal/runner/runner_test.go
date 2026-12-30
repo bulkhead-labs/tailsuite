@@ -121,7 +121,7 @@ func TestJudge(t *testing.T) {
 		t.Errorf("a ping that got through: %q", reason)
 	}
 	if got, _, cause := judge(suite.Check, []HalfResult{half("tcp", U)}); got != Refused || cause != "needs-ssh" {
-		t.Errorf("a check, without an SSH probe yet: %s %q", got, cause)
+		t.Errorf("an expected check: %s %q", got, cause)
 	}
 }
 
@@ -140,13 +140,14 @@ func TestPairAndHalfCauses(t *testing.T) {
 	if pr := r.pair(t.Context(), pt, unclear); pr.Cause != "unclear-name" || pr.Result != Refused {
 		t.Errorf("a pair with an unclear name: %+v", pr)
 	}
-	// An SSH check the judge refuses is needs-ssh, and its half waits on #59.
-	pt.Expect = suite.Check
+	// A test that expects an SSH check is needs-ssh, waits on #170, and sends
+	// nothing.
+	pt.Expect, pt.SSH = suite.Check, "root"
 	pp.Needs = suite.Needs{}
 	pp.Probe = "ssh"
 	pr := r.pair(t.Context(), pt, pp)
-	if pr.Cause != "needs-ssh" || pr.Result != Refused || len(pr.Halves) != 1 || pr.Halves[0].Cause != "no-probe" || pr.Halves[0].Issue != 59 {
-		t.Errorf("ssh pair: %+v", pr)
+	if pr.Cause != "needs-ssh" || pr.Result != Refused || len(pr.Halves) != 0 || !strings.Contains(pr.Reason, "#170") {
+		t.Errorf("an expected check: %+v", pr)
 	}
 	// A protocol tailsuite has no probe for is no-probe, and waits on no
 	// issue.
@@ -571,5 +572,28 @@ func TestJSONCompatibility(t *testing.T) {
 	back.Matrix = nil
 	if without, _ := json.Marshal(back); string(without) != string(b) {
 		t.Errorf("a matrix changes the rest of the JSON:\n%s\n%s", without, b)
+	}
+	// Nor does a run with no login have any key of one, and one with logins
+	// reads back as it was (#221).
+	for _, key := range []string{`"ssh"`, `"stoppedAt"`, `"sshServer"`} {
+		if strings.Contains(string(with), key) {
+			t.Errorf("a run with no login has %s", key)
+		}
+	}
+	s := sshScript()
+	s.open = nil
+	ssh := execute(t, s.config(), loginTest("phone>server root", suite.Deny))
+	with, err = json.Marshal(ssh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"port":22,"ssh":"root"`, `"stoppedAt":"network"`, `"control":{"from":"server","alive":true,"sshServer":"on"}`} {
+		if !strings.Contains(string(with), want) {
+			t.Errorf("no %s in %s", want, with)
+		}
+	}
+	back = Run{}
+	if err := json.Unmarshal(with, &back); err != nil || Compare(ssh, &back) != nil || back.Tests[0].Pairs[0].stoppedAt() != "network" {
+		t.Errorf("a login read back: %v %+v", err, back.Tests)
 	}
 }

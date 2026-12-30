@@ -268,6 +268,56 @@ func TestSSHTestNeedsAServer(t *testing.T) {
 	}
 }
 
+// testdata/logins is the project that the runner's lab tests run. Everything in it
+// can be tried once headscale's ssh row is native, but for the login that asks for
+// a check, and until then each path to an SSH server is REFUSED.
+func TestTheLoginsProjectLoads(t *testing.T) {
+	p, err := project.Load("testdata/logins")
+	if err != nil {
+		t.Fatal(err)
+	}
+	low, err := headscale.Lower(p.Tailnet)
+	// headscale's copy keeps every rule: only the policy's own tests are left out.
+	if err != nil || low.Refused() || len(low.Changes) != 1 || low.Changes[0].Pointer != "/sshTests" {
+		t.Fatalf("%v %v %+v", err, low.Err(), low.Changes)
+	}
+	tests, err := ReadDir(p.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests = append(tests, PolicyTests(p.Tailnet.Policy)...)
+	caps := headscale.New(headscale.Config{}).Capabilities()
+	refused := slices.Clone(caps)
+	for i := range refused {
+		if refused[i].Capability == engine.SSH {
+			refused[i].Support = engine.Refused
+		}
+	}
+	able, err := Build(p, tests, withSSH(caps), low)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unable, err := Build(p, tests, refused, low)
+	if err != nil || len(able) != 15 {
+		t.Fatalf("%d tests, %v", len(able), err)
+	}
+	for i, pt := range able {
+		if len(pt.Pairs) != 1 || pt.Unknown != "" || pt.Pairs[0].Probe != "ssh" {
+			t.Errorf("%s: %+v", pt.Name, pt)
+			continue
+		}
+		if got := len(pt.Pairs[0].Needs.Refused) > 0; got != (pt.SSH == "ops") {
+			t.Errorf("%s: refused %v: %q", pt.Name, got, pt.Pairs[0].Needs.Refused)
+		}
+		if len(unable[i].Pairs[0].Needs.Refused) == 0 {
+			t.Errorf("%s can be tried on an engine with no SSH", pt.Name)
+		}
+	}
+	if got, want := strings.Join(Accounts(p.Tailnet.Policy, able), " "), "admin alice deploy ops root"; got != want {
+		t.Errorf("accounts %q, want %q", got, want)
+	}
+}
+
 // The accounts are every plain login that a rule or a test names, once each.
 func TestAccountsARunNeeds(t *testing.T) {
 	f, err := policy.Parse([]byte(`{

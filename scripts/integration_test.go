@@ -190,7 +190,7 @@ func workflowParts(t *testing.T, root string) (parts, problems []string) {
 	for _, step := range job.Steps {
 		if step.Run == "" {
 			uses = append(uses, step.Uses)
-			// INPUT_REF would be the checkout's `ref`.
+			// This test doesn't know what a variable does to an action.
 			if len(step.Env) > 0 {
 				problems = append(problems, fmt.Sprintf("journey.yml: the integration job gives %s the env %q, want none", step.Uses, step.Env))
 			}
@@ -493,7 +493,7 @@ func TestALeftOutTestIsReported(t *testing.T) {
 		{"another action", workflow, nix, "      - uses: actions/setup-go@v6\n" + nix, []string{"the integration job uses"}},
 		{"another version of an action", workflow, nix + "@13d8dd58da0234aa297dedd986986ccb8e7f3e24", nix + "@v31", []string{"the integration job uses"}},
 		{"a checkout of other code", workflow, checkout, checkout + "\n          ref: main", []string{"field ref not found"}},
-		{"a checkout of other code, by its env", workflow, checkout, checkout + "\n        env:\n          INPUT_REF: main", []string{"want none"}},
+		{"a variable for an action", workflow, checkout, checkout + "\n        env:\n          NODE_OPTIONS: --require=./other.js", []string{"want none"}},
 		{"another condition on the job", workflow, "name: Integration (${{ matrix.part }})\n    if: github.event_name", "name: Integration\n    if: matrix.part != 'rest' && github.event_name",
 			[]string{"the integration job's if is"}},
 		{"a job that may fail", workflow, matrix, matrix + "\n    continue-on-error: true", []string{"field continue-on-error not found"}},

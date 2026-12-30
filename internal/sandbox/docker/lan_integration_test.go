@@ -270,7 +270,8 @@ func withoutLo(settings string) string {
 // machine still answers for it, over ping too, which carries no name. Once a node
 // is gone, nobody answers in its place: for a machine, for a router, on the lab's
 // own network, and for an address that nobody ever had. No message here gives an
-// address, since they're this computer's.
+// address, since they're this computer's: not one of a command that failed, nor a
+// MAC address, which Docker can make from the IP address.
 func TestALANWithThisComputersAddress(t *testing.T) {
 	ctx := context.Background()
 	sb := newSandbox(t)
@@ -303,7 +304,7 @@ func TestALANWithThisComputersAddress(t *testing.T) {
 	}
 	tailnet, err := sb.CreateNetwork(ctx, sandbox.NetworkSpec{Name: "tailnet"})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("creating the lab's own network failed")
 	}
 	start := func(name string, role sandbox.Role, at netip.Addr, networks ...sandbox.Network) sandbox.Node {
 		spec := sandbox.NodeSpec{Name: name, Role: role, Image: tailscaleImage, Networks: networks, Forward: role == "", Entrypoint: []string{"sleep", "infinity"}}
@@ -316,46 +317,69 @@ func TestALANWithThisComputersAddress(t *testing.T) {
 		}
 		return n
 	}
+	var printerMAC string
 	routerIP, nobody := other(), other()
 	printer := start("printer", sandbox.RoleMachine, its, lan)
 	camera := start("camera", sandbox.RoleMachine, other(), lan)
 	router := start("office-router", "", routerIP, tailnet, lan)
 	laptop := start("laptop", "", netip.Addr{}, tailnet)
-	mac := func(n sandbox.Node) string { return shell(t, sb, n, "cat /sys/class/net/eth0/address") }
-	// asks pings an address, and gives the answers and who said to have it.
+	run := func(what string, n sandbox.Node, script string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if code, err := sb.Exec(ctx, n, sandbox.ExecSpec{Cmd: []string{"sh", "-c", script}, Stdout: &out, Stderr: &out}); err != nil || code != 0 {
+			t.Fatalf("%s: %s failed (exit %d)", n.Name, what, code)
+		}
+		return strings.TrimSpace(out.String())
+	}
+	mac := func(n sandbox.Node) string {
+		return run("reading its MAC address", n, "cat /sys/class/net/eth0/address")
+	}
+	// asks pings an address, and gives how many answers came, and whether it's
+	// printer who said to have it.
 	asks := func(from sandbox.Node, to netip.Addr) string {
-		return shell(t, sb, from, "ping -c 2 -W 1 "+to.String()+" | sed -n 's/.*transmitted, \\([0-9]*\\) .*received.*/\\1/p'; ip neigh show "+to.String()+" | sed -n 's/.*lladdr \\([^ ]*\\).*/\\1/p'")
+		out := run("a ping", from, "ping -c 2 -W 1 "+to.String()+" | sed -n 's/.*transmitted, \\([0-9]*\\) .*received.*/\\1/p'; ip neigh show "+to.String()+" | sed -n 's/.*lladdr \\([^ ]*\\).*/\\1/p'")
+		answers, who, known := strings.Cut(out, "\n")
+		switch _, err := strconv.Atoi(answers); {
+		case err != nil:
+			return "nobody knows how many"
+		case !known:
+			return answers
+		case who == printerMAC:
+			return answers + ", from printer"
+		default:
+			return answers + ", from another node"
+		}
 	}
 	want := func(what, got, want string) {
 		t.Helper()
 		if got != want {
-			t.Errorf("%s: %q answers; want %q", what, got, want)
+			t.Errorf("%s: answers: %s; want %s", what, got, want)
 		}
 	}
 	stop := func(n sandbox.Node) {
 		now := 0
 		if _, err := sb.cli.ContainerStop(ctx, n.ID, client.ContainerStopOptions{Timeout: &now}); err != nil {
-			t.Fatal(err)
+			t.Fatalf("stopping %s failed", n.Name)
 		}
 	}
 
-	want("office-router asks printer", asks(router, its), "2\n"+mac(printer))
+	printerMAC = mac(printer)
+	want("office-router asks printer", asks(router, its), "2, from printer")
 	want("office-router asks an address nobody has", asks(router, nobody), "0")
 	want("camera asks an address nobody has", asks(camera, nobody), "0")
 
 	stop(printer)
 	// It still has the stopped one's entry, so what it sends goes to nobody.
-	if got := asks(router, its); !strings.HasPrefix(got, "0") {
-		t.Errorf("office-router asks printer, just stopped: %q answers", got)
-	}
-	shell(t, sb, router, "ip neigh flush all")
+	want("office-router asks printer, just stopped", asks(router, its), "0, from printer")
+	run("forgetting who has which address", router, "ip neigh flush all")
 	want("office-router asks printer, stopped", asks(router, its), "0")
 	want("camera asks printer, stopped", asks(camera, its), "0")
 	if _, err := sb.cli.ContainerStart(ctx, printer.ID, client.ContainerStartOptions{}); err != nil {
-		t.Fatal(err)
+		t.Fatal("starting printer again failed")
 	}
-	want("office-router asks printer, started again", asks(router, its), "2\n"+mac(printer))
-	want("camera asks printer, started again", asks(camera, its), "2\n"+mac(printer))
+	printerMAC = mac(printer) // another one, on some versions
+	want("office-router asks printer, started again", asks(router, its), "2, from printer")
+	want("camera asks printer, started again", asks(camera, its), "2, from printer")
 
 	stop(router)
 	want("camera asks office-router, stopped", asks(camera, routerIP), "0")

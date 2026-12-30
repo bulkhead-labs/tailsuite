@@ -1065,10 +1065,11 @@ the policy says. The rules' text never makes a PASS or a FAIL. It only takes one
   demand one of a login that was tried, that's UNKNOWN, and nobody opens its link.
 - **Reaching port 22 is a result of its own.** A test of that port without `ssh:`, the
   matrix, the baseline checks and the diff ask only whether the server answers.
-- **Causes of its own:** `no-ssh-server` (the device has no `ssh: true`), `no-account`,
-  `check-demanded`, `ssh-may-accept` (the server refused a login that its own policy may
-  allow), `ssh-unreadable` and `ssh-rules-differ` (the server let in a login that no
-  `ssh` rule lets in as it's written, or refused one that a rule does).
+- **Causes of its own:** `no-ssh-server` (the device has no `ssh: true`, or it's a
+  machine behind a router, which can't have it), `no-account`, `check-demanded`,
+  `ssh-may-accept` (the server refused a login that its own policy may allow),
+  `ssh-unreadable` and `ssh-rules-differ` (the server let in a login that no `ssh`
+  rule lets in as it's written, or refused one that a rule does).
 
 In the JSON, the test has `ssh`, its login. A half that the server refused:
 
@@ -1092,7 +1093,9 @@ LAN: **every path to a machine behind a router is REFUSED on both engines**
 - **Rules, tests and the page name such a machine** by its name, its address, a
   range or a host. It's only ever a destination. A test whose `to` is `*` or a range
   has a path to each machine in it, and is otherwise what it was without the LAN:
-  only a test that names one machine needs it to listen on the port. On the map
+  only a test that names one machine needs it to listen on the port. A machine runs
+  no Tailscale SSH server, so a test of a login needs a device
+  ([0067](decisions/0067-ssh-logins.md#servers-and-accounts-in-the-lab)). On the map
   it's a dashed box that says which LAN it's on.
 - **The matrix, the headline, the baseline checks and the diff are about devices
   alone.** For a project with a LAN, `up`, `test` and `diff` warn of it, and their

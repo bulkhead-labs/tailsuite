@@ -122,9 +122,9 @@ The design rounds on #93, against the synthetic startup template:
   `route-not-enabled`.
 
   **Amended by [0067](0067-ssh-logins.md):** or `no-ssh-server`, for a
-  login on a device without one. A half has five more causes: `no-account`,
-  `check-demanded`, `ssh-may-accept`, `ssh-unreadable` and `ssh-rules-differ`. SSH has
-  a probe, so none is `no-probe` with 59.
+  login on a device without one, or on a machine behind a router. A half has five
+  more causes: `no-account`, `check-demanded`, `ssh-may-accept`, `ssh-unreadable` and
+  `ssh-rules-differ`. SSH has a probe, so none is `no-probe` with 59.
 
 - **The page's words have one home**: `internal/ui/assets/words.mjs`
   holds the outcomes, the capability names (the only copy), the rule

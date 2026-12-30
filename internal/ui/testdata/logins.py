@@ -82,7 +82,7 @@ WHY = {
         "Do what it says about the name, then run the tests again."),
     "No Tailscale SSH server there in this lab": (
         "kiosk runs no Tailscale SSH server in the lab, so nobody can log in there; add ssh: true under devices.kiosk in lab.yaml.",
-        "Do what it says, then " + NEW_LAB),
+        "Do what it says. If that changes lab.yaml, " + NEW_LAB),
 }
 # Every cause that can stop a login which the lab tried or would have tried. The
 # words fit an SSH server: no listener of lab.yaml's, and never a TCP probe.

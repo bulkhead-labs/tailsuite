@@ -704,7 +704,7 @@ func (r *runner) half(ctx context.Context, pt suite.Test, pp suite.PlannedPair, 
 		return h
 	}
 	if h.Probe == agent.ProtoSSH && !r.nodes[pp.To].SSH {
-		h.Probe, h.Saw, h.Reason, h.Cause = "", sawUnknown, noSSHServer(pp.To), suite.CauseNoSSHServer
+		h.Probe, h.Saw, h.Reason, h.Cause = "", sawUnknown, noSSHServer(pp), suite.CauseNoSSHServer
 		return h
 	}
 	res, err := r.probe(ctx, pp.From, pp.To, port, h.Probe)

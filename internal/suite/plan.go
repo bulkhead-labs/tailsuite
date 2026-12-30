@@ -176,8 +176,8 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 				pt.Test = t
 			}
 			for _, pair := range pairs {
-				probe, noListener, err := probeFor(p.Lab, t, pair.To)
 				through, noRoute := r.through(pair.To)
+				probe, noListener, err := probeFor(p.Lab, t, pair.To, through)
 				if !pair.Sure {
 					// It's never probed, so it needs no listener.
 					n := pl.Needs(t, pair.Pair)
@@ -186,7 +186,10 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 					continue
 				}
 				if err != nil && through != nil && !byItself {
-					noListener, err = t.Protocols, nil // UNKNOWN on any engine that gets there
+					err = nil // UNKNOWN on any engine that gets there
+					if t.SSH == "" {
+						noListener = t.Protocols
+					}
 				}
 				if err != nil {
 					if pt.Cause = "no-listener"; t.SSH != "" {
@@ -228,6 +231,12 @@ func needsPort(t Test) bool {
 // CauseNoSSHServer: a login on a device that runs no SSH server, or on a machine
 // behind a router, which can't run Tailscale's, as a cause code.
 const CauseNoSSHServer = "no-ssh-server"
+
+// NoServerBehind is why there's no login to test on a machine behind a router.
+// No line in lab.yaml can give it one.
+func NoServerBehind(machine string, by Through) string {
+	return fmt.Sprintf("%s is behind %s and runs no Tailscale, so it has no Tailscale SSH server to log in to", machine, by.Router)
+}
 
 // listenersOn are what lab.yaml says listens on a port of a device, its SSH
 // server included, or of a machine behind one: at most one on each transport.
@@ -289,10 +298,14 @@ func settle(lab project.Lab, port int, pairs []Joined) (string, error) {
 //
 // A login needs the device's SSH server, and never any other listener. Without
 // a login, port 22 of such a device is probed as ssh too: only that server can
-// answer there, and it says who it is before anyone logs in.
-func probeFor(lab project.Lab, t Test, device string) (probe string, noListener []string, err error) {
+// answer there, and it says who it is before anyone logs in. A machine behind a
+// router, which through is for, has no such server and no probe for a login.
+func probeFor(lab project.Lab, t Test, device string, through *Through) (probe string, noListener []string, err error) {
 	found := listenersOn(lab, device, t.Port)
 	if t.SSH != "" {
+		if through != nil {
+			return "", nil, errors.New(NoServerBehind(device, *through) + "; name a device, or test who reaches its port 22, with no login")
+		}
 		if !slices.ContainsFunc(found, func(l project.Listen) bool { return l.Proto == "ssh" }) {
 			return "ssh", nil, fmt.Errorf("%s runs no Tailscale SSH server in the lab, so nobody can log in there; add `ssh: true` under devices.%s in lab.yaml", device, device)
 		}

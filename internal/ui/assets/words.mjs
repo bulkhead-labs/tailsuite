@@ -513,10 +513,19 @@ export const CAUSE = {
   "no-ssh-server": {
     title: () => "No Tailscale SSH server there in this lab",
     // For a whole test, only the reason knows which of its devices has none.
-    text: (row) => (row.half
-      ? `${row.to} runs no Tailscale SSH server in this lab, so nobody can log in there, whatever the policy says.`
-      : `${stop(row.detail).replaceAll("`", "")}.`),
-    prove: (row) => `${row.half ? `Check that lab.yaml has ssh: true under devices.${row.to}` : "Do what it says"}, then ${NEW_LAB}`,
+    text: (row) => {
+      if (!row.half) return `${stop(row.detail).replaceAll("`", "")}.`;
+      const by = row.pair && row.pair.through;
+      return by
+        ? `${row.to} is behind ${by.router} and runs no Tailscale, so it has no Tailscale SSH server to log in to, whatever the policy says.`
+        : `${row.to} runs no Tailscale SSH server in this lab, so nobody can log in there, whatever the policy says.`;
+    },
+    prove: (row) => {
+      if (!row.half) return `Do what it says. If that changes lab.yaml, ${NEW_LAB}`;
+      return row.pair && row.pair.through
+        ? "Test a login to a device, or who reaches port 22 there, with no login."
+        : `Check that lab.yaml has ssh: true under devices.${row.to}, then ${NEW_LAB}`;
+    },
   },
   "no-account": {
     title: (row) => `${row.to} has no account ${row.test.ssh} in this lab`,

@@ -106,7 +106,7 @@ func (r *runner) login(ctx context.Context, pp suite.PlannedPair, user string) H
 		return h
 	}
 	if !r.nodes[pp.To].SSH {
-		return unknown(suite.CauseNoSSHServer, noSSHServer(pp.To))
+		return unknown(suite.CauseNoSSHServer, noSSHServer(pp))
 	}
 	switch a, asked := r.accounts[pp.To][user]; {
 	case !asked:
@@ -226,8 +226,11 @@ func (r *runner) sshControl(ctx context.Context, to string, c *Control, try func
 	}
 }
 
-func noSSHServer(device string) string {
-	return device + " runs no Tailscale SSH server in this lab"
+func noSSHServer(pp suite.PlannedPair) string {
+	if pp.Through != nil {
+		return suite.NoServerBehind(pp.To, *pp.Through)
+	}
+	return pp.To + " runs no Tailscale SSH server in this lab"
 }
 
 // judgeLogin turns what came of a login into its pair's result, and the cause.

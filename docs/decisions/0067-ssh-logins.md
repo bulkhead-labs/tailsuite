@@ -19,7 +19,9 @@ dependency; [0025](0025-headscale-engine.md): a server's flags and the longer wa
 [0051](0051-the-diff.md) and [0053](0053-the-baseline-pack.md): port 22 of a server
 is one more path; [0061](0061-a-silent-node-never-holds-a-run.md): two more questions
 to a node; [0063](0063-unreadable-is-never-nobody.md) and
-[0065](0065-ssh-rules-change-only-logins.md): the spelling test covers logins.
+[0065](0065-ssh-rules-change-only-logins.md): the spelling test covers logins;
+[0066](0066-tofus-list-says-which-routes-are-on.md): a login to a machine behind a
+router.
 
 ## Context
 
@@ -178,6 +180,12 @@ that's sent no SSH policy keeps its last one (*read*, `tailcfg.go`).
 - **That server is the device's listener on TCP 22** (0014). A test with `ssh:`
   aimed at a device without one is an error in your own test, and UNKNOWN
   (`no-ssh-server`) for an entry in the policy's `sshTests`.
+- **A machine behind a subnet router can't have one** (0066): it runs no Tailscale. A
+  login to it is the same error, or UNKNOWN in `sshTests`, and the message says to
+  name a device. When `*` or a range takes the machine in, the path stays and is
+  REFUSED. On an engine that builds LANs it will be UNKNOWN, `no-ssh-server`, since a
+  deny there would only be the missing server's doing. The router itself is a device,
+  and can be a server like any other.
 - **The lab makes the accounts**, before the first login: every plain name in the
   policy's `ssh` rules and `sshTests`, and in the run's tests. `root` is there
   already. When no login will be tried, it makes none.
@@ -224,8 +232,9 @@ On headscale that's a rule that:
 - is left out of headscale's copy (0065).
 
 A login needs the network rules as well, so what refuses a test of port 22 between two
-devices refuses their logins too. So is every test with `expect: check` REFUSED, until
-#170.
+devices refuses their logins too, and what refuses the path to a machine behind a
+router (0066) refuses a login there. So is every test with `expect: check` REFUSED,
+until #170.
 
 **On the Tailscale engine every login is REFUSED, and so is every path to port 22 of
 a device with `ssh: true`** (#222). Its lab runs no server, so nothing of `lab.yaml`

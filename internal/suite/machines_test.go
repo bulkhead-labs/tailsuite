@@ -846,6 +846,135 @@ func TestAMachinesListenerIsAskedForByNameAlone(t *testing.T) {
 	}
 }
 
+// A machine behind a router runs no Tailscale, so there's no login on it to test.
+// A test that names one says so, and not to give it ssh: true. "*" and a range
+// keep its path, REFUSED or for the run to call UNKNOWN: a deny there would be the
+// missing server's doing.
+func TestNobodyLogsInToAMachine(t *testing.T) {
+	const says = "printer is behind office-router and runs no Tailscale, so it has no Tailscale SSH server to log in to; name a device, or test who reaches its port 22, with no login"
+	p := withPolicy(t, office(t), `{
+		"tagOwners": {"tag:router": [], "tag:prod": []},
+		"hosts": {"print-server": "10.20.0.15"},
+		"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}],
+		"ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"]}],
+	}`)
+	var all []string
+	for _, d := range p.Tailnet.Devices {
+		all = append(all, d.Name)
+	}
+	runsSSH(p, all...)
+	for name, e := range both(t, p) {
+		for _, caps := range []engine.Capabilities{withoutSSH(e.caps), withSSH(e.caps), building(withSSH(e.caps))} {
+			built := caps.Support(engine.SubnetRoutes) != engine.Refused
+			for _, expect := range []string{Allow, Deny, Check} {
+				tst := Test{Name: "x", From: "laptop", Port: 22, SSH: "root", Expect: expect, Source: SourceTests, Protocols: []string{"tcp"}}
+				for _, to := range []string{"printer", "10.20.0.15", "print-server"} { // it listens on TCP 22
+					tst.To, tst.Source = to, SourceTests
+					if _, err := Build(p, []Test{tst}, caps, e.low); err == nil || !strings.Contains(err.Error(), says) {
+						t.Errorf("%s: %s to %s: %v", name, expect, to, err)
+					}
+					tst.Source = SourcePolicy
+					planned, err := Build(p, []Test{tst}, caps, e.low)
+					if err != nil || planned[0].Cause != CauseNoSSHServer || planned[0].Unknown != says || len(planned[0].Pairs) != 0 {
+						t.Errorf("%s: the policy's %s to %s: %+v, %v", name, expect, to, planned, err)
+					}
+				}
+				tst.Source = SourceTests
+				for to, want := range map[string][2]int{"*": {4, 3}, "10.0.0.0/8": {0, 3}, "10.20.0.0/24": {0, 2}} {
+					tst.To = to
+					planned, err := Build(p, []Test{tst}, caps, e.low)
+					if err != nil {
+						t.Errorf("%s: %s to %s: %v", name, expect, to, err)
+						continue
+					}
+					devices, machines := 0, 0
+					for _, pp := range planned[0].Pairs {
+						if pp.Through == nil {
+							devices++
+							continue
+						}
+						machines++
+						if pp.Probe != "" || pp.ProbeFor("tcp") != "" || len(pp.NoListener) > 0 {
+							t.Errorf("%s: %s to %s would be probed: %+v", name, expect, to, pp)
+						}
+						if !built && !slices.Contains(refusedFor(pp.Needs), engine.SubnetRoutes) || built && expect != Check && len(pp.Needs.Refused) > 0 {
+							t.Errorf("%s: %s to %s: %q", name, expect, to, pp.Needs.Refused)
+						}
+						if len(pp.Needs.SSHRules) > 0 {
+							t.Errorf("%s: an ssh rule lets somebody in to %s: %q", name, pp.To, pp.Needs.SSHRules)
+						}
+					}
+					if got := [2]int{devices, machines}; got != want {
+						t.Errorf("%s: %s to %s has %d devices and %d machines, want %d", name, expect, to, devices, machines, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// A router can be an SSH server too: its own port 22 is a path between devices,
+// whatever is behind it.
+func TestARouterThatRunsSSH(t *testing.T) {
+	p := withPolicy(t, office(t), `{
+		"tagOwners": {"tag:router": []},
+		"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}],
+		"ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:router"], "users": ["root"]}],
+	}`)
+	runsSSH(p, "office-router")
+	e := both(t, p)[headscale.Name]
+	tests := []Test{
+		{Name: "login", From: "laptop", To: "office-router", Port: 22, SSH: "root", Expect: Allow, Source: SourceTests, Protocols: []string{"tcp"}},
+		{Name: "port", From: "guest", To: "office-router", Port: 22, Expect: Allow, Source: SourceTests},
+		{Name: "both", From: "laptop", To: "*", Port: 22, Expect: Allow, Source: SourceTests, Protocols: []string{"tcp"}},
+	}
+	for _, d := range []string{"guest", "server", "depot-router"} {
+		listen(p, d, project.Listen{Proto: "tcp", Port: 22})
+	}
+	planned, err := Build(p, tests, withSSH(e.caps), e.low)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pt := range planned {
+		for _, pp := range pt.Pairs {
+			if refused := len(pp.Needs.Refused) > 0; refused != (pp.Through != nil) || pp.To == "office-router" && pp.Probe != "ssh" {
+				t.Errorf("%s: %+v", pt.Name, pp)
+			}
+		}
+	}
+	if got := planned[0].Pairs[0].Needs.SSHRules; !slices.Equal(got, []string{"/ssh/0"}) {
+		t.Errorf("the login's rules are %q", got)
+	}
+	from := map[string]bool{}
+	for _, c := range BuildMatrix(p, withSSH(e.caps), e.low, Options{}).Cells {
+		if c.To == "office-router" && c.Port == 22 && c.Probe == "ssh" && len(c.Needs.Refused) == 0 {
+			from[c.From] = true
+		}
+		if _, ok := p.Lab.Devices[c.To]; !ok {
+			t.Errorf("the matrix has the machine %s", c.To)
+		}
+	}
+	if len(from) != len(p.Lab.Devices)-1 {
+		t.Errorf("the matrix has office-router's port 22 from %v", from)
+	}
+	pack, err := BaselineTests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range BuildBaseline(p, withSSH(e.caps), e.low, nil, pack).Paths {
+		if c.To == "office-router" && c.Port == 22 {
+			found = true
+			if c.StandIn || c.Probe != "ssh" {
+				t.Errorf("the baseline's path to the router: %+v", c)
+			}
+		}
+	}
+	if !found {
+		t.Error("the baseline has no path to the router's port 22")
+	}
+}
+
 // A machine and one of the policy's hosts with the same name and another
 // address: a suite's test of that name could mean either. In the policy's own
 // words it's the host, and only a host that's nothing in the lab leaves such a

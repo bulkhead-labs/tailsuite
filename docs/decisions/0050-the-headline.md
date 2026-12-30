@@ -155,7 +155,8 @@ every device too, for the tests and the matrix. This reading of allow-all is as
 it was: it looks for `*` and `autogroup:danger-all` only.
 
 **Amended by [0063](0063-unreadable-is-never-nobody.md):** it still claims allow-all for
-those two only. Text that could be one of them, such as `" *"`, is `unclear`.
+those two only. Text that could be one of them, such as `" *"`, is `unclear`, and
+so is a rule that takes the ports of such text to open every port.
 
 \* A refused run has no results, so nobody sees this line yet. The code still
 needs a safe answer.

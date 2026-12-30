@@ -136,7 +136,8 @@ The finding says what the file allows, and what nobody has shown:
 
 **Amended by [0063](0063-unreadable-is-never-nobody.md):** an attribute that isn't
 `funnel` and could be read as it, such as `Funnel`, makes this check UNKNOWN
-(cause `form`), not clean.
+(cause `form`), not clean. So does `funnel` for a target that's missing or in no
+form Tailscale's docs give, which was a finding.
 
 Both engines still leave that entry out of the copy they apply (0016), so
 every path from or to a device it targets is REFUSED in the other two checks.

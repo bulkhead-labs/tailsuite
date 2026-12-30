@@ -302,9 +302,10 @@ records are [0015](decisions/0015-test-file-labels-profiles.md),
 
 - **One Go test holds every part of the policy to "never nobody"**
   (`internal/spellings`, [0063](decisions/0063-unreadable-is-never-nobody.md)):
-  it misspells one value at a time and asks everything that reads a policy. Code
-  that reads a new part, or makes a capability native, fails it until that part
-  has values in the `parts_*_test.go` file for its section.
+  it misspells one value at a time, alone and beside a valid one, and asks
+  everything that reads a policy. Code that reads a new part, or makes a
+  capability native, fails it until that part has values in the
+  `parts_*_test.go` file for its section.
 
 - Labels and profiles choose what runs where; the page can run the suite, a
   profile or one test by exact name.
@@ -679,7 +680,8 @@ panel, a test's row, a failed deny, the map and "In the policy, with no test".
   rule". A `null` in a rule makes it one of these, as it makes the wildcard
   check UNKNOWN. Where the `null` stands for a source or a destination, that
   could be any device. A rule with no source, no destination or nothing it opens,
-  and an ACL with any action but `accept`, are read the same way
+  and an ACL with any action but `accept`, or with both `src` and `users` or both
+  `dst` and `ports`, are read the same way
   ([0063](decisions/0063-unreadable-is-never-nobody.md)).
 - **A rule with an empty list** of sources, destinations or ports says that it
   allows nothing, and which list is empty.
@@ -713,7 +715,8 @@ What a run says first, on `startup`
   and with even one of them no sentence says "all", or "the only open path".
 - **The third reads the policy file** (`policy.File.AllowAll`): `found`, with
   the rule or the lack of any that makes it allow-all; `unclear`, with why, also
-  for a rule that could be allow-all but for a part nobody can read
+  for a rule that could be allow-all but for a part nobody can read, in the rule
+  or in the host, group or IP set it names
   ([0063](decisions/0063-unreadable-is-never-nobody.md));
   or `not-found`, which means only that no one rule does it. A path proven
   closed turns `found` into `unclear`. Traffic never makes the claim.
@@ -883,7 +886,7 @@ Baseline checks (findings don't fail this run):
 |---|---|---|---|
 | `admin-ports` | traffic, between every two devices on each of the seven admin ports | a path is open that no test of the project expects | every path is proven closed, or is open and expected |
 | `wildcard-sources` | the file names the rules, traffic proves them | every other device got through to a device the rule leads to | no `grants` rule or ACL has `*` or `autogroup:danger-all` as a source, or one that could be read as either. One can still cover every device another way |
-| `funnel` | the policy file | a `nodeAttrs` entry allows Funnel | none does, and no attribute could be read as `funnel` |
+| `funnel` | the policy file | a `nodeAttrs` entry allows Funnel, for a target tailsuite can read | none does, and none could but for an attribute or a target it can't |
 
 - **`REFUSED` and `UNKNOWN`** mean what they do in the matrix, and win over
   `clean`. A finding wins over both.

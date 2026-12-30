@@ -34,17 +34,32 @@ Tailscale's docs give.** For the rest it says that it can't tell, and what it
 couldn't read. A part that's missing where a rule needs one is the same: only an
 empty list is nobody.
 
+**"Open", "allow-all" and a finding rest on the same text only.** What can't be
+read is no more a yes than a no. Beside a value that can be read, it neither
+hides what that one opens nor adds to it.
+
 - **The headline and the wildcard check** have a cause for it, `form`: a rule
   that could be allow-all, or could have every device as its source, but for a
   part that's missing or in no form the docs give. The forms they do give are
   listed in `internal/model/policy/everyone.go`, by the side of a rule they're
-  given for. A rule with a side that names somebody in one of those forms isn't
-  every device to every device, whatever else is in it, so its answer stays.
+  given for. A side with nothing but names in those forms, and no `*`, isn't
+  every device, so its answer stays.
+  - **What a name stands for is read too**: a host's address, a group's members
+    and an IP set's entries. A name nothing defines can't be told, nor can one
+    such as `*` that `hosts` define as well.
+  - **An ACL is allow-all by the ports of `*` alone.** Each of its destinations
+    has its own, so `*:22` beside every port of a name nobody can read is
+    `unclear`.
+  - **An ACL with both `src` and `users`**, or both `dst` and `ports`, is one of
+    these. Both engines refuse it, since nobody says which list counts.
 - **The Funnel check** says it can't tell when an attribute isn't in a form the
   docs give (lowercase, with a value after a colon), or has the word "funnel" in
-  it and isn't `funnel`.
-- **The page** lists a rule with a part missing as one it can't read, and says
-  which part.
+  it and isn't `funnel`. A finding also takes a target in a form the docs give.
+  An entry with an empty list of targets is for nobody.
+- **The page** lists a rule with a part missing, or with a list in both
+  spellings, as one it can't read, and says which part.
+- **The readiness marker**: a rule from a host for its address refuses the run
+  (0025) however the name is written, since headscale trims it.
 - **The policy's own `tests`**: a port is read only as the docs write one, and
   brackets only around an IPv6 address. A `null` for a test, or where its
   destinations belong, makes it UNKNOWN; it was left out without a word.
@@ -70,18 +85,28 @@ whole run on both engines, before a lab starts**, as an unreadable port does
 `internal/spellings` holds every part of the policy with plain values, misspells
 one value at a time, and asks everything that reads a policy what it sees now:
 both engines' lowerings with the planner, the policy's own tests, each baseline
-check, the page and the headline. No lab runs, so it's part of `go test ./...`
-on every pull request.
+check, whether a test excuses an open admin port, the page and the headline. No
+lab runs, so it's part of `go test ./...` on every pull request.
 
 - **For a path**, an odd spelling must end as "can't tell", or as a policy that
   doesn't parse. Open is as wrong as closed.
 - **For any other reader**, it must when the plain spelling shows there, and
-  another valid one doesn't.
+  another valid one doesn't. Where the plain one shows nothing, the odd one may
+  show no more.
+- **A value in a list is tried in five places**: alone; before and after a valid
+  entry for somebody else; before the plain spelling; and, where entries have
+  ports of their own, after the plain spelling on another port. What the other
+  entry opens must stay open or can't be told, and the odd one is judged as if
+  alone where the other opens nothing. An odd port or protocol leaves every path
+  "can't tell", whatever is beside it.
+- **What a name stands for** is misspelled in a rule that would be allow-all if
+  that were every device. The headline and the wildcard check must not be able
+  to tell.
 - **The odd spellings are written by hand**, with a `null` and the field left
   out. The test never asks tailsuite's own readers what's odd.
 - **Controls:** each plain spelling opens its path on every engine that supports
-  what it needs, and is refused on the others. A valid spelling for somebody else changes
-  the answer. So a reader that always says "can't tell" fails too.
+  what it needs, and is refused on the others. A valid spelling for somebody else
+  changes the answer. So a reader that always says "can't tell" fails too.
 - **Three kinds of exception, each with its reason beside it:** a spelling that
   is rightly read as the plain one (`same`), a part no path depends on (`apart`),
   and a capability no form needs (`notForms`).
@@ -109,9 +134,11 @@ SSH (#59), routes (#171) and exit nodes (#172) each change their own.
 ## Evidence
 
 - **Tailscale's docs**, checked 2026-12-29: the [policy file][1] page (last
-  validated 2026-04-08) for actions, attributes and hosts, the [selectors][2]
-  (2026-01-05) for the autogroups and the side each is given for, and the pages
-  that use `svc:` and `appc:` names. `autogroup:members`, the older name of
+  validated 2026-04-08) for actions, attributes, hosts and a group's members, the
+  [selectors][2] (2026-01-05) for the autogroups, the side each name is given for
+  and a node attribute's targets, the [IP sets][3] page (2025-10-29) for their
+  entries, and the pages that use `svc:` and `appc:` names. A first-last range is
+  given for an IP set, and not for a source or a destination. `autogroup:members`, the older name of
   `autogroup:member`, "will continue to work".
 - **headscale 0.29.6** trims a name in a rule
   ([types.go](https://github.com/juanfont/headscale/blob/v0.29.6/hscontrol/policy/v2/types.go#L1095-L1104)),
@@ -119,6 +146,11 @@ SSH (#59), routes (#171) and exit nodes (#172) each change their own.
 - **Asking every reader about every part found more than the four**: a rule with no `src`, `dst` or `ip`
   that the page showed as no rule, an ACL's `"proto": ""` that it read as TCP and
   UDP, and a `null` that the headline read as no allow-all rule.
+- **Asking about an odd value beside a valid one, and about "open" too, found
+  these**: a policy called allow-all on the word of a name nobody can read; a
+  host for `*`, a group with `*` in it and an IP set nobody can read, each "no
+  allow-all rule" and clean; an ACL with both `src` and `users` called
+  allow-all; and a Funnel finding for a target nobody can read.
 - **It fails when a mistake is put back.** Each was made in the code, run and
   undone (2026-12-29):
 
@@ -127,12 +159,16 @@ SSH (#59), routes (#171) and exit nodes (#172) each change their own.
   | #187's exact comparison of names | An odd member of a group is "nothing" to the page, the admin ports check and the paths |
   | #141, in both lowerings | Paths are "open" on every odd spelling of `tcp:22` |
   | Each of the four readings above | "nothing", or "open", from the reader it's in |
+  | The ports of `*` and of a name nobody can read, added up | The headline is "open" for an odd destination after `*:22` |
+  | What a host, a group or an IP set stands for, left unread | The headline and the wildcard check are "nothing" |
+  | A Funnel finding whatever the target | The Funnel check is "open" |
   | `ssh` made native on headscale | What `ssh` says is read there: give the part values |
   | A new field in `policy.Policy` | No part is registered for it |
   | A new row in headscale's table | No part needs it |
 
 [1]: https://tailscale.com/docs/reference/syntax/policy-file
 [2]: https://tailscale.com/docs/reference/targets-and-selectors
+[3]: https://tailscale.com/docs/features/tailnet-policy-file/ip-sets
 
 ## What the test can't catch
 
@@ -141,14 +177,16 @@ SSH (#59), routes (#171) and exit nodes (#172) each change their own.
 - A new command or page that reads the policy and isn't one of the test's
   readers.
 - Code that reads a part marked as unread in a way its one sample doesn't show.
-- A mistake that takes two odd values at once
-  ([#42](https://github.com/bulkhead-labs/tailsuite/issues/42)).
+- A mistake that takes two odd values at once, or an odd one beside several valid
+  entries ([#42](https://github.com/bulkhead-labs/tailsuite/issues/42)).
+- A field given twice in two spellings, such as `src` and `users`. The unit
+  tests have those.
 - A wrong reason under `same`, `apart` or `notForms`. Somebody has to read those.
 - Whether an engine reads a spelling as tailsuite does. Only a lab shows that.
 
 ## Given up
 
-- **A policy with an odd attribute or autogroup** gets "can't tell" from the
-  headline or a baseline check, even when it's harmless. When Tailscale documents
-  a new autogroup, the headline can't tell until it's on the list, for a rule
-  that would be allow-all without it.
+- **A policy with an odd attribute, autogroup or login**, or a group nothing
+  defines, gets "can't tell" from the headline or a baseline check, even when it's
+  harmless. When Tailscale documents a new autogroup, the headline can't tell
+  until it's on the list, for a rule that would be allow-all without it.

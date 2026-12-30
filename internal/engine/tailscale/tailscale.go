@@ -180,6 +180,8 @@ func checkPlan(plan engine.LabPlan) error {
 	pins := map[string]string{}
 	for _, d := range plan.Devices {
 		switch {
+		case d.Name == ResolverName:
+			errs = append(errs, fmt.Errorf("tailscale: a device can't be named %s, which is the lab's name server", ResolverName))
 		case seen[d.Name]:
 			errs = append(errs, fmt.Errorf("tailscale: device %s twice", d.Name))
 		case d.User == "" && len(d.Tags) == 0:
@@ -288,23 +290,8 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, lowered, agentBina
 		return err
 	}
 
-	net, err := l.sb.CreateNetwork(ctx, sandbox.NetworkSpec{Name: "tailnet", Internet: true})
-	if err != nil {
+	if err := l.startNodes(ctx, plan, agentBinary); err != nil {
 		return fmt.Errorf("tailscale: %w", err)
-	}
-	l.nodes = make([]engine.Node, len(plan.Devices))
-	for i, d := range plan.Devices {
-		n, err := l.sb.StartNode(ctx, sandbox.NodeSpec{
-			Name:       d.Name,
-			Image:      TailscaleImage,
-			Networks:   []sandbox.Network{net},
-			Entrypoint: tailscaledEntrypoint(d),
-			Files:      []sandbox.File{control.AgentFile(agentBinary)},
-		})
-		if err != nil {
-			return fmt.Errorf("tailscale: starting node %s: %w", d.Name, err)
-		}
-		l.nodes[i] = engine.Node{Name: d.Name, Sandbox: n, SSH: d.SSH}
 	}
 
 	// Join every node at once; research 0006 measured 5–14 s each.
@@ -316,6 +303,9 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, lowered, agentBina
 	wg.Wait()
 	if err := errors.Join(errs...); err != nil {
 		return err
+	}
+	if err := engine.CheckGuards(ctx, l.sb, l.nodes, nil); err != nil {
+		return fmt.Errorf("tailscale: %w", err)
 	}
 	if err := l.pinAndIdentify(ctx, plan); err != nil {
 		return err
@@ -630,6 +620,9 @@ func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, devices []eng
 		if n.Role == sandbox.RoleTailnetNode && !slices.ContainsFunc(devices, func(d engine.PlanDevice) bool { return d.Name == n.Name }) {
 			return nil, fmt.Errorf("tailscale: run %s has a node %s the plan doesn't", e.cfg.Sandbox.RunID(), n.Name)
 		}
+	}
+	if err := engine.CheckGuards(ctx, lab.sb, lab.nodes, nil); err != nil {
+		return nil, fmt.Errorf("tailscale: %w", err)
 	}
 	return lab, nil
 }

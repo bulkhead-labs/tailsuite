@@ -333,9 +333,12 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, agentBinary []byte
 		if err != nil {
 			return fmt.Errorf("headscale: starting node %s: %w", d.Name, err)
 		}
-		// Before any device joins, so that nothing ever goes past a LAN.
-		if err := engine.Guard(ctx, l.sb, n, lans); err != nil {
-			return fmt.Errorf("headscale: %w", err)
+		// Before any device joins, so that nothing ever goes past a LAN. A lab
+		// without one has no way out, and is left as it is.
+		if len(lans) > 0 {
+			if err := engine.Guard(ctx, l.sb, n, lans); err != nil {
+				return fmt.Errorf("headscale: %w", err)
+			}
 		}
 		l.nodes[i] = engine.Node{Name: d.Name, Sandbox: n, SSH: d.SSH}
 	}

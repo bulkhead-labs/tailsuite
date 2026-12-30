@@ -3,12 +3,10 @@ package headscale
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
@@ -57,16 +55,13 @@ func (l *Lab) Forwards(ctx context.Context, m engine.LANNode) error {
 	return fmt.Errorf("the lab has no node %s", m.Router)
 }
 
-// checkGuards asks each device's kernel whether the guard around the LANs is
-// whole, all at once. A lab without LANs has none.
+// checkGuards asks each device's kernel whether the guard is whole. A lab without
+// LANs has none.
 func (l *Lab) checkGuards(ctx context.Context) error {
-	errs := make([]error, len(l.nodes))
-	var wg sync.WaitGroup
-	for i, n := range l.nodes {
-		wg.Go(func() { errs[i] = engine.CheckGuard(ctx, l.sb, n.Sandbox, l.lans) })
+	if len(l.lans) == 0 {
+		return nil
 	}
-	wg.Wait()
-	if err := errors.Join(errs...); err != nil {
+	if err := engine.CheckGuards(ctx, l.sb, l.nodes, l.lans); err != nil {
 		return fmt.Errorf("headscale: %w", err)
 	}
 	return nil

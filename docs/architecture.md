@@ -191,9 +191,11 @@ since ([0030](decisions/0030-the-cli.md),
   recorded; the 0021 validate gate; tagged ephemeral keys on stdin, kernel-TUN
   nodes under the node agent with `--no-logs-no-support`, `CheckKernelTUN` on
   every node, pinned IPv4 by API, tags verified per node; policy applied
-  through OpenTofu from tailsuite's run directory; 60 s readiness wait;
-  `tailscale`-tagged integration tests skip without the test organization's
-  credentials.
+  through OpenTofu from tailsuite's run directory; 60 s readiness wait; every
+  device under a guard that lets nothing from the tailnet past the lab's LANs, and
+  a name server of the lab's own in a container beside them
+  ([0070](decisions/0070-subnet-routers-on-tailscale.md)); `tailscale`-tagged
+  integration tests skip without the test organization's credentials.
 
 - Later: NetBird.
 
@@ -1133,6 +1135,9 @@ route to.
 - **Nothing goes past the LANs.** Before a device joins, `engine.Guard` gives its kernel
   the rules for that. `CheckGuard` asks every device for them at the start and whenever a
   command attaches to the lab, and a machine's router after each blocked probe to it.
+  On the Tailscale engine, whose devices have a way out to the internet, that's every
+  lab, with a LAN or without
+  ([0070](decisions/0070-subnet-routers-on-tailscale.md)).
 - **`up`, `test` and `diff` stop before they create anything when another Docker network
   has the range**, with exit 3. They name the range, the network and the fix. A computer
   that's on that very network is no clash. One lab at a time can have a range.

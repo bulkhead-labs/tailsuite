@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -48,10 +49,18 @@ func (f *fakeSandbox) StartNode(_ context.Context, spec sandbox.NodeSpec) (sandb
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.nodeSpecs = append(f.nodeSpecs, spec)
-	if f.startNodeErr != nil {
+	if f.startNodeErr != nil && spec.Role != sandbox.RoleService {
 		return sandbox.Node{}, f.startNodeErr
 	}
-	return sandbox.Node{Name: spec.Name, ID: "id-" + spec.Name, Role: sandbox.RoleTailnetNode}, nil
+	n := sandbox.Node{Name: spec.Name, ID: "id-" + spec.Name, Role: spec.Role, Addrs: map[string]netip.Addr{}}
+	if n.Role == "" {
+		n.Role = sandbox.RoleTailnetNode
+	}
+	for _, net := range spec.Networks {
+		n.Addrs[net.Name] = netip.AddrFrom4([4]byte{172, 18, 0, byte(len(f.nodeSpecs) + 1)}) //nolint:gosec // G115: a test's lab has a few nodes
+	}
+	maps.Copy(n.Addrs, spec.Addrs)
+	return n, nil
 }
 func (f *fakeSandbox) Exec(ctx context.Context, node sandbox.Node, spec sandbox.ExecSpec) (int, error) {
 	if f.exec != nil {
@@ -238,13 +247,13 @@ func TestEmptyGrantsValidateGate(t *testing.T) {
 				if !strings.Contains(err.Error(), "stop after entrypoint capture") {
 					t.Fatalf("valid answer stopped early: %v", err)
 				}
-				if len(api.setPolicies) != 1 || len(fs.networks) != 1 || len(fs.nodeSpecs) != 1 {
+				if len(api.setPolicies) != 1 || len(fs.networks) != 1 || len(fs.nodeSpecs) != 2 || fs.nodeSpecs[0].Name != ResolverName {
 					t.Fatalf("bootstrap/network/node counts: %d/%d/%d", len(api.setPolicies), len(fs.networks), len(fs.nodeSpecs))
 				}
 				if !fs.networks[0].Internet {
 					t.Error("the Tailscale network isn't Internet-enabled for the control plane")
 				}
-				spec := fs.nodeSpecs[0]
+				spec := fs.nodeSpecs[1]
 				if !strings.Contains(strings.Join(spec.Entrypoint, " "), "tailscaled --state=mem: --tun=tailscale0 --no-logs-no-support") {
 					t.Errorf("entrypoint = %q", spec.Entrypoint)
 				}
@@ -582,7 +591,11 @@ func TestAttachRefusesMissingMarkerAndUnknownNodes(t *testing.T) {
 
 func TestAttachReadsAddressesAndStillHolds(t *testing.T) {
 	marker := uint16(41000)
+	var k kernels
 	fs := &fakeSandbox{runID: "0123abcd", exec: func(_ context.Context, node sandbox.Node, spec sandbox.ExecSpec) (int, error) {
+		if spec.Cmd[0] == "ip" {
+			return k.answer(node, spec)
+		}
 		if strings.Join(spec.Cmd, " ") != "tailscale debug netmap" {
 			return 0, nil
 		}
@@ -590,7 +603,8 @@ func TestAttachReadsAddressesAndStillHolds(t *testing.T) {
 		return 0, nil
 	}}
 	e := New(Config{Sandbox: fs, Agent: []byte("agent")})
-	nodes := []sandbox.Node{{Name: "a", Role: sandbox.RoleTailnetNode}}
+	nodes := []sandbox.Node{{Name: "a", Role: sandbox.RoleTailnetNode, Addrs: map[string]netip.Addr{labNetwork: netip.MustParseAddr("172.18.0.4")}}}
+	guard(t, fs, nodes, nil)
 	lab, err := e.Attach(context.Background(), nodes, []engine.PlanDevice{{Name: "a"}}, marker)
 	if err != nil {
 		t.Fatal(err)

@@ -77,6 +77,9 @@ becomes one user's tag exactly. Builds on
   --accept-dns=false --accept-routes=false`. Joins run in parallel, are
   bounded at 90 s, then call `sandbox.CheckKernelTUN` on every tailnet
   node (fail the run if it fails, 0019) and verify the agent's hello.
+  - **Amended by [0070](0070-subnet-routers-on-tailscale.md):** each device has the
+    lab's own name server, and a guard that keeps what comes from the tailnet
+    inside the lab.
 - **Pinned IPv4.** The engine finds each node's device in the API by its
   tailnet IPv4 address, records its ID, and pins a planned address with
   `POST /api/v2/device/{id}/ip`; it waits, bounded, for the node's netmap
@@ -333,7 +336,9 @@ capabilities now, each refused: `subnet-routes`, `exit-nodes`, `via`,
 - **The tailnet network has Internet egress** for Tailscale's control
   plane and DERP; probes only target tailnet IPs, and nodes run with
   `--no-logs-no-support`, but there is no egress firewall on the lab
-  network in M1.
+  network in M1. **Amended by [0070](0070-subnet-routers-on-tailscale.md):**
+  each device's routing rules reject what would leave for the tailnet's
+  addresses, and what it would pass on from the tailnet to anywhere.
 - **Version is client-only.** Tailscale exposes no control-plane
   version; results carry `tailscale API-only` and the pinned client
   image digest.

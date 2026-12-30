@@ -266,6 +266,10 @@ func TestBaselineWildcard(t *testing.T) {
 		// A rule with a null is listed whatever its source is.
 		"a null destination, from one tag": {grant(`{"src": ["group:eng"], "dst": ["tag:prod"], "ip": ["80"]}, {"src": ["tag:prod"], "dst": null, "ip": ["5432"]}`), nothing, BaselineUnknown, policy.CauseNull, false,
 			"Can't tell whether grant 2 lets every device in: it has a null where a value belongs."},
+		// headscale reads " *" as *, and Tailscale's docs don't give it, so every
+		// path open is no finding and no clean result either.
+		"a * with a space": {grant(`{"src": [" *"], "dst": ["*"], "ip": ["*"]}`), everything, BaselineUnknown, policy.CauseForm, false,
+			"Can't tell whether grant 1 lets every device in: part of it is missing, or isn't in a form Tailscale's docs give."},
 		// A posture narrows it, so the source isn't every device.
 		"a posture": {func(s string) string {
 			return strings.Replace(grant(`{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": ["posture:mac"]}`)(s), `"groups"`, `"postures": {"posture:mac": ["node:os == 'macos'"]}, "groups"`, 1)
@@ -483,10 +487,18 @@ func TestWildcardTitle(t *testing.T) {
 	null := func(rule string) BaselineRule {
 		return BaselineRule{Rule: rule, Result: BaselineUnknown, Cause: policy.CauseNull}
 	}
+	form := func(rule string) BaselineRule {
+		return BaselineRule{Rule: rule, Result: BaselineUnknown, Cause: policy.CauseForm}
+	}
 	for _, c := range []struct {
 		rules []BaselineRule
 		want  string
 	}{
+		{[]BaselineRule{form("/acls/0")},
+			"Can't tell whether acl 1 lets every device in: part of it is missing, or isn't in a form Tailscale's docs give."},
+		{[]BaselineRule{form("/acls/0"), null("/acls/1"), form("/grants/0")},
+			"Can't tell whether acl 2 lets every device in: it has a null where a value belongs. " +
+				"Can't tell whether 2 rules let every device in, because part of each is missing, or isn't in a form Tailscale's docs give: acl 1, grant 1."},
 		{[]BaselineRule{null("/acls/2"), found("/grants/0", "db", "web"), not("/grants/1")},
 			"Grant 1 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: db on 22, web on 22. " +
 				"Grant 2 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in. " +
@@ -609,6 +621,11 @@ func TestBaselineFunnel(t *testing.T) {
 	judgeFunnel(&c, suite.BaselineCheck{Unreadable: policy.CauseNull})
 	if c.Result != BaselineUnknown || c.Cause != policy.CauseNull || c.Proof != ProofConfig || c.Title != "Can't tell whether the policy file allows Funnel: the policy file has a null where a value belongs." {
 		t.Errorf("null: %+v", c)
+	}
+	c = BaselineCheck{}
+	judgeFunnel(&c, suite.BaselineCheck{Unreadable: policy.CauseForm})
+	if c.Result != BaselineUnknown || c.Cause != policy.CauseForm || c.Proof != ProofConfig || c.Title != "Can't tell whether the policy file allows Funnel: a nodeAttrs entry has an attribute that isn't in a form Tailscale's docs give, or that has the word funnel in it." {
+		t.Errorf("form: %+v", c)
 	}
 }
 

@@ -46,8 +46,9 @@ const (
 	CausePorts          = "ports" // a port of the rule's that can't be read
 	CauseUnknownKey     = "unknown-key"
 	CauseDuplicateKey   = "duplicate-key"
-	CauseNull           = "null" // a null where a list belongs
+	CauseNull           = "null" // a null where a value belongs
 	CauseNoPolicy       = "no-policy"
+	CauseForm           = "form" // a part that's missing, or in no form Tailscale's docs give (0063)
 )
 
 // AllowAll reads whether the policy is allow-all. It's found only in a form
@@ -97,34 +98,46 @@ func (f *File) AllowAll() AllowAll {
 		return false
 	}
 	for i, g := range f.Policy.Grants {
-		if !fromEveryone(g.Src) || !slices.Contains(g.Dst, "*") {
+		at := "/grants/" + strconv.Itoa(i)
+		from, to := f.everySource(g.Src), f.everyDestination(g.Dst)
+		if from == notEveryone || to == notEveryone {
 			continue
 		}
-		at := "/grants/" + strconv.Itoa(i)
 		all, readable := grantOpensAll(g.IP)
-		if settled(at, all, readable, f.condition(at, g.SrcPosture, g.Via)) {
+		cause := f.condition(at, g.SrcPosture, g.Via)
+		switch {
+		case f.RuleHasNull(at):
+			all, readable, cause = true, true, CauseNull
+		case g.IP == nil && len(g.App) == 0:
+			all, cause = true, CauseForm // nothing says what it opens
+		case from != isEveryone || to != isEveryone:
+			cause = CauseForm
+		}
+		if settled(at, all, readable, cause) {
 			return answer
 		}
 	}
 	for i, a := range f.Policy.ACLs {
-		if a.Action != "accept" || !fromEveryone(append(slices.Clone(a.Src), a.Users...)) {
+		at := "/acls/" + strconv.Itoa(i)
+		dst := either(a.Dst, a.Ports)
+		from, to := f.everySource(either(a.Src, a.Users)), f.everyDestination(hostsOf(dst))
+		if from == notEveryone || to == notEveryone {
 			continue
 		}
-		at := "/acls/" + strconv.Itoa(i)
-		all, readable := aclOpensAll(a.Proto, append(slices.Clone(a.Dst), a.Ports...))
-		if settled(at, all, readable, f.condition(at, a.SrcPosture, nil)) {
+		all, readable := f.aclOpensAll(i, dst)
+		cause := f.condition(at, a.SrcPosture, nil)
+		switch {
+		case f.RuleHasNull(at):
+			all, readable, cause = true, true, CauseNull
+		case a.Action != accept || from != isEveryone || to != isEveryone:
+			cause = CauseForm
+		}
+		if settled(at, all, readable, cause) {
 			return answer
 		}
 	}
 	return answer
 }
-
-// fromEveryone says whether a rule's sources include every device.
-// autogroup:danger-all does: "all devices, even those outside your tailnet".
-func fromEveryone(src []string) bool { return slices.ContainsFunc(src, EverySource) }
-
-// EverySource says whether one entry of a rule's sources is every device.
-func EverySource(src string) bool { return src == "*" || src == "autogroup:danger-all" }
 
 // condition is what limits a rule that would otherwise open everything, as a
 // cause, or "". An empty srcPosture turns defaultSrcPosture off, and an empty
@@ -174,17 +187,22 @@ func grantOpensAll(ip []string) (all, readable bool) {
 	return opensAll(opened), true
 }
 
-// aclOpensAll reads an ACL's destinations, host:ports, that name every
-// device.
-func aclOpensAll(proto string, dst []string) (all, readable bool) {
+// aclOpensAll reads the ports of the destinations, host:ports, that name every
+// device, or may, in the ACL at an index. One with no destination at all could
+// open anything.
+func (f *File) aclOpensAll(i int, dst []string) (all, readable bool) {
+	if dst == nil {
+		return true, true
+	}
+	protocol, known := f.ACLProtocol(i)
 	var opened []Ports
 	for _, d := range dst {
 		host, ports := CutPorts(d)
-		if host != "*" {
+		if f.everyDestination([]string{host}) == notEveryone {
 			continue
 		}
-		ps, ok := ACLPorts(proto, ports)
-		if !ok {
+		ps, ok := ACLPorts(protocol, ports)
+		if !known || !ok {
 			return false, false
 		}
 		opened = append(opened, ps...)

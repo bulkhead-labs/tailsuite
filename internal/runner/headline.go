@@ -286,7 +286,9 @@ func policySentence(a policy.AllowAll, closed int) string {
 	case policy.CauseDuplicateKey:
 		why = "it has a key written twice."
 	case policy.CauseNull:
-		why = "it has a null where a list belongs."
+		why = "it has a null where a value belongs."
+	case policy.CauseForm:
+		why = "part of " + ruleName(a.Rule) + " is missing, or isn't in a form Tailscale's docs give."
 	case causeTofu:
 		why = "tofu/ isn't tailsuite's module alone, so this policy may not be what it applies."
 	case causeClosedPath:

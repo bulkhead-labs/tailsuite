@@ -44,7 +44,7 @@ func TestNeedsOpenProvable(t *testing.T) {
 			sets + `"grants": [` + allowAll + `], "acls": [{"action": "accept", "src": ["alice@example.com"], "dst": ["ipset:office:*"]}]`, leftOut, leftOut,
 		},
 		"an ACL with another action": {
-			sets + `"grants": [` + allowAll + `], "acls": [{"action": "drop", "src": ["alice@example.com"], "dst": ["ipset:office:*"]}]`, other, other,
+			sets + `"grants": [` + allowAll + `], "acls": [{"action": "drop", "src": ["alice@example.com"], "dst": ["ipset:office:*"]}]`, runGone, runGone,
 		},
 		"an SSH rule naming an IP set": {
 			sets + `"grants": [` + allowAll + `], "ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["ipset:office"], "users": ["root"]}]`, leftOut, leftOut,

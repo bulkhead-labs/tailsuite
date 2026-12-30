@@ -71,6 +71,35 @@ func TestAllowAll(t *testing.T) {
 		{"an ACL's protocol we don't know", acl(`"proto": "quic", "dst": ["*:*"]`), unclear("/acls/0", CausePorts)},
 		{"an ACL's destination with no port", acl(`"dst": ["*"]`), unclear("/acls/0", CausePorts)},
 
+		// Can't tell: a part that's missing, or in no form the docs give, in a
+		// rule that could be allow-all without it (0063).
+		{"a source with a space, which headscale trims", `{"grants": [{"src": [" *"], "dst": ["*"], "ip": ["*"]}]}`, unclear("/grants/0", CauseForm)},
+		{"a destination with a space", `{"grants": [{"src": ["*"], "dst": ["* "], "ip": ["*"]}]}`, unclear("/grants/0", CauseForm)},
+		{"an ACL's destination in brackets", acl(`"dst": ["[*]:*"]`), unclear("/acls/0", CauseForm)},
+		{"to autogroup:danger-all, which the docs give as a source only", `{"grants": [{"src": ["*"], "dst": ["autogroup:danger-all"], "ip": ["*"]}]}`, unclear("/grants/0", CauseForm)},
+		{"no source", `{"grants": [{"dst": ["*"], "ip": ["*"]}]}`, unclear("/grants/0", CauseForm)},
+		{"no destination", `{"grants": [{"src": ["*"], "ip": ["*"]}]}`, unclear("/grants/0", CauseForm)},
+		{"an ACL with no destination", `{"acls": [{"action": "accept", "src": ["*"]}]}`, unclear("/acls/0", CauseForm)},
+		{"neither ip nor app", `{"grants": [{"src": ["*"], "dst": ["*"]}]}`, unclear("/grants/0", CauseForm)},
+		{"an ACL that drops", `{"acls": [{"action": "drop", "src": ["*"], "dst": ["*:*"]}]}`, unclear("/acls/0", CauseForm)},
+		{"an ACL that accepts with a capital", `{"acls": [{"action": "Accept", "src": ["*"], "dst": ["*:*"]}]}`, unclear("/acls/0", CauseForm)},
+		{"an ACL with no action", `{"acls": [{"src": ["*"], "dst": ["*:*"]}]}`, unclear("/acls/0", CauseForm)},
+		{"an ACL's empty proto", acl(`"proto": "", "dst": ["*:*"]`), unclear("/acls/0", CausePorts)},
+		{"a null source", `{"grants": [{"src": null, "dst": ["*"], "ip": ["*"]}]}`, unclear("/grants/0", CauseNull)},
+		{"a null in the destination", `{"grants": [{"src": ["*"], "dst": ["tag:a", null], "ip": ["*"]}]}`, unclear("/grants/0", CauseNull)},
+		{"a null ip", grant(`null`), unclear("/grants/0", CauseNull)},
+		{"a null proto", acl(`"proto": null, "dst": ["*:*"]`), unclear("/acls/0", CauseNull)},
+		{"a null for an ACL", `{"acls": [null]}`, unclear("/acls/0", CauseNull)},
+		{"an allow-all rule after one in no form", `{"grants": [{"src": [" *"], "dst": ["*"], "ip": ["*"]}, {"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, found("/grants/1")},
+
+		// Not found: the rest of the rule settles it, whatever that part means.
+		{"an odd source, to one tag", `{"grants": [{"src": [" *"], "dst": ["tag:db"], "ip": ["*"]}]}`, notFound},
+		{"an odd source, on one port", `{"grants": [{"src": [" *"], "dst": ["*"], "ip": ["22"]}]}`, notFound},
+		{"an odd destination, on one port", acl(`"dst": ["[*]:22", "tag:db:*"]`), notFound},
+		{"an ACL that drops, from one tag", `{"acls": [{"action": "drop", "src": ["tag:a"], "dst": ["*:*"]}]}`, notFound},
+		{"an empty source, which is nobody", `{"grants": [{"src": [], "dst": ["*"], "ip": ["*"]}]}`, notFound},
+		{"an ACL with an empty source in the older spelling", `{"acls": [{"action": "accept", "users": [], "ports": ["*:*"]}]}`, notFound},
+
 		// Not found: anything else, a policy that's open all the same included.
 		{"an empty grants", `{"grants": []}`, notFound},
 		{"an empty acls", `{"acls": []}`, notFound},
@@ -89,9 +118,7 @@ func TestAllowAll(t *testing.T) {
 		{"a rule for each protocol", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["tcp:*"]}, {"src": ["*"], "dst": ["*"], "ip": ["udp:*"]}]}`, notFound},
 		{"every member and every tagged device", `{"grants": [{"src": ["autogroup:member", "autogroup:tagged"], "dst": ["*"], "ip": ["*"]}]}`, notFound},
 		{"to one tag", `{"grants": [{"src": ["*"], "dst": ["tag:db"], "ip": ["*"]}]}`, notFound},
-		{"to autogroup:danger-all, which is only a source", `{"grants": [{"src": ["*"], "dst": ["autogroup:danger-all"], "ip": ["*"]}]}`, notFound},
 		{"an ACL to every port of one tag", acl(`"dst": ["*:22", "tag:db:*"]`), notFound},
-		{"an ACL that doesn't accept", `{"acls": [{"action": "drop", "src": ["*"], "dst": ["*:*"]}]}`, notFound},
 		{"a condition on a rule that isn't allow-all", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["tcp:22"], "via": ["tag:r"]}]}`, notFound},
 		{"an SSH rule", `{"grants": [], "ssh": [{"action": "accept", "src": ["*"], "dst": ["*"], "users": ["root"]}]}`, notFound},
 	} {

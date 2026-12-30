@@ -1,15 +1,16 @@
 package policy
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 )
 
 // WildcardRule is an accept rule with * or autogroup:danger-all as a source
-// (decision 0053), or one a null makes unreadable. It's what the file says: a
-// condition can still narrow it, and whether every device gets through is for
-// traffic to show.
+// (decision 0053), or one that may be: a null, or a part in no form the docs
+// give, makes it unreadable. It's what the file says: a condition can still
+// narrow it, and whether every device gets through is for traffic to show.
 type WildcardRule struct {
 	// Rule is its pointer in the file's own spelling, such as /grants/0. It's
 	// "" for a file with neither an acls nor a grants section, which Tailscale
@@ -18,8 +19,9 @@ type WildcardRule struct {
 	// Opens is what the rule allows, one entry for each destination and range
 	// of ports.
 	Opens []Opening
-	// Cause is why part of the rule couldn't be read, CausePorts or
-	// CauseNull, or "". Opens has the rest.
+	// Cause is why part of the rule couldn't be read, or "": CausePorts, whose
+	// Opens has the rest, or CauseNull or CauseForm, when the rule may not be
+	// one of these at all.
 	Cause string
 }
 
@@ -46,13 +48,17 @@ func (f *File) WildcardRules() (rules []WildcardRule, cause string) {
 	if !hasACLs && !hasGrants {
 		return []WildcardRule{{Opens: []Opening{{Dst: "*", Last: maxPort}}}}, ""
 	}
-	// A null where a rule's source belongs may stand for every device, so the
-	// rule is a candidate, and never a clean one.
-	add := func(at string, sources []string, r WildcardRule) {
-		if f.RuleHasNull(at) {
+	// A source nobody can read may stand for every device, so the rule is a
+	// candidate, and never a clean one. read says whether the rest of the rule
+	// has what it needs.
+	add := func(at string, from everyone, read bool, r WildcardRule) {
+		switch {
+		case f.RuleHasNull(at):
 			r.Cause = CauseNull
-		} else if !fromEveryone(sources) {
+		case from == notEveryone:
 			return
+		case from != isEveryone || !read:
+			r.Cause = CauseForm
 		}
 		r.Rule = at
 		if own, ok := f.FilePointer(at); ok {
@@ -72,28 +78,31 @@ func (f *File) WildcardRules() (rules []WildcardRule, cause string) {
 				r.Opens = append(r.Opens, opening(d, p))
 			}
 		}
-		add("/grants/"+strconv.Itoa(i), g.Src, r)
+		add("/grants/"+strconv.Itoa(i), f.everySource(g.Src), g.Dst != nil && (g.IP != nil || len(g.App) > 0), r)
 	}
 	for i, a := range f.Policy.ACLs {
-		if !f.MayAccept(i) {
-			continue
-		}
 		var r WildcardRule
-		for _, d := range slices.Concat(a.Dst, a.Ports) {
+		protocol, known := f.ACLProtocol(i)
+		dst := either(a.Dst, a.Ports)
+		for _, d := range dst {
+			if !known {
+				r.Cause = CausePorts
+				break
+			}
 			host, ports := CutPorts(d)
-			if _, ok := ACLPorts(a.Proto, ports); !ok {
+			if _, ok := ACLPorts(protocol, ports); !ok {
 				r.Cause = CausePorts
 			}
 			// One at a time, so that a port that can't be read doesn't hide
 			// what the others open: traffic can still show it.
 			for one := range strings.SplitSeq(ports, ",") {
-				ps, _ := ACLPorts(a.Proto, one)
+				ps, _ := ACLPorts(protocol, one)
 				for _, p := range ps {
 					r.Opens = append(r.Opens, opening(host, p))
 				}
 			}
 		}
-		add("/acls/"+strconv.Itoa(i), slices.Concat(a.Src, a.Users), r)
+		add("/acls/"+strconv.Itoa(i), f.everySource(either(a.Src, a.Users)), a.Action == accept && dst != nil, r)
 	}
 	return rules, ""
 }
@@ -107,13 +116,6 @@ func opening(dst string, p Ports) Opening {
 	return o
 }
 
-// MayAccept says whether the ACL at an index accepts, or has a null where
-// that would be said, so nobody can tell.
-func (f *File) MayAccept(i int) bool {
-	at := "/acls/" + strconv.Itoa(i)
-	return f.Policy.ACLs[i].Action == "accept" || f.IsNull(at) || f.IsNull(at+"/action")
-}
-
 // RuleHasNull says whether the grant or ACL at a pointer such as /grants/0
 // has a null where its action, source, destination, protocol, ports or app
 // capabilities belong. What it opens then can't be told, and to whom. A null
@@ -124,18 +126,23 @@ func (f *File) RuleHasNull(at string) bool {
 
 // FunnelEntries lists the nodeAttrs entries that let a device turn on
 // Funnel, as pointers in the file's own spelling. Whether a device has it on
-// is set on the device, and no policy file says. A cause means the file
-// can't be vouched for, as in WildcardRules.
+// is set on the device, and no policy file says. A cause means nobody can tell:
+// the file can't be vouched for, as in WildcardRules, or no entry is exactly
+// funnel and an attribute could be one (CauseForm).
 func (f *File) FunnelEntries() (entries []string, cause string) {
 	if cause := f.unreadable("/nodeAttrs"); cause != "" {
 		return nil, cause
 	}
+	unclear := ""
 	for i, a := range f.Policy.NodeAttrs {
 		at := "/nodeAttrs/" + strconv.Itoa(i)
 		if f.hasNull(at, "attr", "target") {
 			return nil, CauseNull
 		}
 		if !slices.Contains(a.Attr, "funnel") {
+			if slices.ContainsFunc(a.Attr, mayBeFunnel) {
+				unclear = CauseForm
+			}
 			continue
 		}
 		if own, ok := f.FilePointer(at); ok {
@@ -143,7 +150,21 @@ func (f *File) FunnelEntries() (entries []string, cause string) {
 		}
 		entries = append(entries, at)
 	}
-	return entries, ""
+	if len(entries) > 0 {
+		return entries, ""
+	}
+	return nil, unclear
+}
+
+// attribute is a node attribute as Tailscale's docs write every one of theirs:
+// randomize-client-port, drive:share, nextdns:abc123 or
+// controld:abc123?priority=1 (every page of the docs, checked 2026-12-29).
+var attribute = regexp.MustCompile(`^[a-z][a-z0-9-]*(:[!-~]+)?$`)
+
+// mayBeFunnel says whether an attribute that isn't funnel could be read as it:
+// it's in no form the docs give, or it has the word in it.
+func mayBeFunnel(attr string) bool {
+	return !attribute.MatchString(attr) || strings.Contains(strings.ToLower(attr), "funnel")
 }
 
 // unreadable is why the file, or one of the sections named, can't be vouched

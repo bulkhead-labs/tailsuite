@@ -276,6 +276,53 @@ func ruleCases() []ruleCase {
 			Says:   []string{"From alice@example.com to tag:prod:80: tailsuite can't read a null in it, so it can't say what this allows."},
 		},
 		{
+			Name:   "acl that drops",
+			Policy: acls(`{"action": "drop", "src": ["alice@example.com"], "dst": ["tag:prod:80"]}`),
+			Reads:  []string{"laptop>server acl 1 any 0-65535 unread"},
+			Allows: anyPath("server", "acl 1?"),
+			Says:   []string{"From alice@example.com to tag:prod:80: tailsuite can't read its action \"drop\", so it can't say what this allows."},
+		},
+		{
+			Name:   "acl with no action",
+			Policy: acls(`{"src": ["alice@example.com"], "dst": ["tag:prod:80"]}`),
+			Reads:  []string{"laptop>server acl 1 any 0-65535 unread"},
+			Allows: anyPath("server", "acl 1?"),
+			Says:   []string{"From alice@example.com to tag:prod:80: tailsuite can't read its action, which is missing, so it can't say what this allows."},
+		},
+		{
+			Name:   "acl with an empty protocol",
+			Policy: acls(`{"action": "accept", "proto": "", "src": ["alice@example.com"], "dst": ["tag:prod:80"]}`),
+			Reads:  []string{"laptop>server acl 1 any 0-65535 unread"},
+			Allows: anyPath("server", "acl 1?"),
+			Says:   []string{"From alice@example.com to tag:prod:80: tailsuite can't read its proto \"\", so it can't say what this allows."},
+		},
+		{
+			// The planner refuses these pairs too (0056).
+			Name:   "grant with no destination",
+			Policy: grants(`{"src": ["alice@example.com"], "ip": ["80"]}`),
+			Reads:  []string{"laptop>db grant 1 any 0-65535 unread", "laptop>server grant 1 any 0-65535 unread"},
+			Allows: merge(anyPath("server", "grant 1?"), anyPath("db", "grant 1?")),
+			Says:   []string{"From alice@example.com to (none given): tailsuite can't read its dst, which is missing, so it can't say what this allows."},
+		},
+		{
+			Name:   "grant with no ports and no app",
+			Policy: grants(`{"src": ["alice@example.com"], "dst": ["tag:prod"]}`),
+			Reads:  []string{"laptop>server grant 1 any 0-65535 unread"},
+			Allows: anyPath("server", "grant 1?"),
+			Says:   []string{"From alice@example.com to tag:prod: tailsuite can't read its ip, which is missing, so it can't say what this allows."},
+		},
+		{
+			Name:   "acl with no source",
+			Policy: acls(`{"action": "accept", "dst": ["tag:prod:80"]}`),
+			Reads:  []string{"db>server acl 1 any 0-65535 unread", "laptop>server acl 1 any 0-65535 unread"},
+			Allows: anyPath("server", "acl 1?"),
+			Says:   []string{"From (none given) to tag:prod:80: tailsuite can't read its src, which is missing, so it can't say what this allows."},
+		},
+		{
+			Name:   "grant from nobody",
+			Policy: grants(`{"src": [], "dst": ["tag:prod"], "ip": ["80"]}`),
+		},
+		{
 			Name:   "acl with a null protocol",
 			Policy: acls(`{"action": "accept", "proto": null, "src": ["alice@example.com"], "dst": ["tag:prod:80"]}`),
 			Reads:  []string{"laptop>server acl 1 any 0-65535 unread"},
@@ -679,6 +726,10 @@ func TestTheBaselineAndTheViewReadAlike(t *testing.T) {
 				rule := v.Rules[i]
 				if w.Cause == "" && p.Tailnet.Policy.Condition(w.Rule) == policy.CauseNull {
 					continue // the baseline leaves conditions to traffic (0053)
+				}
+				// A source that may be * is one the page can't match to devices.
+				if w.Cause == policy.CauseForm && rule.Unread == "" && len(rule.Unclear) > 0 {
+					continue
 				}
 				if (w.Cause != "") != (rule.Unread != "") {
 					t.Errorf("%s: the baseline's cause is %q, and the page can't read %q", w.Rule, w.Cause, rule.Unread)

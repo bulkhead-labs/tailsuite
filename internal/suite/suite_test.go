@@ -100,6 +100,37 @@ func TestPolicyTests(t *testing.T) {
 	}
 }
 
+// A null for a policy test, or for its destinations, asserts nothing anybody can
+// read. The test is UNKNOWN then, and never left out without a word.
+func TestPolicyTestsWithANull(t *testing.T) {
+	f, err := policy.Parse([]byte(`{"tests": [{"src": "alice@example.com", "accept": null, "deny": null}, {"src": "alice@example.com", "accept": []}, null]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := PolicyTests(f)
+	var names []string
+	for _, pt := range tests {
+		names = append(names, pt.Name)
+	}
+	if want := []string{
+		"policy tests[0]: alice@example.com → nobody named, in its accept",
+		"policy tests[0]: alice@example.com → nobody named, in its deny",
+		"policy tests[2]: nobody named → nobody named, in its accept",
+	}; !slices.Equal(names, want) {
+		t.Fatalf("%q, want %q", names, want)
+	}
+	p, _ := startup(t)
+	planned, err := Build(p, tests, nil, engine.Lowering{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pt := range planned {
+		if pt.Unknown == "" || len(pt.Pairs) > 0 {
+			t.Errorf("%s: %+v", pt.Name, pt)
+		}
+	}
+}
+
 func TestResolve(t *testing.T) {
 	p, _ := startup(t)
 	r := NewResolver(p.Tailnet)

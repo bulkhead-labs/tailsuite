@@ -29,8 +29,6 @@ const (
 var (
 	exactTag  = regexp.MustCompile(`^tag:[A-Za-z0-9][A-Za-z0-9-]*$`)
 	exactHost = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	// everyLogin is every member in one domain, user:*@example.com.
-	everyLogin = regexp.MustCompile(`^user:\*@[^@:*\s]+$`)
 )
 
 // mappedV4 is where IPv6 writes IPv4 addresses.
@@ -256,7 +254,7 @@ func alsoDefined(other string) reading {
 // One that lab.yaml would take is never said not to be a login.
 func (r *Resolver) namesUser(id string, d model.Device) reading {
 	switch {
-	case everyLogin.MatchString(id):
+	case policy.DomainLogins(id):
 		return cantTell("Tailscale reads it as the tailnet's members in that domain, and lab.yaml doesn't say who they are. Name the people, or a group of them")
 	case r.t.OneLogin(id):
 		if len(d.Tags) > 0 {

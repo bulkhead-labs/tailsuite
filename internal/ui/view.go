@@ -175,6 +175,19 @@ func NewView(p *project.Project) View {
 		case cause == policy.CauseNull:
 			rule.Unread = "the policy's defaultSrcPosture, which is null"
 		}
+		// A side the file doesn't give is told from an empty list, which is
+		// nobody.
+		for _, side := range []struct {
+			field, older string
+			said         *[]string
+		}{{"src", "users", &rule.Src}, {"dst", "ports", &rule.Dst}} {
+			_, given := f.FilePointer(ptr + "/" + side.field)
+			_, older := f.FilePointer(ptr + "/" + side.older)
+			if !given && !older && !f.IsNull(ptr) {
+				rule.Unread = cmp.Or(rule.Unread, "its "+side.field+", which is missing")
+				*side.said = []string{"(none given)"}
+			}
+		}
 		for _, u := range f.Unknown {
 			if key, ok := strings.CutPrefix(u.Pointer, file+"/"); ok {
 				rule.Unread = fmt.Sprintf("its key %q", key)
@@ -187,7 +200,7 @@ func NewView(p *project.Project) View {
 	// the lab's devices.
 	note := func(rule *Rule, id string, side suite.Side) {
 		if id == "" {
-			return // a null, which the rule's Unread says
+			return // a null, or nothing given, which the rule's Unread says
 		}
 		names := r.Naming(id, side)
 		list, why := &rule.Missing, id+" names no lab device"
@@ -259,8 +272,8 @@ func NewView(p *project.Project) View {
 	}
 	for i, g := range f.Policy.Grants {
 		at := fmt.Sprintf("/grants/%d", i)
-		srcs := orNull(f, g.Src, at, at+"/src")
-		dsts := orNull(f, g.Dst, at, at+"/dst")
+		srcs := orUnnamed(f, g.Src, nil, at, at+"/src")
+		dsts := orUnnamed(f, g.Dst, nil, at, at+"/dst")
 		rule := newRule(fmt.Sprintf("grant %d", i+1), at, srcs, dsts)
 		var ports []policy.Ports
 		var specs []string
@@ -275,6 +288,9 @@ func NewView(p *project.Project) View {
 		if len(g.App) > 0 && len(g.IP) == 0 {
 			specs = []string{"app"}
 		}
+		if g.IP == nil && len(g.App) == 0 {
+			rule.Unread = cmp.Or(rule.Unread, "its ip, which is missing")
+		}
 		rule.Ports = specs
 		if rule.Unread != "" {
 			rule.Ports = g.IP
@@ -285,25 +301,29 @@ func NewView(p *project.Project) View {
 		v.Rules = append(v.Rules, *rule)
 	}
 	for i, a := range f.Policy.ACLs {
-		if !f.MayAccept(i) {
-			continue
-		}
 		at := fmt.Sprintf("/acls/%d", i)
-		srcs := orNull(f, slices.Concat(a.Src, a.Users), at, at+"/src", at+"/users")
-		dsts := orNull(f, slices.Concat(a.Dst, a.Ports), at, at+"/dst", at+"/ports")
+		srcs := orUnnamed(f, a.Src, a.Users, at, at+"/src", at+"/users")
+		dsts := orUnnamed(f, a.Dst, a.Ports, at, at+"/dst", at+"/ports")
 		rule := newRule(fmt.Sprintf("acl %d", i+1), at, srcs, dsts)
-		rule.Proto = a.Proto
-		if name, ok := policy.ProtocolName(a.Proto); ok {
-			rule.Proto = name
-		} else {
-			rule.Unread = fmt.Sprintf("its proto %q", a.Proto)
+		// Tailscale's docs give an ACL no action but accept (0063).
+		if a.Action != "accept" {
+			unread := fmt.Sprintf("its action %q", a.Action)
+			if _, given := f.FilePointer(at + "/action"); !given {
+				unread = "its action, which is missing"
+			}
+			rule.Unread = cmp.Or(rule.Unread, unread)
+		}
+		protocol, known := f.ACLProtocol(i)
+		if rule.Proto = protocol; !known {
+			rule.Proto = a.Proto
+			rule.Unread = cmp.Or(rule.Unread, fmt.Sprintf("its proto %q", a.Proto))
 		}
 		// One entry that can't be read is enough to not say what the rule
 		// allows, so every entry is read before any is drawn.
 		ports := make([][]policy.Ports, len(dsts))
 		for j, d := range dsts {
 			_, spec := policy.CutPorts(d)
-			ps, ok := policy.ACLPorts(a.Proto, spec)
+			ps, ok := policy.ACLPorts(protocol, spec)
 			if !ok && rule.Unread == "" {
 				rule.Unread = "the port in " + strconv.Quote(d)
 			}
@@ -338,14 +358,16 @@ func NewView(p *project.Project) View {
 	return v
 }
 
-// orNull is a rule's sources or destinations, with one more when a place
-// they're written is null: "", as a null in a list already reads. Nobody can
-// say who that names, so it could be any device.
-func orNull(f *policy.File, names []string, at ...string) []string {
-	if slices.ContainsFunc(at, f.IsNull) {
-		return append(slices.Clone(names), "")
+// orUnnamed is a rule's sources or destinations, in both spellings, with one
+// more when the rule gives none, or a place they're written is null: "", as a
+// null in a list already reads. Nobody can say who that names, so it could be
+// any device.
+func orUnnamed(f *policy.File, names, older []string, at ...string) []string {
+	all := slices.Concat(names, older)
+	if names == nil && older == nil || slices.ContainsFunc(at, f.IsNull) {
+		return append(all, "")
 	}
-	return names
+	return all
 }
 
 // nullsNamed is a list with its nulls as the file spells them.

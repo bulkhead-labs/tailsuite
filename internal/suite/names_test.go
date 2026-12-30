@@ -316,6 +316,25 @@ func TestJoinsSelf(t *testing.T) {
 	}
 }
 
+// A policy test's entry is split as an ACL's destination is, and its port is
+// read only as the docs write one. 0 is a port that can't be probed.
+func TestPolicyTestEntries(t *testing.T) {
+	for in, want := range map[string]struct {
+		host string
+		port int
+	}{
+		"tag:prod:22": {"tag:prod", 22}, "100.64.0.10:443": {"100.64.0.10", 443}, "alice@example.com:65535": {"alice@example.com", 65535},
+		"[fd7a:115c:a1e0::1]:22": {"fd7a:115c:a1e0::1", 22}, "[100.64.0.10]:22": {"[100.64.0.10]", 22},
+		"tag:prod:022": {"tag:prod", 0}, "tag:prod:+22": {"tag:prod", 0}, "tag:prod: 22": {"tag:prod", 0}, "tag:prod:*": {"tag:prod", 0},
+		"tag:prod:20-22": {"tag:prod", 0}, "tag:prod:0": {"tag:prod", 0}, "tag:prod:65536": {"tag:prod", 0},
+		"[tag:prod]:22": {"[tag:prod]", 22}, "[tag:prod:22": {"[tag:prod", 22}, "web": {"web", 0},
+	} {
+		if host, port := splitHostPort(in); host != want.host || port != want.port {
+			t.Errorf("%s: %s on %d, want %+v", in, host, port, want)
+		}
+	}
+}
+
 // A policy test's proto is read by name, as a rule's is.
 func TestPolicyTestProtocols(t *testing.T) {
 	for in, want := range map[string][]string{

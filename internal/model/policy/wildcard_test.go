@@ -36,7 +36,6 @@ func TestWildcardRules(t *testing.T) {
 			[]WildcardRule{{Rule: "/grants/1", Opens: []Opening{port("tag:a", "", 80)}}, {Rule: "/acls/0", Opens: []Opening{port("tag:b", "", 22)}}}, ""},
 
 		{"every member and every tagged device", `{"grants": [{"src": ["autogroup:member", "autogroup:tagged"], "dst": ["*"], "ip": ["*"]}]}`, nil, ""},
-		{"an ACL that doesn't accept", `{"acls": [{"action": "drop", "src": ["*"], "dst": ["*:*"]}]}`, nil, ""},
 		{"an SSH rule", `{"grants": [], "ssh": [{"action": "accept", "src": ["*"], "dst": ["*"], "users": ["root"]}]}`, nil, ""},
 		{"empty sections", `{"grants": [], "acls": []}`, nil, ""},
 
@@ -54,6 +53,20 @@ func TestWildcardRules(t *testing.T) {
 		{"* in a list, which goes alone", `{"acls": [{"action": "accept", "src": ["*"], "dst": ["tag:a:*,22"]}]}`, []WildcardRule{{Rule: "/acls/0", Opens: []Opening{every("tag:a", ""), port("tag:a", "", 22)}, Cause: CausePorts}}, ""},
 		{"a port on a protocol that has none", grant(`["gre:80"]`), []WildcardRule{{Rule: "/grants/0", Cause: CausePorts}}, ""},
 		{"a protocol in capitals", `{"acls": [{"action": "accept", "proto": "TCP", "src": ["*"], "dst": ["*:22"]}]}`, []WildcardRule{{Rule: "/acls/0", Cause: CausePorts}}, ""},
+
+		// Nobody can say the rule isn't one: a part is missing, or in no form the
+		// docs give (0063).
+		{"a source with a space", `{"grants": [{"src": [" *"], "dst": ["*"], "ip": ["22"]}]}`, []WildcardRule{{Rule: "/grants/0", Opens: []Opening{port("*", "", 22)}, Cause: CauseForm}}, ""},
+		{"a source in brackets, beside a tag", `{"grants": [{"src": ["tag:a", "[*]"], "dst": ["*"], "ip": ["22"]}]}`, []WildcardRule{{Rule: "/grants/0", Opens: []Opening{port("*", "", 22)}, Cause: CauseForm}}, ""},
+		{"no source", `{"grants": [{"dst": ["*"], "ip": ["22"]}]}`, []WildcardRule{{Rule: "/grants/0", Opens: []Opening{port("*", "", 22)}, Cause: CauseForm}}, ""},
+		{"no destination", `{"grants": [{"src": ["*"], "ip": ["22"]}]}`, []WildcardRule{{Rule: "/grants/0", Cause: CauseForm}}, ""},
+		{"neither ip nor app", `{"grants": [{"src": ["*"], "dst": ["*"]}]}`, []WildcardRule{{Rule: "/grants/0", Cause: CauseForm}}, ""},
+		{"an ACL that drops", `{"acls": [{"action": "drop", "src": ["*"], "dst": ["*:22"]}]}`, []WildcardRule{{Rule: "/acls/0", Opens: []Opening{port("*", "", 22)}, Cause: CauseForm}}, ""},
+		{"an ACL with no action", `{"acls": [{"src": ["*"], "dst": ["*:22"]}]}`, []WildcardRule{{Rule: "/acls/0", Opens: []Opening{port("*", "", 22)}, Cause: CauseForm}}, ""},
+		{"an ACL's empty proto", `{"acls": [{"action": "accept", "proto": "", "src": ["*"], "dst": ["*:22"]}]}`, []WildcardRule{{Rule: "/acls/0", Cause: CausePorts}}, ""},
+		{"* beside a name nobody knows", `{"grants": [{"src": ["any", "*"], "dst": ["*"], "ip": ["22"]}]}`, one("/grants/0", port("*", "", 22)), ""},
+		{"an ACL that drops, from one tag", `{"acls": [{"action": "drop", "src": ["tag:a"], "dst": ["*:22"]}]}`, nil, ""},
+		{"an empty source, which is nobody", `{"grants": [{"src": [], "dst": ["*"], "ip": ["22"]}]}`, nil, ""},
 
 		// Nothing in the file can be vouched for.
 		{"a key we don't know", `{"grants": [], "futureSection": {}}`, nil, CauseUnknownKey},
@@ -89,6 +102,15 @@ func TestFunnelEntries(t *testing.T) {
 		{"another attribute", `{"nodeAttrs": [{"target": ["*"], "attr": ["nextdns:abc"]}]}`, nil, ""},
 		{"funnel, second, among others", `{"nodeAttrs": [{"target": ["*"], "attr": ["x"]}, {"target": ["autogroup:member"], "attr": ["x", "funnel"]}]}`, []string{"/nodeAttrs/1"}, ""},
 		{"capitalised", `{"NodeAttrs": [{"Target": ["tag:db"], "Attr": ["funnel"]}]}`, []string{"/NodeAttrs/0"}, ""},
+		{"funnel with a capital", `{"nodeAttrs": [{"target": ["*"], "attr": ["Funnel"]}]}`, nil, CauseForm},
+		{"funnel with a space", `{"nodeAttrs": [{"target": ["*"], "attr": ["x", " funnel"]}]}`, nil, CauseForm},
+		{"an empty attribute", `{"nodeAttrs": [{"target": ["*"], "attr": [""]}]}`, nil, CauseForm},
+		{"funnel with something after it", `{"nodeAttrs": [{"target": ["*"], "attr": ["funnel:443"]}]}`, nil, CauseForm},
+		{"funnel, beside a capital one", `{"nodeAttrs": [{"target": ["*"], "attr": ["Funnel"]}, {"target": ["*"], "attr": ["funnel"]}]}`, []string{"/nodeAttrs/1"}, ""},
+		{"only an app", `{"nodeAttrs": [{"target": ["*"], "app": {"example.com/cap/x": [{}]}}]}`, nil, ""},
+		// Every kind of attribute Tailscale's docs show (checked 2026-12-29).
+		{"the docs' other attributes", `{"nodeAttrs": [{"target": ["*"], "attr": ["nextdns:abc123", "nextdns:no-device-info", "controld:abc123?priority=1", "drive:share", "drive:access", "mullvad",
+			"randomize-client-port", "disable-ipv4", "disable-web-client", "disable-captive-portal-detection", "disable-linux-cgnat-drop-rule", "cache-network-maps", "disable-cache-network-maps", "custom:createdByAI"]}]}`, nil, ""},
 		{"a null section", `{"nodeAttrs": null}`, nil, CauseNull},
 		{"a null attr", `{"nodeAttrs": [{"target": ["*"], "attr": null}]}`, nil, CauseNull},
 		{"a null entry", `{"nodeAttrs": [null]}`, nil, CauseNull},

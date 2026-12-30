@@ -83,8 +83,8 @@ type BaselineCheck struct {
 	// Summary counts an admin port check's paths.
 	Summary *PathSummary   `json:"summary,omitempty"`
 	Paths   []BaselinePath `json:"paths,omitempty"`
-	// Rules are those with * or autogroup:danger-all as a source, and those a
-	// null makes unreadable.
+	// Rules are those with * or autogroup:danger-all as a source, and those
+	// nobody can say that of.
 	Rules []BaselineRule `json:"rules,omitempty"`
 	// Entries are the nodeAttrs entries that allow Funnel.
 	Entries []string `json:"entries,omitempty"`
@@ -113,7 +113,8 @@ type BaselinePath struct {
 	ExpectedBy string `json:"expectedBy,omitempty"`
 }
 
-// BaselineRule is one rule with a wildcard source, or with a null.
+// BaselineRule is one rule with a wildcard source, or one nobody can say that
+// of.
 type BaselineRule struct {
 	// Rule is its pointer, or "" for a policy with neither an acls nor a
 	// grants section.

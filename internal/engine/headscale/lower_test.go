@@ -322,6 +322,33 @@ func TestLowerRoleAutogroupsInRules(t *testing.T) {
 	})
 }
 
+// An approver nobody can name is left out, says which kind of route it was for,
+// and touches no path: a route is on only when tofu/ lists it (0066).
+func TestLowerApprovers(t *testing.T) {
+	l := lower(t, `{
+	"autoApprovers": {"routes": {"10.20.0.0/24": ["autogroup:admin"], "10.30.0.0/24": ["tag:router"]}, "exitNode": ["autogroup:admin"]},
+	"tagOwners": {"tag:router": []},
+	"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]
+}`, model.User{Login: "alice@example.com"}) // her roles aren't listed
+	if l.Refused() {
+		t.Fatal(l.Refusals)
+	}
+	ch := changes(l)
+	for at, want := range map[string]engine.Capability{
+		"/autoApprovers/routes/10.20.0.0~124": engine.SubnetRoutes,
+		"/autoApprovers/exitNode":             engine.ExitNodes,
+	} {
+		c, ok := ch[at]
+		if !ok || c.Kind != engine.Removed || c.Capability != want || c.Src != nil || c.Dst != nil || c.Targets != nil {
+			t.Errorf("%s: %+v, want it removed for %s, touching nothing", at, c, want)
+		}
+	}
+	p := typed(t, l.Policy)
+	if len(p.AutoApprovers.ExitNode) != 0 || len(p.AutoApprovers.Routes) != 1 || !slices.Equal(p.AutoApprovers.Routes["10.30.0.0/24"], []string{"tag:router"}) {
+		t.Errorf("the copy's approvers: %+v", p.AutoApprovers)
+	}
+}
+
 func TestLowerAllRulesMatchNoLabDevice(t *testing.T) {
 	// Every rule goes, exactly: the lab denies what production denies
 	// among the lab's devices. "grants": [] is left, which denies all.

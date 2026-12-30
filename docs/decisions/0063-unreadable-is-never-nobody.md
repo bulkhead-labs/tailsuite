@@ -44,6 +44,10 @@ hides what that one opens nor adds to it.
   listed in `internal/model/policy/everyone.go`, by the side of a rule they're
   given for. A side with nothing but names in those forms, and no `*`, isn't
   every device, so its answer stays.
+  - **A form counts whichever page of the docs gives it**, also when nobody can
+    say whom it names: a group synced from an identity provider, such as
+    `group:security-team@example.com`, isn't every device, and who is in it can't
+    be told. [Evidence](#evidence) lists the pages.
   - **What a name stands for is read too**: a host's address, a group's members
     and an IP set's entries. A name nothing defines can't be told, nor can one
     such as `*` that `hosts` define as well. Each group and IP set is read once.
@@ -140,6 +144,19 @@ SSH (#59), routes (#171) and exit nodes (#172) each change their own.
   entries, and the pages that use `svc:` and `appc:` names. A first-last range is
   given for an IP set, and not for a source or a destination. `autogroup:members`, the older name of
   `autogroup:member`, "will continue to work".
+- **All 718 pages of the docs, searched for names in rules, targets, IP sets and
+  ports**, 2026-12-29. These are the forms that other pages give, or that the
+  pages above give in passing:
+
+  | Form | For | Page |
+  |---|---|---|
+  | `group:security-team@example.com`, `group:all employees@example.com`, or a group's ID before the `@` | Either side, a target | [Okta][5] ("can include spaces, but not the `@` symbol"), [Entra ID][6], the policy file |
+  | `group://partner/eng`, `tag://partner/ci`, with `partner` in `externalTailnets` | A source | [Declarative node sharing][7] |
+  | `[1:2:3::4]:80` | An ACL's source | The policy file |
+  | A host's name with anything but an `@` | Either side, a target | The policy file |
+  | `appc:` and an app's name, which can have a space | A destination | [MagicIP mode][8], [app connectors][9] |
+  | A user in an IP set | An IP set | The selectors. The IP sets page says users can't be in one. A login isn't every device either way |
+
 - **headscale 0.29.6** trims a name in a rule
   ([types.go](https://github.com/juanfont/headscale/blob/v0.29.6/hscontrol/policy/v2/types.go#L1095-L1104)),
   and takes brackets only around an IPv6 address.
@@ -169,6 +186,11 @@ SSH (#59), routes (#171) and exit nodes (#172) each change their own.
 [1]: https://tailscale.com/docs/reference/syntax/policy-file
 [2]: https://tailscale.com/docs/reference/targets-and-selectors
 [3]: https://tailscale.com/docs/features/tailnet-policy-file/ip-sets
+[5]: https://tailscale.com/docs/integrations/identity/okta/okta-scim
+[6]: https://tailscale.com/docs/integrations/identity/entra/entra-id-scim
+[7]: https://tailscale.com/docs/features/declarative-node-sharing
+[8]: https://tailscale.com/docs/features/app-connectors/magicip-mode
+[9]: https://tailscale.com/docs/features/app-connectors/how-to/setup
 
 ## What the test can't catch
 
@@ -181,6 +203,10 @@ SSH (#59), routes (#171) and exit nodes (#172) each change their own.
   entries ([#42](https://github.com/bulkhead-labs/tailsuite/issues/42)).
 - A field given twice in two spellings, such as `src` and `users`. The unit
   tests have those.
+- Two names that differ only in case, such as the hosts `lap` and `LAP`. The
+  paths and the page can't tell them apart (0056). The headline and the wildcard
+  check read the one that's written.
+- A form the docs give that isn't on a list. The unit tests have each one found.
 - A wrong reason under `same`, `apart` or `notForms`. Somebody has to read those.
 - Whether an engine reads a spelling as tailsuite does. Only a lab shows that.
 

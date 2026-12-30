@@ -117,6 +117,8 @@ func TestAllowAll(t *testing.T) {
 		{"an odd source, on one port", `{"grants": [{"src": [" *"], "dst": ["*"], "ip": ["22"]}]}`, notFound},
 		{"an odd destination, on one port", acl(`"dst": ["[*]:22", "tag:db:*"]`), notFound},
 		{"a host with an address", `{"hosts": {"lap": "100.64.0.1"}, "grants": [{"src": ["lap"], "dst": ["*"], "ip": ["*"]}]}`, notFound},
+		{"a group an identity provider has", `{"grants": [{"src": ["group:security-team@example.com"], "dst": ["*"], "ip": ["*"]}]}`, notFound},
+		{"to such a group", `{"acls": [{"action": "accept", "src": ["*"], "dst": ["group:all employees@example.com:*"]}]}`, notFound},
 		{"a group of people", `{"groups": {"group:eng": ["alice@example.com"]}, "grants": [{"src": ["group:eng"], "dst": ["*"], "ip": ["*"]}]}`, notFound},
 		{"an IP set of addresses", `{"ipsets": {"ipset:x": ["add 192.0.2.0/24"]}, "grants": [{"src": ["ipset:x"], "dst": ["*"], "ip": ["*"]}]}`, notFound},
 		{"* and a name nobody can read, on one port each", acl(`"dst": ["*:22", "web:80"]`), notFound},

@@ -282,7 +282,12 @@ func (r *Resolver) inGroup(id string, d model.Device) reading {
 	if r.t.Policy != nil {
 		members, ok = r.t.Policy.Policy.Groups[id]
 	}
+	_, elsewhere := policy.ExternalName(id)
 	switch {
+	case !ok && policy.SyncedGroup(id):
+		return cantTell("it's a group in an identity provider, and neither the policy nor lab.yaml says who is in it. Name the people, or a group the policy defines")
+	case elsewhere:
+		return cantTell("it's a group in another tailnet, and lab.yaml describes only this one. Name people or devices of this tailnet")
 	case strings.Contains(id, "@"):
 		return cantTell("its name has an @ in it, so it could be read as a login. Rename the group")
 	case !ok || members == nil: // null

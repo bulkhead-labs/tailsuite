@@ -29,6 +29,10 @@ type Needs struct {
 	// without some of them allows no more than the policy does. Traffic
 	// that's blocked still proves nothing: a rule left out might allow it.
 	OpenProvable bool
+	// SSHRules are the ssh rules that could let the test's login in, by their
+	// pointers, such as /ssh/0. It's empty for a test with no login, since an
+	// ssh rule opens no network path (0065). With none, every login is refused.
+	SSHRules []string
 }
 
 // Refusal is one reason a pair is REFUSED.
@@ -222,6 +226,9 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 			src, dst := pl.side(r.src, AsSource, p.From), pl.side(r.dst, AsDestination, p.To)
 			if src.Naming == NamesNot || dst.Naming == NamesNot {
 				continue
+			}
+			if r.section == "ssh" {
+				n.SSHRules = append(n.SSHRules, r.pointer())
 			}
 			for c, why := range pl.ruleNeeds(r) {
 				add(c, why, r.pointer())

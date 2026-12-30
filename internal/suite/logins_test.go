@@ -113,6 +113,41 @@ func TestNeedsByLogin(t *testing.T) {
 	}
 }
 
+// The rules that could let a login in are listed, whatever they need of an
+// engine: they're all that could, and a test with no login has none (0065).
+func TestSSHRulesOfALogin(t *testing.T) {
+	rule := func(action, src, dst, users string) string {
+		return fmt.Sprintf(`{"action": %q, "src": [%s], "dst": [%q], "users": [%q]}`, action, src, dst, users)
+	}
+	p, caps, low := sshLab(t, "headscale", sshforms.Policy(
+		rule("accept", `"alice@example.com"`, "tag:prod", "root"),
+		rule("accept", `"group:eng"`, "tag:prod", "autogroup:nonroot"),
+		rule("check", `"alice@example.com"`, "tag:prod", "root"),
+		rule("accept", `"alice@example.com"`, "tag:prod", "localpart:*@example.com"),
+		rule("accept", `"bob@example.com"`, "tag:prod", "root"),
+		rule("accept", `"alice@example.com"`, "tag:db", "root"),
+		rule("accept", ``, "tag:prod", "root"),
+		rule("accept", `"alice "`, "tag:prod", "deploy"),
+	))
+	for _, c := range []struct {
+		login, from, to, want string
+	}{
+		{"root", "laptop", "server", "[/ssh/0 /ssh/2 /ssh/3]"},
+		{"deploy", "laptop", "server", "[/ssh/1 /ssh/3 /ssh/7]"}, // nobody can tell who "alice " is
+		{"root", "bobs-laptop", "server", "[/ssh/4]"},
+		{"root", "laptop", "db", "[/ssh/5]"},
+		{"root", "server", "db", "[]"},
+		{"", "laptop", "server", "[]"},
+	} {
+		for _, caps := range []engine.Capabilities{withSSH(caps), withoutSSH(caps)} {
+			n := NewPlanner(p.Tailnet, caps, low).Needs(Test{SSH: c.login, Port: 22}, Pair{From: c.from, To: c.to})
+			if got := fmt.Sprint(n.SSHRules); got != c.want {
+				t.Errorf("%s to %s as %q: %s, want %s", c.from, c.to, c.login, got, c.want)
+			}
+		}
+	}
+}
+
 // serverProject is the startup project with Tailscale's SSH server on server, and
 // a policy where alice may reach every port of it.
 func serverProject(t *testing.T) (*project.Project, engine.Capabilities, engine.Lowering) {

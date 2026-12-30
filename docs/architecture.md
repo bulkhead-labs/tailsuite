@@ -1,6 +1,6 @@
 # Architecture
 
-**Status: designed; M1 is being built.** Built so far:
+**Status: M1 and M2 are built, and M3 is being built.** Built so far:
 
 - the Go module and its CI ([0018](decisions/0018-go-toolchain-flake-ci.md));
 

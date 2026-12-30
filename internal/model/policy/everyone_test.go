@@ -14,7 +14,7 @@ import (
 func TestEveryone(t *testing.T) {
 	const both, source, destination = "both", "source", "destination"
 	f, err := Parse([]byte(`{
-		"hosts": {"web": "100.64.0.10", "all": "0.0.0.0/0", "v6": "2001:db8::/32", " *": "100.64.0.1", "100.64.0.9": "100.64.0.1", "web server": "100.64.0.1", "_büro/2": "192.0.2.0/24", "a:b": "100.64.0.1", "a@b": "100.64.0.1",
+		"hosts": {"web": "100.64.0.10", "all": "0.0.0.0/0", "v6": "2001:db8::/32", " *": "100.64.0.1", "100.64.0.9": "100.64.0.1", "web server": "100.64.0.1", "_büro/2": "192.0.2.0/24", "a:b": "100.64.0.1", "a@b": "100.64.0.1", " web": "100.64.0.1", "web ": "100.64.0.1",
 			"star": "*", "none": null, "empty": "", "spaced": " 100.64.0.1", "lo-hi": "100.64.0.1-100.64.0.9", "login": "alice@example.com", "other": "web", "zone": "fe80::1%eth0"},
 		"groups": {"group:eng": ["alice@example.com", "bob@github"], "group:empty": [], "group:none": null, "group:star": ["alice@example.com", "*"], "group:null": [null],
 			"group:domain": ["user:*@example.com"], "group:nested": ["group:eng"], "group:tag": ["tag:db"], "group:member": ["autogroup:member"], "group:spaced": [" alice@example.com"],
@@ -53,11 +53,11 @@ func TestEveryone(t *testing.T) {
 		"star": "", "host:star": "", "none": "", "empty": "", "spaced": "", "lo-hi": "", "login": "", "other": "", "zone": "", "100.64.0.9": "",
 		"group:none": "", "group:star": "", "group:null": "", "group:domain": "", "group:nested": "", "group:tag": "", "group:member": "", "group:spaced": "",
 		"ipset:none": "", "ipset:star": "", "ipset:add-star": "", "ipset:tag": "", "ipset:host": "", "ipset:in": "", "ipset:loop": "", "ipset:undefined": "",
-		"group:odd@example.com": "", "group:none@example.com": "", "group://partner/odd": "", "group://partner/none": "", "ipset:domain": "", "a:b": "", "a@b": "",
+		"group:odd@example.com": "", "group:none@example.com": "", "group://partner/odd": "", "group://partner/none": "", "ipset:domain": "", "a:b": "", "a@b": "", " web": "", "web ": "",
 		// Close to a form the docs give, and in none.
 		"group:*@example.com": "", "group:eng*@example.com": "", "group: eng@example.com": "", "group:eng @example.com": "", "group:@example.com": "", "group:eng@": "",
 		"group:eng@example.com:22": "", "group:eng@*": "", "group:a@b@example.com": "", "group://partner": "", "group://partner/": "", "group:///eng": "", "group://*/eng": "",
-		"tag://partner/*": "", "group://partner/eng@example.com": "", "user://partner/alice": "", "[1:2:3::4]": "", "[1:2:3::4]:080": "", "[1:2:3::4]:*": "", "[100.64.0.1]:80": "",
+		"tag://partner/*": "", "group://partner/eng@example.com": "", "user://partner/alice": "", "[1:2:3::4]": "", "[1:2:3::4]:080": "", "[1:2:3::4]:*": "", "[100.64.0.1]:80": "", "100.64.0.1:80": "",
 		"[fe80::1%eth0]:80": "", "appc:": "", "appc: app": "", "appc:app ": "", "appc:*": "", "svc:web server": "",
 		// One nothing defines.
 		"group://stranger/eng": "", "tag://stranger/ci": "",

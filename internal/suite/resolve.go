@@ -20,8 +20,9 @@ var roleOf = map[string]string{
 	"autogroup:auditor":       "auditor",
 }
 
-// Resolver turns a test's from and to into lab devices. Only NewResolver makes
-// one: without its look-alikes, a name that can't be told would read as exact.
+// Resolver turns a test's from and to into lab devices, and machines behind
+// them. Only NewResolver makes one: without its look-alikes, a name that can't
+// be told would read as exact.
 type Resolver struct {
 	t model.Tailnet
 	// The policy's hosts and groups, by what their names look like.
@@ -45,6 +46,10 @@ type Match struct {
 	Self    bool
 	// Unclear are the devices it may name, when tailsuite can't tell (0056).
 	Unclear []Unclear
+	// Machines and UnclearMachines are the same for the machines behind subnet
+	// routers, which only a destination names (0066).
+	Machines        []string
+	UnclearMachines []Unclear
 
 	id string
 }
@@ -53,12 +58,14 @@ type Match struct {
 type Unclear struct{ Device, Why string }
 
 // of says whether the match has a device.
-func (m Match) of(device string) reading {
-	if slices.Contains(m.Devices, device) {
+func (m Match) of(device string) reading { return matched(m.Devices, m.Unclear, device) }
+
+func matched(sure []string, unclear []Unclear, name string) reading {
+	if slices.Contains(sure, name) {
 		return surely(true)
 	}
-	if i := slices.IndexFunc(m.Unclear, func(u Unclear) bool { return u.Device == device }); i >= 0 {
-		return reading{Naming: MayName, why: m.Unclear[i].Why}
+	if i := slices.IndexFunc(unclear, func(u Unclear) bool { return u.Device == name }); i >= 0 {
+		return reading{Naming: MayName, why: unclear[i].Why}
 	}
 	return surely(false)
 }
@@ -87,8 +94,9 @@ func (e *ResolveError) Error() string { return e.Identity + ": " + e.Reason }
 
 // Resolve returns the lab devices an identity names: a device by name, or
 // every device the identity matches (0015), as a rule on that side would name
-// them. A device it may name, when tailsuite can't tell, is in the match's
-// Unclear, so nothing is quietly narrower than what it names (0056).
+// them. A destination names the machines behind subnet routers too (0066). What
+// it may name, when tailsuite can't tell, is in the match's Unclear or
+// UnclearMachines, so nothing is quietly narrower than what it names (0056).
 func (r *Resolver) Resolve(id string, side Side) (Match, error) {
 	t := r.t
 	var hosts map[string]string
@@ -101,6 +109,9 @@ func (r *Resolver) Resolve(id string, side Side) (Match, error) {
 			return Match{}, &ResolveError{Identity: id, Kind: ResolveConflict, Reason: fmt.Sprintf("is both a device and a host (%s) whose address isn't the device's", a)}
 		}
 		return Match{Devices: []string{d.Name}, id: id}, nil
+	}
+	if _, _, ok := t.Machine(id); ok {
+		return r.aMachine(id, side, hosts)
 	}
 	switch policy.KindOf(id, hosts) {
 	case policy.Group:
@@ -128,13 +139,14 @@ func (r *Resolver) Resolve(id string, side Side) (Match, error) {
 			m.Unclear = append(m.Unclear, Unclear{Device: d.Name, Why: in.why})
 		}
 	}
-	switch {
-	case len(m.Devices) > 0:
+	r.resolveMachines(&m, id, side)
+	if len(m.Devices)+len(m.Machines) > 0 {
 		return m, nil
-	case len(m.Unclear) > 0:
-		return Match{}, &ResolveError{Identity: id, Kind: ResolveUnclear, Reason: whether("names no device for sure", m.Unclear[0].Device, m.Unclear[0].Why)}
 	}
-	return Match{}, &ResolveError{Identity: id, Kind: ResolveNoDevice, Reason: "matches no device in the lab"}
+	if unclear := slices.Concat(m.Unclear, m.UnclearMachines); len(unclear) > 0 {
+		return Match{}, &ResolveError{Identity: id, Kind: ResolveUnclear, Reason: whether("names no device for sure", unclear[0].Device, unclear[0].Why)}
+	}
+	return Match{}, r.noDevice(id, side, hosts)
 }
 
 func asPrefix(s string) (netip.Prefix, bool) {

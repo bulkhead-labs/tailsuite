@@ -27,7 +27,7 @@ type Planned struct {
 	// such as a policy test naming no lab device.
 	Unknown string `json:"unknown,omitempty"`
 	// Cause is why a test can't be run, as a code for the page: two-spellings,
-	// incomplete, unresolved, no-port, same-device or no-listener. Identity is a
+	// incomplete, unresolved, no-port, same-device, own-lan or no-listener. Identity is a
 	// ResolveError's kind for an unresolved side, named by Side ("from" or "to").
 	Cause    string        `json:"cause,omitempty"`
 	Identity string        `json:"identity,omitempty"`
@@ -41,9 +41,16 @@ type Skip struct {
 	Value string `json:"value"`
 }
 
-// PlannedPair is one device pair of a test.
+// PlannedPair is one device pair of a test, or a device and a machine behind
+// another.
 type PlannedPair struct {
 	Pair
+	// Through is how the path gets to a machine behind a subnet router, or nil
+	// when To is a device.
+	Through *Through `json:"through,omitempty"`
+	// NoRoute is why nobody could reach that machine, whatever the policy says:
+	// the route to it isn't on. The pair is then UNKNOWN on any engine.
+	NoRoute string `json:"-"`
 	// Probe is the protocol to probe with: the test's, or what listens
 	// on the port in lab.yaml. In a test of two protocols it's the first
 	// one's that something listens for; UDP is always probed as udp, and a
@@ -127,8 +134,13 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 			pt.Cause = "no-port"
 			fail(fmt.Errorf("its port can't be probed: a test needs one port"))
 		default:
-			pairs := r.Pairs(from, to)
-			if len(pairs) == 0 {
+			machines, ownLAN := r.MachinePairs(from, to)
+			pairs := append(r.Pairs(from, to), machines...)
+			switch {
+			case len(pairs) == 0 && ownLAN != "":
+				pt.Cause = CauseOwnLAN
+				fail(errors.New(ownLAN))
+			case len(pairs) == 0:
 				pt.Cause = "same-device"
 				fail(errors.New("its source and destination are the same device, whose traffic to itself never meets a filter"))
 			}
@@ -143,11 +155,12 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 			}
 			for _, pair := range pairs {
 				probe, noListener, err := probeFor(p.Lab, t, pair.To)
+				through, noRoute := r.through(pair.To)
 				if !pair.Sure {
 					// It's never probed, so it needs no listener.
 					n := pl.Needs(t, pair.Pair)
 					pl.refuseUnclear(&n, "", pair.Why)
-					pt.Pairs = append(pt.Pairs, PlannedPair{Pair: pair.Pair, Probe: probe, Needs: n})
+					pt.Pairs = append(pt.Pairs, PlannedPair{Pair: pair.Pair, Through: through, NoRoute: noRoute, Probe: probe, Needs: n})
 					continue
 				}
 				if err != nil {
@@ -155,7 +168,7 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 					fail(err)
 					continue
 				}
-				pt.Pairs = append(pt.Pairs, PlannedPair{Pair: pair.Pair, Probe: probe, NoListener: noListener, Needs: pl.Needs(t, pair.Pair)})
+				pt.Pairs = append(pt.Pairs, PlannedPair{Pair: pair.Pair, Through: through, NoRoute: noRoute, Probe: probe, NoListener: noListener, Needs: pl.Needs(t, pair.Pair)})
 			}
 		}
 		pt.AllLabels = labels(pt)
@@ -185,11 +198,11 @@ func needsPort(t Test) bool {
 	return len(t.Protocols) == 0 || slices.ContainsFunc(t.Protocols, func(p string) bool { return p == "tcp" || p == "udp" })
 }
 
-// listenersOn are what lab.yaml says listens on a device's port: at most
-// one on each transport.
+// listenersOn are what lab.yaml says listens on a port of a device, or of a
+// machine behind one: at most one on each transport.
 func listenersOn(lab project.Lab, device string, port int) []project.Listen {
 	var out []project.Listen
-	for _, l := range lab.Devices[device].Listen {
+	for _, l := range lab.Listeners(device) {
 		if l.Port == port {
 			out = append(out, l)
 		}
@@ -267,7 +280,7 @@ func probeFor(lab project.Lab, t Test, device string) (probe string, noListener 
 		names = append(names, strings.ToUpper(proto))
 		entries = append(entries, fmt.Sprintf("{ %s: %d }", proto, t.Port))
 	}
-	return "", nil, fmt.Errorf("nothing listens on %s port %d over %s in the lab; add it to lab.yaml, such as `listen: [%s]` under devices.%s", device, t.Port, strings.Join(names, " or "), strings.Join(entries, ", "), device)
+	return "", nil, fmt.Errorf("nothing listens on %s port %d over %s in the lab; add it to lab.yaml, such as `listen: [%s]` under %s", device, t.Port, strings.Join(names, " or "), strings.Join(entries, ", "), lab.ListenField(device))
 }
 
 func labels(pt Planned) []string {

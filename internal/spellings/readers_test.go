@@ -2,6 +2,7 @@ package spellings
 
 import (
 	"cmp"
+	"net/netip"
 	"slices"
 	"sync"
 	"testing"
@@ -37,7 +38,10 @@ const (
 	expected    = "expected"     // whether one of those excuses the path being open
 	page        = "page"         // what the page says each rule opens
 	headline    = "headline"     // whether the policy is allow-all
+	approvers   = "approvers"    // whether one of the pair may turn on approved's route
 )
+
+var approved = netip.MustParsePrefix("192.0.2.0/24")
 
 func (r reader) String() string {
 	if r.engine == "" {
@@ -77,8 +81,9 @@ func answers(t *testing.T, src []byte, v value) map[reader]saw {
 	p := lab(f, v.unpinned)
 	pair := suite.Pair{From: cmp.Or(v.from, "laptop"), To: cmp.Or(v.to, "server")}
 	out := map[reader]saw{
-		{name: page}:     pageSaw(p, pair),
-		{name: headline}: headlineSaw(t, f),
+		{name: page}:      pageSaw(p, pair),
+		{name: headline}:  headlineSaw(t, f),
+		{name: approvers}: approversSaw(p, pair),
 	}
 	for _, e := range engines {
 		for name, s := range engineSaw(t, p, e, pair) {
@@ -220,6 +225,20 @@ func pageSaw(p *project.Project, pair suite.Pair) saw {
 			case on22 || o.Unsure == ui.UnsureUnread:
 				out = cantTell
 			}
+		}
+	}
+	return out
+}
+
+func approversSaw(p *project.Project, pair suite.Pair) saw {
+	r, out := suite.NewResolver(p.Tailnet), nothing
+	for _, name := range []string{pair.From, pair.To} {
+		d, _ := p.Tailnet.Device(name)
+		switch who, _ := r.Approves(d, approved); who {
+		case suite.Names:
+			return open
+		case suite.MayName:
+			out = cantTell
 		}
 	}
 	return out

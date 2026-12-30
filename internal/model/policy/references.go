@@ -269,12 +269,21 @@ func isAddress(v string) bool {
 	if _, err := netip.ParsePrefix(v); err == nil {
 		return true
 	}
-	if lo, hi, ok := strings.Cut(v, "-"); ok {
-		_, err1 := netip.ParseAddr(lo)
-		_, err2 := netip.ParseAddr(hi)
-		return err1 == nil && err2 == nil
-	}
-	return false
+	lo, hi, _ := strings.Cut(v, "-")
+	_, err1 := netip.ParseAddr(lo)
+	_, err2 := netip.ParseAddr(hi)
+	return err1 == nil && err2 == nil
+}
+
+// FirstLast reads a range written as its first and last address, such as
+// 10.20.0.10-10.20.0.20, which Tailscale's docs give only for an IP set. The two
+// can be the wrong way round: that's for the caller to say.
+func FirstLast(v string) (first, last netip.Addr, ok bool) {
+	lo, hi, _ := strings.Cut(v, "-")
+	first, err1 := netip.ParseAddr(lo)
+	last, err2 := netip.ParseAddr(hi)
+	ok = err1 == nil && err2 == nil && first.BitLen() == last.BitLen() && first.Zone()+last.Zone() == ""
+	return first, last, ok
 }
 
 // stripPort drops a host:port entry's port, as in "tag:prod:443",

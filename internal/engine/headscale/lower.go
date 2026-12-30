@@ -132,6 +132,7 @@ func Lower(t model.Tailnet) (engine.Lowering, error) {
 		}
 	}
 	l.tagOwners()
+	l.hosts()
 	l.autoApprovers()
 	l.sections()
 
@@ -254,6 +255,9 @@ func (l *lowerer) rule(section string, i int) ruleOutcome {
 				return drop(engine.IPSets, "it names an IP set ("+name+"), which headscale has no section for")
 			case name == "autogroup:shared":
 				return drop(engine.AutogroupShared, "it names autogroup:shared, which headscale doesn't have")
+			}
+			if c, ok := l.firstLast(name); ok && section != "ssh" { // sshLeftOut has those
+				return drop(c, "it names "+name+", a range written as its first and last address, which headscale doesn't take")
 			}
 		}
 	}
@@ -413,6 +417,28 @@ func (l *lowerer) tailnetAddress(name string) (engine.Capability, bool) {
 	return "", false
 }
 
+// firstLast says whether a name is, or is a host for, a range written as its
+// first and last address, such as 10.20.0.10-10.20.0.20, and what a path that it
+// could open would need. headscale rejects a whole policy over one, wherever its
+// addresses are.
+func (l *lowerer) firstLast(name string) (engine.Capability, bool) {
+	if a, ok := l.p.Hosts[name]; ok {
+		name = a
+	}
+	lo, hi, _ := strings.Cut(name, "-")
+	a, err1 := netip.ParseAddr(lo)
+	b, err2 := netip.ParseAddr(hi)
+	if err1 != nil || err2 != nil {
+		return "", false
+	}
+	for _, r := range []netip.Prefix{tailnetV4, tailnetV6} {
+		if a.Compare(lastAddr(r)) <= 0 && r.Addr().Compare(b) <= 0 {
+			return capFor(r), true
+		}
+	}
+	return engine.SubnetRoutes, true
+}
+
 func capFor(r netip.Prefix) engine.Capability {
 	if r.Addr().Is4() {
 		return engine.PinnedIPv4
@@ -518,28 +544,40 @@ func (l *lowerer) tagOwners() {
 	}
 }
 
+// hosts takes out each host that's a first-last range, which headscale rejects a
+// whole policy over even when nothing uses it. rule leaves out the rules that do.
+func (l *lowerer) hosts() {
+	for _, name := range sortedKeys(l.p.Hosts) {
+		if _, ok := l.firstLast(name); !ok {
+			continue
+		}
+		const why = "headscale takes no range written as its first and last address; the rules that name this host are left out too"
+		at := "/hosts/" + escape(name)
+		l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: l.ptr(at), Was: l.p.Hosts[name], Now: "(removed)", Reason: why})
+		l.remove(at, why)
+	}
+}
+
 // autoApprovers lowers role autogroups among route approvers to users,
-// and drops the services headscale doesn't have. Routes are M3, so these
-// only keep headscale's copy valid.
+// and drops the services headscale doesn't have. These only keep headscale's
+// copy valid. An approver that's left out changes no test's path: a route is on
+// only when tofu/ lists it, whoever approves it (0066).
 func (l *lowerer) autoApprovers() {
-	lower := func(canonical string, values []string) {
+	lower := func(canonical string, values []string, c engine.Capability) {
 		out, changed, cant := l.lowerRoles(canonical, values, false)
 		switch {
 		case cant != "":
-			l.out.Changes = append(l.out.Changes, engine.Change{Pointer: l.ptr(canonical), Kind: engine.Removed, Capability: engine.Routing, Reason: cant})
+			l.out.Changes = append(l.out.Changes, engine.Change{Pointer: l.ptr(canonical), Kind: engine.Removed, Capability: c, Reason: cant})
 			l.remove(canonical, cant)
 		case changed:
 			l.replaceList(canonical, out, "role autogroups lowered to the users lab.yaml gives those roles")
 		}
 	}
 	for _, route := range sortedKeys(l.p.AutoApprovers.Routes) {
-		lower("/autoApprovers/routes/"+escape(route), l.p.AutoApprovers.Routes[route])
+		lower("/autoApprovers/routes/"+escape(route), l.p.AutoApprovers.Routes[route], engine.SubnetRoutes)
 	}
 	if l.has("/autoApprovers/exitNode") {
-		lower("/autoApprovers/exitNode", l.p.AutoApprovers.ExitNode)
-		// A removed approver names no identities, so it refuses no test:
-		// true while routes are refused (M3). When routes are built, it
-		// must name the approvers' devices.
+		lower("/autoApprovers/exitNode", l.p.AutoApprovers.ExitNode, engine.ExitNodes)
 	}
 	if l.has("/autoApprovers/services") {
 		l.out.Changes = append(l.out.Changes, engine.Change{Pointer: l.ptr("/autoApprovers/services"), Kind: engine.Removed, Capability: engine.Services, Reason: "headscale has no services"})

@@ -1,0 +1,387 @@
+package suite
+
+import (
+	"fmt"
+	"maps"
+	"net/netip"
+	"slices"
+	"strings"
+
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/model"
+	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
+)
+
+// Machines behind subnet routers (decision 0066): who names one, which device
+// pairs with one, and what a path to one needs. The matrix and the baseline
+// don't have them yet (#173, #146), so each is asked for by name here, and
+// Naming, Joins and Pairs stay about devices alone.
+
+// Why a test of a machine isn't run, as cause codes in the results.
+const (
+	// CauseOwnLAN: the only source is the router of the machine's own LAN.
+	CauseOwnLAN = "own-lan"
+	// CauseRouteNotEnabled: tofu/ doesn't turn on the route to the machine.
+	CauseRouteNotEnabled = "route-not-enabled"
+	// ResolveLANSource is the kind of a ResolveError for a test from a machine,
+	// and ResolveNoHost for one to an address on a LAN that no host has.
+	ResolveLANSource = "lan-source"
+	ResolveNoHost    = "no-host"
+)
+
+// Through is how a path gets to a machine behind a subnet router.
+type Through struct {
+	Router string `json:"router"`
+	LAN    string `json:"lan"`
+	// Route is the router's narrowest route that's on and holds the machine's
+	// address, or "" when none is.
+	Route string `json:"route,omitempty"`
+}
+
+// notAPerson is a device no login, group or role names: only people have those.
+var notAPerson = model.Device{Tags: []string{"tag:"}}
+
+// namesMachine is names for a machine behind a subnet router, and as closed a
+// list. A machine can't be read as a device: it has no tags and no user, so
+// autogroup:member would seem to name it.
+func (r *Resolver) namesMachine(id string, side Side, m model.Machine) reading {
+	var pol policy.Policy
+	if r.t.Policy != nil {
+		pol = r.t.Policy.Policy
+	}
+	if _, ok := pol.Hosts[id]; ok && !policy.PlainHost(id) {
+		return oddHost()
+	}
+	switch policy.KindOf(id, pol.Hosts) {
+	case policy.Wildcard:
+		return surely(true) // on both engines, any destination at all
+	case policy.Host:
+		return r.namesHost(id, func(a string) reading { return addressHolds(a, m.IP) })
+	case policy.Address:
+		return addressHolds(id, m.IP)
+	case policy.Tag:
+		if policy.PlainTag(id) {
+			return surely(false) // a router's tag covers its own addresses alone
+		}
+	case policy.User:
+		if policy.DomainLogins(id) {
+			return surely(false)
+		}
+		return r.namesUser(id, notAPerson)
+	case policy.Group:
+		if _, ok := pol.Groups[id]; !ok && policy.SyncedGroup(id) {
+			return surely(false)
+		}
+		return r.inGroup(id, notAPerson)
+	case policy.Autogroup:
+		switch {
+		case id == "autogroup:member", id == "autogroup:tagged", roleOf[id] != "", id == "autogroup:self" && side == AsDestination:
+			return surely(false)
+		case id == "autogroup:internet" && side == AsDestination:
+			if m.IP.IsPrivate() {
+				return surely(false)
+			}
+			return cantTell("its address is a public one, and Tailscale's docs don't say whether autogroup:internet has the public addresses that a subnet route leads to. Name the LAN's range")
+		}
+	}
+	if id == "" {
+		return emptyEntry()
+	}
+	return unknownForm()
+}
+
+// addressHolds reads an address, a prefix or a range of a rule against a
+// machine's address.
+func addressHolds(a string, ip netip.Addr) reading {
+	p, ok := asPrefix(a)
+	if !ok {
+		first, last, ok := policy.FirstLast(a)
+		if !ok || last.Less(first) {
+			return cantTell("it isn't an address or a prefix tailsuite can read. Write one, such as 10.20.0.15 or 10.20.0.0/24")
+		}
+		if rangeOverlaps(first, last, netip.PrefixFrom(ip, ip.BitLen())) || rangeOverlaps(first, last, mappedV4) {
+			return firstLastRange("10.20.0.0/24")
+		}
+		return surely(false)
+	}
+	switch {
+	case strings.Contains(a, "%"):
+		return zoned()
+	case p.Overlaps(mappedV4) && p.Bits() >= mappedV4.Bits():
+		return cantTell("it's an IPv4 address written as an IPv6 one, and Tailscale's docs don't say what that names. Write the IPv4 address")
+	case !p.Contains(ip):
+		return surely(false) // an IPv6 range holds no IPv4 address, and the other way round
+	}
+	if written, err := netip.ParsePrefix(a); err == nil && written != p {
+		return notItsFirst(p)
+	}
+	return surely(true)
+}
+
+// NamingMachines says, for each machine of the lab's LANs in turn, whether a
+// rule's destination names it.
+func (r *Resolver) NamingMachines(id string) []Naming {
+	var out []Naming
+	for _, l := range r.t.LANs {
+		for _, m := range l.Machines {
+			out = append(out, r.namesMachine(id, AsDestination, m).Naming)
+		}
+	}
+	return out
+}
+
+// JoinsMachines lists the devices and the machines a rule's source and
+// destination join, or may join, as Joins does for two devices. A router is
+// never paired with a machine on its own LAN, which it reaches without the
+// tailnet.
+func (r *Resolver) JoinsMachines(src, dst string) []Joined {
+	from := r.Naming(src, AsSource)
+	var out []Joined
+	for i, d := range r.t.Devices {
+		for _, l := range r.t.LANs {
+			if from[i] == NamesNot || l.Router == d.Name {
+				continue
+			}
+			for _, m := range l.Machines {
+				if to := r.namesMachine(dst, AsDestination, m).Naming; to != NamesNot {
+					out = append(out, Joined{Pair: Pair{From: d.Name, To: m.Name}, Sure: from[i] == Names && to == Names})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// resolveMachines adds to a match the machines a test's destination names, or
+// may name. A machine is never a source: the lab sends nothing from one.
+func (r *Resolver) resolveMachines(m *Match, id string, side Side) {
+	if side == AsSource {
+		return
+	}
+	for _, l := range r.t.LANs {
+		for _, on := range l.Machines {
+			switch in := r.namesMachine(id, side, on); in.Naming {
+			case Names:
+				m.Machines = append(m.Machines, on.Name)
+			case MayName:
+				m.UnclearMachines = append(m.UnclearMachines, Unclear{Device: on.Name, Why: in.why})
+			}
+		}
+	}
+}
+
+// aMachine resolves a machine's own name.
+func (r *Resolver) aMachine(id string, side Side, hosts map[string]string) (Match, error) {
+	m, lan, _ := r.t.Machine(id)
+	if a, isHost := hosts[id]; isHost && !isAddress(a, m.IP) {
+		return Match{}, &ResolveError{Identity: id, Kind: ResolveConflict, Reason: fmt.Sprintf("is both a machine on the LAN %s and a host (%s) whose address isn't the machine's", lan.Name, a)}
+	}
+	if side == AsSource {
+		return Match{}, &ResolveError{Identity: id, Kind: ResolveLANSource, Reason: fmt.Sprintf("is behind %s, and the lab sends nothing from there", lan.Router)}
+	}
+	return Match{Machines: []string{id}, id: id}, nil
+}
+
+func devicesOf(unclear []Unclear) []string {
+	var out []string
+	for _, u := range unclear {
+		out = append(out, u.Device)
+	}
+	return out
+}
+
+// isAddress says whether a host in the policy is exactly one address.
+func isAddress(host string, ip netip.Addr) bool {
+	p, ok := asPrefix(host)
+	return ok && p == netip.PrefixFrom(ip, ip.BitLen())
+}
+
+// noDevice is why an identity that names no device names nothing on that side
+// of a test: it's a machine as a source, an address of a LAN that no host has,
+// or nothing in the lab.
+func (r *Resolver) noDevice(id string, side Side, hosts map[string]string) *ResolveError {
+	if side == AsSource {
+		for _, l := range r.t.LANs {
+			for _, m := range l.Machines {
+				if r.namesMachine(id, side, m).Naming != NamesNot {
+					return &ResolveError{Identity: id, Kind: ResolveLANSource, Reason: fmt.Sprintf("is %s, behind %s, and the lab sends nothing from there", m.Name, l.Router)}
+				}
+			}
+		}
+	}
+	a := id
+	if h, ok := hosts[id]; ok {
+		a = h
+	}
+	if p, ok := asPrefix(a); ok {
+		for _, l := range r.t.LANs {
+			if l.Range.Bits() <= p.Bits() && l.Range.Contains(p.Addr()) {
+				return &ResolveError{Identity: id, Kind: ResolveNoHost, Reason: fmt.Sprintf("is on the LAN %s, and no host has it; add one under lans.%s.hosts", l.Name, l.Name)}
+			}
+		}
+	}
+	return &ResolveError{Identity: id, Kind: ResolveNoDevice, Reason: "matches no device in the lab"}
+}
+
+// MachinePairs expands a test's from and to into pairs of a device and a
+// machine, as Pairs does for two devices. ownLAN is the reason when it left out
+// a router for being the machine's own.
+func (r *Resolver) MachinePairs(from, to Match) (out []Joined, ownLAN string) {
+	for _, d := range r.t.Devices {
+		src := from.of(d.Name)
+		for _, l := range r.t.LANs {
+			for _, m := range l.Machines {
+				dst := matched(to.Machines, to.UnclearMachines, m.Name)
+				if src.Naming == NamesNot || dst.Naming == NamesNot {
+					continue
+				}
+				if l.Router == d.Name {
+					ownLAN = fmt.Sprintf("%s is the router of the LAN %s, so what it sends to %s never goes through the tailnet", d.Name, l.Name, m.Name)
+					continue
+				}
+				j := Joined{Pair: Pair{From: d.Name, To: m.Name}, Sure: src.Naming == Names && dst.Naming == Names}
+				switch {
+				case src.Naming == MayName:
+					j.Why = whether("the test's from is "+quoteOdd(from.id), d.Name, src.why)
+				case dst.Naming == MayName:
+					j.Why = whether("the test's to is "+quoteOdd(to.id), m.Name, dst.why)
+				}
+				out = append(out, j)
+			}
+		}
+	}
+	return out, ownLAN
+}
+
+// through is how a pair gets to its destination, or nil for a device. noRoute
+// is why nothing can get there, when the router's route isn't on: that says
+// nothing about the policy, so no test of the path is proven, whatever it
+// expects.
+func (r *Resolver) through(to string) (by *Through, noRoute string) {
+	m, lan, ok := r.t.Machine(to)
+	if !ok {
+		return nil, ""
+	}
+	by = &Through{Router: lan.Router, LAN: lan.Name}
+	routes := func(advertised bool) []model.RouteTo {
+		return slices.DeleteFunc(r.t.RoutesTo(m.IP, advertised), func(t model.RouteTo) bool { return t.Device != lan.Router })
+	}
+	if on := routes(false); len(on) > 0 {
+		by.Route = on[0].Route.String()
+		return by, ""
+	}
+	off := routes(true)
+	router, isDevice := r.t.Device(lan.Router)
+	if !isDevice || len(off) == 0 { // a project with this doesn't load
+		return by, fmt.Sprintf("%s advertises no route to %s, so nobody reaches it", lan.Router, to)
+	}
+	route := off[0].Route
+	list := []string{fmt.Sprintf("%q", route)}
+	for _, p := range router.Routes.Enabled {
+		list = append(list, fmt.Sprintf("%q", p))
+	}
+	noRoute = fmt.Sprintf("%s advertises %s, and tofu/ doesn't turn it on, so nobody reaches %s. Give %s `routes = [%s]` in tofu/tailnet.auto.tfvars",
+		router.Name, route, to, router.Name, strings.Join(list, ", "))
+	switch who, why := r.Approves(router, route); {
+	case who == MayName:
+		noRoute += fmt.Sprintf(". tailsuite can't tell whether the policy's autoApprovers name %s: %s", router.Name, why)
+	case who == Names && len(router.Routes.Enabled) > 0:
+		noRoute += ". The policy's autoApprovers may have turned it on in production; OpenTofu turns it off again unless it's listed"
+	case who == Names: // the module leaves a device with no list alone
+		noRoute += ". The policy's autoApprovers may have turned it on in production, and the lab goes by tofu/ alone"
+	}
+	return by, noRoute
+}
+
+// Approves says whether the policy's autoApprovers can turn a route on for a
+// device by themselves: whether one names the device, for that range or a wider
+// one. why is the reason when that can't be told.
+func (r *Resolver) Approves(d model.Device, route netip.Prefix) (who Naming, why string) {
+	if r.t.Policy == nil {
+		return NamesNot, ""
+	}
+	if r.misread("autoApprovers") {
+		return MayName, "the section has a key written twice, or one tailsuite doesn't know"
+	}
+	out := surely(false)
+	unclear := func(because reading) {
+		if out.Naming == NamesNot {
+			out = because
+		}
+	}
+	approvers := r.t.Policy.Policy.AutoApprovers.Routes
+	for _, at := range slices.Sorted(maps.Keys(approvers)) {
+		p, ok := asPrefix(at)
+		written, _ := netip.ParsePrefix(at)
+		switch {
+		case !ok || strings.Contains(at, "%") || p.Overlaps(mappedV4) && p.Bits() >= mappedV4.Bits():
+			unclear(cantTell("%s isn't an address range it can read", quoteOdd(at)))
+			continue
+		case !p.Contains(route.Addr()) || p.Bits() > route.Bits():
+			continue // Tailscale approves the listed range, or a part of it
+		case written != p && !p.IsSingleIP():
+			unclear(cantTell("%s isn't the first address of its range", at))
+			continue
+		case approvers[at] == nil:
+			unclear(cantTell("%s has null where its approvers belong", at))
+			continue
+		}
+		for _, id := range approvers[at] {
+			switch in := r.approver(id, d); in.Naming {
+			case Names:
+				return Names, ""
+			case MayName:
+				unclear(cantTell("%s has %s: %s", at, quoteOdd(id), in.why))
+			}
+		}
+	}
+	return out.Naming, out.why
+}
+
+// approver reads one approver: a login, a group, an autogroup or a tag, each as
+// a rule's source is read. The docs give no other form (#187).
+func (r *Resolver) approver(id string, d model.Device) reading {
+	switch kind := policy.KindOf(id, r.t.Policy.Policy.Hosts); {
+	case kind == policy.User, kind == policy.Group, kind == policy.Tag, id == "",
+		kind == policy.Autogroup && id != "autogroup:danger-all":
+		return r.names(id, AsSource, d)
+	}
+	return cantTell("Tailscale's docs give an approver as a login, a group, an autogroup or a tag. Write one of those")
+}
+
+// reader is how a rule's entries are read against one of the lab's devices, or
+// a machine behind one. ok is false for a name that's neither.
+func (r *Resolver) reader(name string) (read func(id string, side Side) reading, ok bool) {
+	if d, ok := r.t.Device(name); ok {
+		return func(id string, side Side) reading { return r.names(id, side, d) }, true
+	}
+	if m, _, ok := r.t.Machine(name); ok {
+		return func(id string, side Side) reading { return r.namesMachine(id, side, m) }, true
+	}
+	return nil, false
+}
+
+// machineNeeds is what a path to a destination needs for being behind a subnet
+// router, whatever the rules say: an engine that can't build that would block
+// every path to it, and prove a deny that the policy never made.
+func (pl *Planner) machineNeeds(to string) map[engine.Capability]string {
+	m, lan, ok := pl.t.Machine(to)
+	if !ok {
+		return nil
+	}
+	out := map[engine.Capability]string{engine.SubnetRoutes: fmt.Sprintf("%s is behind the subnet router %s", to, lan.Router)}
+	if !m.IP.Is4() {
+		out[engine.IPv6Routes] = fmt.Sprintf("%s has an IPv6 address, %s", to, m.IP)
+	}
+	var routers []string
+	for _, t := range pl.t.RoutesTo(m.IP, false) {
+		if !slices.Contains(routers, t.Device) {
+			routers = append(routers, t.Device)
+		}
+	}
+	if len(routers) > 1 {
+		slices.Sort(routers)
+		out[engine.OverlappingRoutes] = fmt.Sprintf("%s each have a route to %s that's on", strings.Join(routers, " and "), to)
+	}
+	return out
+}

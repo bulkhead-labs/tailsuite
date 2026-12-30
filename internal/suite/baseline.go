@@ -24,6 +24,8 @@ type Baseline struct {
 	// Paths are every path the checks need, each once, sorted as the matrix's
 	// cells are.
 	Paths []BaselinePath
+	// LANs is the matrix's: the pack leaves out machines behind routers too.
+	LANs bool
 }
 
 // BaselineCheck is one check of the pack, planned.
@@ -130,7 +132,7 @@ func SelectAll(tests []Planned, o Options) (pack []Planned, warnings []string, e
 func BuildBaseline(p *project.Project, caps engine.Capabilities, low engine.Lowering, tests, pack []Planned) *Baseline {
 	b := &baselineBuilder{p: p, pl: NewPlanner(p.Tailnet, caps, low), r: NewResolver(p.Tailnet), at: map[pathKey]int{}}
 	b.expect(tests)
-	out := &Baseline{}
+	out := &Baseline{LANs: len(p.Lab.LANs) > 0}
 	for _, t := range pack {
 		c := BaselineCheck{Planned: t}
 		if len(t.Labels) > 0 {
@@ -301,6 +303,9 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 		// rule from ever being clean (0056).
 		if len(m.Unclear) > 0 {
 			problem("no-device", whether("it names "+quoteOdd(o.Dst)+" as a destination", m.Unclear[0].Device, m.Unclear[0].Why))
+		}
+		if behind := append(slices.Clone(m.Machines), devicesOf(m.UnclearMachines)...); len(behind) > 0 {
+			problem("no-device", "it leads to "+behind[0]+", behind a subnet router, and these checks try devices alone (#173)")
 		}
 		for _, d := range m.Devices {
 			if o.Protocol == "" || o.Protocol == "tcp" || o.Protocol == "udp" {

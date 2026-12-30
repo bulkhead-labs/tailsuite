@@ -20,6 +20,9 @@ type Matrix struct {
 	// skipped matrix has no cells. SkippedBy is the same as fields.
 	Skipped   string
 	SkippedBy *Skip
+	// LANs says the project has machines behind subnet routers. The matrix
+	// leaves them out (#173), so nothing may count its cells as every path.
+	LANs bool
 }
 
 // Cell is one path: a device to one declared port of another.
@@ -48,7 +51,7 @@ func BuildMatrix(p *project.Project, caps engine.Capabilities, low engine.Loweri
 		return &Matrix{Skipped: "only " + only, SkippedBy: &Skip{Flag: "only", Value: only}}
 	}
 	pl := NewPlanner(p.Tailnet, caps, low)
-	m := &Matrix{}
+	m := &Matrix{LANs: len(p.Lab.LANs) > 0}
 	for to, d := range p.Lab.Devices {
 		for _, l := range d.Listen {
 			for from := range p.Lab.Devices {

@@ -40,7 +40,7 @@ sent.
   - The host copies it into each node through the sandbox, at
     `/opt/tailsuite/tailsuite-agent`.
 
-  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+  **Amended by [0067](0067-ssh-logins.md):**
   it has one dependency outside the standard library: `golang.org/x/crypto/ssh`
   0.62.0 (released 2026-12-15), the client that tries SSH logins. Stripped, it's
   7.95 MB for linux/amd64 and 7.41 MB for linux/arm64. Right before, it was 7.49
@@ -129,7 +129,7 @@ sent.
 - **`ProtocolVersion` is 1.** The host refuses an agent that speaks
   another. **It's 2 since 0049.**
 
-  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+  **Amended by [0067](0067-ssh-logins.md):**
   it's 3. A probe can be `ssh`, with a `user`, and there's one more op. `accounts`
   makes sure that the node has an account for each name it's given, and says of
   each whether it exists, and if not, why:
@@ -170,7 +170,7 @@ address and port, `refused` is a "port unreachable", and `timeout` is
 silence, which a closed port can also give. A ping is never `refused`. An
 `error` with `no_route` says the tailnet has no route, so nothing was sent.
 
-**Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+**Amended by [0067](0067-ssh-logins.md):**
 an `ssh` probe tries one login with no credential, as Tailscale SSH works, and
 opens no session. Without a `user` it only reads the server's first line. It has
 three more outcomes:
@@ -226,7 +226,7 @@ Tried by hand on 2026-12-30 against the real server, Tailscale 1.102.5 on headsc
 - **The standard library keeps the agent small**, and there's nothing in
   it to pin or audit but Go itself.
 
-  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+  **Amended by [0067](0067-ssh-logins.md):**
   and `golang.org/x/crypto`, which the Go team maintains, pinned in `go.mod`. The
   standard library has no SSH client.
 
@@ -330,7 +330,7 @@ Tried by hand on 2026-12-30 against the real server, Tailscale 1.102.5 on headsc
 - **Only TCP and HTTP so far.** HTTPS, Postgres, UDP and ICMP are #56
   (M2); SSH is #59 (M3). **Amended by 0049:** UDP and ICMP are built;
   HTTPS and Postgres are #145.
-  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221):** the
+  **Amended by [0067](0067-ssh-logins.md):** the
   agent has an SSH probe.
 - **Every node needs its engine's init binary**: docker-init on Docker,
   catatonit on Podman. It isn't checked.

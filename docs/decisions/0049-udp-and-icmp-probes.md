@@ -190,7 +190,7 @@ not that any path to it works.
 - **The agent's `ProtocolVersion` is 2.** `test` already refuses a lab that
   another build started.
 
-  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+  **Amended by [0067](0067-ssh-logins.md):**
   it's 3.
 
 ## Evidence
@@ -358,3 +358,4 @@ they assert:
   kernel. Without either, probes are UNKNOWN.
 - **No IPv6.** The lab probes over IPv4, so there are no ICMPv6 pings.
 - **HTTPS and Postgres** listeners and probes are #145, and SSH is #59.
+  **Amended by [0067](0067-ssh-logins.md):** SSH is built.

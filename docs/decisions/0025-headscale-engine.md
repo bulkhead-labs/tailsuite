@@ -114,7 +114,7 @@ code:
   Nodes join in parallel. Each then passes `CheckKernelTUN` (0019), and
   its agent must answer as that node.
 
-  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+  **Amended by [0067](0067-ssh-logins.md):**
   a device the plan gives an SSH server joins with `--ssh`. Its tailscaled
   also gets `--statedir`, for its host keys: with none, the server takes
   connections and never answers.
@@ -242,7 +242,7 @@ needs a restart. So:
   headscale has learned and propagated its preferred DERP region (or
   while it's offline) isn't reachable yet (see Evidence, 2026-12-20).
 
-  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+  **Amended by [0067](0067-ssh-logins.md):**
   a node that runs an SSH server must also hold the SSH marker (0016) in
   its compiled SSH policy.
   - The filter's marker isn't enough. headscale sends an empty SSH policy

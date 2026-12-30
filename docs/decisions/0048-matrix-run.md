@@ -58,6 +58,9 @@ destination. Cells come from `lab.yaml` alone, never from what happens to
 listen in the lab. Each goes through the same code as a test's pair, with
 the listener's own protocol.
 
+**Amended by [0067](0067-ssh-logins.md):** a device with `ssh: true` has one
+more, for TCP 22. It's `open` when the server answers, whoever may log in.
+
 | State | When |
 |---|---|
 | `open` | The destination answered, by its own name |
@@ -78,6 +81,12 @@ was up, and nothing more: not that the policy lets nobody in, nor that any
 path to the service works. The cell is still `closed`, because the filter
 doesn't admit its source. What shows that no lab device may reach a port is
 every cell to it being `closed`.
+
+**Amended by [0067](0067-ssh-logins.md):** an SSH server is never its own
+control that way, since it doesn't answer its own node. When the filter admits no
+other device, the target's own Tailscale client says that the server is on, and
+the cell's control has `sshServer: "on"`. When it admits some and none got through,
+the cell is UNKNOWN (`control-dead`).
 
 ### A rule the engine's copy leaves out
 

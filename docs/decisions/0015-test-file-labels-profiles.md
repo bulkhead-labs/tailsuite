@@ -93,6 +93,13 @@ tests:
     listener. `allow` means the server answered, and `deny` that it
     didn't. The login result counts only in a test with `ssh:`. The
     policy's own `tests` assert network access the same way.
+
+  **Amended by [0067](0067-ssh-logins.md):** an SSH server isn't
+  a `listen:` entry. It's `ssh: true` on the device, and always on port 22. A
+  login aimed at a device without one fails to load, and the error says to add
+  that. Port 22 of a device with one is probed as `ssh`: without a login, the
+  probe reads the server's first line.
+
 - **`expect`:** `allow` or `deny`. An SSH test (`ssh: <login>`) can also
   expect `check`. SSH results are judged by what the server does, not by
   any engine's evaluation:
@@ -105,6 +112,14 @@ tests:
     Tailscale's docs say "an SSH access rule from a tagged device cannot be
     in check mode", and the Tailscale engine's throwaway tailnets hold only
     tagged devices.
+
+  **Amended by [0067](0067-ssh-logins.md):** until #170, a check
+  proves nothing, either way. A test that expects one is REFUSED. A demanded check
+  doesn't fail an `expect: allow`: it's UNKNOWN (`check-demanded`), and so it is
+  for a `deny`. And what the server does isn't enough for a refusal. It says the
+  same when the policy hasn't come yet or the account isn't there, so those are
+  ruled out first.
+
 - **Every deny gets a positive control automatically** (0001).
 - **Conditions are tested both ways.** When a rule on the test's path
   depends on a device condition (posture, OS, client version), tailsuite

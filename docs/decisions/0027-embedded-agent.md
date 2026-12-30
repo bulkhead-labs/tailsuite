@@ -10,7 +10,7 @@ agent").
 - Every lab node runs `tailsuite-agent` (0020): a stdlib-only Go binary,
   copied in through the sandbox.
 
-  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+  **Amended by [0067](0067-ssh-logins.md):**
   it has one dependency, and the two builds together are 15.4 MB.
 
 - **A lab node is Linux on the Docker host's architecture**, which isn't

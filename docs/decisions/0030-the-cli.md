@@ -116,7 +116,7 @@ outlives `test`, not `up`, which holds it until Ctrl-C. Names the commands
 
   The lab itself is found by its labels.
 
-  **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+  **Amended by [0067](0067-ssh-logins.md):**
   the plan also has each device's SSH server, when the lab runs one. A node
   joins with its server or without, so `test` refuses a lab whose devices
   had another `ssh:`, as it does for a changed tag.

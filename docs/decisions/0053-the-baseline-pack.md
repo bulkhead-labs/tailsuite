@@ -99,6 +99,10 @@ can say what it expects.
   1. the lowest TCP port `lab.yaml` declares;
   2. the lowest admin port, on a stand-in;
   3. the lowest UDP port `lab.yaml` declares.
+
+  **Amended by [0067](0067-ssh-logins.md):** `ssh: true` declares TCP 22, so
+  that device needs no stand-in there, and its own SSH server answers the probe.
+  On an engine that refuses SSH, a path to it is REFUSED.
 - **A rule that opens only UDP is judged on UDP traffic**, as 0049 reads it:
   through only when the device answers by name, closed only with a control that
   answered over UDP. There's no UDP stand-in, so with no declared UDP listener

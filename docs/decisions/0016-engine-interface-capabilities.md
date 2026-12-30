@@ -73,7 +73,8 @@ type Lab interface {
   - the nodes have joined through the sandbox (0003);
   - the configuration is applied;
   - every node shows the applied policy, in its packet filter and its list
-    of peers, and from M3 in its SSH policy.
+    of peers, and from M3 in its SSH policy. **Amended by 0067:** only a
+    node that runs an SSH server has to show it there.
 
   How it waits:
   - **A marker shows a node has the new policy.**
@@ -103,7 +104,7 @@ type Lab interface {
     settles its shape, because Tailscale's SSH rules can't take an address
     as their source.
 
-    **Amended in [#221](https://github.com/bulkhead-labs/tailsuite/issues/221) (2026-12-30):**
+    **Amended by [0067](0067-ssh-logins.md):**
     - It's an accept rule from each SSH server's own identity to itself, for
       a login that no device has an account for: `tailsuite-marker-` and the
       port of that apply's filter marker. So it lets nobody in.
@@ -200,9 +201,9 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 | `via` (**amended by 0059:** M4, not M3) | native from M4 (#178) | native from M4 (#178) |
 | Exit nodes, `autogroup:internet` (**amended by 0059**) | native from M3 (#172) | native from M3 (#172), only if a test shows that the exit node reaches nothing but the lab's stand-in internet; otherwise refused |
 | SSH session recording (**amended by 0059**) | refused, not planned | refused, not planned: Tailscale has deprecated it (checked 2026-12-29) |
-| SSH accept and deny | native from M3 (#59) | native from M3 (#59) |
-| SSH logins tied to the source's login (`localpart:*@<domain>`) | refused; headscale's support isn't verified | refused: a tagged device has no login (#21) |
-| SSH check | native from M3 (#170): the demand is proven, completing it is UNKNOWN | refused: "an SSH access rule from a tagged device cannot be in check mode" |
+| SSH accept and deny (**amended by 0067**) | native since 2026-12-30 (#221), but for the rules 0065 leaves out of the copy | refused until M3 builds it (#222), and so is port 22 of a device with `ssh: true` |
+| SSH logins tied to the source's login (`localpart:*@<domain>`) | refused: headscale 0.29.6 takes these rules, but nobody has checked whom they let in (**0067**) | refused: a tagged device has no login (#21) |
+| SSH check | native from M3 (#170): the demand is proven, completing it is UNKNOWN. Refused until then (**0067**) | refused: "an SSH access rule from a tagged device cannot be in check mode" |
 | Funnel (`nodeAttrs`) (**amended by 0053**) | refused in the copy of the policy; the baseline check reads the entry from the user's file | the same; #57 settles `nodeAttrs` in API-only tailnets; traffic from the internet is UNKNOWN |
 | `attrConfig` | refused | native from M4; not permitted in the test organization's API-only tailnets until #57 (research 0006, 0043) |
 | Services (`svc:`) | refused | refused until a milestone adds them |

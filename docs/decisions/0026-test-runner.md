@@ -71,6 +71,11 @@ it's the policy's own.
   the error names the `listen:` entry to add. **A policy test** is
   UNKNOWN instead.
 
+  **Amended by [0067](0067-ssh-logins.md):** a login needs a
+  device with `ssh: true`, and the error says so. In the policy's `sshTests` it's
+  UNKNOWN, `no-ssh-server`.
+
+
 ### Needs, before anything runs (0016)
 
 For each pair, every rule in `acls` and `grants` (and `ssh`, for an SSH
@@ -95,6 +100,9 @@ A need the engine refuses makes the pair REFUSED, naming the capability.
 refuses it too, whatever the capability's row says (0025's `Changes`).
 **Amended by [0065](0065-ssh-rules-change-only-logins.md):** a change to an `ssh`
 rule counts only for an SSH test.
+**Amended by [0067](0067-ssh-logins.md):** and only when the rule could be
+about that test's login. Port 22 of a device with `ssh: true` needs SSH from the
+engine, with a login or without.
 The needs become `needs:` labels. **Amended by 0056:** a pair refused only for a
 name nobody can tell has the cause `unclear-name`, not `engine`.
 
@@ -136,6 +144,15 @@ name nobody can tell has the cause `unclear-name`, not `engine`.
   counts as answered as the destination once the destination's own agent
   says it holds the address.
 
+  **Amended by [0067](0067-ssh-logins.md):** so does an SSH server
+  that answers, or that lets a login in. The three outcomes that only a login has:
+
+  | Agent outcome | Read as |
+  |---|---|
+  | `denied` | blocked, once the account, the address and the SSH policy that the server holds rule everything else out. Else UNKNOWN |
+  | `check` | UNKNOWN: neither yes nor no, until #170 |
+  | `no-account` | UNKNOWN: nothing shows what the policy does |
+
 - **A block the target's filter contradicts isn't a deny.** If the
   target's compiled filter can't be read, or might admit the source on
   that port to the target's address (a source or destination it can't
@@ -153,6 +170,13 @@ name nobody can tell has the cause `unclear-name`, not `engine`.
 
   The control must reach the target, answered as the target. If it
   can't, the half is UNKNOWN: a dead service can't be ruled out.
+
+  **Amended by [0067](0067-ssh-logins.md):** an SSH server never
+  answers its own node, so the second doesn't work for one. The control is any
+  device that the filter lets in, or might. Only when there's none does the
+  target's own Tailscale client speak for the server, which is weaker. A login
+  that the server refused is its own control.
+
 - **A pair's result** (0015): an allow passes when a half was reached,
   fails when every half was blocked; a deny passes when every half was
   blocked, with its controls, and fails when a half was reached; anything

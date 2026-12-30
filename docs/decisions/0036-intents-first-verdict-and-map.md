@@ -116,6 +116,11 @@ The design rounds on #93, against the synthetic startup template:
   **Amended by [0065](0065-ssh-rules-change-only-logins.md):** or `incomplete`, for one
   that leaves out what it would take to try it.
 
+  **Amended by [0067](0067-ssh-logins.md):** or `no-ssh-server`, for a
+  login on a device without one. A half has four more causes: `no-account`,
+  `check-demanded`, `ssh-may-accept` and `ssh-unreadable`. SSH has a probe, so none
+  is `no-probe` with 59.
+
 - **The page's words have one home**: `internal/ui/assets/words.mjs`
   holds the outcomes, the capability names (the only copy), the rule
   sentences, the policy port labels and a cause table keyed by cause

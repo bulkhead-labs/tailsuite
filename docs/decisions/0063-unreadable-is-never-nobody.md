@@ -126,6 +126,11 @@ lab runs, so it's part of `go test ./...` on every pull request.
   is rightly read as the plain one (`same`), a part no path depends on (`apart`),
   and a capability no form needs (`notForms`).
 
+  **Amended by [0067](0067-ssh-logins.md):** and a fourth, a part that opens no
+  path but decides logins (`loginsOnly`): an `ssh` rule's `action`, `src`, `dst`
+  and `users`, and the tags that `tagOwners` defines. Its odd spellings can't
+  change a path at all, nor let a login in or keep it out.
+
 ### A new part can't be left out
 
 | Option | |

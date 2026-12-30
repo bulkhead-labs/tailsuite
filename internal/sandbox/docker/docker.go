@@ -793,6 +793,9 @@ func createOptions(runID string, spec sandbox.NodeSpec, arp proxyARP) client.Con
 		Init:      &withInit,
 		Resources: container.Resources{Memory: memory, MemorySwap: memory},
 	}
+	if spec.Resolver.IsValid() {
+		host.DNS = []netip.Addr{spec.Resolver}
+	}
 	// /proc/sys is read-only in the node, whatever its capabilities, so these
 	// are given when it's created.
 	sysctls := map[string]string{}

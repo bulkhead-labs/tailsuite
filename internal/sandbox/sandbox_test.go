@@ -128,6 +128,7 @@ func TestCheckNodeSpec(t *testing.T) {
 		"unpinned image":    func(s *NodeSpec) { s.Image = "tailscale/tailscale:stable" },
 		"no networks":       func(s *NodeSpec) { s.Networks = nil },
 		"negative memory":   func(s *NodeSpec) { s.Memory = -1 },
+		"an IPv6 resolver":  func(s *NodeSpec) { s.Resolver = netip.MustParseAddr("2001:db8::53") },
 		"relative file":     func(s *NodeSpec) { s.Files = []File{{Path: "opt/agent"}} },
 		"file escaping":     func(s *NodeSpec) { s.Files = []File{{Path: "/opt/../../etc/passwd"}} },
 		"unknown role":      func(s *NodeSpec) { s.Role = "router" },

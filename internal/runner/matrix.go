@@ -78,7 +78,7 @@ type CellResult struct {
 	From string `json:"from"`
 	To   string `json:"to"`
 	// Protocol is what a rule allows, tcp or udp; Probe is what was sent
-	// over it, tcp, http or udp.
+	// over it: tcp, http, udp, or ssh, which reads an SSH server's first line.
 	Protocol string `json:"protocol"`
 	Port     int    `json:"port"`
 	Probe    string `json:"probe"`

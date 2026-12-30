@@ -152,6 +152,10 @@ paths fails: a PASS would say that the printer was tried. Nothing else changes:
   own address, needs that machine to listen on its port. One that `*` or a range takes
   in keeps its path, with nothing to probe. It will be UNKNOWN (`no-listener`) on an
   engine that builds LANs, since silence there would look like a deny.
+
+  **Amended by [0067](0067-ssh-logins.md#servers-and-accounts-in-the-lab):** a login to
+  one machine can't load, whatever listens there, and one that `*` or a range takes in
+  will be UNKNOWN as `no-ssh-server`.
 - **The devices decide the protocol** of a test that has no `probe:`. When it's about
   machines alone and they differ, it's about TCP and UDP, each for the machines that
   listen for it.

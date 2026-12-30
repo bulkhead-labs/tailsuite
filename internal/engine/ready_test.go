@@ -22,7 +22,7 @@ func TestWaitReadyDeadlineKeepsLastRealReason(t *testing.T) {
 		<-ctx.Done()
 		return Netmap{}, fmt.Errorf("netmap: %w", ctx.Err())
 	}
-	err := WaitReady(context.Background(), []string{"a"}, read, port, Wait{Bound: 50 * time.Millisecond, Poll: 5 * time.Millisecond})
+	err := WaitReady(context.Background(), []Node{{Name: "a"}}, read, port, Wait{Bound: 50 * time.Millisecond, Poll: 5 * time.Millisecond})
 	var nr *NotReadyError
 	if !errors.As(err, &nr) || !errors.Is(err, ErrNotReady) {
 		t.Fatalf("WaitReady = %v, want *NotReadyError", err)
@@ -43,7 +43,7 @@ func TestWaitReadyDeadlineWithNoPriorReasonReportsContextError(t *testing.T) {
 		<-ctx.Done()
 		return Netmap{}, fmt.Errorf("netmap: %w", ctx.Err())
 	}
-	err := WaitReady(context.Background(), []string{"a"}, read, 41000, Wait{Bound: 20 * time.Millisecond, Poll: 5 * time.Millisecond})
+	err := WaitReady(context.Background(), []Node{{Name: "a"}}, read, 41000, Wait{Bound: 20 * time.Millisecond, Poll: 5 * time.Millisecond})
 	var nr *NotReadyError
 	if !errors.As(err, &nr) || !errors.Is(err, ErrNotReady) {
 		t.Fatalf("WaitReady = %v, want *NotReadyError", err)
@@ -57,7 +57,7 @@ func TestWaitReadyPreservesImmediateReadError(t *testing.T) {
 	read := func(context.Context, int) (Netmap, error) {
 		return Netmap{}, errors.New("docker exec failed")
 	}
-	err := WaitReady(context.Background(), []string{"a"}, read, 41000, Wait{Bound: 30 * time.Millisecond, Poll: 5 * time.Millisecond})
+	err := WaitReady(context.Background(), []Node{{Name: "a"}}, read, 41000, Wait{Bound: 30 * time.Millisecond, Poll: 5 * time.Millisecond})
 	var nr *NotReadyError
 	if !errors.As(err, &nr) || !errors.Is(err, ErrNotReady) {
 		t.Fatalf("WaitReady = %v, want *NotReadyError", err)
@@ -79,7 +79,7 @@ func TestWaitReadyCancellationReturnsContextCanceled(t *testing.T) {
 		return Netmap{SelfHomeDERP: 1}, nil // no marker: not ready
 	}
 	start := time.Now()
-	err := WaitReady(ctx, []string{"a"}, read, 41000, Wait{Bound: 5 * time.Second, Poll: time.Millisecond})
+	err := WaitReady(ctx, []Node{{Name: "a"}}, read, 41000, Wait{Bound: 5 * time.Second, Poll: time.Millisecond})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("WaitReady = %v, want context.Canceled", err)
 	}

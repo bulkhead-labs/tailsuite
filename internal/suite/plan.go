@@ -27,7 +27,8 @@ type Planned struct {
 	// such as a policy test naming no lab device.
 	Unknown string `json:"unknown,omitempty"`
 	// Cause is why a test can't be run, as a code for the page: two-spellings,
-	// incomplete, unresolved, no-port, same-device, own-lan or no-listener. Identity is a
+	// incomplete, unresolved, no-port, same-device, own-lan, no-listener,
+	// no-ssh-server, or unclear-name for a login that can't be told. Identity is a
 	// ResolveError's kind for an unresolved side, named by Side ("from" or "to").
 	Cause    string        `json:"cause,omitempty"`
 	Identity string        `json:"identity,omitempty"`
@@ -52,7 +53,7 @@ type PlannedPair struct {
 	// the route to it isn't on. The pair is then UNKNOWN on any engine.
 	NoRoute string `json:"-"`
 	// Probe is the protocol to probe with: the test's, or what listens
-	// on the port in lab.yaml. In a test of two protocols it's the first
+	// on the port in lab.yaml, which is ssh for Tailscale's SSH server. In a test of two protocols it's the first
 	// one's that something listens for; UDP is always probed as udp, and a
 	// ping as icmp. It's empty when there's no probe for what the test names.
 	Probe string `json:"probe"`
@@ -134,6 +135,9 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 		case errTo != nil:
 			pt.Cause, pt.Identity, pt.Side = "unresolved", resolveKind(errTo), "to"
 			fail(fmt.Errorf("to %w", errTo))
+		case t.SSH != "" && loginProblem(t.SSH) != "":
+			pt.Cause = CauseUnclearName
+			fail(errors.New(loginProblem(t.SSH)))
 		case t.Port == 0 && needsPort(t):
 			pt.Cause = "no-port"
 			fail(fmt.Errorf("its port can't be probed: a test needs one port"))
@@ -172,8 +176,8 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 				pt.Test = t
 			}
 			for _, pair := range pairs {
-				probe, noListener, err := probeFor(p.Lab, t, pair.To)
 				through, noRoute := r.through(pair.To)
+				probe, noListener, err := probeFor(p.Lab, t, pair.To, through)
 				if !pair.Sure {
 					// It's never probed, so it needs no listener.
 					n := pl.Needs(t, pair.Pair)
@@ -182,10 +186,15 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 					continue
 				}
 				if err != nil && through != nil && !byItself {
-					noListener, err = t.Protocols, nil // UNKNOWN on any engine that gets there
+					err = nil // UNKNOWN on any engine that gets there
+					if t.SSH == "" {
+						noListener = t.Protocols
+					}
 				}
 				if err != nil {
-					pt.Cause = "no-listener"
+					if pt.Cause = "no-listener"; t.SSH != "" {
+						pt.Cause = CauseNoSSHServer
+					}
 					fail(err)
 					continue
 				}
@@ -219,8 +228,18 @@ func needsPort(t Test) bool {
 	return len(t.Protocols) == 0 || slices.ContainsFunc(t.Protocols, func(p string) bool { return p == "tcp" || p == "udp" })
 }
 
-// listenersOn are what lab.yaml says listens on a port of a device, or of a
-// machine behind one: at most one on each transport.
+// CauseNoSSHServer: a login on a device that runs no SSH server, or on a machine
+// behind a router, which can't run Tailscale's, as a cause code.
+const CauseNoSSHServer = "no-ssh-server"
+
+// NoServerBehind is why there's no login to test on a machine behind a router.
+// No line in lab.yaml can give it one.
+func NoServerBehind(machine string, by Through) string {
+	return fmt.Sprintf("%s is behind %s and runs no Tailscale, so it has no Tailscale SSH server to log in to", machine, by.Router)
+}
+
+// listenersOn are what lab.yaml says listens on a port of a device, its SSH
+// server included, or of a machine behind one: at most one on each transport.
 func listenersOn(lab project.Lab, device string, port int) []project.Listen {
 	var out []project.Listen
 	for _, l := range lab.Listeners(device) {
@@ -229,6 +248,15 @@ func listenersOn(lab project.Lab, device string, port int) []project.Listen {
 		}
 	}
 	return out
+}
+
+// forced is the probe: a test gives for what listens on a port. Tailscale's SSH
+// server has none of its own: over TCP it's reached as whatever listens there.
+func forced(l project.Listen) string {
+	if l.Proto == "ssh" {
+		return l.Transport()
+	}
+	return l.Proto
 }
 
 // settle works out which protocol a test without a probe: is about, from
@@ -242,7 +270,7 @@ func settle(lab project.Lab, port int, pairs []Joined) (string, error) {
 		}
 		found := listenersOn(lab, p.To, port)
 		if len(found) > 1 {
-			return "", fmt.Errorf("%s listens on port %d over both TCP and UDP; say which the test is about, with `probe: %s` or `probe: %s`", p.To, port, found[0].Proto, found[1].Proto)
+			return "", fmt.Errorf("%s listens on port %d over both TCP and UDP; say which the test is about, with `probe: %s` or `probe: %s`", p.To, port, forced(found[0]), forced(found[1]))
 		}
 		if len(found) == 0 {
 			continue // probeFor says so
@@ -267,11 +295,22 @@ func settle(lab project.Lab, port int, pairs []Joined) (string, error) {
 // a UDP one about TCP. So the protocols nothing listens for are returned
 // too, and it's an error if that's all of them. Pings need no listener:
 // every device's own kernel answers them.
-func probeFor(lab project.Lab, t Test, device string) (probe string, noListener []string, err error) {
+//
+// A login needs the device's SSH server, and never any other listener. Without
+// a login, port 22 of such a device is probed as ssh too: only that server can
+// answer there, and it says who it is before anyone logs in. A machine behind a
+// router, which through is for, has no such server and no probe for a login.
+func probeFor(lab project.Lab, t Test, device string, through *Through) (probe string, noListener []string, err error) {
+	found := listenersOn(lab, device, t.Port)
 	if t.SSH != "" {
+		if through != nil {
+			return "", nil, errors.New(NoServerBehind(device, *through) + "; name a device, or test who reaches its port 22, with no login")
+		}
+		if !slices.ContainsFunc(found, func(l project.Listen) bool { return l.Proto == "ssh" }) {
+			return "ssh", nil, fmt.Errorf("%s runs no Tailscale SSH server in the lab, so nobody can log in there; add `ssh: true` under devices.%s in lab.yaml", device, device)
+		}
 		return "ssh", nil, nil
 	}
-	found := listenersOn(lab, device, t.Port)
 	for _, proto := range t.Protocols {
 		use := ""
 		switch proto {
@@ -283,7 +322,11 @@ func probeFor(lab project.Lab, t Test, device string) (probe string, noListener 
 				noListener = append(noListener, proto)
 				continue
 			}
-			if use = found[i].Proto; t.Probe != "" {
+			use = found[i].Proto
+			switch {
+			case use == "ssh" && t.Probe != "" && t.Probe != forced(found[i]):
+				return "", nil, fmt.Errorf("port %d on %s is its Tailscale SSH server, which doesn't speak %s; take out `probe: %s`, or write `ssh:` with a login", t.Port, device, strings.ToUpper(t.Probe), t.Probe)
+			case use != "ssh" && t.Probe != "":
 				use = t.Probe
 			}
 		default:

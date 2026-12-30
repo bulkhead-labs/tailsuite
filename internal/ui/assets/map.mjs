@@ -352,11 +352,13 @@ export function LabMap({ view, rows, policy, sel, hot, onPick }) {
     maybe: l.policies.length > 0 && l.policies.every((p) => p.maybe),
   });
   const pickDevice = (n) => onPick(sel && sel.device === n ? null : { device: n });
-  // These name something that's on the map, and still have no pair.
-  const inLab = (r) => r.test.cause === "own-lan" || ["lan-source", "lan-conflict", "conflict"].includes(r.identity);
+  // These identities are something on the map, and still have no pair.
+  const inLab = (r) => ["lan-source", "lan-conflict", "conflict"].includes(r.identity);
   const ghosts = [];
   for (const r of rows || []) {
-    if (r.loose && !inLab(r) && !ghosts.some((g) => g.testId === r.testId)) ghosts.push(r);
+    // A test can have no pair and still name what's in the lab, as one of a login
+    // nobody can try does. Only an identity that names nothing there is a ghost.
+    if (r.loose && (r.identity || !r.test.cause) && !inLab(r) && !ghosts.some((g) => g.testId === r.testId)) ghosts.push(r);
   }
   return html`<div class="labmap" ref=${box}>
     <svg viewBox=${`${x0} ${y0} ${vw} ${vh}`} style=${{ maxWidth: Math.round(vw * (down ? 1.3 : 1.45)) + "px" }}

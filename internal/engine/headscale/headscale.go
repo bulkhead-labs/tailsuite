@@ -51,6 +51,7 @@ const (
 	certPath   = "/etc/headscale/tls.pem"
 	keyPath    = "/etc/headscale/tls.key"
 	caPath     = "/opt/tailsuite/lab-ca.pem"
+	stateDir   = "/var/lib/tailscale" // an SSH server's, for its host keys
 )
 
 const controlMemory = 256 << 20
@@ -136,10 +137,10 @@ func (e *Engine) Start(ctx context.Context, plan engine.LabPlan, l engine.Loweri
 
 // Attach returns a lab that's already running in the engine's sandbox,
 // such as one `tailsuite up` started in another process. nodes are the
-// sandbox's nodes; devices names the lab's tailnet nodes, in the plan's
-// order, and each must be among them and answer with its netmap. The lab
-// keeps the policy it holds until the next Apply.
-func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, devices []string) (*Lab, error) {
+// sandbox's nodes; devices are the ones the lab was started with, in the
+// plan's order, and each must be among them and answer with its netmap. The
+// lab keeps the policy it holds until the next Apply.
+func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, devices []engine.PlanDevice) (*Lab, error) {
 	if e.cfg.Sandbox == nil {
 		return nil, errors.New("headscale: the engine needs a sandbox")
 	}
@@ -151,16 +152,16 @@ func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, devices []str
 	if !ok {
 		return nil, fmt.Errorf("headscale: run %s has no control plane", e.cfg.Sandbox.RunID())
 	}
-	lab := &Lab{sb: e.cfg.Sandbox, wait: e.cfg.Wait, control: control}
+	lab := &Lab{sb: e.cfg.Sandbox, wait: e.cfg.Wait, control: control, servers: sshServers(devices)}
 	if _, err := lab.headscale(ctx, nil, "health"); err != nil {
 		return nil, fmt.Errorf("headscale: run %s's control plane isn't healthy: %w", e.cfg.Sandbox.RunID(), err)
 	}
 	for _, d := range devices {
-		n, ok := byName[d]
+		n, ok := byName[d.Name]
 		if !ok || n.Role != sandbox.RoleTailnetNode {
-			return nil, fmt.Errorf("headscale: run %s has no node %s", e.cfg.Sandbox.RunID(), d)
+			return nil, fmt.Errorf("headscale: run %s has no node %s", e.cfg.Sandbox.RunID(), d.Name)
 		}
-		node := engine.Node{Name: d, Sandbox: n}
+		node := engine.Node{Name: d.Name, Sandbox: n, SSH: d.SSH}
 		nm, err := lab.Netmap(ctx, node)
 		if err != nil {
 			return nil, err
@@ -174,12 +175,12 @@ func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, devices []str
 			}
 		}
 		if !node.IPv4.IsValid() {
-			return nil, fmt.Errorf("headscale: node %s has no tailnet IPv4 address", d)
+			return nil, fmt.Errorf("headscale: node %s has no tailnet IPv4 address", d.Name)
 		}
 		lab.nodes = append(lab.nodes, node)
 	}
 	for _, n := range nodes {
-		if n.Role == sandbox.RoleTailnetNode && !slices.Contains(devices, n.Name) {
+		if n.Role == sandbox.RoleTailnetNode && !slices.ContainsFunc(devices, func(d engine.PlanDevice) bool { return d.Name == n.Name }) {
 			return nil, fmt.Errorf("headscale: run %s has a node %s the plan doesn't", e.cfg.Sandbox.RunID(), n.Name)
 		}
 	}
@@ -216,6 +217,7 @@ type Lab struct {
 	net     sandbox.Network
 	control sandbox.Node
 	nodes   []engine.Node
+	servers []string // the SSH servers' identities, for their marker
 
 	mu      sync.Mutex
 	applied []byte
@@ -232,7 +234,7 @@ func (l *Lab) Nodes() []engine.Node { return slices.Clone(l.nodes) }
 func (l *Lab) Control() sandbox.Node { return l.control }
 
 // Applied returns the policy headscale holds, as last applied through
-// Apply, and the operations Apply added to it: the readiness marker and,
+// Apply, and the operations Apply added to it: the readiness markers and,
 // if needed, the explicit default.
 func (l *Lab) Applied() ([]byte, []engine.PatchOp) {
 	l.mu.Lock()
@@ -279,12 +281,13 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, agentBinary []byte
 	}
 
 	l.nodes = make([]engine.Node, len(plan.Devices))
+	l.servers = sshServers(plan.Devices)
 	for i, d := range plan.Devices {
 		n, err := l.sb.StartNode(ctx, sandbox.NodeSpec{
 			Name:       d.Name,
 			Image:      TailscaleImage,
 			Networks:   []sandbox.Network{net},
-			Entrypoint: control.Entrypoint(d.Name, "tailscaled", "--state=mem:", "--tun="+engine.TailnetInterface, "--no-logs-no-support"),
+			Entrypoint: entrypoint(d),
 			Env:        map[string]string{"SSL_CERT_FILE": caPath},
 			Files: []sandbox.File{
 				control.AgentFile(agentBinary),
@@ -294,7 +297,7 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, agentBinary []byte
 		if err != nil {
 			return fmt.Errorf("headscale: starting node %s: %w", d.Name, err)
 		}
-		l.nodes[i] = engine.Node{Name: d.Name, Sandbox: n}
+		l.nodes[i] = engine.Node{Name: d.Name, Sandbox: n, SSH: d.SSH}
 	}
 
 	// Join every node at once; each takes a few seconds.
@@ -308,6 +311,53 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, agentBinary []byte
 		return err
 	}
 	return nil
+}
+
+// entrypoint is what a node runs: the node agent, and real tailscaled under it
+// in kernel TUN mode, its key in memory and no logs uploaded (0020). An SSH
+// server also gets a directory for its host keys: with none, it takes connections
+// and never says a word. The directory goes with the container.
+func entrypoint(d engine.PlanDevice) []string {
+	args := []string{"tailscaled", "--state=mem:", "--tun=" + engine.TailnetInterface, "--no-logs-no-support"}
+	if d.SSH {
+		args = append(args, "--statedir="+stateDir)
+	}
+	return control.Entrypoint(d.Name, args...)
+}
+
+// joinArgs is the command that joins a node. Its key travels on stdin only. An SSH
+// server is one from here on: once a node has a network map, its client refuses to
+// become one unless the tailnet lets it.
+func joinArgs(d engine.PlanDevice) []string {
+	args := []string{
+		"tailscale", "up",
+		"--login-server=https://" + ControlName,
+		"--auth-key=file:/dev/stdin",
+		"--hostname=" + d.Name,
+		"--accept-dns=false",
+		"--accept-routes=false",
+		"--timeout=" + joinTimeout.String(),
+	}
+	if d.SSH {
+		args = append(args, "--ssh")
+	}
+	return args
+}
+
+// sshServers are the identities of the devices that run an SSH server: each one's
+// first tag, or its owner.
+func sshServers(devices []engine.PlanDevice) []string {
+	var out []string
+	for _, d := range devices {
+		switch {
+		case !d.SSH:
+		case len(d.Tags) > 0:
+			out = append(out, d.Tags[0])
+		default:
+			out = append(out, d.User)
+		}
+	}
+	return out
 }
 
 // config is headscale's configuration: TLS from the lab CA, the embedded
@@ -477,14 +527,7 @@ func (l *Lab) join(ctx context.Context, i int, d engine.PlanDevice, userID uint6
 	if err := json.Unmarshal(out, &key); err != nil || key.Key == "" {
 		return fmt.Errorf("headscale: reading the key for %s", d.Name)
 	}
-	if _, err := l.run(ctx, n.Sandbox, []byte(key.Key), "tailscale", "up",
-		"--login-server=https://"+ControlName,
-		"--auth-key=file:/dev/stdin",
-		"--hostname="+d.Name,
-		"--accept-dns=false",
-		"--accept-routes=false",
-		"--timeout="+joinTimeout.String(),
-	); err != nil {
+	if _, err := l.run(ctx, n.Sandbox, []byte(key.Key), joinArgs(d)...); err != nil {
 		return fmt.Errorf("headscale: joining %s: %w", d.Name, err)
 	}
 	if err := sandbox.CheckKernelTUN(ctx, l.sb, n.Sandbox, engine.TailnetInterface); err != nil {
@@ -530,17 +573,38 @@ func (l *Lab) CompiledFilter(ctx context.Context, n engine.Node) (engine.Filter,
 	return nm.Filter, nil
 }
 
-// Apply applies an engine's copy of the policy with a fresh readiness
-// marker, and waits until every node shows it. It returns the policy as
-// applied. A policy headscale rejects is a *engine.Refusal.
+// SSHServer is what the node's client says of its SSH server.
+func (l *Lab) SSHServer(ctx context.Context, n engine.Node) (engine.SSHServer, error) {
+	prefs, err := l.run(ctx, n.Sandbox, nil, "tailscale", "debug", "prefs")
+	if err != nil {
+		return engine.SSHServer{}, fmt.Errorf("headscale: node %s's preferences: %w", n.Name, err)
+	}
+	nm, err := l.Netmap(ctx, n)
+	if err != nil {
+		return engine.SSHServer{}, err
+	}
+	l.mu.Lock()
+	port := l.port
+	l.mu.Unlock()
+	s, err := engine.ReadSSHServer(prefs, nm, port)
+	if err != nil {
+		return engine.SSHServer{}, fmt.Errorf("headscale: node %s: %w", n.Name, err)
+	}
+	return s, nil
+}
+
+// Apply applies an engine's copy of the policy with fresh readiness markers,
+// one for the filter and one for the SSH servers, and waits until every node
+// shows them. It returns the policy as applied. A policy headscale rejects is a
+// *engine.Refusal.
 func (l *Lab) Apply(ctx context.Context, pol []byte) ([]byte, error) {
-	current := make([]engine.Filter, len(l.nodes))
+	current := make([]engine.Netmap, len(l.nodes))
 	for i, n := range l.nodes {
-		f, err := l.CompiledFilter(ctx, n)
+		nm, err := l.Netmap(ctx, n)
 		if err != nil {
 			return nil, err
 		}
-		current[i] = f
+		current[i] = nm
 	}
 	port, err := engine.NewMarkerPort(current)
 	if err != nil {
@@ -550,6 +614,11 @@ func (l *Lab) Apply(ctx context.Context, pol []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("headscale: %w", err)
 	}
+	withMarker, sshOps, err := engine.WithSSHMarker(withMarker, port, l.servers)
+	if err != nil {
+		return nil, fmt.Errorf("headscale: %w", err)
+	}
+	ops = append(ops, sshOps...)
 	if err := l.SetPolicy(ctx, withMarker); err != nil {
 		return nil, err
 	}
@@ -563,8 +632,8 @@ func (l *Lab) Apply(ctx context.Context, pol []byte) ([]byte, error) {
 }
 
 // StillHolds checks that every node still holds the policy this lab's
-// last Apply set, by its readiness marker. Another process applying a
-// policy to the same lab changes the marker: results read while it did
+// last Apply set, by its readiness markers. Another process applying a
+// policy to the same lab changes them: results read while it did
 // weren't read under this run's policy.
 func (l *Lab) StillHolds(ctx context.Context) error {
 	l.mu.Lock()
@@ -574,11 +643,14 @@ func (l *Lab) StillHolds(ctx context.Context) error {
 		return errors.New("headscale: nothing was applied through this lab")
 	}
 	for _, n := range l.nodes {
-		f, err := l.CompiledFilter(ctx, n)
+		nm, err := l.Netmap(ctx, n)
 		if err != nil {
 			return err
 		}
-		if !f.HasMarker(port) {
+		if n.SSH && nm.SSH.Unreadable != nil {
+			return fmt.Errorf("headscale: node %s: %w", n.Name, nm.SSH.Unreadable)
+		}
+		if nm.Lacks(n, port) != "" {
 			return fmt.Errorf("node %s no longer holds this run's policy: another process applied one to the lab", n.Name)
 		}
 	}
@@ -588,11 +660,7 @@ func (l *Lab) StillHolds(ctx context.Context) error {
 // WaitReady waits, bounded, for every node to show the apply whose marker
 // is on port and for every expected peer to be reachable.
 func (l *Lab) WaitReady(ctx context.Context, port uint16) error {
-	names := make([]string, len(l.nodes))
-	for i, n := range l.nodes {
-		names[i] = n.Name
-	}
-	return engine.WaitReady(ctx, names, func(ctx context.Context, i int) (engine.Netmap, error) {
+	return engine.WaitReady(ctx, l.nodes, func(ctx context.Context, i int) (engine.Netmap, error) {
 		return l.Netmap(ctx, l.nodes[i])
 	}, port, l.wait)
 }

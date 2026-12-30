@@ -105,13 +105,16 @@ func ApplyPatch(src []byte, ops []PatchOp) ([]byte, error) {
 	return v.Pack(), nil
 }
 
-// NewMarkerPort picks a port for the next apply's marker that no node's
-// current filter has a marker on. So a wait can't be satisfied by an
-// earlier apply's filter, even one made by another tailsuite process.
-func NewMarkerPort(current []Filter) (uint16, error) {
+// NewMarkerPort picks a port for the next apply's markers that no node has one
+// for now, in its filter or its SSH policy. So a wait can't be satisfied by an
+// earlier apply's, even one made by another tailsuite process.
+func NewMarkerPort(current []Netmap) (uint16, error) {
 	used := map[uint16]bool{}
-	for _, f := range current {
-		for _, r := range f.Rules {
+	for _, nm := range current {
+		for _, p := range nm.SSH.markerPorts() {
+			used[p] = true
+		}
+		for _, r := range nm.Filter.Rules {
 			if isMarker(r) {
 				for _, d := range r.DstPorts {
 					for p := int(d.Ports.First); p <= int(d.Ports.Last); p++ {
@@ -164,6 +167,21 @@ func (f Filter) HasMarker(port uint16) bool {
 	return slices.ContainsFunc(f.Rules, func(r FilterRule) bool { return isMarker(r) && r.HasPort(port) })
 }
 
+// Lacks says why a node's netmap doesn't show the apply whose marker is on port,
+// or "" when it does: its filter has to hold the marker and, on a node that runs
+// an SSH server, its SSH policy the marker's twin.
+func (m Netmap) Lacks(n Node, port uint16) string {
+	switch {
+	case !m.Filter.HasMarker(port):
+		return fmt.Sprintf("its filter doesn't hold the marker on port %d yet", port)
+	case n.SSH && m.SSH.Unreadable != nil:
+		return m.SSH.Unreadable.Error()
+	case n.SSH && !m.SSH.HasMarker(port):
+		return "its SSH policy doesn't hold the marker yet"
+	}
+	return ""
+}
+
 // Wait is how long to wait for a lab to be ready, and how often to look.
 type Wait struct {
 	Bound time.Duration
@@ -174,6 +192,8 @@ type Wait struct {
 // marker is on port (0016):
 //
 //   - its compiled filter holds the marker;
+//   - its compiled SSH policy does too, if it runs an SSH server. No other node
+//     reads its own, and nobody says that Tailscale sends it one;
 //   - its network map or status knows the node's DERP region;
 //   - its peers include every node it should have: those its filter
 //     admits traffic from, and those whose filters admit traffic from it;
@@ -189,9 +209,9 @@ type Wait struct {
 // start then, fail its WireGuard handshake, and wait for the rekey
 // timeout, past the probe's own. The peers are judged from the filters,
 // once every filter shows this apply. Peers it has beyond those, such as
-// through SSH rules, are fine. read returns a node's netmap; names are
-// for errors. At the bound it returns a *NotReadyError.
-func WaitReady(ctx context.Context, names []string, read func(ctx context.Context, i int) (Netmap, error), port uint16, w Wait) error {
+// through SSH rules, are fine. read returns a node's netmap, by its place in
+// nodes. At the bound it returns a *NotReadyError.
+func WaitReady(ctx context.Context, nodes []Node, read func(ctx context.Context, i int) (Netmap, error), port uint16, w Wait) error {
 	ctx, cancel := context.WithTimeout(ctx, w.Bound)
 	defer cancel()
 	// prev is the last reason a poll found the lab not ready. A read that
@@ -199,22 +219,23 @@ func WaitReady(ctx context.Context, names []string, read func(ctx context.Contex
 	// nothing about readiness, so it must not hide prev.
 	var prev *NotReadyError
 	for {
-		nm := make([]Netmap, len(names))
+		nm := make([]Netmap, len(nodes))
 		var last *NotReadyError
-		for i := range names {
+		for i, n := range nodes {
 			m, err := read(ctx, i)
+			lacks := m.Lacks(n, port)
 			switch {
 			case err != nil:
 				if prev != nil && ctx.Err() != nil &&
 					(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
 					last = prev
 				} else {
-					last = &NotReadyError{Node: names[i], Reason: err.Error()}
+					last = &NotReadyError{Node: n.Name, Reason: err.Error()}
 				}
-			case !m.Filter.HasMarker(port):
-				last = &NotReadyError{Node: names[i], Reason: fmt.Sprintf("its filter doesn't hold the marker on port %d yet", port)}
+			case lacks != "":
+				last = &NotReadyError{Node: n.Name, Reason: lacks}
 			case m.SelfHomeDERP == 0 && m.SelfRelay == "":
-				last = &NotReadyError{Node: names[i], Reason: "its DERP region is unknown in both its network map and status yet"}
+				last = &NotReadyError{Node: n.Name, Reason: "its DERP region is unknown in both its network map and status yet"}
 			}
 			if last != nil {
 				break
@@ -222,7 +243,7 @@ func WaitReady(ctx context.Context, names []string, read func(ctx context.Contex
 			nm[i] = m
 		}
 		if last == nil {
-			last = missingPeer(names, nm)
+			last = missingPeer(nodes, nm)
 		}
 		if last == nil {
 			return nil
@@ -242,7 +263,7 @@ func WaitReady(ctx context.Context, names []string, read func(ctx context.Contex
 
 // missingPeer finds a node missing a peer its filters say it should have,
 // or a peer that isn't online with a DERP region yet.
-func missingPeer(names []string, nm []Netmap) *NotReadyError {
+func missingPeer(nodes []Node, nm []Netmap) *NotReadyError {
 	admits := func(f Filter, addrs []netip.Addr) bool {
 		return slices.ContainsFunc(f.Rules, func(r FilterRule) bool {
 			return slices.ContainsFunc(addrs, r.SrcAdmits)
@@ -259,11 +280,11 @@ func missingPeer(names []string, nm []Netmap) *NotReadyError {
 			peer, has := findPeer(nm[i], nm[j].Self)
 			switch {
 			case !has:
-				return &NotReadyError{Node: names[i], Reason: "its peers don't include " + names[j] + " yet"}
+				return &NotReadyError{Node: nodes[i].Name, Reason: "its peers don't include " + nodes[j].Name + " yet"}
 			case !peer.Online:
-				return &NotReadyError{Node: names[i], Reason: "its peer " + names[j] + " isn't online yet"}
+				return &NotReadyError{Node: nodes[i].Name, Reason: "its peer " + nodes[j].Name + " isn't online yet"}
 			case peer.HomeDERP == 0 && peer.Relay == "":
-				return &NotReadyError{Node: names[i], Reason: "its peer " + names[j] + " has no DERP region in its network map or status yet"}
+				return &NotReadyError{Node: nodes[i].Name, Reason: "its peer " + nodes[j].Name + " has no DERP region in its network map or status yet"}
 			}
 		}
 	}

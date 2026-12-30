@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -137,12 +138,15 @@ type Summary struct {
 
 // TestResult is one test's result.
 type TestResult struct {
-	Name      string      `json:"name"`
-	Source    string      `json:"source"`
-	Where     string      `json:"where"`
-	Labels    []string    `json:"labels"`
-	Expect    string      `json:"expect"`
-	Port      int         `json:"port,omitempty"`
+	Name   string   `json:"name"`
+	Source string   `json:"source"`
+	Where  string   `json:"where"`
+	Labels []string `json:"labels"`
+	Expect string   `json:"expect"`
+	Port   int      `json:"port,omitempty"`
+	// SSH is the login the test tries. A test of port 22 has none, even when
+	// Tailscale's SSH server is what answers there.
+	SSH       string      `json:"ssh,omitempty"`
 	From      string      `json:"from,omitempty"`
 	To        string      `json:"to,omitempty"`
 	Comment   string      `json:"comment,omitempty"`
@@ -183,18 +187,24 @@ type PairResult struct {
 // HalfResult is what one protocol of a pair saw.
 type HalfResult struct {
 	Protocol string `json:"protocol"`
-	// Probe is what the half was probed with: tcp, http, udp or icmp. It's
-	// empty when nothing was sent, with the cause no-probe or no-listener.
+	// Probe is what the half was probed with: tcp, http, udp, icmp or ssh. It's
+	// empty when nothing was sent, with the cause no-probe, no-listener,
+	// no-ssh-server or no-account.
 	Probe string `json:"probe,omitempty"`
 	// Saw is reached, blocked or unknown.
 	Saw    string `json:"saw"`
 	Reason string `json:"reason,omitempty"`
-	// Cause is why an unknown half is unknown: no-probe (with the Issue that
-	// brings one, if one does), no-listener, probe-error, other-peer, silent,
-	// target-refused, filter-may-admit, filter-unreadable or control-dead.
+	// Cause is why an unknown half is unknown: no-probe, no-listener,
+	// probe-error, other-peer, silent, target-refused, filter-may-admit,
+	// filter-unreadable or control-dead. On an SSH server also no-ssh-server, and
+	// for a login no-account, check-demanded, ssh-may-accept, ssh-unreadable or
+	// ssh-rules-differ (#221). Issue is the one that brings what's missing, if one does.
 	Cause   string             `json:"cause,omitempty"`
 	Issue   int                `json:"issue,omitempty"`
 	Outcome *agent.ProbeResult `json:"outcome,omitempty"`
+	// StoppedAt is where the policy is shown to have refused a login: network
+	// or ssh. Nothing else has it.
+	StoppedAt string `json:"stoppedAt,omitempty"`
 	// Control is the positive control behind a blocked half.
 	Control *Control `json:"control,omitempty"`
 }
@@ -204,10 +214,16 @@ type HalfResult struct {
 type Control struct {
 	// From is the target itself when its filter admits no other lab node,
 	// or when none of those it admits got through. So it shows that the
-	// service was up, never that the policy lets nobody in.
+	// service was up, never that the policy lets nobody in. For a login that the
+	// SSH server refused, it's the login's own source, which the server answered.
 	From    string             `json:"from"`
 	Alive   bool               `json:"alive"`
 	Outcome *agent.ProbeResult `json:"outcome,omitempty"`
+	// SSHServer is what the target's own Tailscale client says of its SSH
+	// server, on or off. It's asked only when the filter admits no other node,
+	// since that server can't answer its own node (#221). Then nobody was
+	// answered: the client's word is all there is.
+	SSHServer string `json:"sshServer,omitempty"`
 }
 
 // What a half saw.
@@ -223,11 +239,16 @@ type runner struct {
 	sessions map[string]*control.Session
 	gens     map[string]uint64
 	silent   map[string]bool // nodes that never said what they opened for the pack
+	// accounts are what each SSH server's agent said of the accounts it was asked
+	// for, by device and name. They're made before the first login: see
+	// makeAccounts.
+	accounts map[string]map[string]agent.Account
 
 	mu       sync.Mutex
 	controls map[string]*Control // by "to:port:probe"
 	filters  map[string]engine.Filter
-	unread   map[string][]error       // each node's failed filter reads
+	servers  map[string]engine.SSHServer
+	unread   map[string][]error       // the failed reads of each: see readOnce
 	missed   map[string]error         // who stopped answering: see ask
 	holds    map[string]bool          // see holdsItsAddress
 	busy     map[string]chan struct{} // see turn
@@ -237,11 +258,26 @@ type runner struct {
 	replaced string
 }
 
+func newRunner(cfg Config) *runner {
+	r := &runner{cfg: cfg, nodes: map[string]engine.Node{}, sessions: map[string]*control.Session{},
+		gens: map[string]uint64{}, silent: map[string]bool{}, accounts: map[string]map[string]agent.Account{}, controls: map[string]*Control{},
+		filters: map[string]engine.Filter{}, servers: map[string]engine.SSHServer{},
+		unread: map[string][]error{}, missed: map[string]error{}, holds: map[string]bool{}, busy: map[string]chan struct{}{},
+		tunnels: map[[2]string]*tunnel{}}
+	for _, n := range cfg.Lab.Nodes() {
+		r.nodes[n.Name] = n
+	}
+	return r
+}
+
+// names are the lab's nodes, sorted.
+func (r *runner) names() []string { return slices.Sorted(maps.Keys(r.nodes)) }
+
 // Execute runs the planned tests, then the matrix, then the baseline pack.
 // Neither can change the tests' results or the summary, and only the pack can
 // change the exit code, when the options say so. A lab that can't be driven
-// (a session that won't open, listeners that can't be declared) is an
-// error: exit 3.
+// (a session that won't open, listeners that can't be declared, an agent that
+// says nothing of its accounts) is an error: exit 3.
 //
 // It ends by itself, whatever the nodes do: each question to one has a limit,
 // and one that missed it isn't asked again (0061).
@@ -261,15 +297,13 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	if cfg.matrixChecks == 0 {
 		cfg.matrixChecks = defaultMatrixChecks
 	}
-	r := &runner{cfg: cfg, nodes: map[string]engine.Node{}, sessions: map[string]*control.Session{},
-		gens: map[string]uint64{}, silent: map[string]bool{}, controls: map[string]*Control{}, filters: map[string]engine.Filter{},
-		unread: map[string][]error{}, missed: map[string]error{}, holds: map[string]bool{}, busy: map[string]chan struct{}{},
-		tunnels: map[[2]string]*tunnel{}}
-	for _, n := range cfg.Lab.Nodes() {
-		r.nodes[n.Name] = n
-	}
+	r := newRunner(cfg)
 	defer r.end()
 	if err := r.declare(ctx); err != nil {
+		return nil, err
+	}
+	warnings, err := r.makeAccounts(ctx, planned)
+	if err != nil {
 		return nil, err
 	}
 	if cfg.afterDeclare != nil {
@@ -320,12 +354,12 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 		for pi := range results[ti].Pairs {
 			pr := &results[ti].Pairs[pi]
 			if why, ok := moved[pr.To]; ok && pr.Result != Refused {
-				pr.Result, pr.Reason, pr.Cause = Unknown, why, "moved"
+				pr.notProven("moved", why)
 			}
 		}
 	}
 
-	run := &Run{Engine: cfg.Engine, Version: cfg.Version, Profile: cfg.Options.Profile, Strict: cfg.Options.Strict}
+	run := &Run{Engine: cfg.Engine, Version: cfg.Version, Profile: cfg.Options.Profile, Strict: cfg.Options.Strict, Warnings: warnings}
 	for ti, pt := range planned {
 		tr := &results[ti]
 		switch {
@@ -461,7 +495,7 @@ func resultFor(pt suite.Planned) TestResult {
 	return TestResult{
 		Name: pt.Name, Source: pt.Source, Where: pt.Where, Labels: pt.AllLabels, Expect: pt.Expect, Port: pt.Port,
 		From: pt.From, To: pt.To, Comment: pt.Comment, Cause: pt.Cause, Identity: pt.Identity, Side: pt.Side,
-		Skipped: pt.Skipped, SkippedBy: pt.SkippedBy, Protocols: pt.Protocols,
+		Skipped: pt.Skipped, SkippedBy: pt.SkippedBy, Protocols: pt.Protocols, SSH: pt.SSH,
 	}
 }
 
@@ -503,7 +537,7 @@ func (run *Run) Unprove(reason string) {
 			t.Result, t.Reason, t.Cause = Unknown, reason, "unproved"
 			for j := range t.Pairs {
 				if p := &t.Pairs[j]; p.Result == Pass || p.Result == Fail {
-					p.Result, p.Reason, p.Cause = Unknown, reason, "unproved"
+					p.notProven("unproved", reason)
 				}
 			}
 		}
@@ -529,15 +563,19 @@ func (run *Run) Unprove(reason string) {
 	run.sumUp()
 }
 
+// notProven makes a pair UNKNOWN, whatever its halves saw. A login's refusal is
+// taken back with it: nothing says any more that the policy made it.
+func (p *PairResult) notProven(cause, reason string) {
+	p.Result, p.Reason, p.Cause = Unknown, reason, cause
+	for i := range p.Halves {
+		p.Halves[i].StoppedAt = ""
+	}
+}
+
 // declare makes every node's listeners exactly lab.yaml's, on one session
 // per node that lasts the run, and records each set's generation.
 func (r *runner) declare(ctx context.Context) error {
-	names := make([]string, 0, len(r.nodes))
-	for n := range r.nodes {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-	for _, name := range names {
+	for _, name := range r.names() {
 		s, err := control.Start(ctx, r.cfg.Sandbox, r.nodes[name].Sandbox)
 		if err != nil {
 			return fmt.Errorf("runner: %w", err)
@@ -558,7 +596,8 @@ func (r *runner) declare(ctx context.Context) error {
 	return nil
 }
 
-// declared are a node's listeners as lab.yaml has them.
+// declared are the listeners that lab.yaml has a node's agent open. Its SSH
+// server isn't one: Tailscale's own client runs that.
 func (r *runner) declared(name string) []agent.Listener {
 	want := []agent.Listener{}
 	for _, l := range r.cfg.Project.Lab.Devices[name].Listen {
@@ -624,7 +663,18 @@ func (r *runner) pair(ctx context.Context, pt suite.Planned, pp suite.PlannedPai
 		pr.Result, pr.Reason, pr.Refusals, pr.Cause = Refused, strings.Join(pp.Needs.Refused, "; "), pp.Needs.Refusals, pp.Needs.Cause()
 		return pr
 	}
-	if pp.NoRoute != "" {
+	switch {
+	case pt.Expect == suite.Check:
+		pr.Result, pr.Reason, pr.Cause = Refused, expectsACheck, "needs-ssh"
+		return pr
+	case pt.SSH != "":
+		// Before the route: a machine behind a router has no SSH server for the
+		// login, whether its route is on or not.
+		h := r.login(ctx, pp, pt.SSH)
+		pr.Halves = []HalfResult{h}
+		pr.Result, pr.Reason, pr.Cause = judgeLogin(pt.Expect, pt.SSH, h)
+		return pr
+	case pp.NoRoute != "":
 		// Nobody gets there, so nothing would be shown of the policy.
 		pr.Result, pr.Reason, pr.Cause = Unknown, pp.NoRoute, suite.CauseRouteNotEnabled
 		return pr
@@ -645,10 +695,6 @@ func (r *runner) pair(ctx context.Context, pt suite.Planned, pp suite.PlannedPai
 // the target's filter admits, and its positive control.
 func (r *runner) half(ctx context.Context, pt suite.Test, pp suite.PlannedPair, proto string) HalfResult {
 	h, port := HalfResult{Protocol: proto}, pt.Port
-	if pp.Probe == "ssh" {
-		h.Saw, h.Reason, h.Cause, h.Issue = sawUnknown, "there's no SSH probe yet (#59)", "no-probe", 59
-		return h
-	}
 	if slices.Contains(pp.NoListener, proto) {
 		h.Saw, h.Reason, h.Cause = sawUnknown, noListener(pt, pp, proto), "no-listener"
 		return h
@@ -657,35 +703,45 @@ func (r *runner) half(ctx context.Context, pt suite.Test, pp suite.PlannedPair, 
 		h.Saw, h.Reason, h.Cause = sawUnknown, "tailsuite sends TCP, UDP and pings, and has "+suite.NoProbe(proto), "no-probe"
 		return h
 	}
+	if h.Probe == agent.ProtoSSH && !r.nodes[pp.To].SSH {
+		h.Probe, h.Saw, h.Reason, h.Cause = "", sawUnknown, noSSHServer(pp), suite.CauseNoSSHServer
+		return h
+	}
 	res, err := r.probe(ctx, pp.From, pp.To, port, h.Probe)
 	if err != nil {
 		h.Saw, h.Reason, h.Cause = sawUnknown, err.Error(), "probe-error"
 		return h
 	}
 	h.Outcome = &res
-	h.Saw, h.Reason, h.Cause = r.saw(ctx, h.Probe, res, pp.To)
+	if h.Saw, h.Reason, h.Cause = r.saw(ctx, h.Probe, res, pp.To); h.Saw == sawBlocked {
+		r.block(ctx, pp, port, &h)
+	}
+	return h
+}
+
+// block asks for the rest of what shows that the policy blocked a probe, and
+// makes the half unknown when some of it is missing.
+func (r *runner) block(ctx context.Context, pp suite.PlannedPair, port int, h *HalfResult) {
 	// A block the target's own filter says shouldn't happen isn't the
 	// policy's: it's the lab (a peer not yet set up, a lost packet). It
 	// can't be a proven deny.
-	if h.Saw == sawBlocked {
-		f, err := r.filter(ctx, pp.To)
-		if cause, why := labsFault(f, err, proto, uint16(port), r.nodes[pp.From].IPv4, r.nodes[pp.To].IPv4); why != "" { //nolint:gosec // G115: checked when the suite loaded
-			h.Saw, h.Reason, h.Cause = sawUnknown, "blocked, but "+why+", so the block may not be the policy's", cause
-		}
+	f, err := r.filter(ctx, pp.To)
+	if cause, why := labsFault(f, err, h.Protocol, uint16(port), r.nodes[pp.From].IPv4, r.nodes[pp.To].IPv4); why != "" { //nolint:gosec // G115: checked when the suite loaded
+		h.Saw, h.Reason, h.Cause = sawUnknown, "blocked, but "+why+", so the block may not be the policy's", cause
+		return
 	}
-	if h.Saw == sawBlocked {
-		c := r.control(ctx, pp, port, proto, h.Probe)
-		h.Control = c
-		if !c.Alive {
-			dead := map[string]string{
-				"tcp":  " alive on that port, so a dead service",
-				"udp":  " alive on that UDP port, so a dead service",
-				"icmp": " answering a ping, so a target that answers none",
-			}[proto]
-			h.Saw, h.Reason, h.Cause = sawUnknown, "blocked, but the positive control couldn't show "+pp.To+dead+" can't be ruled out", "control-dead"
-		}
+	if h.Control = r.control(ctx, pp, port, h.Protocol, h.Probe); h.Control.Alive {
+		return
 	}
-	return h
+	dead := map[string]string{
+		"tcp":  " alive on that port, so a dead service",
+		"udp":  " alive on that UDP port, so a dead service",
+		"icmp": " answering a ping, so a target that answers none",
+	}[h.Protocol]
+	if h.Probe == agent.ProtoSSH {
+		dead = "'s SSH server running, so a dead one"
+	}
+	h.Saw, h.Reason, h.Cause = sawUnknown, "blocked, but the positive control couldn't show "+pp.To+dead+" can't be ruled out", "control-dead"
 }
 
 // noListener says why one half of a test wasn't probed, and the ways out: have
@@ -708,11 +764,25 @@ func noListener(pt suite.Test, pp suite.PlannedPair, proto string) string {
 	return out + ", or give " + say + " if only " + strings.ToUpper(other) + " matters"
 }
 
-// probe sends one probe, through the tailnet or not at all: without Via, a
-// node with another way out could reach the target, or something else, past
-// the policy. Every probe of a run goes through here, controls included, so
-// this is where two devices' first probes are put in order.
+// probe sends one probe to a port, or a ping. It never tries a login: on an SSH
+// server it only reads the first line, which says that the network lets the
+// source in. tryLogin is for the rest.
 func (r *runner) probe(ctx context.Context, from, to string, port int, probe string) (agent.ProbeResult, error) {
+	spec := agent.ProbeSpec{Proto: probe, Port: port}
+	switch probe {
+	case "http":
+		spec.Path = "/"
+	case "icmp":
+		spec.Port = 0
+	}
+	return r.send(ctx, from, to, spec)
+}
+
+// send sends a probe through the tailnet or not at all: without Via, a
+// node with another way out could reach the target, or something else, past
+// the policy. Every probe of a run goes through here, controls and logins
+// included, so this is where two devices' first probes are put in order.
+func (r *runner) send(ctx context.Context, from, to string, spec agent.ProbeSpec) (agent.ProbeResult, error) {
 	src, ok := r.sessions[from]
 	if !ok {
 		return agent.ProbeResult{}, fmt.Errorf("no session with %s", from)
@@ -721,13 +791,7 @@ func (r *runner) probe(ctx context.Context, from, to string, port int, probe str
 	if !ok || !dst.IPv4.IsValid() {
 		return agent.ProbeResult{}, fmt.Errorf("%s has no tailnet address in the lab", to)
 	}
-	spec := agent.ProbeSpec{Proto: probe, Host: dst.IPv4.String(), Port: port, Via: engine.TailnetInterface, Timeout: agent.Duration(r.cfg.ProbeTimeout)}
-	switch probe {
-	case "http":
-		spec.Path = "/"
-	case "icmp":
-		spec.Port = 0
-	}
+	spec.Host, spec.Via, spec.Timeout = dst.IPv4.String(), engine.TailnetInterface, agent.Duration(r.cfg.ProbeTimeout)
 	over := r.oneEndFirst(ctx, from, to) // before ask, whose limit is the node's own
 	var res agent.ProbeResult
 	err := r.ask(ctx, agentOf(from), r.cfg.ProbeTimeout+answerWait, func(ctx context.Context) error {
@@ -744,20 +808,21 @@ func (r *runner) probe(ctx context.Context, from, to string, port int, probe str
 	return res, err
 }
 
-// saw is read, and for a ping also who answered. A kernel's reply names no
-// one: it's tied to the probed address, and Tailscale takes a packet only
-// from the peer that owns its source address. So the reply is the target's
+// saw is read, and for a ping or an SSH server also who answered. Neither names
+// itself: the answer is tied to the probed address, and Tailscale takes a packet
+// only from the peer that owns its source address. So it's the target's
 // only if the target holds that address, which its own agent says (0049).
 func (r *runner) saw(ctx context.Context, probe string, res agent.ProbeResult, to string) (saw, reason, cause string) {
 	saw, reason, cause = read(probe, res, to)
-	if probe != "icmp" || saw != sawReached {
+	answered := map[string]string{"icmp": "the ping was answered", agent.ProtoSSH: "an SSH server answered"}[probe]
+	if answered == "" || saw != sawReached {
 		return saw, reason, cause
 	}
 	switch holds, err := r.holdsItsAddress(ctx, to); {
 	case err != nil:
-		return sawUnknown, fmt.Sprintf("the ping was answered, but %s's agent couldn't say whether the address is its own: %v", to, err), "probe-error"
+		return sawUnknown, fmt.Sprintf("%s, but %s's agent couldn't say whether the address is its own: %v", answered, to, err), "probe-error"
 	case !holds:
-		return sawUnknown, fmt.Sprintf("the ping was answered, but not by %s: it doesn't hold that address", to), "other-peer"
+		return sawUnknown, fmt.Sprintf("%s, but not by %s: it doesn't hold that address", answered, to), "other-peer"
 	}
 	return sawReached, "", ""
 }
@@ -799,7 +864,7 @@ func (r *runner) holdsItsAddress(ctx context.Context, name string) (bool, error)
 // all, and nothing is sent. Neither is a deny by itself: see half.
 func read(probe string, res agent.ProbeResult, to string) (saw, reason, cause string) {
 	switch {
-	case res.Outcome == agent.Success && (res.Peer == to || probe == "icmp"): // see saw
+	case res.Outcome == agent.Success && (res.Peer == to || probe == "icmp" || probe == agent.ProtoSSH): // see saw
 		return sawReached, "", ""
 	case res.Outcome == agent.Success && probe == "udp" && res.Peer == "":
 		return sawUnknown, "something answered, but no answer carried this probe's value, so none can be told to be " + to + "'s", "other-peer"
@@ -827,7 +892,7 @@ func read(probe string, res agent.ProbeResult, to string) (saw, reason, cause st
 // test's source. When there's no such node, or none of them gets through,
 // it's the target itself, whose traffic to its own address never meets the
 // filter. It's done once per target, port and probe: what answers over TCP
-// says nothing about UDP, or about pings.
+// says nothing about UDP, or about pings. An SSH server has its own: sshControl.
 func (r *runner) control(ctx context.Context, pp suite.PlannedPair, port int, proto, probe string) *Control {
 	key := fmt.Sprintf("%s:%d:%s", pp.To, port, probe)
 	defer r.turn("control " + key)()
@@ -849,16 +914,13 @@ func (r *runner) control(ctx context.Context, pp suite.PlannedPair, port int, pr
 		c.Alive = saw == sawReached
 		return c.Alive
 	}
-	allowed := r.admitted(ctx, pp.To, proto, uint16(port)) //nolint:gosec // G115: a port, checked when the suite loaded
-	ok := false
-	for _, from := range allowed {
-		if from != pp.From && from != pp.To && try(from) {
-			ok = true
-			break
+	if probe == agent.ProtoSSH {
+		r.sshControl(ctx, pp.To, c, try)
+	} else {
+		allowed := r.admitted(ctx, pp.To, proto, uint16(port)) //nolint:gosec // G115: a port, checked when the suite loaded
+		if !slices.ContainsFunc(allowed, func(from string) bool { return from != pp.From && from != pp.To && try(from) }) {
+			try(pp.To)
 		}
-	}
-	if !ok {
-		try(pp.To)
 	}
 	r.mu.Lock()
 	r.controls[key] = c
@@ -895,35 +957,41 @@ func (r *runner) turn(key string) (done func()) {
 	return func() { <-t }
 }
 
-// filter reads a node's compiled filter, once per run. After a read that
-// failed the next caller tries again, up to filterTries reads; one that never
-// came back isn't tried again (0061).
+// filter reads a node's compiled filter, once per run.
 func (r *runner) filter(ctx context.Context, name string) (engine.Filter, error) {
-	defer r.turn("filter " + name)()
+	return readOnce(ctx, r, "filter", name, r.filters, r.cfg.Lab.CompiledFilter)
+}
+
+// readOnce reads something from a node's tailscaled, once per run, and keeps it in
+// got. After a read that failed the next caller tries again, up to filterTries
+// reads; one that never came back isn't tried again (0061).
+func readOnce[T any](ctx context.Context, r *runner, what, name string, got map[string]T, read func(context.Context, engine.Node) (T, error)) (T, error) {
+	key := what + " " + name
+	defer r.turn(key)()
 	r.mu.Lock()
-	f, ok := r.filters[name]
-	unread := r.unread[name]
+	v, ok := got[name]
+	unread := r.unread[key]
 	r.mu.Unlock()
 	if ok {
-		return f, nil
+		return v, nil
 	}
 	if len(unread) >= filterTries {
-		return f, unread[len(unread)-1]
+		return v, unread[len(unread)-1]
 	}
 	err := r.ask(ctx, tailscaledOf(name), filterWait, func(ctx context.Context) error {
 		var err error
-		f, err = r.cfg.Lab.CompiledFilter(ctx, r.nodes[name])
+		v, err = read(ctx, r.nodes[name])
 		return err
 	})
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	switch {
 	case err == nil:
-		r.filters[name] = f
+		got[name] = v
 	case ctx.Err() == nil: // a read cut short by the phase's end says nothing of the node
-		r.unread[name] = append(unread, err)
+		r.unread[key] = append(unread, err)
 	}
-	return f, err
+	return v, err
 }
 
 // labsFault says why a blocked probe may be the lab's fault rather than
@@ -1023,10 +1091,14 @@ func admitsOnly(fr engine.FilterRule, a netip.Addr) bool {
 	return false
 }
 
+// expectsACheck is why a test that expects an SSH check is REFUSED.
+var expectsACheck = fmt.Sprintf("it expects an SSH check, which tailsuite can't judge yet (#%d)", checkIssue)
+
 // judge turns a pair's halves into its result (0015) and its cause. For a
 // test with two protocols, an allow passes when either half got through
 // and fails when both were blocked; a deny passes when both were blocked
-// and fails when either got through. Anything between is UNKNOWN.
+// and fails when either got through. Anything between is UNKNOWN. A login has
+// its own: judgeLogin.
 func judge(expect string, halves []HalfResult) (Result, string, string) {
 	count := func(saw string) int {
 		n := 0
@@ -1077,7 +1149,7 @@ func judge(expect string, halves []HalfResult) (Result, string, string) {
 			return Pass, "", "halves"
 		}
 	default:
-		return Refused, "expect " + expect + " needs SSH (M3)", "needs-ssh"
+		return Refused, expectsACheck, "needs-ssh"
 	}
 	return Unknown, reasons(), "halves"
 }

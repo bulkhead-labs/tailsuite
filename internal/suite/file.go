@@ -114,6 +114,7 @@ type fileTest struct {
 	Policy  string            `yaml:"policy"`
 	comment string
 	line    int
+	login   bool // it has an ssh: key, whatever its value
 }
 
 // portList is port: a number, or, in the baseline pack, a list of them.
@@ -166,6 +167,9 @@ func (t *fileTest) UnmarshalYAML(n *yaml.Node) error {
 	}
 	*t = fileTest(p)
 	t.line = n.Line
+	for i := 0; i < len(n.Content); i += 2 {
+		t.login = t.login || n.Content[i].Value == "ssh"
+	}
 	// yaml.v3 hangs a comment above a sequence entry on the mapping node,
 	// or, for the first entry under tests:, on its first key.
 	head := n.HeadComment
@@ -307,12 +311,18 @@ func readFile(b []byte, name, source string) ([]Test, error) {
 				bad("port %d with probe: icmp; a ping has no port", port)
 			}
 		case ft.SSH != "" && port == 0:
-			port = 22 // an SSH test's port, unless it says otherwise
+			port = 22 // Tailscale SSH's only one
 		case port < 1 || port > 65535:
 			bad("port %d; want 1 to 65535", port)
 		}
 		switch {
+		case ft.login && strings.TrimSpace(ft.SSH) == "":
+			// Without a login it would be a test of the port alone.
+			bad("ssh: is empty; want the login to try, such as root")
 		case ft.SSH != "":
+			if port != 22 {
+				bad("port %d with ssh: Tailscale SSH is only on port 22, which a login test can leave out", port)
+			}
 			if ft.Expect != Allow && ft.Expect != Deny && ft.Expect != Check {
 				bad("expect %q; an SSH test expects allow, deny or check", ft.Expect)
 			}

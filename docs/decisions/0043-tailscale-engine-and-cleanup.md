@@ -153,6 +153,9 @@ pointers, applying an RFC 6902 patch which keeps comments:
   **Amended by [0065](0065-ssh-rules-change-only-logins.md):** any other `ssh` rule its
   API may not take is removed too, unless it refuses the run, and each such `Change`
   refuses only logins.
+  **Amended by [0067](0067-ssh-logins.md):** the `ssh` row is refused until
+  #222, not for all of M3, and the lab leaves out the server of a device with
+  `ssh: true`.
   `app` on a grant is kept as an inexact `Change` (AppGrants). `via`,
   `autogroup:internet` and SSH accept rules stay in the copy but their
   capability rows are refused until M3, so tests needing them are

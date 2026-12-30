@@ -37,6 +37,9 @@ type part struct {
 	// apart is why no path depends on the part. Its paths must then stay as
 	// they are, and may be proven.
 	apart string
+	// loginsOnly is why no network path depends on the part, where a login does.
+	// Its paths must then stay as they are, and a login is judged as a path is.
+	loginsOnly string
 	// unseen says nothing at all depends on the values: no reader tells one
 	// from another.
 	unseen bool
@@ -67,6 +70,8 @@ type value struct {
 	needs engine.Capability
 	// from and to are the path it opens on TCP 22: laptop to server when empty.
 	from, to string
+	// login is the account the path's login is for, root when empty.
+	login string
 	// unpinned is a lab whose devices have no ip:, where a range that's shorter
 	// than the tailnet's can't be told.
 	unpinned bool
@@ -144,6 +149,7 @@ func TestJudge(t *testing.T) {
 		{"a path closed by an odd spelling", path, false, open, nothing, nothing, false},
 		{"a path opened by one", path, false, open, nothing, open, false},
 		{"a login closed by one", login, false, open, nothing, nothing, false},
+		{"a login opened by one", login, false, open, nothing, open, false},
 		{"a path closed, where the engine refuses the plain spelling", path, false, cantTell, nothing, nothing, false},
 		{"a path no part changes, as it was", path, true, open, open, open, true},
 		{"a path no part changes, changed", path, true, open, open, nothing, false},
@@ -281,7 +287,7 @@ func try(t *testing.T, file string, p part, v value) result {
 				if !r.judgesPaths() && could[r] == open {
 					most = open
 				}
-				settled := p.apart != "" || s.beside != "" && settles(v.kind, base[r])
+				settled := p.apart != "" || p.loginsOnly != "" && r.name == paths || s.beside != "" && settles(v.kind, base[r])
 				if !judge(r, settled, most, base[r], is) {
 					key := fmt.Sprintf("%s says %q", r, is)
 					wrong[key] = append(wrong[key], c.says)
@@ -296,18 +302,22 @@ func try(t *testing.T, file string, p part, v value) result {
 	return out
 }
 
-// checkPlain is the positive control: the plain spelling opens its path on
-// every engine that can do it, and is refused on the others. Where no path
-// depends on the part, no engine has to do anything with it.
+// checkPlain is the positive control: the plain spelling opens its path, and a
+// login over it, on every engine that can do them, and is refused on the others.
+// Where no path or login depends on the part, no engine has to do anything with
+// it.
 func checkPlain(t *testing.T, where string, p part, v value, plain map[reader]saw) {
 	t.Helper()
 	if plain == nil {
 		t.Errorf("%s: the plain policy doesn't parse", where)
 	}
 	for _, e := range engines {
-		want := map[string]saw{paths: open}
-		if p.apart == "" && e.refused(v.needs) {
+		want := map[string]saw{paths: open, sshLogins: open}
+		if p.apart == "" && p.loginsOnly == "" && e.refused(v.needs) {
 			want[paths] = cantTell
+		}
+		if p.apart == "" && e.refused(v.needs) || e.refused(engine.SSH) {
+			want[sshLogins] = cantTell
 		}
 		if p.apart != "" && !p.unseen {
 			want[policyTests] = open

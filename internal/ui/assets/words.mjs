@@ -21,7 +21,7 @@ export const CAPABILITY = {
   posture: "a device posture condition", "ip-sets": "an IP set",
   "subnet-routes": "subnet routes", "exit-nodes": "exit nodes or autogroup:internet", via: "via, which picks the router to go through",
   "ipv6-routes": "IPv6 subnet routes", "overlapping-routes": "two routers with a route to the same machine",
-  ssh: "SSH rules", "ssh-localpart": "SSH logins tied to the user's name", "ssh-check": "SSH check mode",
+  ssh: "SSH servers and logins", "ssh-localpart": "SSH logins tied to the user's name", "ssh-check": "SSH check mode",
   "ssh-recording": "SSH session recording", funnel: "Funnel", "node-attrs": "node attributes", "attr-config": "attrConfig",
   services: "services", "external-tailnets": "external tailnets", "app-grants": "app capabilities",
   "pinned-ipv4": "a fixed IPv4 address", "pinned-ipv6": "a fixed IPv6 address",
@@ -46,14 +46,23 @@ export function protocols(t) {
 // of two protocols.
 export const isPing = (t) => protocols(t).includes("icmp");
 
-// verb is what the test's source does to its destination.
-export const verb = (t) => (isPing(t) ? "ping" : "connect to");
+// isLogin says whether a test tries an SSH login, which is never a test of the
+// port alone. An entry of the policy's sshTests is one even when it names no
+// login (0065).
+export const isLogin = (t) => !!t.ssh || (t.source === "policy" && /^\/sshTests\//i.test(t.where || ""));
 
-// verbs is verb for every row of one map line: a line can hold both pings
-// and connections, and then it says both.
+// isSSH says whether a half or a cell was about Tailscale's SSH server, whether
+// a login was tried on it or only its first line was read.
+export const isSSH = (h) => !!h && h.probe === "ssh";
+
+// verb is what the test's source does to its destination.
+export const verb = (t) => (isLogin(t) ? "log in to" : isPing(t) ? "ping" : "connect to");
+
+// verbs is verb for every row of one map line: a line can hold pings,
+// connections and logins, and then it says each.
 export function verbs(rows, deny) {
   const vs = unique((rows || []).map((r) => r.verb)).sort();
-  return vs.length > 0 ? vs.join(deny ? " or " : " and ") : "connect to";
+  return vs.length > 0 ? (deny ? orList : andList)(vs) : "connect to";
 }
 
 // onWords is the port a test is about: "TCP 5432", or
@@ -71,9 +80,18 @@ export function onWords(t) {
   return ps.length === 1 ? `${up(ps[0])} ${t.port}` : `port ${t.port} (${ps.map(up).join(" and ")})`;
 }
 
+// tail ends a test's sentence: " on TCP 5432", " as root" for a login, or "" for
+// a ping.
+export function tail(t) {
+  if (isLogin(t)) return t.ssh ? ` as ${t.ssh}` : "";
+  const on = onWords(t);
+  return on && ` on ${on}`;
+}
+
 // chipPort is onWords for a line on the map, where space is short. A bare
 // number is TCP, or TCP and UDP.
 export function chipPort(t) {
+  if (isLogin(t)) return t.ssh ? `ssh ${t.ssh}` : "ssh";
   if (isPing(t)) return "ping";
   if (!t.port) return "no port";
   return protocols(t).join() === "udp" ? `UDP ${t.port}` : String(t.port);
@@ -143,8 +161,10 @@ export function ruleSays(r) {
   return `${list(r.src, "anyone")} can reach ${list(r.dst, "anything")}${over}${on}${onlyIf(r)}.`;
 }
 
-// ruleRef names a rule in a sentence: its author's words, or what it says.
+// ruleRef names a rule in a sentence: its author's words, or what it says. An
+// ssh rule has only its place: the page doesn't list them yet (#174).
 export function ruleRef(r) {
+  if (r.ssh) return r.id;
   return r.comment ? `${r.id} (“${r.comment.replace(/\.$/, "")}”${onlyIf(r)})` : `${r.id} (${ruleSays(r).replace(/\.$/, "")})`;
 }
 
@@ -156,12 +176,20 @@ export function ruleAt(view, ptr) {
   return p && (view.rules || []).find((r) => p === r.pointer || p.startsWith(r.pointer + "/"));
 }
 
+// sshRuleAt is the ssh rule a results pointer, such as /ssh/2, is in, as far as
+// the page knows it: by its place.
+export function sshRuleAt(ptr) {
+  const m = /^\/ssh\/(\d+)(?:\/|$)/i.exec(ptr || "");
+  return m ? { id: `SSH rule ${Number(m[1]) + 1}`, ssh: true } : null;
+}
+
 // probed is what the run proved, from → to, as "tcp:5432": only a PASS
-// or a FAIL proves anything, for each protocol its test asserts.
+// or a FAIL proves anything, for each protocol its test asserts. A login proves
+// nothing of a rule for port 22: it can be refused after getting through.
 export function probed(from, to, run) {
   const seen = new Set();
   for (const t of (run && run.tests) || []) {
-    if (t.skipped) continue;
+    if (t.skipped || isLogin(t)) continue;
     if (!(t.pairs || []).some((p) => p.from === from && p.to === to && (p.result === "PASS" || p.result === "FAIL"))) continue;
     for (const proto of protocols(t)) seen.add(proto + ":" + t.port);
   }
@@ -231,6 +259,37 @@ const unclearSays = ({ refusal, rule }) => {
 };
 
 const FIX_NAME = "Do what it says about the name, then run the tests again.";
+
+// CHECKS is what a login that needs an SSH check waits for.
+const CHECKS = "Waits on #170, SSH checks.";
+
+// NEW_LAB is how a device that needs another SSH setting gets it: a node joins
+// with its server or without.
+const NEW_LAB = "start a new lab: tailsuite down, then tailsuite up.";
+
+// FIX_SERVER is what to do about an SSH server that doesn't answer.
+const FIX_SERVER = `Run the tests again. If something turned Tailscale SSH off on that device, ${NEW_LAB}`;
+
+// engineRefusals are a row's refusals that are the engine's own.
+const engineRefusals = (row) => refusalList(row).filter((e) => e.refusal.capability !== UNCLEAR);
+
+// uncopied says whether a refusal is for a rule that the engine's copy of the
+// policy doesn't hold as it's written. An ssh rule can be in the copy, and still
+// ask for what the engine can't do.
+const uncopied = ({ refusal, rule }) => !!rule && (!rule.ssh || !!refusal.change);
+
+// cantDo is what an engine can't do, for one refusal.
+function cantDo(e) {
+  const { refusal, rule } = e, what = CAPABILITY[refusal.capability] || refusal.capability;
+  if (!rule) return `doesn't support ${what}`;
+  if (!uncopied(e)) return `doesn't support ${what}, and ${ruleRef(rule)} uses it`;
+  const how = refusal.change === "can't reproduce" ? `can only copy ${ruleRef(rule)} approximately` : `can't copy ${ruleRef(rule)}`;
+  return oddlyWritten(e) ? `${how} as it's written` : `${how}, because it uses ${what}`;
+}
+
+// oddlyWritten says whether all an ssh rule needs is SSH: then it's the way it's
+// written that the engine's copy doesn't take, and not something it lacks.
+const oddlyWritten = ({ refusal, rule }) => !!rule && !!rule.ssh && refusal.capability === "ssh";
 
 // refusedCause says whether a cause code is one whose reasons are refusals:
 // what the engine can't do, or only a name nobody can tell.
@@ -379,18 +438,20 @@ export const CAUSE = {
   },
   // Only names: no engine could prove it, so none is spoken of. With a reason
   // of the engine's too, the code is engine, which says both.
+  // A whole test has it, with no refusal, for a login that isn't one account.
   [UNCLEAR]: {
-    title: () => "tailsuite can't tell who a name means",
-    text: (row) => unique(refusalList(row).map(unclearSays)).join(" "),
+    title: (row) => (refusalList(row).length ? "tailsuite can't tell who a name means" : "The lab can't try this login"),
+    text: (row) => (refusalList(row).length
+      ? unique(refusalList(row).map(unclearSays)).join(" ")
+      : capFirst(stop(row.detail)) + "."),
     prove: () => FIX_NAME,
   },
   engine: {
     title: (row) => {
-      const all = refusalList(row), es = all.filter((e) => e.refusal.capability !== UNCLEAR);
-      const r = (es[0] && es[0].refusal) || row.refusal || {};
-      const rules = unique(es.map((e) => e.rule && e.rule.id).filter(Boolean));
-      const caps = unique(es.filter((e) => !e.rule)
-        .map((e) => CAPABILITY[e.refusal.capability] || e.refusal.capability).filter(Boolean));
+      const es = engineRefusals(row), r = (es[0] && es[0].refusal) || row.refusal || {};
+      const copied = es.filter((e) => !uncopied(e));
+      const rules = unique(es.filter(uncopied).map((e) => e.rule.id));
+      const caps = unique(copied.map((e) => CAPABILITY[e.refusal.capability] || e.refusal.capability).filter(Boolean));
       const parts = [];
       if (rules.length) parts.push(`can't copy ${andList(rules)}`);
       if (caps.length) parts.push(`doesn't support ${andList(caps)}`);
@@ -398,44 +459,36 @@ export const CAUSE = {
       return `${r.engine} ${parts.join(" and ")}`;
     },
     text: (row) => {
-      const all = refusalList(row), es = all.filter((e) => e.refusal.capability !== UNCLEAR);
-      const names = unique(all.filter((e) => e.refusal.capability === UNCLEAR).map(unclearSays)).join(" ");
+      const es = engineRefusals(row);
+      const names = unique(refusalList(row).filter((e) => e.refusal.capability === UNCLEAR).map(unclearSays)).join(" ");
       const also = names && ` ${names}`;
       const r = (es[0] && es[0].refusal) || row.refusal || {};
-      const phrases = es.map(({ refusal: x, rule }) => {
-        const what = CAPABILITY[x.capability] || x.capability;
-        if (rule) {
-          const how = x.change === "can't reproduce" ? `can only copy ${ruleRef(rule)} approximately` : `can't copy ${ruleRef(rule)}`;
-          return { rule: true, s: `${how}, because it uses ${what}` };
-        }
-        return { rule: false, s: `doesn't support ${what}` };
-      });
-      if (phrases.length <= 1) {
-        const p = phrases[0] || { rule: false, s: `doesn't support ${CAPABILITY[r.capability] || r.capability}` };
-        if (p.rule) {
-          const rule = es[0].rule, x = es[0].refusal;
-          const how = x.change === "can't reproduce" ? `can only copy ${ruleRef(rule)} approximately` : `can't copy ${ruleRef(rule)}`;
-          return `This lab runs on ${r.engine}, which ${how}, because it uses ${CAPABILITY[x.capability] || x.capability}. That rule could change what ${row.from} can reach on ${row.to}, so the lab's answer might not match your real tailnet.${also}`;
-        }
-        return `This lab runs on ${r.engine}. It ${p.s}, which this needs.${also}`;
+      const phrases = es.length ? es.map(cantDo) : [`doesn't support ${CAPABILITY[r.capability] || r.capability}`];
+      const rules = es.map((e) => e.rule).filter(Boolean);
+      let end = es.length > 1 ? " This needs them." : "";
+      if (rules.length) {
+        // An ssh rule opens no path (0065): it only says who may log in.
+        const could = unique(rules.map((x) => (x.ssh ? "who may log in" : `what ${row.from} can reach on ${row.to}`)).sort());
+        const many = unique(rules.map((x) => x.id)).length > 1;
+        end = ` ${many ? "Those rules" : "That rule"} could change ${andList(could)}, so the lab's answer might not match your real tailnet.`;
       }
-      const rulesCount = phrases.filter((p) => p.rule).length;
-      const saying = phrases.map((p, i) => (i === 0 ? p.s : `it also ${p.s}`)).join("; ");
-      let text = `This lab runs on ${r.engine}, which ${saying}.`;
-      if (rulesCount) {
-        text += ` ${rulesCount > 1 ? "Those rules" : "That rule"} could change what ${row.from} can reach on ${row.to}, so the lab's answer might not match your real tailnet.`;
-      } else {
-        text += " This needs them.";
+      if (phrases.length > 1 || rules.length) {
+        return `This lab runs on ${r.engine}, which ${phrases.map((p, i) => (i === 0 ? p : `it also ${p}`)).join("; ")}.${end}${also}`;
       }
-      return text + also;
+      return `This lab runs on ${r.engine}. It ${phrases[0]}, which this needs.${also}`;
     },
     prove: (row) => {
-      const all = refusalList(row), es = all.filter((e) => e.refusal.capability !== UNCLEAR);
-      const fix = es.length < all.length ? FIX_NAME : "";
+      const es = engineRefusals(row), fix = es.length < refusalList(row).length ? FIX_NAME : "";
       const r = (es[0] && es[0].refusal) || row.refusal || {};
-      const caps = unique(es.map((e) => CAPABILITY[e.refusal.capability] || e.refusal.capability).filter(Boolean));
-      const what = caps.length ? andList(caps) : CAPABILITY[r.capability] || r.capability;
-      return `This needs an engine that takes ${what}. tailsuite capabilities lists what each one takes.${fix && ` ${fix}`}`;
+      // No engine judges a check yet, so none is worth looking for.
+      const checks = es.some((e) => e.refusal.capability === "ssh-check") ? CHECKS : "";
+      const odd = unique(es.filter(oddlyWritten).map((e) => e.rule.id));
+      const rewrite = odd.length ? `Write ${andList(odd)} another way: the technical detail says what the engine's copy can't have.` : "";
+      const caps = unique(es.filter((e) => e.refusal.capability !== "ssh-check" && !oddlyWritten(e))
+        .map((e) => CAPABILITY[e.refusal.capability] || e.refusal.capability).filter(Boolean));
+      const what = caps.length ? andList(caps) : checks || rewrite ? "" : CAPABILITY[r.capability] || r.capability;
+      return [what && `This needs an engine that takes ${what}. tailsuite capabilities lists what each one takes.`, rewrite, checks, fix]
+        .filter(Boolean).join(" ");
     },
   },
   moved: {
@@ -451,9 +504,53 @@ export const CAUSE = {
     prove: () => "Run the tests again.",
   },
   "needs-ssh": {
-    title: () => "tailsuite can't check an SSH login yet",
-    text: () => "This test expects an SSH check, and the lab can't complete one yet.",
-    prove: () => "Waits on #59, the SSH probe.",
+    title: () => "tailsuite can't judge an SSH check yet",
+    text: () => "This test expects the server to ask for an SSH check, and tailsuite can't say yet whether it does.",
+    prove: () => CHECKS,
+  },
+  // The rest of what can stop a login (#221). None says whether the policy lets
+  // it in: the server's words can be the same either way.
+  "no-ssh-server": {
+    title: () => "No Tailscale SSH server there in this lab",
+    // For a whole test, only the reason knows which of its devices has none.
+    text: (row) => {
+      if (!row.half) return `${stop(row.detail).replaceAll("`", "")}.`;
+      const by = row.pair && row.pair.through;
+      return by
+        ? `${row.to} is behind ${by.router} and runs no Tailscale, so it has no Tailscale SSH server to log in to, whatever the policy says.`
+        : `${row.to} runs no Tailscale SSH server in this lab, so nobody can log in there, whatever the policy says.`;
+    },
+    prove: (row) => {
+      if (!row.half) return `Do what it says. If that changes lab.yaml, ${NEW_LAB}`;
+      return row.pair && row.pair.through
+        ? "Test a login to a device, or who reaches port 22 there, with no login."
+        : `Check that lab.yaml has ssh: true under devices.${row.to}, then ${NEW_LAB}`;
+    },
+  },
+  "no-account": {
+    title: (row) => `${row.to} has no account ${row.test.ssh} in this lab`,
+    text: () => "A server without the account can refuse a login that the policy allows, in the policy's own words. So nothing here shows what the policy does.",
+    prove: () => "Run the tests again: each run makes the accounts its logins need. If this one can't be made, the technical detail says why.",
+  },
+  "check-demanded": {
+    title: () => "The server asked for an SSH check",
+    text: () => "A check holds a login up until its user signs in again. That's neither yes nor no, and tailsuite never completes one.",
+    prove: () => CHECKS,
+  },
+  "ssh-may-accept": {
+    title: () => "The server's SSH rules may let this login in",
+    text: () => "The SSH server refused the login, but the rules it holds have one that might let it in. So the refusal may be the lab's fault rather than the policy's.",
+    prove: () => "Run the tests again.",
+  },
+  "ssh-unreadable": {
+    title: () => "The server's SSH rules can't be vouched for",
+    text: () => "The SSH server refused the login, but nothing shows that the rules it holds are this policy's: they couldn't be read, or they're another run's.",
+    prove: () => "Run the tests again, with nothing else changing the lab's policy.",
+  },
+  "ssh-rules-differ": {
+    title: () => "The server's answer isn't what the SSH rules say",
+    text: () => "The SSH server let in a login that no ssh rule in the policy lets in, or refused one that a rule does, as tailsuite reads them. So the lab may not hold what the policy says, and neither answer is proven.",
+    prove: () => "Run the tests again. If the answer stays, the lab's engine takes one of those rules for more or less than it says, and only a change to tailsuite can prove this.",
   },
   "no-probe": {
     title: (row) => `tailsuite has no ${up(row.half.protocol)} probe`,
@@ -463,7 +560,7 @@ export const CAUSE = {
     prove: (row) => (row.half.issue ? `Waits on #${row.half.issue}, the ${up(row.half.protocol)} probe.` : ""),
   },
   "probe-error": {
-    title: () => "The probe couldn't run",
+    title: (row) => (isSSH(row.half) ? "The SSH server gave no answer that counts" : "The probe couldn't run"),
     text: () => "The probe failed in a way that's neither an answer nor a block, so it proves nothing.",
     prove: () => "Run the tests again; if it keeps failing, the lab's nodes need a look.",
   },
@@ -475,12 +572,12 @@ export const CAUSE = {
   silent: {
     title: () => "The connection opened, then went quiet",
     text: () => "The target accepted the connection but never answered, so the result is unknown.",
-    prove: () => "Check the listener the target serves, then run the tests again.",
+    prove: (row) => (isSSH(row.half) ? FIX_SERVER : "Check the listener the target serves, then run the tests again."),
   },
   "target-refused": {
     title: (row) => (row.half.protocol === "udp" ? "Port unreachable came back" : "The target refused the connection"),
-    text: (row) => `Nothing listened on that port, even though lab.yaml declares a ${row.half.protocol === "udp" ? "UDP " : ""}listener there, so a block can't be told from a dead service.`,
-    prove: () => "Check the listener starts on the target, then run the tests again.",
+    text: (row) => `Nothing listened on that port, even though lab.yaml ${isSSH(row.half) ? "gives the device an SSH server" : `declares a ${row.half.protocol === "udp" ? "UDP " : ""}listener there`}, so a block can't be told from a dead service.`,
+    prove: (row) => (isSSH(row.half) ? FIX_SERVER : "Check the listener starts on the target, then run the tests again."),
   },
   "filter-may-admit": {
     title: () => "The target's filter may admit the source",
@@ -497,7 +594,10 @@ export const CAUSE = {
     title: () => "The target couldn't be shown alive",
     text: (row) => (row.half.protocol === "icmp"
       ? "The ping was blocked, but the target didn't answer the positive control's ping either, so a target that answers none can't be ruled out."
+      : isSSH(row.half)
+        ? "The probe was blocked, but nothing showed the target's SSH server running, so a dead one can't be ruled out."
       : `The probe was blocked, but the positive control didn't show the target up on that ${row.half.protocol === "udp" ? "UDP " : ""}port, so a dead service can't be ruled out.`),
-    prove: (row) => `Check ${row.half.protocol === "icmp" ? "that the target answers pings" : "the target's listener"}, then run the tests again.`,
+    prove: (row) => (isSSH(row.half) ? FIX_SERVER
+      : `Check ${row.half.protocol === "icmp" ? "that the target answers pings" : "the target's listener"}, then run the tests again.`),
   },
 };

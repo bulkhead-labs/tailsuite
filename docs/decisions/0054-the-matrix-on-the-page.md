@@ -91,7 +91,8 @@ doesn't change. The page's view gains `reads`, below.
     every path." or "Run without that filter, or under another profile.";
   - a run with no `matrix` key: "This run didn't record which paths are open.";
   - no cells and not skipped: "No path to check: that takes two devices, and
-    a `listen:` entry in `lab.yaml`."
+    a `listen:` entry in `lab.yaml`." **Amended by 0067:** "… and a `listen:`
+    entry or `ssh: true` in `lab.yaml`."
 - **An older result with a run on, failed or stopped** keeps the table,
   labelled "From the run before this one", and the section then says "that
   run", never "this run". A disconnected page keeps it,
@@ -111,6 +112,11 @@ picking it again closes it.
   source on that protocol and port, since the other protocol may be open, and
   how the positive control answered, including when it was the
   target itself).
+
+  **Amended by [0067](0067-ssh-logins.md):** on an SSH server, an open path
+  says that the server answered, and that who may log in is for a test to say.
+  Where nobody may reach it, the panel says that the control was the target's own
+  Tailscale client.
 - **Not tested**: the lab can't say whether the path is open or closed, then
   the cause's title, text and what would prove it. A path isn't a test, so
   these never speak of one.

@@ -64,6 +64,10 @@ On `startup`:
   in this run (--run web).", or "No path to check: that takes two devices,
   and a listen: entry in lab.yaml."
 
+  **Amended by [0067](0067-ssh-logins.md):** the second ends "and a listen:
+  entry or ssh: true in lab.yaml", since a device's SSH server is a path too. The
+  headline counts who reaches it, and says nothing of logins (#173).
+
 ### The third line reads the policy file
 
 It reads the user's own file, never the engine's copy, which leaves rules out
@@ -113,7 +117,8 @@ or in no form Tailscale's docs give.
 
 Its stand-ins are listeners nobody declared. They can't reach the headline,
 because a cell exists only for a `listen:` entry.
-[0053](0053-the-baseline-pack.md) kept all three rules:
+[0053](0053-the-baseline-pack.md) kept all three rules (**amended by 0067:** or for
+a device's `ssh: true`):
 
 1. It never adds a stand-in to the loaded `lab.yaml`. Both the listeners and
    the cells come from it.

@@ -2,7 +2,7 @@ package headscale
 
 import "github.com/bulkhead-labs/tailsuite/internal/engine"
 
-// capabilities is 0016's matrix for headscale 0.29.6, as built in M1. A
+// capabilities is 0016's matrix for headscale 0.29.6, as built so far. A
 // capability is refused until the milestone that builds it ships; Target
 // and Milestone say where it's going.
 var capabilities = engine.Capabilities{
@@ -20,9 +20,9 @@ var capabilities = engine.Capabilities{
 	{Capability: engine.IPv6Routes, Support: engine.Refused, Note: "the lab's probes are IPv4"},
 	{Capability: engine.OverlappingRoutes, Support: engine.Refused, Note: "which router carries the traffic can change, and with it whose filter decides (decision 0066)"},
 
-	{Capability: engine.SSH, Support: engine.Refused, Target: engine.Native, Milestone: "M3"},
-	{Capability: engine.SSHLocalpart, Support: engine.Refused, Note: "headscale's support isn't verified"},
-	{Capability: engine.SSHCheck, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "the demand is proven; completing it is UNKNOWN"},
+	{Capability: engine.SSH, Support: engine.Native, Note: "logins into the devices that have ssh: true in lab.yaml, let in or refused; a rule that headscale can't take refuses the logins it could be about (decisions 0065 and 0067)"},
+	{Capability: engine.SSHLocalpart, Support: engine.Refused, Note: "headscale 0.29.6 lets these rules in to the source's own devices too, and nobody has shown whether Tailscale does (decision 0067)"},
+	{Capability: engine.SSHCheck, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "#170: the demand is proven; completing it is UNKNOWN"},
 	{Capability: engine.SSHRecording, Support: engine.Refused, Note: "not planned: headscale has none, and Tailscale has deprecated its own (decision 0059)"},
 	{Capability: engine.Funnel, Support: engine.Refused, Note: "the baseline check reads it from the policy file (0053)"},
 	{Capability: engine.NodeAttrs, Support: engine.Refused},

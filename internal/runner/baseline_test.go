@@ -254,9 +254,14 @@ func TestBaselineWildcard(t *testing.T) {
 			return `{"groups": {"group:eng": ["alice@example.com"]}, "tagOwners": {"tag:prod": ["autogroup:admin"], "tag:db": ["autogroup:admin"]}}`
 		}, everything, Finding, "", true, "This policy is allow-all: with no acls or grants section, Tailscale lets every device reach every other on every port."},
 		"allow-all, a path closed": {nil, func(from, to string, port int) bool { return from != "laptop" || to != "db" || port != 9200 }, Finding, "", false, "Grant 1 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: bobs-laptop on 22, db on 5432, laptop on 22, server on 80."},
-		"one port of one device":   {oneRule, toDB(""), Finding, "", false, "Grant 1 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: db on 5432."},
-		"one source didn't":        {oneRule, toDB("laptop"), BaselineUnknown, causeClosedPath, false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
-		"no listener to try":       {grant(`{"src": ["*"], "dst": ["tag:db"], "ip": ["tcp:8080"]}`), nothing, BaselineUnknown, "no-listener", false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
+		// Every port is open to *, or to a name nobody can read: the finding is
+		// for the port that * has, and the file isn't called allow-all.
+		"every port, but not to *": {func(string) string {
+			return `{"groups": {"group:eng": ["alice@example.com"]}, "acls": [{"action": "accept", "src": ["*"], "dst": ["*:22", "*@example.com:*"]}]}`
+		}, everything, Finding, "", false, "Acl 1 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: bobs-laptop on 22, db on 22, laptop on 22, server on 22."},
+		"one port of one device": {oneRule, toDB(""), Finding, "", false, "Grant 1 has * or autogroup:danger-all as a source. In the lab, every other device got through to each of these: db on 5432."},
+		"one source didn't":      {oneRule, toDB("laptop"), BaselineUnknown, causeClosedPath, false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
+		"no listener to try":     {grant(`{"src": ["*"], "dst": ["tag:db"], "ip": ["tcp:8080"]}`), nothing, BaselineUnknown, "no-listener", false, "Grant 1 has * or autogroup:danger-all as a source. The lab didn't prove that it lets every other device in."},
 		// The file is searched for two names alone, so a clean result claims no
 		// more than that: here every device does get through.
 		"an address range": {grant(`{"src": ["100.64.0.0/10"], "dst": ["*"], "ip": ["*"]}`), everything, Clean, "", false, noWildcard},

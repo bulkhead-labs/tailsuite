@@ -32,6 +32,9 @@ func TestAllowAll(t *testing.T) {
 		{"the protocols by number", grant(`["6:*", "17:1-65535"]`), found("/grants/0")},
 		{"beside another protocol", grant(`["*", "icmp:*", "132:*"]`), found("/grants/0")},
 		{"an ACL's list of ranges", acl(`"dst": ["*:1-79,80-65535"]`), found("/acls/0")},
+		{"every port of *, over two entries", acl(`"dst": ["*:1-79", "*:80-65535"]`), found("/acls/0")},
+		{"every port of *, beside a name nobody can read", acl(`"dst": ["*@example.com:22", "*:*"]`), found("/acls/0")},
+		{"every port of *, beside a name and a port nobody can read", acl(`"dst": ["*@example.com:http", "*:*"]`), found("/acls/0")},
 		{"among other sources and destinations", `{"grants": [{"src": ["group:eng", "*"], "dst": ["tag:db", "*"], "ip": ["*"]}], "groups": {"group:eng": []}}`, found("/grants/0")},
 		{"an empty via", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "via": []}]}`, found("/grants/0")},
 		{"an empty srcPosture", `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"], "srcPosture": []}]}`, found("/grants/0")},
@@ -90,12 +93,21 @@ func TestAllowAll(t *testing.T) {
 		{"a null ip", grant(`null`), unclear("/grants/0", CauseNull)},
 		{"a null proto", acl(`"proto": null, "dst": ["*:*"]`), unclear("/acls/0", CauseNull)},
 		{"a null for an ACL", `{"acls": [null]}`, unclear("/acls/0", CauseNull)},
+		// Each destination of an ACL has ports of its own. It takes the odd one's
+		// to open every port, and nobody knows that it's every device.
+		{"* on one port, and every port of a name nobody can read", acl(`"dst": ["*:22", "*@example.com:*"]`), unclear("/acls/0", CauseForm)},
+		{"the same, the other way round", acl(`"dst": ["*@example.com:*", "*:22"]`), unclear("/acls/0", CauseForm)},
+		{"* on one port, and every port of a host nobody defined", acl(`"dst": ["*:22", "web:*"]`), unclear("/acls/0", CauseForm)},
+		{"* on one port, and every port of an autogroup nobody knows", acl(`"dst": ["*:22", "autogroup:new-thing:*"]`), unclear("/acls/0", CauseForm)},
+		{"* on some ports, and an odd name on the rest", acl(`"dst": ["*:1-1000", "web:1001-65535"]`), unclear("/acls/0", CauseForm)},
+		{"* on one port, and a port of an odd name nobody can read", acl(`"dst": ["*:22", "web:http"]`), unclear("/acls/0", CausePorts)},
 		{"an allow-all rule after one in no form", `{"grants": [{"src": [" *"], "dst": ["*"], "ip": ["*"]}, {"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, found("/grants/1")},
 
 		// Not found: the rest of the rule settles it, whatever that part means.
 		{"an odd source, to one tag", `{"grants": [{"src": [" *"], "dst": ["tag:db"], "ip": ["*"]}]}`, notFound},
 		{"an odd source, on one port", `{"grants": [{"src": [" *"], "dst": ["*"], "ip": ["22"]}]}`, notFound},
 		{"an odd destination, on one port", acl(`"dst": ["[*]:22", "tag:db:*"]`), notFound},
+		{"* and a name nobody can read, on one port each", acl(`"dst": ["*:22", "web:80"]`), notFound},
 		{"an ACL that drops, from one tag", `{"acls": [{"action": "drop", "src": ["tag:a"], "dst": ["*:*"]}]}`, notFound},
 		{"an empty source, which is nobody", `{"grants": [{"src": [], "dst": ["*"], "ip": ["*"]}]}`, notFound},
 		{"an ACL with an empty source in the older spelling", `{"acls": [{"action": "accept", "users": [], "ports": ["*:*"]}]}`, notFound},

@@ -124,12 +124,12 @@ func (f *File) AllowAll() AllowAll {
 		if from == notEveryone || to == notEveryone {
 			continue
 		}
-		all, readable := f.aclOpensAll(i, dst)
+		all, sure, readable := f.aclOpensAll(i, dst)
 		cause := f.condition(at, a.SrcPosture, nil)
 		switch {
 		case f.RuleHasNull(at):
 			all, readable, cause = true, true, CauseNull
-		case a.Action != accept || from != isEveryone || to != isEveryone:
+		case a.Action != accept || from != isEveryone || !sure:
 			cause = CauseForm
 		}
 		if settled(at, all, readable, cause) {
@@ -188,26 +188,40 @@ func grantOpensAll(ip []string) (all, readable bool) {
 }
 
 // aclOpensAll reads the ports of the destinations, host:ports, that name every
-// device, or may, in the ACL at an index. One with no destination at all could
+// device, or may, in the ACL at an index. Each has ports of its own, so sure
+// says that those that do name every device open every port between them. When
+// it takes one that only may, all is true and sure isn't: nobody can read a
+// policy as allow-all from that (0063). One with no destination at all could
 // open anything.
-func (f *File) aclOpensAll(i int, dst []string) (all, readable bool) {
+func (f *File) aclOpensAll(i int, dst []string) (all, sure, readable bool) {
 	if dst == nil {
-		return true, true
+		return true, false, true
 	}
 	protocol, known := f.ACLProtocol(i)
-	var opened []Ports
+	var surely, maybe []Ports
+	readable = true
 	for _, d := range dst {
 		host, ports := CutPorts(d)
-		if f.everyDestination([]string{host}) == notEveryone {
+		to := f.everyDestination([]string{host})
+		if to == notEveryone {
 			continue
 		}
 		ps, ok := ACLPorts(protocol, ports)
-		if !known || !ok {
-			return false, false
+		switch {
+		case known && ok && to == isEveryone:
+			surely = append(surely, ps...)
+		case known && ok:
+			maybe = append(maybe, ps...)
+		case to == isEveryone:
+			return false, false, false
+		default:
+			readable = false
 		}
-		opened = append(opened, ps...)
 	}
-	return opensAll(opened), true
+	if opensAll(surely) {
+		return true, true, true
+	}
+	return opensAll(slices.Concat(surely, maybe)), false, readable
 }
 
 const maxPort = 65535

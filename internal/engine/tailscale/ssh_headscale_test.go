@@ -49,7 +49,7 @@ func (l *headscaleLab) StillHolds(ctx context.Context) error {
 // its own markers, on a headscale lab whose devices have those tags, the logins end as
 // they do under the policy itself. It shows nothing of how Tailscale reads the copy.
 func TestTailscaleCopyOnHeadscale(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), testLimit(t, 8*time.Minute))
+	ctx, cancel := context.WithTimeout(t.Context(), testLimit(t, 8*time.Minute, 0))
 	defer cancel()
 	sb, err := docker.New(ctx)
 	if err != nil {

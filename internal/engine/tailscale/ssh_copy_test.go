@@ -88,6 +88,40 @@ func sshCopies(t *testing.T) []namedCopy {
 	return out
 }
 
+// alone are, for a copy with one ssh rule of its own, copies in which the rule has only
+// one of the names that it lists. They have no SSH marker.
+func (c namedCopy) alone(t *testing.T) (out []namedCopy) {
+	t.Helper()
+	rules := sshRules(t, c.unmarked)
+	if len(rules) != 1 {
+		return nil
+	}
+	var r policy.SSHRule
+	if err := json.Unmarshal(rules[0], &r); err != nil {
+		t.Fatalf("%s: %v", c.name, err)
+	}
+	for _, f := range []struct {
+		name string
+		list []string
+	}{{"src", r.Src}, {"dst", r.Dst}, {"users", r.Users}, {"acceptEnv", r.AcceptEnv}} {
+		if len(f.list) < 2 {
+			continue
+		}
+		for _, v := range f.list {
+			one, err := json.Marshal([]string{v})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pol, err := engine.ApplyPatch(c.unmarked, []engine.PatchOp{{Op: "replace", Path: "/ssh/0/" + f.name, Value: one}})
+			if err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			out = append(out, namedCopy{name: fmt.Sprintf("only %q in %s", v, f.name), policy: pol})
+		}
+	}
+	return out
+}
+
 // sshRules are a policy's ssh rules as they're written, or nil when it has no such
 // section.
 func sshRules(t *testing.T, pol []byte) [][]byte {
@@ -452,51 +486,6 @@ func TestSSHParts(t *testing.T) {
 		rule := strings.Replace(plain, c.was, c.is, 1)
 		if parts := sshParts(t, []byte(rule)); !slices.Contains(parts, c.adds) || slices.Contains(sshParts(t, []byte(plain)), c.adds) {
 			t.Errorf("%s: %q, want %q only there", name, parts, c.adds)
-		}
-	}
-}
-
-// unaskedForms are policies that each have one ssh rule that no copy holds and that
-// Tailscale's API isn't known to have been asked about, by the rule. The rest of each
-// is the engine's copy, which has alice and bob as tags.
-func unaskedForms(t *testing.T) map[string][]byte {
-	t.Helper()
-	low, err := sshCopy(string(sshforms.Policy()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	users := strings.NewReplacer("alice@example.com", TagForUser("alice@example.com"), "bob@example.com", TagForUser("bob@example.com"))
-	out := map[string][]byte{}
-	for _, f := range sshforms.Forms() {
-		if f.Saved || !f.Refused() && f.Tailscale == "" {
-			continue
-		}
-		rule := users.Replace(f.Rule)
-		pol, err := engine.ApplyPatch(low.Policy, []engine.PatchOp{
-			{Op: "add", Path: "/ssh", Value: json.RawMessage("[" + rule + "]")},
-			{Op: "add", Path: "/tagOwners/" + TagForUser("bob@example.com"), Value: json.RawMessage("[]")},
-		})
-		if err != nil {
-			t.Fatalf("%s: %v", f.Name, err)
-		}
-		out[f.Name+" "+rule] = pol
-	}
-	return out
-}
-
-func TestUnaskedForms(t *testing.T) {
-	forms := unaskedForms(t)
-	if len(forms) == 0 {
-		t.Fatal("no forms")
-	}
-	for name, pol := range forms {
-		f, err := policy.Parse(pol)
-		if err != nil {
-			t.Errorf("%s: %v", name, err)
-			continue
-		}
-		if _, has := f.Policy.TagOwners[TagForUser("alice@example.com")]; !has || len(f.Policy.SSH) != 1 || f.Policy.Tests != nil {
-			t.Errorf("%s: %s", name, pol)
 		}
 	}
 }

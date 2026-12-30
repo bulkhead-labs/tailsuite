@@ -37,7 +37,7 @@ func TestSSHLogins(t *testing.T) {
 		// Not a skip: the run would pass with nothing proven.
 		t.Fatal("OpenTofu (tofu) isn't in PATH")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), testLimit(t, 12*time.Minute))
+	ctx, cancel := context.WithTimeout(t.Context(), testLimit(t, 12*time.Minute, formsBound+reportBound))
 	defer cancel()
 	sb, err := docker.New(ctx)
 	if err != nil {
@@ -77,27 +77,17 @@ func TestSSHLogins(t *testing.T) {
 	(&sshSteps{lab: realLab{l}, sb: sb}).run(ctx, t)
 }
 
-// TestSSHForms saves the engine's copy of every ssh rule that it keeps, markers
-// included, on a throwaway tailnet of its own with no device: the API must take each
-// one (0065). It then logs what the API makes of each rule that nobody is known to have
-// asked it about, whether the copy leaves it out or the run is refused. In those, only
-// alice and bob are lowered, since the tailnet has no users.
+// TestSSHForms asks Tailscale's API about ssh rules, on a throwaway tailnet of its own
+// with no device or user (askSSHForms). It must take the engine's copy of each rule
+// that the engine keeps, SSH markers included (0065); if it doesn't, the log has what it
+// says without them. The log also has what it makes of each rule that nobody is known to
+// have asked it about, as the rule is written, and of the marker's next shape. It's the
+// last test here to use the API.
 func TestSSHForms(t *testing.T) {
 	creds := orgCreds(t)
-	ctx, cancel := context.WithTimeout(t.Context(), testLimit(t, 4*time.Minute))
+	ctx, cancel := context.WithTimeout(t.Context(), testLimit(t, formsBound, 0))
 	defer cancel()
-	set := save(emptyTailnet(ctx, t, creds))
-
-	for _, c := range sshCopies(t) {
-		if err := set(ctx, c.policy); err != nil {
-			t.Errorf("%s: the API doesn't take the copy: %s", c.name, said(err))
-		}
-	}
-	for name, pol := range unaskedForms(t) {
-		answer := "saved"
-		if err := set(ctx, pol); err != nil {
-			answer = said(err)
-		}
-		t.Logf("%s: %s", name, answer)
+	for _, problem := range askSSHForms(ctx, t, emptyTailnet(ctx, t, creds), t.Logf) {
+		t.Errorf("the API doesn't take %s", problem)
 	}
 }

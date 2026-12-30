@@ -67,7 +67,7 @@ func TestPortForms(t *testing.T) {
 		// Not a skip: the nightly job would pass with nothing proven.
 		t.Fatal("OpenTofu (tofu) isn't in PATH")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), testLimit(t, 12*time.Minute))
+	ctx, cancel := context.WithTimeout(context.Background(), testLimit(t, 12*time.Minute, 0))
 	defer cancel()
 	sb, err := docker.New(ctx)
 	if err != nil {

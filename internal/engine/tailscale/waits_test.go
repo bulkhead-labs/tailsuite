@@ -77,6 +77,33 @@ func waitFor[T any](ctx context.Context, w *wait[T], bound time.Duration, read f
 	}
 }
 
+// reportBound is what a test needs after its own time: to remove its lab, and to say
+// what it found.
+const reportBound = 150 * time.Second
+
+// limitWithin is how long a test may take when go test stops everything in left, and
+// the tests after it need some of that. They get no more than half: a test that runs
+// late still tries.
+func limitWithin(left, most, after time.Duration) time.Duration {
+	left -= reportBound
+	return min(most, left-min(after, max(left, 0)/2))
+}
+
+func TestLimitWithin(t *testing.T) {
+	const m = time.Minute
+	for _, c := range []struct{ left, most, after, want time.Duration }{
+		{20 * m, 12 * m, 0, 12 * m},
+		{10 * m, 12 * m, 0, 7*m + 30*time.Second},
+		{18 * m, 12 * m, 7*m + 30*time.Second, 8 * m},
+		{12*m + 30*time.Second, 12 * m, 7*m + 30*time.Second, 5 * m},
+		{2 * m, 12 * m, 0, -30 * time.Second},
+	} {
+		if got := limitWithin(c.left, c.most, c.after); got != c.want {
+			t.Errorf("%s of %s, with %s for others: %s, want %s", c.most, c.left, c.after, got, c.want)
+		}
+	}
+}
+
 // The waits of TestBareGrantsCompiledFilter.
 var (
 	hasIPv4 = newWait("a tailnet IPv4 address",

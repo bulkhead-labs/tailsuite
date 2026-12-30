@@ -393,9 +393,16 @@ tailnets, in a branch run (0058). The nightly run gets SSH with #175's journey s
   `TestTailscaleCopyOnHeadscale`. It's to show that the server's words, the compiled
   rules and the wait are what this record says, that an `ssh` rule alone opens nothing
   (0065), and that the runner proves the same suite.
-- **`TestSSHForms`** saves each `ssh` rule that the copy can hold, a tag to itself
-  included. It also logs what the API says to the rules in 0065 that nobody has asked
-  it about.
+- **`TestSSHForms`** asks the API about `ssh` rules, on a tailnet with no device:
+  - **The engine's copy of each rule in `sshforms` that it keeps**, SSH markers and the
+    exceptions [above](#on-the-tailscale-engine) included. A copy that's refused is
+    saved again without the markers, so a "no" to a tag to itself, which is in all of
+    them, doesn't hide what the API says to the rest.
+  - **The marker's next shape**, should it need one: the same rule from
+    `autogroup:tagged`, which the recordings have as a source.
+  - **The other rules in `sshforms` that nobody has asked it about**, as they're
+    written, in a policy that defines what they name. Two aren't asked: they need a
+    second user, and the tailnet has none.
 
 ## Consequences
 

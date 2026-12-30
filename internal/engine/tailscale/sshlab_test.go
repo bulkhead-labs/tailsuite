@@ -270,15 +270,16 @@ func buildAgent(t *testing.T) []byte {
 	return agentBinary
 }
 
-// testLimit is how long a test may take, whatever ran before it: it ends before go
-// test's own timeout, so that what it found is reported and its lab removed.
-func testLimit(t *testing.T, most time.Duration) time.Duration {
+// testLimit is how long a test may take, whatever ran before it. It leaves go test
+// enough of its own timeout for the test to report and remove its lab, and for those
+// that come after it.
+func testLimit(t *testing.T, most, after time.Duration) time.Duration {
 	t.Helper()
 	d, ok := t.Deadline()
 	if !ok {
 		return most
 	}
-	left := min(most, time.Until(d)-150*time.Second)
+	left := limitWithin(time.Until(d), most, after)
 	if left <= 0 {
 		t.Fatal("no time left before go test's own timeout")
 	}

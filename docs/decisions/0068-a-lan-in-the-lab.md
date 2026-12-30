@@ -46,13 +46,26 @@ every path to a machine behind a router is REFUSED
 nodes.** On a bridge, the computer is one more listener. On a macvlan network, Linux
 hands what a node sends to the network's other nodes. The rest goes to the network's
 own dummy device, which drops it: ARP, and a packet for a node that's gone or for an
-address nobody has. So the computer's own settings don't matter (`proxy_arp`,
-`rp_filter`, forwarding, its firewall), nor which addresses it has, nor whether
-tailsuite can read any of it.
+address nobody has. So it doesn't matter there how the computer is set up
+(`proxy_arp`, `rp_filter`, forwarding, its firewall), nor which addresses it has, nor
+whether tailsuite can read any of it.
+
+**One of those settings gets into the nodes, so it's turned off there.** A container
+starts with the computer's `proxy_arp`. With that on, a router that takes a route over
+the lab's own range answers on the lab's network for a node that's gone, and sends its
+packets into the tunnel. They stay in the lab, but a node would seem to answer for
+another. So every container of a lab with a LAN is created with `proxy_arp` at 0. That
+takes no privilege, and how it's said depends on the Docker version:
+
+| Docker | For all interfaces, and for later ones such as the tunnel | For each interface that Docker makes |
+|---|---|---|
+| Up to 26 | `net.ipv4.conf.all.proxy_arp` and `net.ipv4.conf.default.proxy_arp` | `net.ipv4.conf.eth0.proxy_arp`, and so on for each network. The interfaces are there before the settings, so the default doesn't reach them |
+| From 27 (API 1.46) | The same | The endpoint's option `com.docker.network.endpoint.sysctls`. From API 1.48, Docker refuses the names |
 
 - **The lab's own network is made the same way in a lab with a LAN,** when it's
   internal, as headscale's is. The sandbox does it by itself once a run has a LAN, and
-  refuses a LAN that comes after another network.
+  refuses a LAN that comes after another network. A later command that attaches to the
+  lab knows that it has one by its networks' driver.
 - **A lab network with a way out stays a bridge,** as the Tailscale engine's is: the
   computer is the way out. It has an address and a route there, so it doesn't answer
   for a node that's gone (measured, below).
@@ -109,8 +122,10 @@ ip route replace throw 100.64.0.0/10 metric 4096
   - **Is each rule there, and nothing before it?** Every line above is looked for in
     what the kernel lists (`ip rule show`, `ip route show table all`). A line in other
     words counts as missing. Any other rule up to 101 is an error, but for the kernel's
-    own first one, and so is anything else in table 171, or a route in the `local`
-    table that isn't one of the node's own addresses.
+    own first one, and so is anything else in table 171. So is a route in the `local`
+    table that isn't there for one of the node's own addresses: the address itself,
+    `127.0.0.0/8`, or the broadcast address of its network. With any other `local`
+    route, the node would answer a ping in a machine's place.
   - **Where would a packet go?** `ip route get` says so for one from the tailnet, to
     each LAN, past them all, and to the lab's own network, and for a device's own, to
     each LAN and to the tailnet. For a router's own LANs the answer has to name table
@@ -122,9 +137,13 @@ ip route replace throw 100.64.0.0/10 metric 4096
   tell whether a router forwards.
 - **What a router passes on is checked whole:** the list leaves it one table, which has
   its LANs and nothing else.
-- **What it can't notice** is about what a device sends itself. It asks about one
-  address in each range, so a route in the main table that covers other addresses only
-  isn't found. Nothing in a node adds one.
+- **What it can't notice:**
+  - **A route in the main table that covers only some addresses of a range,** for what
+    a device sends itself. It asks about one address in each range. Nothing in a node
+    adds such a route.
+  - **What a macvlan network hangs on.** One without a parent and one on a real network
+    card look the same from inside a node. What rules the card out is the empty
+    `parent` that the sandbox gives Docker, and a unit test holds that.
 - **A router can answer everything only once it has joined.** Before, it has no route
   to any tailnet address, and where `rp_filter` is on, a kernel won't judge a packet
   from an address it has no route to. So before a device joins, `Guard` checks that
@@ -194,6 +213,14 @@ on 28.0.4 too, in CI, which runs them on every pull request.
   - On a bridge where the computer has an address and a route, as a network with a way
     out does, nobody answered for a missing node, with `proxy_arp` 1 and `rp_filter` 0
     too. Linux doesn't answer for what it would send back the way it came.
+- **A router with `proxy_arp` at 1** on a macvlan network, which takes a route over the
+  lab's own range (`172.16.0.0/12`), answered for a node that was gone, and sent 3 of 3
+  packets into its tunnel. Without the route, or with `proxy_arp` at 0, nobody answered
+  ([the third review of #242](https://github.com/bulkhead-labs/tailsuite/pull/242#issuecomment-8222577540)).
+- **`proxy_arp` on the interfaces themselves** (`TestALANOfItsOwn`): 0 on each, for a
+  machine, a router and another device. They're 0 on most computers anyway, so the test
+  also gives a node the same options with 1 for 0, and then each interface has 1. On
+  Docker 26.1.5, `net.ipv4.conf.default.proxy_arp=1` alone left `eth0` and `eth1` at 0.
 - **The same on Docker** (`TestALANWithThisComputersAddress`): a LAN with the range
   this computer is really on, whose machine has this computer's own address.
   - The machine answers the router's pings, and the router has the machine's MAC
@@ -223,8 +250,11 @@ on 28.0.4 too, in CI, which runs them on every pull request.
   default route, and with both routers' overlapping routes on or only one's. That's 22
   rules, 88 cases, and each is noticed and named. So is each of their 6 addresses, on
   the LANs and on the lab's own network, moved to an interface that isn't macvlan, in
-  24 cases. And so is each route or rule put before a whole guard, in 32 more without a
-  default route.
+  24 cases. And so is each route or rule put before a whole guard, in 56 more without a
+  default route: 24 of them are a `local` route for a machine's address, or for a part
+  of a LAN.
+  - A sound guard passes on every device, after it has joined, with an SSH server on it
+    ([0067](0067-ssh-logins.md)) or without.
   - The check as it was first built, which only asked where a packet would go, noticed
     16 of the 22 with a default route, and 3 without one. It was the same whichever
     routes were on, and on a lab that never had a default route.
@@ -249,6 +279,10 @@ on 28.0.4 too, in CI, which runs them on every pull request.
   27.5.1, 28.0.4, 28.5.2 and 29.10.2): with an empty parent, it makes a dummy device for
   the network, and an internal one gives no node a gateway. From 25 on, its settings can
   hold a default for any option that isn't said.
+- **Docker's source, for a node's settings** (read 2026-12-30 in 23.0.11, 25.0.5,
+  26.1.5, 27.0.3, 27.5.1, 28.0.4, 28.5.2 and 29.1.3): the endpoint's option is there from
+  27.0 on, and is written to the interface itself. 28.0.4 refuses an interface's name
+  from API 1.48 on.
 - **Linux's source** (6.12, `macvlan.c` and `dummy.c`, read 2026-12-30): a frame for
   another node goes to it, a broadcast to every other node, and what's left to the
   dummy device, which frees it. None is handed to the computer as received for it.
@@ -266,14 +300,16 @@ on 28.0.4 too, in CI, which runs them on every pull request.
   devices.** Docker's documentation says that the driver isn't supported on Docker
   Desktop, nor for Docker without root
   ([macvlan](https://docs.docker.com/engine/network/drivers/macvlan/), read 2026-12-30).
-  **Neither was tried.** The Linux that Microsoft ships for WSL 2 has both devices in
+  **Neither was tried**
+  ([#244](https://github.com/bulkhead-labs/tailsuite/issues/244)). The Linux that Microsoft ships for WSL 2 has both devices in
   its configuration, and so has LinuxKit's (read the same day). Where it doesn't work,
   a lab with a LAN stops with Docker's error, and other labs are as before.
 - **Docker makes a dummy device for each such network, on the computer,** as it makes a
   bridge for others, and removes it with the network. Linux loads its `macvlan` module
   by itself if it hasn't yet. Nothing else of the computer changes, its firewall
   included.
-- **Not covered: a lab without a LAN.** On Docker 28 and later, its own network is a
+- **Not covered: a lab without a LAN**
+  ([#243](https://github.com/bulkhead-labs/tailsuite/issues/243)). On Docker 28 and later, its own network is a
   bridge without an address for the computer (0042). So with `proxy_arp` 1, `rp_filter`
   0 and a firewall that accepts forwarded packets, what a device sends to one that's
   stopped can leave the computer. That's Tailscale's encrypted traffic, or a request to

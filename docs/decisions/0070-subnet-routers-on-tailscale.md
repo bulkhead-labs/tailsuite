@@ -77,8 +77,9 @@ map has to list the route too**, exactly as `tofu/` does.
   that no tag can stand for is left out and recorded, such as `autogroup:admin`: an
   API-only tailnet has no people. It used to refuse the run.
 - **So Tailscale may turn on a route that `tofu/` doesn't list.** The lab leaves it on.
-  A path over it is UNKNOWN (`route-not-enabled`) as anywhere (0066), and the guard
-  rejects what arrives by it. It can't make another path look closed: each deny needs
+  A path over it is UNKNOWN (`route-not-enabled`) as anywhere (0066). What arrives by it
+  goes to the lab's own LAN where the route leads to one, and is rejected otherwise. It
+  can't make another path look closed: each deny needs
   its own router's marker, route and an answer to somebody else.
 - **Routes that changed in `tofu/` since `up` need a new lab.** The lab's credentials
   aren't on disk (0043), so `test` can't turn one on. It stops with exit 3, as for a
@@ -152,9 +153,15 @@ router's own map has to do alone.
 - **What may leave a device on this engine:** what its own Tailscale client sends, to
   Tailscale's servers and relays and in search of a direct path to a peer. Nothing for an
   address of a LAN or of the tailnet, and nothing that came out of the tunnel. The lab's
-  name server sends the lookups.
+  name server sends the lookups. All of this is about IPv4: the
+  guard has no lines for IPv6, which Docker leaves off unless its settings turn it on
+  ([#248](https://github.com/bulkhead-labs/tailsuite/issues/248)).
 - **Every lab on this engine has one more container.** If it stops, devices can't look up
-  names any more. Those that have joined go on without.
+  names any more. Those that have joined go on without, but `test` stops with exit 3 and
+  names the container, as for any other of the lab's that has stopped.
+- **An approver may turn on the same range for a second router.** Devices may then get the
+  route through that one, and the lab wouldn't get ready: exit 3, not a wrong result.
+  That's reasoned from the code. The run logs whether an approver does it at all.
 - **On a computer whose own lookups don't work, `up` fails at the first join,** as before.
 - **Exit nodes will need more** ([#172](https://github.com/bulkhead-labs/tailsuite/issues/172)):
   the guard rejects everything that one would pass on.

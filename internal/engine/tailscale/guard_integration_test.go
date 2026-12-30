@@ -5,6 +5,7 @@ package tailscale
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -104,13 +105,20 @@ func TestTheGuardOnARealKernel(t *testing.T) {
 			if err := lookup(); err != nil {
 				t.Errorf("%s doesn't find a name through the lab's name server: %v", n.Name, err)
 			}
-			rules, err := run("ip -4 rule show | sed -n 's/^\\(10[02]\\):\tfrom all/rule del pref \\1/p' | sed 's/ \\[detached\\]//'; ip -4 route show table all | grep -E '^(throw|unreachable) ' | sed 's/^/route del /'")
+			rules, err := run("ip -4 rule show | sed -n 's/^\\(10[0-2]\\):\tfrom all/rule del pref \\1/p' | sed 's/ \\[detached\\]//'; ip -4 route show table all | grep -E '^(throw|unreachable) | table 171 ' | sed 's/^/route del /'")
 			if err != nil {
 				t.Error(err)
 				return
 			}
-			// Both rules, the table's last line, and a throw for each LAN and the tailnet.
-			if got, want := len(strings.Split(rules, "\n")), 3+len(lans)+1; got != want {
+			// Two rules, the table's last line, a throw for each LAN and the tailnet, and
+			// a router's rule and route for its own LAN.
+			want := 3 + len(lans) + 1
+			for _, lan := range lans {
+				if lan.Router == n.Name {
+					want += 2
+				}
+			}
+			if got := len(strings.Split(rules, "\n")); got != want {
 				t.Errorf("%s has %d lines of the guard, want %d:\n%s", n.Name, got, want, rules)
 			}
 			for rule := range strings.Lines(rules) {
@@ -119,7 +127,13 @@ func TestTheGuardOnARealKernel(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				if err := engine.CheckGuard(ctx, sb, n.Sandbox, lans); err == nil || !strings.Contains(err.Error(), "node "+n.Name) {
+				// It names the device and the line, which a rule's has "from all" in.
+				line := strings.TrimPrefix(rule, "route del ")
+				if pref, rest, ok := strings.Cut(strings.TrimPrefix(rule, "rule del pref "), " "); ok && line == rule {
+					line = pref + ": from all " + rest
+				}
+				missing := "node " + n.Name + ": the guard around the lab isn't whole: its kernel doesn't have " + strconv.Quote(line)
+				if err := engine.CheckGuard(ctx, sb, n.Sandbox, lans); err == nil || !strings.Contains(err.Error(), missing) {
 					t.Errorf("%s: after %q, CheckGuard says %v", n.Name, rule, err)
 				}
 				// The peer's route has the lab's own network in it too.

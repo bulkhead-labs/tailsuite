@@ -61,7 +61,7 @@ func TestSubnetRoutes(t *testing.T) {
 		_ = sb.Close()
 	})
 	began := time.Now()
-	err = l.start(ctx, plan, low.Policy, e.cfg.Agent)
+	err = l.start(ctx, plan, withDepotMarker(t, low.Policy), e.cfg.Agent)
 	t.Logf("the lab started in %s", time.Since(began).Round(100*time.Millisecond))
 	if err != nil {
 		t.Errorf("starting the lab: %s", said(err))

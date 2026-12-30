@@ -94,7 +94,7 @@ func TestTailscaleCopyRoutesOnHeadscale(t *testing.T) {
 		t.Fatal(err)
 	}
 	// From here on the markers are this engine's.
-	marked, err := withMarkers(low.Policy, port, plan.Devices, machinePort, l.served)
+	marked, err := withMarkers(withDepotMarker(t, low.Policy), port, plan.Devices, machinePort, l.served)
 	if err != nil {
 		t.Fatal(err)
 	}

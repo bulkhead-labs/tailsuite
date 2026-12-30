@@ -5,6 +5,7 @@ package tailscale
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -87,6 +88,21 @@ var routesResults = map[string]string{
 	"the depot isn't on":               "UNKNOWN, because route-not-enabled",
 }
 
+// depotMarker is the port of a marker that the engine doesn't give: scale's, whose
+// route is off. It's outside the range that the engine takes its own from. Without
+// it, nothing would show whether depot-router gets a marker.
+const depotMarker = 40999
+
+func withDepotMarker(t *testing.T, lowered []byte) []byte {
+	t.Helper()
+	scale := engine.Served{LANNode: engine.LANNode{Name: "scale", IPv4: netip.MustParseAddr("10.37.0.9")}}
+	marked, _, err := engine.WithMachineMarkers(lowered, depotMarker, []engine.Served{scale})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return marked
+}
+
 func routesProject(t *testing.T) *project.Project {
 	t.Helper()
 	dir := t.TempDir()
@@ -150,17 +166,18 @@ func (s *routeSteps) eachRouterServes(ctx context.Context, t *testing.T) {
 	laptop := s.lab.nodes[slices.IndexFunc(s.lab.nodes, func(n engine.Node) bool { return n.Name == "laptop" })]
 	for _, r := range []struct {
 		router, route, machine string
+		marker                 uint16
 		want                   *wait[behind]
 	}{
-		{"office-router", "10.36.0.0/24", "10.36.0.15", serves},
-		{"depot-router", "10.37.0.0/24", "10.37.0.9", servesNothing},
-		{"spare-router", "10.38.0.0/24", "10.38.0.9", leads}, // so the rule isn't about office-router's alone
-		{"guest", "10.39.0.0/24", "10.39.0.9", nil},          // for the log: does an approver turn it on?
+		{"office-router", "10.36.0.0/24", "10.36.0.15", s.lab.machineMarker, serves},
+		{"depot-router", "10.37.0.0/24", "10.37.0.9", depotMarker, servesNothing},
+		{"spare-router", "10.38.0.0/24", "10.38.0.9", s.lab.machineMarker, leads}, // so the rule isn't about office-router's alone
+		{"guest", "10.39.0.0/24", "10.39.0.9", s.lab.machineMarker, nil},          // for the log: does an approver turn it on?
 	} {
 		i := slices.IndexFunc(s.lab.nodes, func(n engine.Node) bool { return n.Name == r.router })
 		read := func(ctx context.Context) (behind, error) {
 			nm, err := s.lab.Netmap(ctx, s.lab.nodes[i])
-			return behindIn(nm, laptop.IPv4, r.route, r.machine, s.lab.machineMarker), err
+			return behindIn(nm, laptop.IPv4, r.route, r.machine, r.marker), err
 		}
 		began := time.Now()
 		var got behind

@@ -2,8 +2,8 @@
 
 Status: **accepted** (2026-12-30). Built in #234, the last part of
 [#171](https://github.com/bulkhead-labs/tailsuite/issues/171). Amends
-[0043](0043-tailscale-engine-and-cleanup.md): the lab's containers; and
-[0068](0068-a-lan-in-the-lab.md): which devices have the guard, a line more in it, and
+[0043](0043-tailscale-engine-and-cleanup.md): the lab's containers and route approvers;
+and [0068](0068-a-lan-in-the-lab.md): which devices have the guard, a line more in it, and
 name lookups.
 
 ## Context
@@ -51,6 +51,13 @@ container more, the name server, and each device gets the guard before it joins.
 - **One more line in the guard:** what a device sends to the lab's own network stays out
   of the tunnel, also when it takes a route that has that network in it. Otherwise a
   route such as `172.16.0.0/12` would swallow its lookups.
+
+### Route approvers
+
+- **The copy of the policy keeps them,** with users and groups as tags. One that no tag
+  can stand for is left out and recorded, such as `autogroup:admin`: an API-only tailnet
+  has no people. It used to refuse the run.
+- **That changes no result.** Which routes are on goes by `tofu/` (0066).
 
 ## Rejected
 

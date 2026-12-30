@@ -173,7 +173,8 @@ pointers, applying an RFC 6902 patch which keeps comments:
   **Amended by [0059](0059-what-m3-covers.md):** `via` is refused until M4 (#178).
 - **Hard cases are `REFUSED` for #21 (M3):** `autogroup:member`,
   `autogroup:self`, `autogroup:tagged`, role autogroups in rules or
-  approvers, nested/unresolvable groups, and users inside application
+  approvers (**amended by 0070:** such an approver is left out, and refuses
+  nothing), nested/unresolvable groups, and users inside application
   payloads the rewrite can't reach. `autogroup:shared` rules are removed
   as a `Change` (AutogroupShared). **Amended by [0065](0065-ssh-rules-change-only-logins.md):**
   in an `ssh` rule, an autogroup or a group nothing defines removes the rule

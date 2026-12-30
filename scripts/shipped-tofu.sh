@@ -1,7 +1,8 @@
 #!/bin/sh
 # GoReleaser before-hook: for a release tag, copy the current shipped tofu
 # module and lock to shipped/<tag>/, so the binary embeds every release's
-# module (decisions 0032, 0045). Snapshots embed current/ only.
+# module (decisions 0032, 0045). It adds nothing for a snapshot, which embeds the
+# released modules that are committed (0066) and current/.
 # Usage: scripts/shipped-tofu.sh <is-snapshot> <tag>
 set -eu
 

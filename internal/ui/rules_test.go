@@ -324,7 +324,7 @@ func ruleCases() []ruleCase {
 			Policy: acls(`{"action": "accept", "src": ["tag:db"], "users": ["alice@example.com"], "dst": ["tag:prod:80"]}`),
 			Reads:  []string{"db>server acl 1 any 0-65535 unread", "laptop>server acl 1 any 0-65535 unread"},
 			Allows: anyPath("server", "acl 1?"),
-			Says:   []string{"From tag:db and alice@example.com to tag:prod:80: tailsuite can't read its src and its users, two spellings of the same list, so it can't say what this allows."},
+			Says:   []string{"From tag:db, alice@example.com to tag:prod:80: tailsuite can't read its src and its users, two spellings of the same list, so it can't say what this allows."},
 		},
 		{
 			Name:   "grant from nobody",

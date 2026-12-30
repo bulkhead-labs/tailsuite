@@ -56,8 +56,9 @@ type Rule struct {
 	Src     []string `json:"src"`
 	Dst     []string `json:"dst"`
 	// Ports are a grant's, as policy.Ports spells them; an ACL's are in its
-	// Dst, as host:ports. "app" is an app capability, with no port.
-	Ports []string `json:"ports,omitempty"`
+	// Dst, as host:ports. "app" is an app capability, with no port. An empty
+	// list is a grant that opens none, which the page tells from no list.
+	Ports []string `json:"ports,omitzero"`
 	// Proto is an ACL's protocol, by name: empty means TCP and UDP both. A
 	// grant's protocols are in its Ports.
 	Proto string `json:"proto,omitempty"`
@@ -194,15 +195,21 @@ func NewView(p *project.Project) View {
 				break
 			}
 		}
+		for _, side := range [][]string{rule.Src, rule.Dst} {
+			for i, name := range side {
+				side[i] = visible(name)
+			}
+		}
 		return rule
 	}
 	// note says what an entry of a rule names, when that isn't simply some of
 	// the lab's devices.
 	note := func(rule *Rule, id string, side suite.Side) {
-		if id == "" {
+		if id == "" && rule.Unread != "" {
 			return // a null, or nothing given, which the rule's Unread says
 		}
 		names := r.Naming(id, side)
+		id = visible(id)
 		list, why := &rule.Missing, id+" names no lab device"
 		if slices.Contains(names, suite.MayName) {
 			list, why = &rule.Unclear, "which lab devices "+id+" names"
@@ -276,7 +283,7 @@ func NewView(p *project.Project) View {
 		dsts := orUnnamed(f, g.Dst, nil, at, at+"/dst")
 		rule := newRule(fmt.Sprintf("grant %d", i+1), at, srcs, dsts)
 		var ports []policy.Ports
-		var specs []string
+		specs := []string{}
 		for _, e := range g.IP {
 			ps, ok := policy.GrantPorts(e)
 			if !ok {
@@ -368,6 +375,15 @@ func orUnnamed(f *policy.File, names, older []string, at ...string) []string {
 		return append(all, "")
 	}
 	return all
+}
+
+// visible is a name as the page shows it: in quotes when it's blank, which
+// would leave a hole in the sentence.
+func visible(name string) string {
+	if strings.TrimSpace(name) == "" {
+		return strconv.Quote(name)
+	}
+	return name
 }
 
 // nullsNamed is a list with its nulls as the file spells them.

@@ -321,6 +321,75 @@ func ruleCases() []ruleCase {
 		{
 			Name:   "grant from nobody",
 			Policy: grants(`{"src": [], "dst": ["tag:prod"], "ip": ["80"]}`),
+			Says:   []string{"From nobody to tag:prod on port 80 (TCP and UDP): its list of sources is empty, so this allows nothing."},
+		},
+		{
+			Name:   "grant to nothing",
+			Policy: grants(`{"src": ["alice@example.com"], "dst": [], "ip": ["80"]}`),
+			Says:   []string{"From alice@example.com to nothing on port 80 (TCP and UDP): its list of destinations is empty, so this allows nothing."},
+		},
+		{
+			Name: "grant of no ports", Policy: grants(grantIP(`[]`)),
+			Says: []string{"From alice@example.com to tag:prod: its list of ports is empty, so this allows nothing."},
+		},
+		{
+			// "*" is anyone only where a rule lets anyone in.
+			Name:   "grant from everyone to nothing, on no ports",
+			Policy: grants(`{"src": ["*"], "dst": [], "ip": []}`),
+			Says:   []string{"From * to nothing: its lists of destinations and ports are empty, so this allows nothing."},
+		},
+		{
+			Name:   "grant of an app capability to nothing",
+			Policy: grants(`{"src": ["alice@example.com"], "dst": [], "app": {"example.com/cap/x": [{}]}}`),
+			Says:   []string{"From alice@example.com to nothing on an app capability: its list of destinations is empty, so this allows nothing."},
+		},
+		{
+			// Nobody gets in, whatever the condition.
+			Name:   "grant from nobody, with a condition",
+			Policy: grants(`{"src": [], "dst": ["tag:prod"], "ip": ["tcp:80"], "via": ["tag:db"]}`),
+			Says:   []string{"From nobody to tag:prod on TCP 80: its list of sources is empty, so this allows nothing."},
+		},
+		{
+			Name:   "acl from nobody",
+			Policy: acls(`{"action": "accept", "src": [], "dst": ["tag:prod:80"]}`),
+			Says:   []string{"From nobody to tag:prod:80: its list of sources is empty, so this allows nothing."},
+		},
+		{
+			Name: "acl to nothing", Policy: acls(aclTo("tcp", `[]`)),
+			Says: []string{"From alice@example.com to nothing over TCP: its list of destinations is empty, so this allows nothing."},
+		},
+		{
+			Name:   "acl from nobody to nothing, in the older names",
+			Policy: acls(`{"action": "accept", "users": [], "ports": []}`),
+			Says:   []string{"From nobody to nothing: its lists of sources and destinations are empty, so this allows nothing."},
+		},
+		// Both an empty list and a part that can't be read.
+		{
+			Name:   "grant from nobody with no destination",
+			Policy: grants(`{"src": [], "ip": ["80"]}`),
+			Says:   []string{"From nobody to (none given): tailsuite can't read its dst, which is missing, so it can't say what this allows."},
+		},
+		{
+			Name:   "acl from nobody with an unknown protocol",
+			Policy: acls(`{"action": "accept", "proto": "quic", "src": [], "dst": ["tag:prod:80"]}`),
+			Says:   []string{`From nobody to tag:prod:80: tailsuite can't read its proto "quic", so it can't say what this allows.`},
+		},
+		{
+			// An ACL's * has no ports, so it isn't read as anything.
+			Name: "acl to * with no port", Policy: acls(aclTo("", `["*"]`)),
+			Reads:  []string{"laptop>db acl 1 any 0-65535 unread", "laptop>server acl 1 any 0-65535 unread"},
+			Allows: merge(anyPath("server", "acl 1?"), anyPath("db", "acl 1?")),
+			Says:   []string{`From alice@example.com to *: tailsuite can't read the port in "*", so it can't say what this allows.`},
+		},
+		// A blank name is somebody nobody can tell, and is shown as written.
+		{
+			Name: "grant from a blank name", Policy: grants(toServer("")),
+			Reads: anyoneMaybe, Allows: serverMaybe, Says: []string{`"" can reach tag:prod on TCP 80.`},
+		},
+		{
+			Name: "grant to a blank name", Policy: grants(aliceTo(" ")),
+			Reads:  []string{"laptop>db grant 1 tcp 80-80 names", "laptop>server grant 1 tcp 80-80 names"},
+			Allows: eitherMaybe, Says: []string{fromAlice + `" " on TCP 80.`},
 		},
 		{
 			Name:   "acl with a null protocol",
@@ -800,6 +869,8 @@ func TestTheViewNotesWhatItCantMatch(t *testing.T) {
 		{id: "100.64.0.0/24", unclear: "which lab devices 100.64.0.0/24 names"},
 		{id: "100.64.0.0/24", unclear: "which lab devices 100.64.0.0/24 names", pins: map[string]string{"server": "100.64.0.10"}},
 		{id: "ipset:x", unclear: "which lab devices ipset:x names"},
+		{id: "", unclear: `which lab devices "" names`},
+		{id: " ", unclear: `which lab devices " " names`},
 		{id: "tag:prod"},
 	} {
 		v := ruleCase{Policy: grants(aliceTo(c.id)), Pins: c.pins}.view(t)

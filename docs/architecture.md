@@ -675,6 +675,8 @@ panel, a test's row, a failed deny, the map and "In the policy, with no test".
   could be any device. A rule with no source, no destination or nothing it opens,
   and an ACL with any action but `accept`, are read the same way
   ([0063](decisions/0063-unreadable-is-never-nobody.md)).
+- **A rule with an empty list** of sources, destinations or ports says that it
+  allows nothing, and which list is empty.
 - **`autogroup:danger-all` as a source is every device**, as in the headline and
   the wildcard check.
 - **The same goes for** a rule with a condition (`srcPosture`,

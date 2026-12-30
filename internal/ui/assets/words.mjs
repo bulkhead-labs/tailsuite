@@ -109,20 +109,35 @@ export function shortPort(o) {
   return up(p.slice(0, i)) + " " + (p.slice(i + 1) === "*" ? "all" : p.slice(i + 1));
 }
 
+// list is one side of a rule tailsuite reads: "*" is `all`, and only that is.
 const list = (xs, all) => xs.map((x) => (x === "*" ? all : x)).join(", ");
+
+// written is one side as the file has it, for a rule that isn't read or opens
+// nothing. An empty list is `none`.
+const written = (xs, none) => xs.join(", ") || none;
+
+// emptyLists is the lists a rule gives with nothing in them. An ACL has no
+// ports of its own.
+const emptyLists = (r) => [
+  !r.src.length && "sources", !r.dst.length && "destinations", r.ports && !r.ports.length && "ports",
+].filter(Boolean);
 
 // onlyIf is a rule's condition, which the page never says is met.
 const onlyIf = (r) => (r.condition ? `, if its ${r.condition} condition is met` : "");
 
 // ruleSays is a rule in a sentence: who may reach what, on which ports, over
 // an ACL's protocol when it names one. A rule tailsuite can't read says so,
-// and never what it allows.
+// and never what it allows. One with an empty list allows nothing, and says
+// which list.
 export function ruleSays(r) {
-  if (r.unread) {
-    return `From ${list(r.src, "anyone")} to ${list(r.dst, "anything")}: tailsuite can't read ${r.unread}, so it can't say what this allows.`;
-  }
+  const sides = `From ${written(r.src, "nobody")} to ${written(r.dst, "nothing")}`;
+  if (r.unread) return `${sides}: tailsuite can't read ${r.unread}, so it can't say what this allows.`;
   const on = r.ports && r.ports.length ? " on " + r.ports.map((p) => portLabel({ port: p })).join(", ") : "";
   const over = r.proto ? " over " + up(r.proto) : "";
+  const empty = emptyLists(r);
+  if (empty.length) {
+    return `${sides}${over}${on}: its ${empty.length > 1 ? "lists" : "list"} of ${andList(empty)} ${empty.length > 1 ? "are" : "is"} empty, so this allows nothing.`;
+  }
   return `${list(r.src, "anyone")} can reach ${list(r.dst, "anything")}${over}${on}${onlyIf(r)}.`;
 }
 

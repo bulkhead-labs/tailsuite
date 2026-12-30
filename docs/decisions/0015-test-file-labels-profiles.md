@@ -71,7 +71,8 @@ tests:
 
   **Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** `to` can also be a
   machine behind a subnet router, by its name, its address, a range or a host. A
-  test from one can't load.
+  test from one can't load. When a test's `to` has devices and machines in it, the
+  devices alone decide its protocol and its labels.
 
 - **An identity means every matching device.**
   - Results list each device pair.

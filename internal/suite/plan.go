@@ -96,6 +96,10 @@ func (e *LoadError) Error() string {
 // without a probe: is about what listens on its port. Tests
 // from tests/ that can't be resolved are load errors; the policy's own
 // are UNKNOWN instead, since the user didn't write them for the lab.
+//
+// A LAN changes nothing of a test that isn't about it (0066). A machine that
+// "*" or a range takes in has pairs of its own, and no say in the test's
+// protocol, its labels or whether the suite loads.
 func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engine.Lowering) ([]Planned, error) {
 	r := NewResolver(p.Tailnet)
 	pl := NewPlanner(p.Tailnet, caps, low)
@@ -118,8 +122,8 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 			}
 			problems = append(problems, fmt.Errorf("%s: test %q: %w", t.Where, t.Name, err))
 		}
-		from, errFrom := r.Resolve(t.From, AsSource)
-		to, errTo := r.Resolve(t.To, AsDestination)
+		from, errFrom := r.resolveFor(t, t.From, AsSource)
+		to, errTo := r.resolveFor(t, t.To, AsDestination)
 		switch {
 		case t.Unread.Why != "":
 			pt.Cause = t.Unread.Cause
@@ -135,7 +139,9 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 			fail(fmt.Errorf("its port can't be probed: a test needs one port"))
 		default:
 			machines, ownLAN := r.MachinePairs(from, to)
-			pairs := append(r.Pairs(from, to), machines...)
+			devices := r.Pairs(from, to)
+			pairs := slices.Concat(devices, machines)
+			byItself := r.oneMachine(to)
 			switch {
 			case len(pairs) == 0 && ownLAN != "":
 				pt.Cause = CauseOwnLAN
@@ -145,12 +151,24 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 				fail(errors.New("its source and destination are the same device, whose traffic to itself never meets a filter"))
 			}
 			if len(t.Protocols) == 0 {
-				proto, err := settle(p.Lab, t.Port, pairs)
-				if err != nil {
+				about := devices
+				if len(devices) == 0 {
+					about = machines
+				}
+				proto, err := settle(p.Lab, t.Port, about)
+				switch {
+				case err == nil:
+					t.Protocols = []string{proto}
+				case len(devices) == 0 && !byItself:
+					// Another LAN in the range may be all that differs, so it's
+					// about both, each for the machines that listen for it.
+					t.Protocols = []string{"tcp", "udp"}
+				default:
 					fail(err)
+				}
+				if err != nil && t.Protocols == nil {
 					break
 				}
-				t.Protocols = []string{proto}
 				pt.Test = t
 			}
 			for _, pair := range pairs {
@@ -162,6 +180,9 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 					pl.refuseUnclear(&n, "", pair.Why)
 					pt.Pairs = append(pt.Pairs, PlannedPair{Pair: pair.Pair, Through: through, NoRoute: noRoute, Probe: probe, Needs: n})
 					continue
+				}
+				if err != nil && through != nil && !byItself {
+					noListener, err = t.Protocols, nil // UNKNOWN on any engine that gets there
 				}
 				if err != nil {
 					pt.Cause = "no-listener"
@@ -288,7 +309,11 @@ func labels(pt Planned) []string {
 	for _, l := range pt.Labels {
 		set[l] = true
 	}
-	for _, p := range pt.Pairs {
+	pairs := slices.DeleteFunc(slices.Clone(pt.Pairs), func(p PlannedPair) bool { return p.Through != nil })
+	if len(pairs) == 0 {
+		pairs = pt.Pairs // it's about machines alone
+	}
+	for _, p := range pairs {
 		for _, proto := range pt.Protocols {
 			if probe := p.ProbeFor(proto); probe != "" {
 				set["probe:"+probe] = true
@@ -485,7 +510,7 @@ func Warnings(tests []Planned, lab project.Lab, engineName string) []string {
 			out = append(out, fmt.Sprintf("test %q: tailsuite can't tell who it, or a rule it depends on, is about, so no engine ever proves it", t.Name))
 		case !sameEngine || pairs < len(t.Pairs):
 		case unclear > 0:
-			out = append(out, fmt.Sprintf("test %q: every pair of devices in it is REFUSED, for what every profile's engine (%s) can't do or for a name tailsuite can't tell, so nothing ever proves it", t.Name, engineName))
+			out = append(out, fmt.Sprintf("test %q: every path in it is REFUSED, for what every profile's engine (%s) can't do or for a name tailsuite can't tell, so nothing ever proves it", t.Name, engineName))
 		default:
 			out = append(out, fmt.Sprintf("test %q: every profile's engine (%s) refuses it, so nothing ever proves it", t.Name, engineName))
 		}

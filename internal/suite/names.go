@@ -192,13 +192,11 @@ func (r *Resolver) names(id string, side Side, d model.Device) reading {
 // namesHost reads a host the policy defines, by the address it stands for.
 func (r *Resolver) namesHost(id string, read func(address string) reading) reading {
 	hosts := r.t.Policy.Policy.Hosts
-	// A host with a lab device's or a machine's name, whose address isn't known
-	// to be the same, is ambiguous, as it is for Resolve.
+	// A host with a lab device's name, whose address isn't known to be the same,
+	// is ambiguous, as it is for Resolve. One with a machine's name isn't: the
+	// policy has never heard of the machine, and describing it changes no rule.
 	if same, ok := r.t.Device(id); ok && same.IPv4 != hosts[id] {
 		return cantTell("the policy's hosts and lab.yaml both have %s, and lab.yaml doesn't give it the same address. Rename one, or give the device that ip:", id)
-	}
-	if same, _, ok := r.t.Machine(id); ok && !isAddress(hosts[id], same.IP) {
-		return cantTell("the policy's hosts and lab.yaml's lans: both have %s, with different addresses. Rename one", id)
 	}
 	if r.misread("hosts") {
 		return cantTell("the policy's hosts section has a key written twice, or one tailsuite doesn't know")

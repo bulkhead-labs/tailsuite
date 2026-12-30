@@ -73,7 +73,7 @@ func matched(sure []string, unclear []Unclear, name string) reading {
 // Kinds of ResolveError, for the page's plain words: the Reason stays the
 // runner's own text.
 const (
-	ResolveConflict        = "conflict"
+	ResolveConflict        = "conflict" // a device and a host with one name
 	ResolveNotAGroup       = "not-a-group"
 	ResolveUnbuildable     = "unbuildable"
 	ResolveUnknownIdentity = "unknown-identity"
@@ -100,9 +100,8 @@ func (e *ResolveError) Error() string { return e.Identity + ": " + e.Reason }
 func (r *Resolver) Resolve(id string, side Side) (Match, error) {
 	t := r.t
 	var hosts map[string]string
-	var groups map[string][]string
 	if t.Policy != nil {
-		hosts, groups = t.Policy.Policy.Hosts, t.Policy.Policy.Groups
+		hosts = t.Policy.Policy.Hosts
 	}
 	if d, ok := t.Device(id); ok {
 		if a, isHost := hosts[id]; isHost && a != d.IPv4 {
@@ -112,6 +111,18 @@ func (r *Resolver) Resolve(id string, side Side) (Match, error) {
 	}
 	if _, _, ok := t.Machine(id); ok {
 		return r.aMachine(id, side, hosts)
+	}
+	return r.matching(id, side)
+}
+
+// matching is Resolve for what isn't a name lab.yaml gives: whatever the
+// identity matches as an entry of a rule.
+func (r *Resolver) matching(id string, side Side) (Match, error) {
+	t := r.t
+	var hosts map[string]string
+	var groups map[string][]string
+	if t.Policy != nil {
+		hosts, groups = t.Policy.Policy.Hosts, t.Policy.Policy.Groups
 	}
 	switch policy.KindOf(id, hosts) {
 	case policy.Group:

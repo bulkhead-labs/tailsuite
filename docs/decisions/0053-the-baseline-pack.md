@@ -126,7 +126,7 @@ or `autogroup:danger-all` as a source but for a part that's missing, or in no
 form Tailscale's docs give (cause `form`).
 
 **Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** and so is one that
-leads to a machine behind a subnet router, since these checks try devices alone
+leads only to machines behind subnet routers, since these checks try devices alone
 (cause `no-device`).
 
 - **The sentences claim no more than was read.** A rule "has `*` or

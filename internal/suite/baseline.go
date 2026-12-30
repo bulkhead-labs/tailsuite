@@ -184,7 +184,7 @@ func (b *baselineBuilder) expect(tests []Planned) {
 		if t.Expect != Allow || t.Port == 0 || len(t.When) > 0 || t.Unread.Why != "" {
 			continue
 		}
-		for _, pair := range b.pairs(t.From, t.To) {
+		for _, pair := range b.pairs(t.Test) {
 			for _, proto := range t.Protocols {
 				if k := (pathKey{pair, proto, t.Port}); b.expected[k] == "" {
 					b.expected[k] = t.Name
@@ -194,15 +194,16 @@ func (b *baselineBuilder) expect(tests []Planned) {
 	}
 }
 
-// pairs are the lab's device pairs that a from and a to surely name, or none.
-func (b *baselineBuilder) pairs(from, to string) []Pair {
-	f, err1 := b.r.Resolve(from, AsSource)
-	t, err2 := b.r.Resolve(to, AsDestination)
+// pairs are the lab's device pairs that a test's from and to surely name, or
+// none.
+func (b *baselineBuilder) pairs(t Test) []Pair {
+	from, err1 := b.r.resolveFor(t, t.From, AsSource)
+	to, err2 := b.r.resolveFor(t, t.To, AsDestination)
 	if err1 != nil || err2 != nil {
 		return nil
 	}
 	var out []Pair
-	for _, j := range b.r.Pairs(f, t) {
+	for _, j := range b.r.Pairs(from, to) {
 		if j.Sure {
 			out = append(out, j.Pair)
 		}
@@ -213,7 +214,7 @@ func (b *baselineBuilder) pairs(from, to string) []Pair {
 // traffic plans every pair and port of a check, each a path over TCP.
 func (b *baselineBuilder) traffic(t Test) []int {
 	var out []int
-	for _, pair := range b.pairs(t.From, t.To) {
+	for _, pair := range b.pairs(t) {
 		for _, port := range t.Ports {
 			out = append(out, b.path(pair, "tcp", port))
 		}
@@ -288,8 +289,9 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 	}
 	open := map[string][]policy.Opening{} // by device
 	other := map[string]policy.Opening{}  // by device: opened, but over neither TCP nor UDP
+	var behind []string                   // the machines behind routers it leads to, or may
 	for _, o := range r.Opens {
-		m, err := b.r.Resolve(o.Dst, AsDestination)
+		m, err := b.r.resolveAsWritten(o.Dst, AsDestination)
 		var unclear *ResolveError
 		switch {
 		case errors.As(err, &unclear) && unclear.Kind == ResolveUnclear:
@@ -304,9 +306,7 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 		if len(m.Unclear) > 0 {
 			problem("no-device", whether("it names "+quoteOdd(o.Dst)+" as a destination", m.Unclear[0].Device, m.Unclear[0].Why))
 		}
-		if behind := append(slices.Clone(m.Machines), devicesOf(m.UnclearMachines)...); len(behind) > 0 {
-			problem("no-device", "it leads to "+behind[0]+", behind a subnet router, and these checks try devices alone (#173)")
-		}
+		behind = slices.Concat(behind, m.Machines, devicesOf(m.UnclearMachines))
 		for _, d := range m.Devices {
 			if o.Protocol == "" || o.Protocol == "tcp" || o.Protocol == "udp" {
 				open[d] = append(open[d], o)
@@ -341,6 +341,9 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 			continue
 		}
 		out.Targets = append(out.Targets, t)
+	}
+	if len(behind) > 0 { // last: what would have a device tried says more
+		problem("no-device", "it leads to "+behind[0]+", behind a subnet router, and these checks try devices alone (#173)")
 	}
 	return out
 }

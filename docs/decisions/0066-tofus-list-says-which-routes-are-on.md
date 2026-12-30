@@ -104,11 +104,11 @@ for that device.** Nothing else turns one on in the lab.
   `internal/tofu/shipped/<tag>/`, with its lock file. The release adds only the tag
   it builds, so a project with an older copy would be REFUSED otherwise. A test
   holds the released files' hashes.
-- **Routes beside a module that ignores them are REFUSED**, and the message says to
 - **The Tailscale engine applies them too**, to its throwaway tailnet, also a route
   that the lab's device doesn't advertise. Tailscale's API takes a route before
   it's advertised, and it then leads nowhere (Evidence).
   run `tailsuite upgrade tofu`.
+- **Routes beside a module that ignores them are REFUSED**, and the message says to
 - **In production the client that runs OpenTofu also needs the `devices:routes`
   scope.**
 
@@ -133,15 +133,31 @@ name it. So `internal/suite/machines.go` has a closed list of its own, for a rul
 - **A machine is only ever a destination.** A test from one can't load, and is
   UNKNOWN in the policy's own tests. `from: "*"` is every device.
 - **A test can name one** by its name, its address, a range or a host.
-- **A router is never tested against its own LAN**: what it sends there never
 - **A rule never names one by its name in `lab.yaml`**, which the policy has never
   heard of. A host that the policy defines is that host, in its rules and in its own
   `tests`, whatever a LAN calls its machines. Only a suite's test of a name that both
   have can't load, and a policy's test of a host that's nothing in the lab is
   UNKNOWN (`lan-conflict`).
   meets the tailnet. The cause is `own-lan`.
+- **A router is never tested against its own LAN**: what it sends there never
 
 ### `routing` becomes five capabilities
+### A LAN changes nothing of a test that isn't about it
+
+`*` and a range name machines too, so describing a LAN gives a test like
+`to: "*"` more paths. Each is REFUSED, and so is the test when none of its other
+paths fails: a PASS would say that the printer was tried. Nothing else changes:
+
+- **The suite still loads.** Only a test that names one machine, by its name or its
+  own address, needs that machine to listen on its port. One that `*` or a range takes
+  in keeps its path, with nothing to probe. It will be UNKNOWN (`no-listener`) on an
+  engine that builds LANs, since silence there would look like a deny.
+- **The devices decide the protocol** of a test that has no `probe:`. When it's about
+  machines alone and they differ, it's about TCP and UDP, each for the machines that
+  listen for it.
+- **The devices decide its labels** too, so no profile leaves out a test for what a
+  LAN needs. A test of machines alone has theirs.
+
 
 | Capability | What needs it |
 |---|---|

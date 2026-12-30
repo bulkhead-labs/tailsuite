@@ -1,6 +1,7 @@
 package suite
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
@@ -24,9 +25,11 @@ const (
 	// CauseRouteNotEnabled: tofu/ doesn't turn on the route to the machine.
 	CauseRouteNotEnabled = "route-not-enabled"
 	// ResolveLANSource is the kind of a ResolveError for a test from a machine,
-	// and ResolveNoHost for one to an address on a LAN that no host has.
-	ResolveLANSource = "lan-source"
-	ResolveNoHost    = "no-host"
+	// ResolveNoHost for one to an address on a LAN that no host has, and
+	// ResolveLANConflict for a name that a machine and a host both have.
+	ResolveLANSource   = "lan-source"
+	ResolveNoHost      = "no-host"
+	ResolveLANConflict = "lan-conflict"
 )
 
 // Through is how a path gets to a machine behind a subnet router.
@@ -174,12 +177,59 @@ func (r *Resolver) resolveMachines(m *Match, id string, side Side) {
 func (r *Resolver) aMachine(id string, side Side, hosts map[string]string) (Match, error) {
 	m, lan, _ := r.t.Machine(id)
 	if a, isHost := hosts[id]; isHost && !isAddress(a, m.IP) {
-		return Match{}, &ResolveError{Identity: id, Kind: ResolveConflict, Reason: fmt.Sprintf("is both a machine on the LAN %s and a host (%s) whose address isn't the machine's", lan.Name, a)}
+		return Match{}, &ResolveError{Identity: id, Kind: ResolveLANConflict, Reason: fmt.Sprintf("is both a machine on the LAN %s and a host (%s) whose address isn't the machine's", lan.Name, a)}
 	}
 	if side == AsSource {
 		return Match{}, &ResolveError{Identity: id, Kind: ResolveLANSource, Reason: fmt.Sprintf("is behind %s, and the lab sends nothing from there", lan.Router)}
 	}
 	return Match{Machines: []string{id}, id: id}, nil
+}
+
+// resolveFor is Resolve for one side of a test. The policy's own tests are
+// written in the policy's words.
+func (r *Resolver) resolveFor(t Test, id string, side Side) (Match, error) {
+	if t.Source == SourcePolicy {
+		return r.resolveAsWritten(id, side)
+	}
+	return r.Resolve(id, side)
+}
+
+// resolveAsWritten is Resolve for a name the policy file has, in a rule or in a
+// test of its own. There a host is the policy's host, whatever a LAN calls its
+// machines, so describing a LAN never takes a device out of a rule or a test. A
+// host that's nothing in the lab is still said to share a machine's name.
+func (r *Resolver) resolveAsWritten(id string, side Side) (Match, error) {
+	if _, _, ok := r.t.Machine(id); ok && r.t.Policy != nil {
+		if _, isHost := r.t.Policy.Policy.Hosts[id]; isHost {
+			m, err := r.matching(id, side)
+			var re *ResolveError
+			if err == nil || errors.As(err, &re) && re.Kind != ResolveNoDevice && re.Kind != ResolveNoHost {
+				return m, err
+			}
+		}
+	}
+	return r.Resolve(id, side)
+}
+
+// oneMachine says whether a test's to is one machine itself: its name, or its
+// own address, given as it is or as a host. "*" and a range aren't, whatever is
+// in them.
+func (r *Resolver) oneMachine(to Match) bool {
+	if len(to.Machines) != 1 || len(to.Devices) > 0 {
+		return false
+	}
+	m, _, _ := r.t.Machine(to.Machines[0])
+	return to.id == m.Name || isAddress(r.addressOf(to.id), m.IP)
+}
+
+// addressOf is the address a host stands for, and any other name as it is.
+func (r *Resolver) addressOf(id string) string {
+	if r.t.Policy != nil {
+		if a, ok := r.t.Policy.Policy.Hosts[id]; ok {
+			return a
+		}
+	}
+	return id
 }
 
 func devicesOf(unclear []Unclear) []string {

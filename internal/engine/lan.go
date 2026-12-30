@@ -40,7 +40,7 @@ func PlanLANs(lans []model.LAN, own sandbox.HostAddrs) ([]LAN, error) {
 		}
 		var free []netip.Addr
 		for a := lastIPv4(l.Range).Prev(); len(free) < 2 && l.Range.Contains(a) && a != l.Range.Addr(); a = a.Prev() {
-			if !(own.Known && slices.Contains(own.Addrs, a)) && !slices.ContainsFunc(l.Machines, func(m model.Machine) bool { return m.IP == a }) {
+			if (!own.Known || !slices.Contains(own.Addrs, a)) && !slices.ContainsFunc(l.Machines, func(m model.Machine) bool { return m.IP == a }) {
 				free = append(free, a)
 			}
 		}

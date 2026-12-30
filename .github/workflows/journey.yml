@@ -24,10 +24,17 @@ concurrency:
 
 jobs:
   integration:
-    name: Integration
+    name: Integration (${{ matrix.part }})
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    # Each part has its own runner, so its own Docker engine (0064).
+    # scripts/integration.sh says what each one runs, and
+    # scripts/integration_test.go fails if a test is in none of them.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [cli-1, cli-2, runner-1, runner-2, headscale, rest]
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,7 +42,11 @@ jobs:
       # Installs Nix 2.35.2 (same pinned action as ci.yml).
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
       - name: Integration tests on headscale
-        run: nix develop .#ci --command sh -c 'go generate ./internal/agentbin && go test -count=1 -p 1 -tags integration ./...'
+        env:
+          PART: ${{ matrix.part }}
+        # The limit is for each package's tests, and is Go's own default. A
+        # package past half of it needs a new split: see the script.
+        run: nix develop .#ci --command bash scripts/integration.sh "$PART" -timeout 10m
 
   user-journey:
     name: User journey

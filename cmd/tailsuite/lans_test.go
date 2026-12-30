@@ -7,6 +7,7 @@ import (
 	"errors"
 	"html"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,6 +18,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
+	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/runner"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox/docker"
@@ -205,6 +207,35 @@ func TestCommandsWarnOfApprovers(t *testing.T) {
 			if strings.Count(said, w+"\n") != 1 {
 				t.Errorf("%s hasn't %q once:\n%s", what, w, said)
 			}
+		}
+	}
+}
+
+type gatewayGap string
+
+func (g gatewayGap) HostGatewayWarning() string { return string(g) }
+
+// 0042's warning is about the lab's internal networks, and a lab with an IPv4 LAN
+// has none (0068). One whose only LAN is IPv6 has: that LAN isn't built.
+func TestGatewayWarning(t *testing.T) {
+	const gap = gatewayGap("nodes can reach the host gateway")
+	lan := func(r string) model.LAN { return model.LAN{Name: r, Range: netip.MustParsePrefix(r)} }
+	four, six := lan("10.20.0.0/24"), lan("fd00:20::/64")
+	for name, c := range map[string]struct {
+		lans []model.LAN
+		says bool
+	}{
+		"no LAN": {nil, true}, "an IPv6 one": {[]model.LAN{six}, true}, "an IPv4 one": {[]model.LAN{four}, false}, "both": {[]model.LAN{six, four}, false},
+	} {
+		want := ""
+		if c.says {
+			want = string(gap)
+		}
+		if got := gatewayWarning(gap, engine.LabPlan{LANs: c.lans}); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+		if got := gatewayWarning(gatewayGap(""), engine.LabPlan{LANs: c.lans}); got != "" {
+			t.Errorf("%s, on a Docker without the gap: %q", name, got)
 		}
 	}
 }

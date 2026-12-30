@@ -69,7 +69,7 @@ func buildsLANs(plan engine.LabPlan) bool {
 
 // gatewayWarning is the sandbox's warning that the computer is on the lab's
 // internal networks (0042), or "" for a lab with a LAN: it isn't on those (0068).
-func gatewayWarning(sb *docker.Sandbox, plan engine.LabPlan) string {
+func gatewayWarning(sb interface{ HostGatewayWarning() string }, plan engine.LabPlan) string {
 	if buildsLANs(plan) {
 		return ""
 	}

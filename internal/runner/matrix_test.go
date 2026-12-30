@@ -397,16 +397,18 @@ func TestMatrixRunOrder(t *testing.T) {
 }
 
 // What the time limit cuts short, or keeps from starting, is out of time.
-// A cell that has all its evidence keeps it, and so do the tests.
+// A cell that has all its evidence keeps it, and so do the tests. What hangs is
+// between two devices of its own: a control going the other way would wait for
+// it longer than the cells have (0062).
 func TestMatrixOutOfTime(t *testing.T) {
 	s := &scripted{
-		nodes: []string{"laptop", "server", "db"},
+		nodes: []string{"laptop", "server", "db", "phone"},
 		open:  []string{"laptop>server:80", "server>db:5432"},
-		hang:  []string{"db>server:80", "db>server:9000", "server>db:7"},
+		hang:  []string{"db>phone:80", "db>phone:9000"},
 	}
 	cfg := s.config(
 		path("laptop>server:80"), path("laptop>db:5432"), // done well inside the limit
-		path("db>server:80"), path("db>server:9000", ruleLeftOut), // cut short
+		path("db>phone:80"), path("db>phone:9000", ruleLeftOut), // cut short
 		path("laptop>server:9000"), path("laptop>server:80", conditionRemoved), // never started
 	)
 	cfg.matrixParallel, cfg.matrixTimeout = 2, 300*time.Millisecond

@@ -163,12 +163,14 @@ type TestResult struct {
 type PairResult struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+	// Through is the router in front of To, when that's a machine behind one.
+	Through *suite.Through `json:"through,omitempty"`
 	// Probe is the first half's that something listens for. Each half has
 	// its own.
 	Probe  string `json:"probe"`
 	Result Result `json:"result"`
 	// Cause is why a pair isn't PASS or FAIL: engine, unclear-name, moved, unproved,
-	// needs-ssh or halves. moved says that the target's listeners changed, or
+	// needs-ssh, route-not-enabled or halves. moved says that the target's listeners changed, or
 	// that nobody could say whether they did (0061). The Reason stays the
 	// runner's own text.
 	Cause  string `json:"cause,omitempty"`
@@ -617,9 +619,14 @@ func (r *runner) moved(ctx context.Context) map[string]string {
 }
 
 func (r *runner) pair(ctx context.Context, pt suite.Planned, pp suite.PlannedPair) PairResult {
-	pr := PairResult{From: pp.From, To: pp.To, Probe: pp.Probe}
+	pr := PairResult{From: pp.From, To: pp.To, Through: pp.Through, Probe: pp.Probe}
 	if len(pp.Needs.Refused) > 0 {
 		pr.Result, pr.Reason, pr.Refusals, pr.Cause = Refused, strings.Join(pp.Needs.Refused, "; "), pp.Needs.Refusals, pp.Needs.Cause()
+		return pr
+	}
+	if pp.NoRoute != "" {
+		// Nobody gets there, so nothing would be shown of the policy.
+		pr.Result, pr.Reason, pr.Cause = Unknown, pp.NoRoute, suite.CauseRouteNotEnabled
 		return pr
 	}
 	for _, proto := range pt.Protocols {
@@ -643,7 +650,7 @@ func (r *runner) half(ctx context.Context, pp suite.PlannedPair, port int, proto
 		return h
 	}
 	if slices.Contains(pp.NoListener, proto) {
-		h.Saw, h.Reason, h.Cause = sawUnknown, noListener(pp.To, port, proto), "no-listener"
+		h.Saw, h.Reason, h.Cause = sawUnknown, noListener(pp, port, proto), "no-listener"
 		return h
 	}
 	if h.Probe = pp.ProbeFor(proto); h.Probe == "" {
@@ -684,10 +691,14 @@ func (r *runner) half(ctx context.Context, pp suite.PlannedPair, port int, proto
 // noListener says why one half of a policy test wasn't probed, and both
 // ways out: have the lab listen, or have the test say it's about the other
 // protocol only.
-func noListener(to string, port int, proto string) string {
+func noListener(pp suite.PlannedPair, port int, proto string) string {
+	field := "devices." + pp.To
+	if pp.Through != nil {
+		field = "lans." + pp.Through.LAN + ".hosts." + pp.To
+	}
 	other := map[string]string{"tcp": "udp", "udp": "tcp"}[proto]
-	return fmt.Sprintf("nothing listens on %s %s %d in the lab; add `{ %s: %d }` to devices.%s.listen, or give the policy's test `\"proto\": \"%s\"` if only %s matters",
-		to, strings.ToUpper(proto), port, proto, port, to, other, strings.ToUpper(other))
+	return fmt.Sprintf("nothing listens on %s %s %d in the lab; add `{ %s: %d }` to %s.listen, or give the policy's test `\"proto\": \"%s\"` if only %s matters",
+		pp.To, strings.ToUpper(proto), port, proto, port, field, other, strings.ToUpper(other))
 }
 
 // probe sends one probe, through the tailnet or not at all: without Via, a
@@ -1071,7 +1082,7 @@ func combine(pairs []PairResult) (Result, string) {
 	for _, want := range []Result{Fail, Refused, Unknown} {
 		for _, p := range pairs {
 			if p.Result == want {
-				return want, p.From + " → " + p.To + ": " + p.Reason
+				return want, p.name() + ": " + p.Reason
 			}
 		}
 	}

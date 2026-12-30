@@ -19,8 +19,8 @@ import (
 //     Summary count, and Exit;
 //   - each test by Name: Result, Cause, Skipped and SkippedBy (its Flag and
 //     Value);
-//   - each pair keyed by (From, To, Probe): Result, Cause, and Refusals as
-//     structured fields (Engine, Capability, Rule, Change);
+//   - each pair keyed by (From, To, Probe): Result, Cause, Through, and
+//     Refusals as structured fields (Engine, Capability, Rule, Change);
 //   - the matrix (0048): whether there is one, why it was skipped, and each
 //     cell keyed by (From, To, Protocol, Port): State, Cause and Refusals;
 //   - the headline (0050), all of it, its sentences included;
@@ -321,6 +321,9 @@ func comparePairs(test string, a, b []PairResult, add func(string, ...any)) {
 			}
 			if x.Cause != y.Cause {
 				add("test %q pair %s cause: %q != %q", test, k, x.Cause, y.Cause)
+			}
+			if tx, ty := x.by(), y.by(); tx != ty {
+				add("test %q pair %s through: %+v != %+v", test, k, tx, ty)
 			}
 			ra, rb := refusalStrings(x.Refusals), refusalStrings(y.Refusals)
 			if !slices.Equal(ra, rb) {

@@ -36,6 +36,7 @@ func cmdExport(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
+	sayWarnings(stderr, p.Warnings)
 	values, devices, tagged, err := project.ExportTFVars(p.Tailnet)
 	if err != nil {
 		return fail(stderr, err)

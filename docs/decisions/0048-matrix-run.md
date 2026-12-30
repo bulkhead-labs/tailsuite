@@ -118,6 +118,10 @@ itself, not at something inside it.
   two devices first send to each other at the same moment, an allowed path
   can read UNKNOWN (#155). The order brings the tunnels up from one end at a
   time. It adds no probe and changes no evidence.
+
+  **Amended by [0062](0062-one-end-sends-first.md):** the positive controls
+  behind the cells are put in order too.
+
 - **64 cells at a time, five minutes in all.** What isn't settled by then
   is UNKNOWN (`out-of-time`). The tests keep their 8 at a time.
 - **The matrix ends in time to save the run.** A run that outlasts its

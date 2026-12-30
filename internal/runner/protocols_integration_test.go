@@ -9,18 +9,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
-	"github.com/bulkhead-labs/tailsuite/internal/agent/control"
-	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
-// UDP and pings on a real headscale lab (0049), with protocolsProject. The
-// policy's own tests in it:
+// UDP and pings on a real headscale lab (0049), with protocolsProject. Nothing
+// brings a tunnel up before the run does (0062). The policy's own tests in it:
 const (
 	policyDNS     = "policy tests[0]: alice@example.com → tag:dns:53"
 	policyDB      = "policy tests[0]: alice@example.com → tag:db:5432"
@@ -29,40 +26,6 @@ const (
 	policyPingDNS = "policy tests[2]: alice@example.com → tag:dns:0"
 	policyPingDB  = "policy tests[2]: alice@example.com → tag:db:0"
 )
-
-// startProtocols brings up the project's lab, and the tunnel between each two
-// peers, one end at a time.
-//
-// When both ends of a tunnel that's down send at the same moment, each starts
-// a WireGuard handshake, neither finishes, and they try again 5 s later. A
-// probe gives up after 3 s, so the path it tried is UNKNOWN (#155). The matrix
-// probes in an order that avoids it (0051), and a test's own probes don't.
-// These tests are about what a probe proves, and try both directions at once.
-func startProtocols(t *testing.T, extra ...suite.Test) *fixture {
-	t.Helper()
-	f := startProject(t, protocolsProject, extra...)
-	f.bringUp(t, [2]string{"laptop", "dns"}, [2]string{"dns", "db"})
-	return f
-}
-
-// bringUp pings from the first of each two peers to the second, in turn.
-func (f *fixture) bringUp(t *testing.T, peers ...[2]string) {
-	t.Helper()
-	for _, p := range peers {
-		from, to := p[0], p[1]
-		s, err := control.Start(context.Background(), f.sb, node(t, f, from).Sandbox)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, err := s.Probe(context.Background(), agent.ProbeSpec{
-			Proto: "icmp", Host: node(t, f, to).IPv4.String(), Via: engine.TailnetInterface, Timeout: agent.Duration(10 * time.Second),
-		})
-		_ = s.Close()
-		if err != nil || res.Outcome != agent.Success {
-			t.Fatalf("%s pings %s, before the run: %+v %v", from, to, res, err)
-		}
-	}
-}
 
 // says checks a run's headline (0050).
 func says(t *testing.T, run *Run, title, detail, policy string) {
@@ -135,7 +98,7 @@ func ping(name, from, to, expect string) suite.Test {
 // control was.
 func TestTheProtocolsSuite(t *testing.T) {
 	const wrongBoth, wrongPing = "no protocol, wrongly denied", "a ping, wrongly denied"
-	f := startProtocols(t,
+	f := startProject(t, protocolsProject,
 		suite.Test{Name: wrongBoth, From: "laptop", To: "dns", Port: 53, Expect: suite.Deny, Source: suite.SourcePolicy, Where: "test", Protocols: []string{"tcp", "udp"}},
 		ping(wrongPing, "laptop", "dns", suite.Deny))
 	run := f.run(t, f.config(), f.planned())
@@ -216,7 +179,7 @@ func TestAClosedUDPPortIsNeverADeny(t *testing.T) {
 	udp := func(name, from, to string, port int, expect string) suite.Test {
 		return suite.Test{Name: name, From: from, To: to, Port: port, Probe: "udp", Expect: expect, Source: suite.SourceTests, Where: "test", Protocols: []string{"udp"}}
 	}
-	f := startProtocols(t, udp("denied", "laptop", "dns", 53, suite.Deny))
+	f := startProject(t, protocolsProject, udp("denied", "laptop", "dns", 53, suite.Deny))
 	planned := f.planned()
 	cfg := f.config()
 	cfg.Matrix = f.matrix()
@@ -259,7 +222,7 @@ func TestAClosedUDPPortIsNeverADeny(t *testing.T) {
 // db's TCP service is alive, and its UDP one answers nobody. The TCP half of
 // a deny is proven, and says nothing about the UDP one.
 func TestALiveTCPServiceNeverVouchesForUDP(t *testing.T) {
-	f := startProtocols(t)
+	f := startProject(t, protocolsProject)
 	f.sh(t, "db", "iptables -I INPUT -p udp --dport 5432 -j DROP")
 	cfg := f.config()
 	cfg.Matrix = f.matrix()
@@ -290,7 +253,7 @@ func TestALiveTCPServiceNeverVouchesForUDP(t *testing.T) {
 // a ping it never answers is neither an allow nor a deny.
 func TestAPingNobodyAnswersIsNeverADeny(t *testing.T) {
 	const allowed, denied = "dns pings db", "dns can't ping db"
-	f := startProtocols(t, ping(allowed, "dns", "db", suite.Allow), ping(denied, "dns", "db", suite.Deny))
+	f := startProject(t, protocolsProject, ping(allowed, "dns", "db", suite.Allow), ping(denied, "dns", "db", suite.Deny))
 	f.sh(t, "db", "iptables -I INPUT -p icmp --icmp-type echo-request -j DROP")
 	run := f.run(t, f.config(), f.planned())
 	for _, name := range []string{allowed, denied} {
@@ -312,8 +275,8 @@ func TestAPingNobodyAnswersIsNeverADeny(t *testing.T) {
 }
 
 // One port can be open over UDP and closed over TCP: they're two cells. No
-// test runs, and nothing else brings the tunnels up first, so it also shows
-// that the matrix's two waves (0051) are enough over UDP.
+// test runs before them, so the matrix brings the tunnels up itself: its two
+// waves (0051) and the order of a run's first probes (0062) hold over UDP too.
 func TestTheProtocolsMatrix(t *testing.T) {
 	f := startProject(t, protocolsProject)
 	cfg := f.config()
@@ -469,7 +432,6 @@ func TestPortFormsSuite(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := startProject(t, dir)
-	f.bringUp(t, [2]string{"laptop", "dns"}, [2]string{"dns", "db"})
 	run := f.run(t, f.config(), f.planned())
 	want := []struct {
 		result     Result

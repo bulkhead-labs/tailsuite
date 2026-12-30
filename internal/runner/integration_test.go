@@ -454,6 +454,40 @@ func TestMatrixAloneProvesBothDirections(t *testing.T) {
 	}
 }
 
+// The first run on a lab that has just started proves both directions between
+// two devices with its tests alone, over each protocol (#155). Eight probes
+// start at once, and a policy that allows all leaves no reason for any of them
+// to be UNKNOWN but a tunnel both ends started.
+func TestFirstRunProvesBothDirections(t *testing.T) {
+	dir := protocolsUnder(t, `"*"`)
+	if err := os.RemoveAll(filepath.Join(dir, "tests")); err != nil { // the project's own expect another policy
+		t.Fatal(err)
+	}
+	var tests []suite.Test
+	for _, w := range [][3]string{
+		{"dns", "db", "tcp"}, {"db", "dns", "tcp"}, {"dns", "db", "udp"}, {"db", "dns", "udp"},
+		{"laptop", "dns", "icmp"}, {"dns", "laptop", "icmp"}, {"laptop", "db", "icmp"}, {"db", "laptop", "icmp"},
+	} {
+		from, to, proto := w[0], w[1], w[2]
+		tc := suite.Test{Name: from + " to " + to + " over " + proto, From: from, To: to, Probe: proto, Expect: suite.Allow,
+			Source: suite.SourceTests, Where: "test", Protocols: []string{proto}}
+		if proto != "icmp" {
+			tc.Port = map[string]int{"dns": 53, "db": 5432}[to]
+		}
+		tests = append(tests, tc)
+	}
+	f := startProject(t, dir, tests...)
+	run := f.run(t, f.config(), f.planned())
+	for _, tr := range run.Tests {
+		if tr.Result != Pass {
+			t.Errorf("%s is %s (%s), and the policy allows all", tr.Name, tr.Result, tr.Reason)
+		}
+	}
+	if want := (Summary{Pass: 8}); run.Summary != want {
+		t.Errorf("summary %+v, want %+v", run.Summary, want)
+	}
+}
+
 // A dead service never reads as closed (0001), as in
 // TestADeadServiceIsNeverADeny: db resets every connection to 5432, its
 // own included, while its listener stays declared.

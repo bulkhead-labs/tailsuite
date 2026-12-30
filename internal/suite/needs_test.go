@@ -46,8 +46,10 @@ func TestNeedsOpenProvable(t *testing.T) {
 		"an ACL with another action": {
 			sets + `"grants": [` + allowAll + `], "acls": [{"action": "drop", "src": ["alice@example.com"], "dst": ["ipset:office:*"]}]`, runGone, runGone,
 		},
+		// It's left out, and it isn't about this traffic: an ssh rule opens no
+		// network path (0065).
 		"an SSH rule naming an IP set": {
-			sets + `"grants": [` + allowAll + `], "ssh": [{"action": "accept", "src": ["ipset:office"], "dst": ["tag:prod"], "users": ["root"]}]`, leftOut, leftOut,
+			sets + `"grants": [` + allowAll + `], "ssh": [{"action": "accept", "src": ["ipset:office"], "dst": ["tag:prod"], "users": ["root"]}]`, exact, exact,
 		},
 		"the section in another case": {
 			sets + `"Grants": [` + allowAll + `, {"src": ["alice@example.com"], "dst": ["ipset:office"], "ip": ["*"]}]`, leftOut, leftOut,

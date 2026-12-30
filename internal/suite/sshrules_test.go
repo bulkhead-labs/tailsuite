@@ -1,0 +1,183 @@
+package suite
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/sshforms"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
+	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
+	"github.com/bulkhead-labs/tailsuite/internal/project"
+)
+
+// sshLab is the startup project with a policy of its own, lowered by an
+// engine's real lowering. Its devices are laptop (alice's), bobs-laptop, server
+// (tag:prod) and db.
+func sshLab(t *testing.T, engineName string, src []byte) (*project.Project, engine.Capabilities, engine.Lowering) {
+	t.Helper()
+	p, _ := startup(t)
+	f, err := policy.Parse(src)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, src)
+	}
+	p.Tailnet.Policy, p.Tailnet.Users = f, sshforms.Users()
+	server := p.Lab.Devices["server"]
+	server.Listen = append(slices.Clone(server.Listen), project.Listen{Proto: "tcp", Port: 22})
+	p.Lab.Devices = maps.Clone(p.Lab.Devices)
+	p.Lab.Devices["server"] = server
+	lower, caps := headscale.Lower, headscale.New(headscale.Config{}).Capabilities()
+	if engineName == tailscale.Name {
+		lower, caps = tailscale.Lower, tailscale.New(tailscale.Config{}).Capabilities()
+	}
+	low, err := lower(p.Tailnet)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, src)
+	}
+	return p, caps, low
+}
+
+// networkResults is everything a run plans that isn't a login: the matrix, the
+// baseline, the policy's own tests, and the need of every pair and probe.
+func networkResults(t *testing.T, engineName string, src []byte) string {
+	t.Helper()
+	p, caps, low := sshLab(t, engineName, src)
+	if low.Refused() {
+		return "the run is refused: " + low.Err().Error()
+	}
+	planned, err := Build(p, PolicyTests(p.Tailnet.Policy), caps, low)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack, err := BaselineTests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, c := range BuildMatrix(p, caps, low, Options{}).Cells {
+		fmt.Fprintf(&b, "%+v\n", c)
+	}
+	base := BuildBaseline(p, caps, low, planned, pack)
+	fmt.Fprintf(&b, "%+v\n%+v\n%+v\n", base.Paths, base.Checks, planned)
+	pl := NewPlanner(p.Tailnet, caps, low)
+	for _, from := range p.Tailnet.Devices {
+		for _, to := range p.Tailnet.Devices {
+			for _, port := range []int{0, 22, 80} {
+				fmt.Fprintf(&b, "%s to %s on %d: %+v\n", from.Name, to.Name, port, pl.Needs(Test{Port: port}, Pair{From: from.Name, To: to.Name}))
+			}
+		}
+	}
+	return b.String()
+}
+
+// No ssh rule changes a result that isn't a login: it refuses the run before a
+// lab starts, because Tailscale wouldn't save it, or everything else is planned
+// as if it weren't there (0065). Tailscale's own default rule is the first.
+func TestSSHRulesNeverChangeANetworkResult(t *testing.T) {
+	for _, e := range bothEngines {
+		plain := networkResults(t, e, sshforms.Policy())
+		if !strings.Contains(plain, "laptop to server on 22: ") || strings.Contains(plain, "refused") {
+			t.Fatalf("the control: %s", plain)
+		}
+		for _, c := range sshforms.Forms() {
+			t.Run(c.Name+" on "+e, func(t *testing.T) {
+				got := networkResults(t, e, sshforms.Policy(c.Rule))
+				if c.Refused() {
+					if !strings.HasPrefix(got, "the run is refused: REFUSED on "+e+": the ssh rule") || !strings.Contains(got, "(at /ssh/0") {
+						t.Errorf("%s: %s", c.Rule, got)
+					}
+					return
+				}
+				if got != plain {
+					a, b := strings.Split(plain, "\n"), strings.Split(got, "\n")
+					for i := range min(len(a), len(b)) {
+						if a[i] != b[i] {
+							t.Errorf("%s changes\n%s\nto\n%s", c.Rule, a[i], b[i])
+						}
+					}
+					if len(a) != len(b) {
+						t.Errorf("%s: %d lines, not %d", c.Rule, len(b), len(a))
+					}
+				}
+			})
+		}
+	}
+}
+
+// A login is REFUSED whatever the ssh rules say, until an engine can try one.
+func TestALoginIsStillRefused(t *testing.T) {
+	login := Test{SSH: "root", Port: 22, Expect: Allow}
+	for _, e := range bothEngines {
+		for _, c := range append(sshforms.Forms(), sshforms.Form{Name: "none"}) {
+			if c.Refused() {
+				continue
+			}
+			src := sshforms.Policy(c.Rule)
+			if c.Rule == "" {
+				src = sshforms.Policy()
+			}
+			p, caps, low := sshLab(t, e, src)
+			if n := NewPlanner(p.Tailnet, caps, low).Needs(login, Pair{From: "laptop", To: "server"}); len(n.Refused) == 0 || n.OpenProvable {
+				t.Errorf("%s on %s: %+v", c.Name, e, n)
+			}
+		}
+	}
+}
+
+// Once an engine can try a login, a rule its copy leaves out, or changes, still
+// refuses every login it could be about, and the result says which rule. A login
+// that gets in past a rule left out is proven, unless the rule demands a check:
+// Tailscale reads those first, so the copy lets in what the policy holds up.
+func TestAChangedSSHRuleRefusesItsLogins(t *testing.T) {
+	login, laptop, bobs := Test{SSH: "root", Port: 22, Expect: Allow}, Pair{From: "laptop", To: "server"}, Pair{From: "bobs-laptop", To: "server"}
+	able := func(caps engine.Capabilities) engine.Capabilities {
+		caps = slices.Clone(caps)
+		for i := range caps {
+			caps[i].Support = engine.Native
+		}
+		return caps
+	}
+	const accept = `{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"]}`
+	for _, e := range bothEngines {
+		for _, c := range sshforms.Forms() {
+			left := c.Headscale
+			if e == tailscale.Name {
+				left = c.Tailscale
+			}
+			if c.Refused() || left == "" {
+				continue
+			}
+			p, caps, low := sshLab(t, e, sshforms.Policy(accept, c.Rule))
+			f := p.Tailnet.Policy
+			r := f.Policy.SSH[1]
+			pl := NewPlanner(p.Tailnet, able(caps), low)
+			n := pl.Needs(login, laptop)
+			about := pl.side(pl.entries("/ssh/1", "src", r.Src, "", nil), AsSource, "laptop").Naming != NamesNot &&
+				pl.side(pl.entries("/ssh/1", "dst", r.Dst, "", nil), AsDestination, "server").Naming != NamesNot
+			if said := strings.Contains(strings.Join(n.Refused, "; "), "/ssh/1"); said != about {
+				t.Errorf("%s on %s: the login is refused for %q; the rule could be about it: %v", c.Name, e, n.Refused, about)
+			}
+			if want := !about || strings.TrimSpace(r.Action) == "accept"; n.OpenProvable != want {
+				t.Errorf("%s on %s: a login that gets in is proof: %v, want %v (%q)", c.Name, e, n.OpenProvable, want, n.Refused)
+			}
+		}
+		// The control: a rule that's kept refuses nobody, and one for alice
+		// refuses only hers.
+		p, caps, low := sshLab(t, e, sshforms.Policy(accept))
+		if n := NewPlanner(p.Tailnet, able(caps), low).Needs(login, laptop); len(n.Refused) != 0 {
+			t.Errorf("%s: %q", e, n.Refused)
+		}
+		p, caps, low = sshLab(t, e, sshforms.Policy(accept, strings.TrimSuffix(accept, "}")+`, "recorder": ["tag:db"]}`))
+		pl := NewPlanner(p.Tailnet, able(caps), low)
+		if n := pl.Needs(login, laptop); len(n.Refused) != 1 || n.OpenProvable {
+			t.Errorf("a recorder on %s: %+v", e, n)
+		}
+		if n := pl.Needs(login, bobs); len(n.Refused) != 0 {
+			t.Errorf("a recorder on %s, for bob: %q", e, n.Refused)
+		}
+	}
+}

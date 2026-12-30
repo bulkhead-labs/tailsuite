@@ -189,6 +189,7 @@ func Forms() []Form {
 		unknown("a ? anywhere in acceptEnv", rule("acceptEnv", `["?X", "X?Y", "?", "*?"]`), "", ""),
 		unknown("small letters in acceptEnv", rule("acceptEnv", `["lang"]`), "", ""),
 		unknown("digits in acceptEnv", rule("acceptEnv", `["X11", "1"]`), "", ""),
+		unknown("a variable twice in acceptEnv", rule("acceptEnv", `["TERM", "TERM"]`), "", ""),
 		unknown("an empty acceptEnv", rule("acceptEnv", `[]`), "", ""),
 		unknown("a null checkPeriod without a check", rule("checkPeriod", `null`), "", ""),
 		unknown("an action with a space after it", rule("action", `"accept "`), "", ""),

@@ -24,7 +24,9 @@ import (
 // is cleaned on its way out, whichever test or helper printed it. It also leaves out
 // each value that Tailscale's API gave for a tailnet, whatever it looks like.
 //
-// What the Go runtime itself prints when a test crashes doesn't pass through here.
+// What the Go runtime itself prints when a test crashes doesn't pass through here. A
+// crash can also cut off the last lines that the tests printed before it. It never hides
+// the crash or changes the exit code.
 func Main(tests func() int) int {
 	var secrets []string
 	for _, name := range []string{

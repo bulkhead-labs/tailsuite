@@ -370,7 +370,7 @@ Tailscale's own control plane compiled in the recordings below.
   changes and the runner's own suite come out as they do on headscale's copy
   (2026-12-30).
 - **What the Tailscale engine's copy holds was taken apart** (`TestTailscaleSSHCopy`):
-  the copies of the 59 rules in `sshforms` that it keeps, and of the policies that the
+  the copies of the 60 rules in `sshforms` that it keeps, and of the policies that the
   logins run under. Each part is in a rule that Tailscale's API saved in those
   recordings, or is one of the exceptions listed [above](#on-the-tailscale-engine).
   `TestACopysNames` puts some 3,000 other accounts and `acceptEnv` patterns in a rule,
@@ -400,9 +400,10 @@ tailnets, in a branch run (0058). The nightly run gets SSH with #175's journey s
     them, doesn't hide what the API says to the rest.
   - **The marker's next shape**, should it need one: the same rule from
     `autogroup:tagged`, which the recordings have as a source.
-  - **The other rules in `sshforms` that nobody has asked it about**, as they're
-    written, in a policy that defines what they name. Two aren't asked: they need a
-    second user, and the tailnet has none.
+  - **The other rules in `sshforms` that nobody has asked it about**, in a policy that
+    defines what they name. Where one names a user, `autogroup:member` or another
+    source that the API is known to take stands for them, since the tailnet has no
+    users. Two aren't asked: they need a second user.
 
 ## Consequences
 

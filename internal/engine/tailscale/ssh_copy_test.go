@@ -173,10 +173,12 @@ func sshParts(t *testing.T, rule []byte) []string {
 			parts = append(parts, "a "+name+" in a rule to "+action)
 		}
 	}
-	for name, list := range map[string][]string{"src": r.Src, "dst": r.Dst, "users": r.Users} {
+	for name, list := range map[string][]string{"src": r.Src, "dst": r.Dst, "users": r.Users, "acceptEnv": r.AcceptEnv} {
 		switch {
 		case len(list) == 0:
-			parts = append(parts, "an empty "+name)
+			if name != "acceptEnv" { // a rule needs none, and the loop above has one that's empty
+				parts = append(parts, "an empty "+name)
+			}
 		case len(slices.Compact(slices.Sorted(slices.Values(list)))) < len(list):
 			parts = append(parts, "a name twice in "+name)
 		case len(list) > 1:
@@ -312,6 +314,7 @@ var unseen = []string{
 	"a name twice in src",
 	"a name twice in dst",
 	"a name twice in users",
+	"a name twice in acceptEnv",
 	"a space after the action",
 	"a null checkPeriod in a rule to accept",
 	"an empty acceptEnv",
@@ -476,6 +479,7 @@ func TestSSHParts(t *testing.T) {
 		"a role":               {`"root"`, `"autogroup:admin"`, "an account that's a role"},
 		"a checkPeriod":        {`"src"`, `"checkPeriod": "1h", "src"`, "a checkPeriod in a rule to accept"},
 		"a null checkPeriod":   {`"src"`, `"checkPeriod": null, "src"`, "a null checkPeriod in a rule to accept"},
+		"a variable twice":     {`"src"`, `"acceptEnv": ["A", "A"], "src"`, "a name twice in acceptEnv"},
 		"no variables":         {`"src"`, `"acceptEnv": [], "src"`, "an empty acceptEnv"},
 		"a * after a name":     {`"src"`, `"acceptEnv": ["GIT_*"], "src"`, "acceptEnv with a * after a name"},
 		"a * alone":            {`"src"`, `"acceptEnv": ["*"], "src"`, "acceptEnv with a * alone"},

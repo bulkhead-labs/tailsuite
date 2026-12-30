@@ -213,7 +213,7 @@ suite** for being `null`, empty or given twice.
   sent it in April and May 2026, kept with their answers in
   [ssh_results](https://github.com/juanfont/headscale/tree/v0.29.6/hscontrol/policy/v2/testdata/ssh_results)
   (read 2026-12-30). tailsuite hasn't asked it itself. `internal/engine/sshforms`
-  lists 162 rules, and says which its API is known to save or to reject.
+  lists 163 rules, and says which its API is known to save or to reject.
 - **All 108 were put through both engines' lowerings** (2026-12-30). Each of the
   24 it rejects over a form in the `ssh` section refuses the run, but for four that
   name a domain that isn't the tailnet's. No `ssh` rule it saves does. It rejects

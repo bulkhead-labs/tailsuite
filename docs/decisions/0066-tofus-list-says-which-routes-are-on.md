@@ -5,7 +5,8 @@ Status: **accepted** (2026-12-30). Built in #232, the first of three parts of
 [0014](0014-tailnet-model-and-project-layout.md): the model has LANs, and a route
 only an approver turns on isn't on in the lab;
 [0015](0015-test-file-labels-profiles.md): what a test's `to` can be;
-[0016](0016-engine-interface-capabilities.md): the rows for routing;
+[0016](0016-engine-interface-capabilities.md) and
+[0043](0043-tailscale-engine-and-cleanup.md): the rows for routing;
 [0025](0025-headscale-engine.md): two more things headscale's copy leaves out;
 [0032](0032-the-opentofu-module.md) and [0045](0045-release-pipeline.md): what a
 change to the module commits; [0036](0036-intents-first-verdict-and-map.md): two

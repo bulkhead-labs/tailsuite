@@ -287,7 +287,7 @@ func TestHeadlinePolicy(t *testing.T) {
 		{unclear("", policy.CauseUnknownKey), "rrr", cant + "it has a key tailsuite doesn't know.", policy.AllowAllUnclear, policy.CauseUnknownKey},
 		{unclear("", policy.CauseDuplicateKey), "rrr", cant + "it has a key written twice.", policy.AllowAllUnclear, policy.CauseDuplicateKey},
 		{unclear("/grants/0", policy.CauseNull), "rrr", cant + "it has a null where a value belongs.", policy.AllowAllUnclear, policy.CauseNull},
-		{unclear("/acls/1", policy.CauseForm), "rrr", cant + "part of acl 2 is missing, or isn't in a form Tailscale's docs give.", policy.AllowAllUnclear, policy.CauseForm},
+		{unclear("/acls/1", policy.CauseForm), "rrr", cant + "part of acl 2, or of what it names, is missing or isn't in a form Tailscale's docs give.", policy.AllowAllUnclear, policy.CauseForm},
 		{unclear("", causeTofu), "rrr", cant + "tofu/ isn't tailsuite's module alone, so this policy may not be what it applies.", policy.AllowAllUnclear, "tofu"},
 		{policy.AllowAll{}, "ooo", cant + "tailsuite couldn't read it.", policy.AllowAllUnclear, policy.CauseNoPolicy},
 	} {

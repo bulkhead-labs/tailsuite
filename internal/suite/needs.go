@@ -205,7 +205,7 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 			}
 			for _, v := range r.via {
 				c, ok := pl.entryNeed(v, AsDestination)
-				if ok && c == UnclearName || strings.HasPrefix(v, "tag:") && !exactTag.MatchString(v) {
+				if ok && c == UnclearName || strings.HasPrefix(v, "tag:") && !policy.PlainTag(v) {
 					u.why = append(u.why, fmt.Sprintf("routes via %s, and tailsuite can't tell what that is: %s", quoteOdd(v), unknownForm().why))
 					break
 				}
@@ -423,7 +423,7 @@ func (pl *Planner) entryNeed(e string, side Side) (engine.Capability, bool) {
 			return UnclearName, true
 		}
 	case policy.Host:
-		if oddHost(e) {
+		if !policy.PlainHost(e) {
 			return UnclearName, true
 		}
 		return pl.addressNeed(pl.hosts()[e])

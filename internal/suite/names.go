@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -22,13 +21,6 @@ const (
 	MayName Naming = iota
 	Names
 	NamesNot
-)
-
-// The spellings of a tag, and of a name in hosts, that are read exactly. A
-// login's is model.Tailnet.OneLogin, and a group's policy.PlainGroup.
-var (
-	exactTag  = regexp.MustCompile(`^tag:[A-Za-z0-9][A-Za-z0-9-]*$`)
-	exactHost = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
 
 // mappedV4 is where IPv6 writes IPv4 addresses.
@@ -129,14 +121,14 @@ func (r *Resolver) names(id string, side Side, d model.Device) reading {
 	if r.t.Policy != nil {
 		pol = r.t.Policy.Policy
 	}
-	if _, ok := pol.Hosts[id]; ok && oddHost(id) {
+	if _, ok := pol.Hosts[id]; ok && !policy.PlainHost(id) {
 		return cantTell("the policy's hosts define a host with that name, and it could be read as something else. Rename the host")
 	}
 	switch policy.KindOf(id, pol.Hosts) {
 	case policy.Wildcard:
 		return surely(true)
 	case policy.Tag:
-		if !exactTag.MatchString(id) {
+		if !policy.PlainTag(id) {
 			return unknownForm()
 		}
 		if slices.Contains(d.Tags, id) {
@@ -190,11 +182,6 @@ func (r *Resolver) names(id string, side Side, d model.Device) reading {
 		return cantTell("the entry is empty or null, and Tailscale's docs give that no meaning. Name the devices, or remove it")
 	}
 	return unknownForm()
-}
-
-// oddHost says whether a host's name could be read as something else.
-func oddHost(name string) bool {
-	return !exactHost.MatchString(name) || policy.KindOf(name, nil) != policy.Other
 }
 
 // capFirst starts a sentence.

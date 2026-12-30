@@ -101,12 +101,22 @@ func TestAllowAll(t *testing.T) {
 		{"* on one port, and every port of an autogroup nobody knows", acl(`"dst": ["*:22", "autogroup:new-thing:*"]`), unclear("/acls/0", CauseForm)},
 		{"* on some ports, and an odd name on the rest", acl(`"dst": ["*:1-1000", "web:1001-65535"]`), unclear("/acls/0", CauseForm)},
 		{"* on one port, and a port of an odd name nobody can read", acl(`"dst": ["*:22", "web:http"]`), unclear("/acls/0", CausePorts)},
+		// What a name stands for is read too.
+		{"a host that's *", `{"hosts": {"lap": "*"}, "grants": [{"src": ["lap"], "dst": ["*"], "ip": ["*"]}]}`, unclear("/grants/0", CauseForm)},
+		{"a host that's null, as a destination", `{"hosts": {"lap": null}, "acls": [{"action": "accept", "src": ["*"], "dst": ["lap:*"]}]}`, unclear("/acls/0", CauseForm)},
+		{"a group with * in it", `{"groups": {"group:eng": ["*"]}, "grants": [{"src": ["group:eng"], "dst": ["*"], "ip": ["*"]}]}`, unclear("/grants/0", CauseForm)},
+		{"a group nothing defines", `{"grants": [{"src": ["group:eng"], "dst": ["*"], "ip": ["*"]}]}`, unclear("/grants/0", CauseForm)},
+		{"an IP set with * in it", `{"ipsets": {"ipset:x": ["add *"]}, "grants": [{"src": ["ipset:x"], "dst": ["*"], "ip": ["*"]}]}`, unclear("/grants/0", CauseForm)},
+		{"a host named *", `{"hosts": {"*": "100.64.0.1"}, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, unclear("/grants/0", CauseForm)},
 		{"an allow-all rule after one in no form", `{"grants": [{"src": [" *"], "dst": ["*"], "ip": ["*"]}, {"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, found("/grants/1")},
 
 		// Not found: the rest of the rule settles it, whatever that part means.
 		{"an odd source, to one tag", `{"grants": [{"src": [" *"], "dst": ["tag:db"], "ip": ["*"]}]}`, notFound},
 		{"an odd source, on one port", `{"grants": [{"src": [" *"], "dst": ["*"], "ip": ["22"]}]}`, notFound},
 		{"an odd destination, on one port", acl(`"dst": ["[*]:22", "tag:db:*"]`), notFound},
+		{"a host with an address", `{"hosts": {"lap": "100.64.0.1"}, "grants": [{"src": ["lap"], "dst": ["*"], "ip": ["*"]}]}`, notFound},
+		{"a group of people", `{"groups": {"group:eng": ["alice@example.com"]}, "grants": [{"src": ["group:eng"], "dst": ["*"], "ip": ["*"]}]}`, notFound},
+		{"an IP set of addresses", `{"ipsets": {"ipset:x": ["add 192.0.2.0/24"]}, "grants": [{"src": ["ipset:x"], "dst": ["*"], "ip": ["*"]}]}`, notFound},
 		{"* and a name nobody can read, on one port each", acl(`"dst": ["*:22", "web:80"]`), notFound},
 		{"an ACL that drops, from one tag", `{"acls": [{"action": "drop", "src": ["tag:a"], "dst": ["*:*"]}]}`, notFound},
 		{"an empty source, which is nobody", `{"grants": [{"src": [], "dst": ["*"], "ip": ["*"]}]}`, notFound},

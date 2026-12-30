@@ -49,53 +49,100 @@ var (
 func DomainLogins(v string) bool { return domainLogins.MatchString(v) }
 
 // everySource reads a rule's sources, which are nil when it gives none.
+// autogroup:danger-all is "all devices, even those outside your tailnet".
 func (f *File) everySource(src []string) everyone {
-	if slices.Contains(src, "autogroup:danger-all") {
-		return isEveryone // "all devices, even those outside your tailnet"
-	}
-	return f.everyone(src, func(v string) bool { return slices.Contains(sourceAutogroups, v) })
+	return f.everyone(src, []string{"*", "autogroup:danger-all"}, func(v string) bool { return slices.Contains(sourceAutogroups, v) })
 }
 
 // everyDestination reads a rule's destinations, without an ACL's ports. They're
 // nil when it gives none.
 func (f *File) everyDestination(dst []string) everyone {
-	return f.everyone(dst, func(v string) bool {
+	return f.everyone(dst, []string{"*"}, func(v string) bool {
 		return slices.Contains(destinationAutogroups, v) || destinationOnly.MatchString(v)
 	})
 }
 
-// everyone reads one side of a rule. Any entry the docs give no form for may
-// be every device: headscale 0.29.6 reads " *" as *. oneSide says whether a
-// name is in one of the forms the docs give for that side alone.
-func (f *File) everyone(entries []string, oneSide func(string) bool) everyone {
-	if slices.Contains(entries, "*") {
-		return isEveryone
+// everyone reads one side of a rule, where the names in all are every device.
+// Any entry the docs give no form for may be: headscale 0.29.6 reads " *" as *.
+// oneSide says whether a name is in one of the forms the docs give for that
+// side alone. A name in hosts is only ever that host's.
+func (f *File) everyone(entries, all []string, oneSide func(string) bool) everyone {
+	out := notEveryone
+	if entries == nil {
+		out = mayBeEveryone
 	}
-	if entries == nil || slices.ContainsFunc(entries, func(v string) bool { return !f.documented(v) && !oneSide(v) }) {
-		return mayBeEveryone
+	for _, v := range entries {
+		_, host := f.Policy.Hosts[v]
+		switch {
+		case !host && slices.Contains(all, v):
+			return isEveryone
+		case !f.documented(v) && (host || !oneSide(v)):
+			out = mayBeEveryone
+		}
 	}
-	return notEveryone
+	return out
 }
 
 // documented says whether a name is in a form the docs give for both sides of
-// a rule, and so can't be every device. It doesn't say whom it names: a tag or
-// a login spelled oddly is still one, and suite.Resolver reads it.
+// a rule, and so is all it stands for: a host's address, a group's members or
+// an IP set's entries. Then it can't be every device. Whom it does name is for
+// suite.Resolver to say.
 func (f *File) documented(v string) bool {
+	// The docs write a host both ways: example-host-1 and host:example-host-1.
+	name, prefixed := strings.CutPrefix(v, "host:")
+	if a, ok := f.Policy.Hosts[name]; ok || prefixed {
+		return ok && PlainHost(name) && plainAddress(a)
+	}
 	if strings.Contains(v, "*") {
 		return DomainLogins(v)
 	}
-	// The docs write a host both ways: example-host-1 and host:example-host-1.
-	if name, ok := strings.CutPrefix(v, "host:"); ok && KindOf(name, f.Policy.Hosts) == Host {
-		v = name
+	switch KindOf(v, nil) {
+	case User:
+		return OneWayLogin(v)
+	case Tag:
+		return PlainTag(v)
+	case Address:
+		return plainAddress(v)
+	case Group:
+		// "Each group member is specified by their full email address."
+		members := f.Policy.Groups[v]
+		return members != nil && !slices.ContainsFunc(members, func(m string) bool { return !OneWayLogin(m) })
+	case IPSet:
+		return f.documentedIPSet(v, nil)
 	}
-	switch KindOf(v, f.Policy.Hosts) {
-	case Host:
-		return v == strings.TrimSpace(v)
-	case Autogroup, Other:
-		return false // only the names listed above
-	}
-	return true
+	return false // an autogroup not listed above, or a name nothing defines
 }
+
+// documentedIPSet says whether an IP set is defined, with every entry in a form
+// the docs give, last validated 2025-10-29 and checked 2026-12-29: add, remove
+// or neither, then an address, a prefix, a first-last range, host:name,
+// autogroup:internet or another IP set. within are the sets it's in, which it
+// can't have in it.
+// https://tailscale.com/docs/features/tailnet-policy-file/ip-sets
+func (f *File) documentedIPSet(name string, within []string) bool {
+	entries := f.Policy.IPSets[name]
+	if entries == nil || slices.Contains(within, name) {
+		return false
+	}
+	return !slices.ContainsFunc(entries, func(e string) bool {
+		target, add := strings.CutPrefix(e, "add ")
+		if !add {
+			target = strings.TrimPrefix(e, "remove ")
+		}
+		switch {
+		case strings.HasPrefix(target, "ipset:"):
+			return !f.documentedIPSet(target, append(slices.Clone(within), name))
+		case strings.HasPrefix(target, "host:"):
+			return !f.documented(target)
+		}
+		return target != "autogroup:internet" && (!isAddress(target) || strings.Contains(target, "%"))
+	})
+}
+
+// plainAddress says whether a rule's or a host's address is in a form the docs
+// give: one address, or a prefix. A first-last range is for IP sets alone, and
+// no address in a policy has an IPv6 zone.
+func plainAddress(v string) bool { return isAddress(v) && !strings.ContainsAny(v, "-%") }
 
 // either is a rule's field or its older spelling, src or users, and nil when
 // the rule has neither. An empty list is nobody, which isn't the same.

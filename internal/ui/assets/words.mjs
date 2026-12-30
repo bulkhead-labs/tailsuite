@@ -18,7 +18,9 @@ export const CAPABILITY = {
   "grants-acls": "grants or ACLs", "users-groups": "users or groups",
   "autogroup-member": "autogroup:member or autogroup:self", "autogroup-tagged": "autogroup:tagged",
   "autogroup-shared": "autogroup:shared or synced groups", "role-autogroups": "a role autogroup such as autogroup:admin",
-  posture: "a device posture condition", "ip-sets": "an IP set", routing: "routing (via, exit nodes or subnet routes)",
+  posture: "a device posture condition", "ip-sets": "an IP set",
+  "subnet-routes": "subnet routes", "exit-nodes": "exit nodes or autogroup:internet", via: "via, which picks the router to go through",
+  "ipv6-routes": "IPv6 subnet routes", "overlapping-routes": "two routers with a route to the same machine",
   ssh: "SSH rules", "ssh-localpart": "SSH logins tied to the user's name", "ssh-check": "SSH check mode",
   "ssh-recording": "SSH session recording", funnel: "Funnel", "node-attrs": "node attributes", "attr-config": "attrConfig",
   services: "services", "external-tailnets": "external tailnets", "app-grants": "app capabilities",
@@ -272,6 +274,8 @@ export const CAUSE = {
       if (kind === "not-a-group") return `${id} isn't a group in the policy`;
       if (kind === "unbuildable") return `No lab device can stand in for ${id}`;
       if (kind === "conflict") return `${id} is both a device and a host`;
+      if (kind === "lan-source") return `The lab sends nothing from ${id}`;
+      if (kind === "no-host") return `No machine on that LAN has ${id}`;
       if (kind === "unclear") return `tailsuite can't tell who ${id} names`;
       return `${id} names nobody in this lab`;
     },
@@ -285,6 +289,8 @@ export const CAUSE = {
       if (kind === "not-a-group") return `The policy has no group named ${id}, so tailsuite can't tell who the test means.`;
       if (kind === "unbuildable") return `${id} isn't something the lab builds, such as an IP set or autogroup:internet.`;
       if (kind === "conflict") return `${id} names a lab device and a policy host whose address isn't the device's, so it's ambiguous.`;
+      if (kind === "lan-source") return `${id} is behind a subnet router, and the lab sends nothing from there.`;
+      if (kind === "no-host") return `${id} is an address on one of lab.yaml's LANs, and none of its hosts has it.`;
       if (kind === "unclear") return row.detail ? capFirst(stop(row.detail)) + "." : `${id} names no lab device for sure, and may name one.`;
       return `lab.yaml has no device ${id}, and the policy doesn't use it as a user, group, tag or host.`;
     },
@@ -294,6 +300,8 @@ export const CAUSE = {
       if (kind === "not-a-group") return `Add a group for ${id} to the policy, or fix the test's ${side}.`;
       if (kind === "unbuildable") return "Test a device, user, group or tag this lab has.";
       if (kind === "conflict") return "Make the host's address the device's, or rename one of them.";
+      if (kind === "lan-source") return "Test what a device can reach. A LAN's machine can only be the test's to.";
+      if (kind === "no-host") return `Add a host with that address to its LAN in lab.yaml, or fix the test's ${side}.`;
       if (kind === "unclear") return `Write the test's ${side} another way, such as a device's name, then run the tests again.`;
       return `Add a device for ${id} to lab.yaml, or fix the test's ${side}.`;
     },
@@ -318,6 +326,19 @@ export const CAUSE = {
     text: () => "Its source and destination are the same device, whose traffic to itself never meets a filter.",
     prove: () => "Name two different devices, or an identity that resolves to another one.",
   },
+  // The two below are of a machine behind a subnet router (0066). The runner's
+  // reason names the route, the router and what to write. It starts with a
+  // device's name, which keeps its own case.
+  "own-lan": {
+    title: () => "The source is the router of that LAN",
+    text: (row) => (row.detail ? stop(row.detail) + "." : "A router reaches its own LAN without the tailnet, so no rule decides it."),
+    prove: () => "Test from another device.",
+  },
+  "route-not-enabled": {
+    title: (row) => `The route to ${row.to} isn't on`,
+    text: (row) => (row.detail ? stop(row.detail) + "." : `tofu/ doesn't turn on the route to ${row.to}, so nobody reaches it, whatever the policy says.`),
+    prove: () => "Turn the route on in tofu/, then run the tests again.",
+  },
   // Either the whole test has no listener, or one protocol of a policy's
   // test does: then the row has a half.
   "no-listener": {
@@ -331,7 +352,8 @@ export const CAUSE = {
     prove: (row) => {
       if (!row.half) return "Add the listener to the target device in lab.yaml.";
       const other = protocols(row.test).find((p) => p !== row.half.protocol);
-      return `Add { ${row.half.protocol}: ${row.port} } to devices.${row.to}.listen in lab.yaml`
+      const by = row.pair && row.pair.through;
+      return `Add { ${row.half.protocol}: ${row.port} } to ${by ? `lans.${by.lan}.hosts` : "devices"}.${row.to}.listen in lab.yaml`
         + (other ? `, or give the policy's test "proto": "${other}" if only ${up(other)} matters.` : ".");
     },
   },

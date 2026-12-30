@@ -322,7 +322,8 @@ export function LabMap({ view, rows, policy, sel, hot, onPick }) {
     ro.observe(box.current);
     return () => ro.disconnect();
   }, []);
-  const devices = (view && view.devices) || [];
+  // A LAN's machine is a box like a device's, with its LAN's name on it.
+  const devices = [...((view && view.devices) || []), ...((view && view.machines) || [])];
   const ls = lines(view, rows, policy);
   const { at, rank } = layout(devices, ls, down);
   const drawn = ls.map((l) => ({ l, r: route(l, ls, at, rank, down) }));
@@ -351,13 +352,15 @@ export function LabMap({ view, rows, policy, sel, hot, onPick }) {
     maybe: l.policies.length > 0 && l.policies.every((p) => p.maybe),
   });
   const pickDevice = (n) => onPick(sel && sel.device === n ? null : { device: n });
+  // These two name something that's on the map, and still have no pair.
+  const inLab = (r) => r.test.cause === "own-lan" || r.identity === "lan-source";
   const ghosts = [];
   for (const r of rows || []) {
-    if (r.loose && !ghosts.some((g) => g.testId === r.testId)) ghosts.push(r);
+    if (r.loose && !inLab(r) && !ghosts.some((g) => g.testId === r.testId)) ghosts.push(r);
   }
   return html`<div class="labmap" ref=${box}>
     <svg viewBox=${`${x0} ${y0} ${vw} ${vh}`} style=${{ maxWidth: Math.round(vw * (down ? 1.3 : 1.45)) + "px" }}
-      role="group" aria-label="The lab: its devices, and a line for every pair a test or a rule names" onClick=${() => onPick(null)}>
+      role="group" aria-label=${`The lab: its devices${devices.some((d) => d.lan) ? ", the machines behind them" : ""}, and a line for every pair a test or a rule names`} onClick=${() => onPick(null)}>
       ${drawn.map(({ l, r }) => {
         const now = on(l);
         const cls = "line tone-" + l.tone + (now === true ? " on" : any && now !== true ? " dim" : "");
@@ -374,14 +377,14 @@ export function LabMap({ view, rows, policy, sel, hot, onPick }) {
           ${r.chips.map((c) => html`<${Chip} c=${c} />`)}
         </g>`;
       })}
-      ${devices.map((d) => html`<g class=${"node" + (lit(d.name) ? " on" : any ? " dim" : "")}
+      ${devices.map((d) => html`<g class=${"node" + (d.lan ? " node-lan" : "") + (lit(d.name) ? " on" : any ? " dim" : "")}
         data-node=${d.name} transform=${`translate(${at[d.name][0] - W / 2},${at[d.name][1] - H / 2})`}
         tabindex="0" role="button" aria-pressed=${!!(sel && sel.device === d.name)}
-        aria-label=${`${d.name}: show its intents`}
+        aria-label=${`${d.name}${d.lan ? `, on the LAN ${d.lan} behind ${d.router}` : ""}: show its intents`}
         onClick=${(e) => { e.stopPropagation(); pickDevice(d.name); }} onKeyDown=${key(() => pickDevice(d.name))}>
         <rect class="node-box" width=${W} height=${H} rx="3" />
         <text class="node-n" x=${W / 2} y="19" text-anchor="middle">${d.name}</text>
-        <text class="node-s" x=${W / 2} y="34" text-anchor="middle">${(d.tags || []).join(" ") || (d.user || "").split("@")[0]}</text>
+        <text class="node-s" x=${W / 2} y="34" text-anchor="middle">${d.lan ? "LAN " + d.lan : (d.tags || []).join(" ") || (d.user || "").split("@")[0]}</text>
       </g>`)}
     </svg>
     ${ghosts.length > 0 && html`<p class="ghosts">Not in this lab: ${ghosts.map((g) => {

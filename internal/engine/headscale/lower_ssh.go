@@ -12,9 +12,10 @@ import (
 
 // sshLeftOut says why headscale's copy leaves out an ssh rule, and the
 // capability it's for, or "" when the copy can hold it. headscale rejects a
-// whole policy for one ssh rule it doesn't take, and an ssh rule must never cost
-// a result that isn't a login. So the copy holds only what headscale 0.29.6
-// takes, and the logins the other rules could be about are REFUSED (0065).
+// whole policy for one ssh rule it doesn't take, and an ssh rule that doesn't
+// refuse the run must never cost a result that isn't a login. So the copy holds
+// only what headscale 0.29.6 takes, and the logins the other rules could be about
+// are REFUSED (0065).
 func (l *lowerer) sshLeftOut(base string, r policy.SSHRule) (c engine.Capability, why string) {
 	// headscale reads these two from the file's bytes, where an escape such as
 	// \t stays one.

@@ -1,6 +1,6 @@
 // Package sshforms is the ssh rules that tests ask about: every kind of rule
-// that Tailscale's API is known to save or to reject, and those nobody has asked
-// it about. Only tests use it.
+// that Tailscale's API is known to save or to reject, and some that nobody has
+// asked it about. Only tests use it.
 //
 // The answers are its API's own, from April and May 2026, as headscale 0.29.6
 // keeps them in hscontrol/policy/v2/testdata/ssh_results. Four of its answers
@@ -235,7 +235,7 @@ func Forms() []Form {
 		refused("a null account", rule("users", `[null]`), "/users/0", "users has null"),
 		refused("a null in acceptEnv", rule("acceptEnv", `[null]`), "/acceptEnv/0", "acceptEnv has null"),
 		refused("an account that's a space", rule("users", `[" "]`), "/users/0", `users has " "`),
-		// What its docs rule out as a destination.
+		// Destinations its docs don't allow.
 		refused("everything as a destination", rule("dst", `["*"]`), "/dst/0", "allow no wildcard"),
 		refused("an address as a destination", rule("dst", `["100.64.0.10"]`), "/dst/0", "allow no address"),
 		refused("a prefix as a destination", rule("dst", `["192.0.2.0/24"]`), "/dst/0", "allow no address"),

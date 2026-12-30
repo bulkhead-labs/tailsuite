@@ -300,6 +300,9 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, errors.New(refusedTofu(problems)))
 	}
 	holder := *token != ""
+	if !holder { // the up that started a holder has said them
+		sayWarnings(stderr, projectWarnings(p))
+	}
 	// Refused before Docker is touched (0027).
 	if len(agentbin.Embedded()) == 0 {
 		return fail(stderr, agentbin.ErrNotEmbedded)

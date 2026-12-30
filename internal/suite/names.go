@@ -69,6 +69,26 @@ func unknownForm() reading {
 	return cantTell("it isn't a form tailsuite can read, or a name the policy defines. Name the devices by tag, user, group or address")
 }
 
+func oddHost() reading {
+	return cantTell("the policy's hosts define a host with that name, and it could be read as something else. Rename the host")
+}
+
+func emptyEntry() reading {
+	return cantTell("the entry is empty or null, and Tailscale's docs give that no meaning. Name the devices, or remove it")
+}
+
+func zoned() reading {
+	return cantTell("it has an IPv6 zone, which no address in a policy has. Write the address without it")
+}
+
+func firstLastRange(instead string) reading {
+	return cantTell("Tailscale's docs take a first-last range only in an IP set. Write a prefix, such as %s", instead)
+}
+
+func notItsFirst(p netip.Prefix) reading {
+	return cantTell("its address isn't the first of its range, so it could mean the one address or all of %s. Write the one you mean", p)
+}
+
 // whether is the sentence a MayName is refused with: what names the device,
 // and why it can't be told.
 func whether(what, device, why string) string {
@@ -122,7 +142,7 @@ func (r *Resolver) names(id string, side Side, d model.Device) reading {
 		pol = r.t.Policy.Policy
 	}
 	if _, ok := pol.Hosts[id]; ok && !policy.PlainHost(id) {
-		return cantTell("the policy's hosts define a host with that name, and it could be read as something else. Rename the host")
+		return oddHost()
 	}
 	switch policy.KindOf(id, pol.Hosts) {
 	case policy.Wildcard:
@@ -159,29 +179,36 @@ func (r *Resolver) names(id string, side Side, d model.Device) reading {
 			return r.holdsRole(d.User, id)
 		}
 	case policy.Host:
-		// A host with a lab device's name, whose address isn't known to be that
-		// device's, is ambiguous, as it is for Resolve.
-		if same, ok := r.t.Device(id); ok && same.IPv4 != pol.Hosts[id] {
-			return cantTell("the policy's hosts and lab.yaml both have %s, and lab.yaml doesn't give it the same address. Rename one, or give the device that ip:", id)
-		}
-		if r.misread("hosts") {
-			return cantTell("the policy's hosts section has a key written twice, or one tailsuite doesn't know")
-		}
-		if other, ok := r.hosts.of(id); ok {
-			return alsoDefined(other)
-		}
-		a := r.namesAddress(pol.Hosts[id], d)
-		if a.Naming == MayName {
-			a.why = fmt.Sprintf("the policy's hosts say it's %q, and %s", pol.Hosts[id], a.why)
-		}
-		return a
+		return r.namesHost(id, func(a string) reading { return r.namesAddress(a, d) })
 	case policy.Address:
 		return r.namesAddress(id, d)
 	}
 	if id == "" {
-		return cantTell("the entry is empty or null, and Tailscale's docs give that no meaning. Name the devices, or remove it")
+		return emptyEntry()
 	}
 	return unknownForm()
+}
+
+// namesHost reads a host the policy defines, by the address it stands for.
+func (r *Resolver) namesHost(id string, read func(address string) reading) reading {
+	hosts := r.t.Policy.Policy.Hosts
+	// A host with a lab device's name, whose address isn't known to be the same,
+	// is ambiguous, as it is for Resolve. One with a machine's name isn't: the
+	// policy has never heard of the machine, and describing it changes no rule.
+	if same, ok := r.t.Device(id); ok && same.IPv4 != hosts[id] {
+		return cantTell("the policy's hosts and lab.yaml both have %s, and lab.yaml doesn't give it the same address. Rename one, or give the device that ip:", id)
+	}
+	if r.misread("hosts") {
+		return cantTell("the policy's hosts section has a key written twice, or one tailsuite doesn't know")
+	}
+	if other, ok := r.hosts.of(id); ok {
+		return alsoDefined(other)
+	}
+	a := read(hosts[id])
+	if a.Naming == MayName {
+		a.why = fmt.Sprintf("the policy's hosts say it's %q, and %s", hosts[id], a.why)
+	}
+	return a
 }
 
 // capFirst starts a sentence.
@@ -338,34 +365,32 @@ func (r *Resolver) holdsRole(login, id string) reading {
 // an IPv4 address in the tailnet's range, so a prefix that covers the range
 // names them all, and another that meets it may name any whose own isn't
 // pinned. No device's IPv6 address is known, and no probe is IPv6. A range
-// written lo-hi is only read when it's wholly outside the tailnet's.
+// written first-last is only read when it's wholly outside the tailnet's.
 func (r *Resolver) namesAddress(a string, d model.Device) reading {
 	const ipv6 = "the lab's probes are IPv4, so they can't show what an IPv6 address in the tailnet opens. Name the devices by tag, user or IPv4 address"
 	p, ok := asPrefix(a)
 	if !ok {
-		lo, hi, _ := strings.Cut(a, "-")
-		l, err1 := netip.ParseAddr(lo)
-		h, err2 := netip.ParseAddr(hi)
-		if err1 != nil || err2 != nil || l.BitLen() != h.BitLen() || h.Less(l) || l.Zone()+h.Zone() != "" {
+		l, h, ok := policy.FirstLast(a)
+		if !ok || h.Less(l) {
 			return cantTell("it isn't an address or a prefix tailsuite can read. Write one, such as 100.64.0.10 or 100.64.0.0/24")
 		}
 		for _, tailnet := range []netip.Prefix{tailnetV4, tailnetV6, mappedV4} {
 			if rangeOverlaps(l, h, tailnet) {
-				return cantTell("Tailscale's docs take a first-last range only in an IP set. Write a prefix, such as 100.64.0.0/24")
+				return firstLastRange("100.64.0.0/24")
 			}
 		}
 		return surely(false)
 	}
 	switch {
 	case strings.Contains(a, "%"):
-		return cantTell("it has an IPv6 zone, which no address in a policy has. Write the address without it")
+		return zoned()
 	case p.Overlaps(tailnetV6) || p.Overlaps(mappedV4):
 		return cantTell(ipv6)
 	case !p.Overlaps(tailnetV4):
 		return surely(false)
 	}
 	if written, err := netip.ParsePrefix(a); err == nil && written != p {
-		return cantTell("its address isn't the first of its range, so it could mean the one address or all of %s. Write the one you mean", p)
+		return notItsFirst(p)
 	}
 	if p.Bits() <= tailnetV4.Bits() {
 		return surely(true)

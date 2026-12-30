@@ -192,6 +192,7 @@ func TestARuleNameTailsuiteCantReadIsRefused(t *testing.T) {
 	const (
 		unclear = "unclear" // refused for the name alone
 		change  = "change"  // refused by the engine's own change in the rule
+		removed = "removed" // the same, when the change is to leave the rule out
 		leftOut = "left out"
 		run     = "run" // the whole run is refused
 	)
@@ -236,7 +237,7 @@ func TestARuleNameTailsuiteCantReadIsRefused(t *testing.T) {
 		{id: "db", why: "the policy's hosts and lab.yaml both have db", headscale: change},
 		{id: "100.64.0.21", why: "the policy's hosts define a host with that name"},
 		{id: "100.64.0.10/10", why: "its address isn't the first of its range"},
-		{id: "100.64.0.1-100.64.0.9", why: "Tailscale's docs take a first-last range only in an IP set", headscale: change},
+		{id: "100.64.0.1-100.64.0.9", why: "Tailscale's docs take a first-last range only in an IP set", headscale: removed},
 		{id: "fd7a:115c:a1e0::/48", why: "the lab's probes are IPv4"},
 		{id: "::/0", why: "the lab's probes are IPv4"},
 		{id: "::ffff:100.64.0.30", why: "the lab's probes are IPv4"},
@@ -278,7 +279,7 @@ func TestARuleNameTailsuiteCantReadIsRefused(t *testing.T) {
 					if len(n.Refused) != 1 && want != run && want != leftOut || len(n.Refusals) != len(n.Refused) || len(n.Refused) == 0 {
 						t.Fatalf("refused %q %+v, want one reason", n.Refused, n.Refusals)
 					}
-					if n.OpenProvable != (want == leftOut) {
+					if n.OpenProvable != (want == leftOut || want == removed) {
 						t.Errorf("OpenProvable is %v: %q", n.OpenProvable, n.Refused)
 					}
 					why, r := n.Refused[0], n.Refusals[0]
@@ -294,7 +295,7 @@ func TestARuleNameTailsuiteCantReadIsRefused(t *testing.T) {
 						if r.Capability != UnclearName || n.Cause() != CauseUnclearName || r.Engine != "" || !strings.Contains(why, c.why) {
 							t.Errorf("the reason is %q (%+v)", why, r)
 						}
-					case change:
+					case change, removed:
 						if slices.ContainsFunc(n.Refusals, func(r Refusal) bool { return r.Capability == UnclearName }) || n.Cause() != CauseEngine || !strings.Contains(why, "'s copy of the policy ") {
 							t.Errorf("want only the engine's reason: %q", n.Refused)
 						}
@@ -382,7 +383,7 @@ func TestAnUnreadRuleIsRefusedWhereItCouldMatch(t *testing.T) {
 		t.Errorf("a role bob doesn't have: %q", n.Refused)
 	}
 
-	// A name in via. Both engines leave such a rule out for its routing, which
+	// A name in via. Both engines leave such a rule out for its via, which
 	// is then the only reason given, so the planner is asked alone here too.
 	for via, unclear := range map[string]bool{"tag:prod": false, "tag:prod ": true} {
 		lab := nameLab()

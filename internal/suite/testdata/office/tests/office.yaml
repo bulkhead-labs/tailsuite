@@ -1,0 +1,7 @@
+version: 1
+tests:
+  - { name: The office can print, from: group:office, to: printer, port: 9100, expect: allow }
+  - { name: Guests can't print, from: guest, to: printer, port: 9100, expect: deny }
+  - { name: Nobody opens the printer's shell, from: "*", to: 10.20.0.15, port: 22, expect: deny }
+  - { name: The office reaches the site, from: laptop, to: server, port: 443, expect: allow }
+  - { name: Guests can't reach the site, from: guest, to: server, port: 443, expect: deny }

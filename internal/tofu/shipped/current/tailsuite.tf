@@ -16,9 +16,10 @@ terraform {
 }
 
 variable "devices" {
-  description = "Each device's tags, by the device's name in the tailnet."
+  description = "Each device's tags and enabled routes, by the device's name in the tailnet."
   type = map(object({
-    tags = optional(list(string), [])
+    tags   = optional(list(string), [])
+    routes = optional(list(string), [])
   }))
   default = {}
 }
@@ -35,8 +36,8 @@ resource "tailscale_acl" "policy" {
 # "<short name>.<tailnet domain>", so its short name and a dot are a
 # prefix no other device's name has. Devices shared in from other
 # tailnets are listed too, and never count: they aren't this tailnet's.
-data "tailscale_devices" "tagged" {
-  for_each    = { for name, d in var.devices : name => d if length(d.tags) > 0 }
+data "tailscale_devices" "managed" {
+  for_each    = { for name, d in var.devices : name => d if length(d.tags) + length(d.routes) > 0 }
   name_prefix = "${each.key}."
 
   lifecycle {
@@ -48,7 +49,18 @@ data "tailscale_devices" "tagged" {
 }
 
 resource "tailscale_device_tags" "tagged" {
-  for_each  = data.tailscale_devices.tagged
+  for_each  = { for name, found in data.tailscale_devices.managed : name => found if length(var.devices[name].tags) > 0 }
   device_id = one([for d in each.value.devices : d if !d.is_external]).node_id
   tags      = var.devices[each.key].tags
+}
+
+# A device's list is all of its enabled routes: a route that isn't in it is
+# turned off, one that autoApprovers turned on included. A device with no
+# routes in its values is left alone. This comes after the tags, since
+# tagging a device changes who it is.
+resource "tailscale_device_subnet_routes" "enabled" {
+  for_each   = { for name, found in data.tailscale_devices.managed : name => found if length(var.devices[name].routes) > 0 }
+  device_id  = one([for d in each.value.devices : d if !d.is_external]).node_id
+  routes     = var.devices[each.key].routes
+  depends_on = [tailscale_device_tags.tagged]
 }

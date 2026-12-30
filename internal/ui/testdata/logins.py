@@ -91,7 +91,7 @@ CAUSES = {
         "The probe failed in a way that's neither an answer nor a block, so it proves nothing.",
         "Run the tests again; if it keeps failing, the lab's nodes need a look."),
     "other-peer": ("Something else answered",
-        "An answer came back that couldn't be shown to be from the device that was probed, so the result can't be trusted.",
+        "An answer came back that couldn't be shown to be from the target, so the result can't be trusted.",
         "Check the lab's addresses and listeners, then run the tests again."),
     "silent": ("The connection opened, then went quiet",
         "The target accepted the connection but never answered, so the result is unknown.", FIX_SERVER),

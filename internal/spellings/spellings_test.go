@@ -101,10 +101,12 @@ func eachPart(do func(file string, p part)) {
 
 // notForms are the capabilities no form in the policy needs, and why.
 var notForms = map[engine.Capability]string{
-	engine.GrantsACLs:     "every rule needs it, whatever its forms, and each part of a rule is here by its own name",
-	engine.UsersGroups:    "both engines read every login and group, so no value could show it refused; their spellings are tried in every part that takes one",
-	engine.CompiledFilter: "it's a way to look at a lab's nodes, and reads no policy",
-	engine.PolicyTests:    "the engines leave tests out, and tailsuite runs them itself: the parts under tests are read by the \"" + policyTests + "\" reader",
+	engine.GrantsACLs:        "every rule needs it, whatever its forms, and each part of a rule is here by its own name",
+	engine.UsersGroups:       "both engines read every login and group, so no value could show it refused; their spellings are tried in every part that takes one",
+	engine.CompiledFilter:    "it's a way to look at a lab's nodes, and reads no policy",
+	engine.IPv6Routes:        "lab.yaml says which LAN has IPv6 addresses. An IPv6 range in a rule opens no IPv4 path, so it needs nothing",
+	engine.OverlappingRoutes: "lab.yaml and tofu/ say which routes are on, and so whether two devices have one to the same machine",
+	engine.PolicyTests:       "the engines leave tests out, and tailsuite runs them itself: the parts under tests are read by the \"" + policyTests + "\" reader",
 }
 
 // judge says whether a reader may answer got for an odd spelling, given its

@@ -19,9 +19,9 @@ import (
 //     Summary count, and Exit;
 //   - each test by Name: Result, Cause, the SSH login it tries, Skipped and
 //     SkippedBy (its Flag and Value);
-//   - each pair keyed by (From, To, Probe): Result, Cause, where a login was
-//     refused, and Refusals as structured fields (Engine, Capability, Rule,
-//     Change);
+//   - each pair keyed by (From, To, Probe): Result, Cause, Through, where a
+//     login was refused, and Refusals as structured fields (Engine, Capability,
+//     Rule, Change);
 //   - the matrix (0048): whether there is one, why it was skipped, and each
 //     cell keyed by (From, To, Protocol, Port): State, Cause and Refusals;
 //   - the headline (0050), all of it, its sentences included;
@@ -325,6 +325,9 @@ func comparePairs(test string, a, b []PairResult, add func(string, ...any)) {
 			}
 			if x.Cause != y.Cause {
 				add("test %q pair %s cause: %q != %q", test, k, x.Cause, y.Cause)
+			}
+			if tx, ty := x.by(), y.by(); tx != ty {
+				add("test %q pair %s through: %+v != %+v", test, k, tx, ty)
 			}
 			if x.stoppedAt() != y.stoppedAt() {
 				add("test %q pair %s refused at: %q != %q", test, k, x.stoppedAt(), y.stoppedAt())

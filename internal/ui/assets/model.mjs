@@ -325,7 +325,7 @@ function causeKey(row, code) {
   if (code === "no-ssh-server") return `no-ssh-server:${row.half ? row.to : row.detail}`;
   if (code === "no-probe") return `no-probe:${row.half.protocol}:${row.half.issue || ""}:${protocols(row.test).join("+")}`;
   if (row.half) return `${code}:${isSSH(row.half) ? "ssh" : row.half.protocol}`;
-  if (code === "unproved" || code === "moved" || code === "two-spellings" || code === "incomplete") return `${code}:${row.detail || ""}`;
+  if (code === "unproved" || code === "moved" || code === "two-spellings" || code === "incomplete" || code === "own-lan" || code === "route-not-enabled") return `${code}:${row.detail || ""}`;
   return code;
 }
 
@@ -409,6 +409,7 @@ function causeOf(row, view) {
         case "moved": code = "moved"; break;
         case "unproved": code = "unproved"; break;
         case "needs-ssh": code = "needs-ssh"; break;
+        case "route-not-enabled": code = "route-not-enabled"; break;
         case "halves": {
           const hs = pair.halves || [];
           const bad = hs.find((h) => h.cause);
@@ -418,7 +419,7 @@ function causeOf(row, view) {
         default: break; // an old or unknown cause: show the runner's text
       }
     } else if (t.cause) {
-      if (t.cause === "two-spellings" || t.cause === "incomplete" || t.cause === "unresolved" || t.cause === "no-port" || t.cause === "same-device" ||
+      if (t.cause === "two-spellings" || t.cause === "incomplete" || t.cause === "unresolved" || t.cause === "no-port" || t.cause === "same-device" || t.cause === "own-lan" ||
           t.cause === "no-listener" || t.cause === "no-ssh-server" || t.cause === "unclear-name" || t.cause === "tofu" || t.cause === "unproved") {
         code = t.cause;
       }

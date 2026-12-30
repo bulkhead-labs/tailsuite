@@ -188,6 +188,9 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 		}
 	}
 	// The test's own.
+	for c, why := range pl.machineNeeds(p.To) {
+		add(c, why, "")
+	}
 	if pl.needsServer(t, p) {
 		why := "it's an SSH test"
 		if t.SSH == "" {
@@ -446,7 +449,7 @@ func (pl *Planner) ruleNeeds(r rule) map[engine.Capability]string {
 	need(r.src.names, AsSource)
 	need(slices.Concat(r.dst.names, r.via), AsDestination)
 	if len(r.via) > 0 {
-		out[engine.Routing] = fmt.Sprintf("rule %s routes via %s", where, strings.Join(r.via, ", "))
+		out[engine.Via] = fmt.Sprintf("rule %s routes via %s", where, strings.Join(r.via, ", "))
 	}
 	if r.posture {
 		out[engine.Posture] = fmt.Sprintf("rule %s has a posture condition", where)
@@ -483,7 +486,7 @@ func (pl *Planner) entryNeed(e string, side Side) (engine.Capability, bool) {
 		case e == "autogroup:shared":
 			return engine.AutogroupShared, true
 		case e == "autogroup:internet":
-			return engine.Routing, true
+			return engine.ExitNodes, true
 		case roleOf[e] != "":
 			return engine.RoleAutogroups, true
 		case e == "autogroup:danger-all" && side == AsSource:
@@ -505,29 +508,32 @@ func (pl *Planner) entryNeed(e string, side Side) (engine.Capability, bool) {
 	}
 }
 
-// addressNeed: an address outside the tailnet's range is a route (M3);
-// inside it, the engine's lowering says whether it's exact.
+// addressNeed: an address outside the tailnet's range is a route's; inside it,
+// the engine's lowering says whether it's exact. An IPv6 range needs nothing: it
+// opens no IPv4 path, and a path to an IPv6 machine has a need of its own.
 func (pl *Planner) addressNeed(a string) (engine.Capability, bool) {
 	p, ok := asPrefix(a)
+	firstLast := false
 	if !ok {
 		if lo, _, isRange := strings.Cut(a, "-"); isRange {
-			p, ok = asPrefix(lo)
+			p, firstLast = asPrefix(lo)
 		}
 	}
-	if !ok || strings.Contains(a, "%") || p.Overlaps(mappedV4) && p.Bits() >= mappedV4.Bits() {
+	if !ok && !firstLast || strings.Contains(a, "%") || p.Overlaps(mappedV4) && p.Bits() >= mappedV4.Bits() {
 		return UnclearName, true
 	}
-	if p.Overlaps(tailnetV4) || p.Overlaps(tailnetV6) {
+	if p.Overlaps(tailnetV4) || p.Overlaps(tailnetV6) || p.Addr().Is6() && !firstLast {
 		return "", false
 	}
-	return engine.Routing, true
+	return engine.SubnetRoutes, true
 }
 
-// side reads one side of a rule against a device: named when any entry names
-// it, and not named only when every entry surely doesn't. In between, why is
-// what the rule does that can't be told, for the first such entry.
+// side reads one side of a rule against a device, or a machine behind one:
+// named when any entry names it, and not named only when every entry surely
+// doesn't. In between, why is what the rule does that can't be told, for the
+// first such entry.
 func (pl *Planner) side(e entries, side Side, device string) reading {
-	d, ok := pl.t.Device(device)
+	read, ok := pl.r.reader(device)
 	if !ok {
 		return cantTell("could name %s, which isn't a device in lab.yaml", device)
 	}
@@ -537,7 +543,7 @@ func (pl *Planner) side(e entries, side Side, device string) reading {
 		out = cantTell("has no %s, or a null one, and Tailscale's docs give that no meaning. Say %s, or remove the rule", e.missing, who)
 	}
 	for _, id := range e.names {
-		switch in := pl.r.names(id, side, d); {
+		switch in := read(id, side); {
 		case in.Naming == Names:
 			return in
 		case in.Naming == MayName && out.Naming == NamesNot:
@@ -551,7 +557,7 @@ func (pl *Planner) side(e entries, side Side, device string) reading {
 // knows, for the first that hasn't, or "". It refuses a pair that another
 // entry surely names too, since nobody knows what the engine makes of it.
 func (pl *Planner) unknownForm(e entries, side Side, device string) string {
-	d, ok := pl.t.Device(device)
+	read, ok := pl.r.reader(device)
 	if !ok {
 		return ""
 	}
@@ -559,7 +565,7 @@ func (pl *Planner) unknownForm(e entries, side Side, device string) string {
 		if c, ok := pl.entryNeed(id, side); !ok || c != UnclearName {
 			continue
 		}
-		if in := pl.r.names(id, side, d); in.Naming == MayName {
+		if in := read(id, side); in.Naming == MayName {
 			return whether(namesAs(id, side), device, in.why)
 		}
 	}

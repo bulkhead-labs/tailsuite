@@ -3,8 +3,9 @@
 // configured from.
 //
 // It holds the policy, the devices and their users, and the tailnet's
-// name. It leaves out what isn't the tailnet: lab-only config (listeners,
-// profiles), tailsuite's own tests, credentials, device IDs and results.
+// name, and the LANs that the devices' routes lead to. It leaves out what isn't
+// the tailnet: lab-only config (listeners, profiles), tailsuite's own tests,
+// credentials, device IDs and results.
 // DNS and tailnet settings join it in the milestones that use them.
 //
 // Only inputs are stored. A device's identity (its tags if any, otherwise
@@ -26,7 +27,7 @@ import (
 
 // SchemaVersion is the version of model.json. It changes whenever the
 // file's shape does.
-const SchemaVersion = 2
+const SchemaVersion = 4
 
 // Origin says where a record came from.
 type Origin string
@@ -55,6 +56,9 @@ type Tailnet struct {
 
 	// Users are the tailnet's users, by login, sorted.
 	Users []User `json:"users"`
+
+	// LANs are the networks behind the devices' routes, sorted by name.
+	LANs []LAN `json:"lans"`
 }
 
 // OneLogin says whether a name in the policy or a test is one person's login,
@@ -99,6 +103,8 @@ type Device struct {
 	IPv4 string `json:"ipv4,omitempty"`
 	// SSH says the device runs Tailscale's SSH server.
 	SSH bool `json:"ssh,omitempty"`
+	// Routes are the ranges behind it, for a subnet router.
+	Routes Routes `json:"routes,omitzero"`
 
 	Origin Origin `json:"origin"`
 	// Inferred lists the fields tailsuite filled in.
@@ -121,6 +127,7 @@ type document struct {
 	Name          string              `json:"name,omitempty"`
 	Devices       []Device            `json:"devices"`
 	Users         []User              `json:"users"`
+	LANs          []LAN               `json:"lans"`
 	Policy        *policy.Policy      `json:"policy"`
 	Unknown       []policy.UnknownKey `json:"unknownPolicyKeys"`
 }
@@ -128,12 +135,15 @@ type document struct {
 // MarshalJSON writes the model for the UI, golden tests and fuzzing:
 // schema-versioned, with every object's keys sorted.
 func (t *Tailnet) MarshalJSON() ([]byte, error) {
-	doc := document{SchemaVersion: SchemaVersion, Name: t.Name, Devices: t.Devices, Users: t.Users, Unknown: []policy.UnknownKey{}}
+	doc := document{SchemaVersion: SchemaVersion, Name: t.Name, Devices: t.Devices, Users: t.Users, LANs: t.LANs, Unknown: []policy.UnknownKey{}}
 	if doc.Devices == nil {
 		doc.Devices = []Device{}
 	}
 	if doc.Users == nil {
 		doc.Users = []User{}
+	}
+	if doc.LANs == nil {
+		doc.LANs = []LAN{}
 	}
 	if t.Policy != nil {
 		doc.Policy = &t.Policy.Policy

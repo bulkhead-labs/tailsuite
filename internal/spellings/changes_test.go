@@ -18,6 +18,7 @@ const (
 	host
 	address
 	addresses // a prefix
+	subnet    // a prefix outside the tailnet
 	wildcard
 	dangerAll
 	autogroup
@@ -165,6 +166,8 @@ func oddForms(k kind, v string) []string {
 		out = append(out, "100.064.0."+last, v+"/10", v+"/", v+"/33", v+":22", v+"-"+v, "::ffff:"+v, strings.ReplaceAll(v, ".", ","), "100.64.0", "100.64.*", "ip:"+v)
 	case addresses:
 		out = append(out, "100.64.0.0/010", "100.64.0.0-100.127.255.255", "100.64.0.5/10", "100.64.0.0/24", "100.64/10", "::ffff:100.64.0.0/106")
+	case subnet:
+		out = append(out, "192.0.2.0/024", "192.0.2.0-192.0.2.255", "192.0.2.5/24", "192.0.2/24", "192.0.2.*", "::ffff:192.0.2.0/120", v+"%eth0", v+":22", "*", "any")
 	case wildcard:
 		out = append(out, "**", "*:*", "any", "all", "everyone", "autogroup:*", "0.0.0.0/00")
 	case dangerAll:

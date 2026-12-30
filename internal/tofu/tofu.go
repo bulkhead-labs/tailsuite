@@ -31,8 +31,10 @@ const ProviderVersion = "0.29.2"
 // tailnet.auto.tfvars may set (0014).
 var Variables = []string{"devices"}
 
-// shipped holds every release's tailsuite.tf with its lock file: current/
-// is this build's, and a release adds shipped/<version>/ (#2).
+// shipped holds every release's tailsuite.tf with its lock file: current/ is
+// this build's, and shipped/<version>/ a release's. The build of a release adds
+// its own (#2), and a change to current/ adds the released copy it replaces, so
+// that a project made with that release still loads (0032).
 //
 //go:embed all:shipped
 var shipped embed.FS

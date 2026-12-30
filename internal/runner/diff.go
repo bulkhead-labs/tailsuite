@@ -186,10 +186,13 @@ func NewDiff(base, now DiffSide) (*Diff, error) {
 
 	d.Devices = DiffDevices{OnlyBase: devicesOnlyIn(base.Lab, now.Lab), OnlyNow: devicesOnlyIn(now.Lab, base.Lab)}
 	d.Ports = DiffPorts{OnlyBase: portsOnlyIn(base.Lab, now.Lab), OnlyNow: portsOnlyIn(now.Lab, base.Lab)}
-	d.Title = d.title()
+	if len(base.Lab.LANs)+len(now.Lab.LANs) > 0 {
+		d.Warnings = append(d.Warnings, lansNotCompared)
+	}
 	if hasSSHServer(base.Lab) || hasSSHServer(now.Lab) {
 		d.Warnings = append(d.Warnings, loginsNotCompared)
 	}
+	d.Title = d.title()
 	return d, nil
 }
 
@@ -265,20 +268,24 @@ func (d *Diff) title() string {
 	s := d.Summary
 	compared := s.Opens + s.Closes + s.Unchanged
 	both, one := compared+s.NotCompared, s.OnlyBase+s.OnlyNow
+	between := between(slices.Contains(d.Warnings, lansNotCompared))
 	if both+one == 0 {
+		if between != "" {
+			return "No path between devices to compare: that takes two devices, and one with a listen: entry or ssh: true in lab.yaml"
+		}
 		return "No path to compare: that takes two devices, and a listen: entry or ssh: true in lab.yaml"
 	}
 	rest := fmt.Sprintf("%d %s, %d unchanged", s.Closes, plural(s.Closes, "closes", "close"), s.Unchanged)
 	t := ""
 	switch {
 	case both == 0:
-		t = "No declared path is in both versions"
+		t = "No declared path" + between + " is in both versions"
 	case compared == 0 && both == 1:
-		t = "The only declared path" + inBoth(one) + " couldn't be compared"
+		t = "The only declared path" + between + inBoth(one) + " couldn't be compared"
 	case compared == 0:
-		t = noneOf(both) + " declared paths" + inBoth(one) + " could be compared"
+		t = noneOf(both) + " declared paths" + between + inBoth(one) + " could be compared"
 	case s.Opens == 0 && s.NotCompared > 0:
-		t = fmt.Sprintf("%d %s couldn't be compared. ", s.NotCompared, plural(s.NotCompared, "path", "paths"))
+		t = fmt.Sprintf("%d %s%s couldn't be compared. ", s.NotCompared, plural(s.NotCompared, "path", "paths"), between)
 		switch {
 		case compared == 1 && s.Closes == 1:
 			t += "The other one checked closes"
@@ -288,13 +295,13 @@ func (d *Diff) title() string {
 			t += fmt.Sprintf("Of the other %d checked, none opens, %s", compared, rest)
 		}
 	case s.Closes == 1 && compared == 1:
-		t = "The only path checked" + inBoth(one) + " closes"
+		t = "The only path checked" + between + inBoth(one) + " closes"
 	case s.Unchanged == 1 && compared == 1:
-		t = "The only path checked" + inBoth(one) + " is unchanged"
+		t = "The only path checked" + between + inBoth(one) + " is unchanged"
 	case s.Opens == 0:
-		t = noneOf(compared) + " paths checked" + inBoth(one) + " opens, " + rest
+		t = noneOf(compared) + " paths checked" + between + inBoth(one) + " opens, " + rest
 	default:
-		t = fmt.Sprintf("%d %s, %s", s.Opens, plural(s.Opens, "path opens", "paths newly open"), rest)
+		t = fmt.Sprintf("%d %s%s %s, %s", s.Opens, plural(s.Opens, "path", "paths"), between, plural(s.Opens, "opens", "newly open"), rest)
 		if s.NotCompared > 0 {
 			t += fmt.Sprintf(", %d couldn't be compared", s.NotCompared)
 		}

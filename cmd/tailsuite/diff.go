@@ -132,6 +132,9 @@ func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr i
 
 	_, _ = fmt.Fprintf(stderr, "Comparing this version with %s, each on a lab of its own.\n", b)
 	run := func(v diffVersion) (runner.DiffSide, error) {
+		for _, w := range v.loaded.Warnings {
+			warn(v.name + ": " + gitNames(b, w))
+		}
 		r, err := onVersion(ctx, v, stderr, on)
 		if err != nil {
 			return runner.DiffSide{}, fmt.Errorf("%s: %w", v.name, asGitNames(b, err))

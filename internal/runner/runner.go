@@ -167,12 +167,14 @@ type TestResult struct {
 type PairResult struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+	// Through is the router in front of To, when that's a machine behind one.
+	Through *suite.Through `json:"through,omitempty"`
 	// Probe is the first half's that something listens for. Each half has
 	// its own.
 	Probe  string `json:"probe"`
 	Result Result `json:"result"`
 	// Cause is why a pair isn't PASS or FAIL: engine, unclear-name, moved, unproved,
-	// needs-ssh or halves. moved says that the target's listeners changed, or
+	// needs-ssh, route-not-enabled or halves. moved says that the target's listeners changed, or
 	// that nobody could say whether they did (0061). The Reason stays the
 	// runner's own text.
 	Cause  string `json:"cause,omitempty"`
@@ -656,7 +658,7 @@ func (r *runner) moved(ctx context.Context) map[string]string {
 }
 
 func (r *runner) pair(ctx context.Context, pt suite.Planned, pp suite.PlannedPair) PairResult {
-	pr := PairResult{From: pp.From, To: pp.To, Probe: pp.Probe}
+	pr := PairResult{From: pp.From, To: pp.To, Through: pp.Through, Probe: pp.Probe}
 	if len(pp.Needs.Refused) > 0 {
 		pr.Result, pr.Reason, pr.Refusals, pr.Cause = Refused, strings.Join(pp.Needs.Refused, "; "), pp.Needs.Refusals, pp.Needs.Cause()
 		return pr
@@ -666,13 +668,19 @@ func (r *runner) pair(ctx context.Context, pt suite.Planned, pp suite.PlannedPai
 		pr.Result, pr.Reason, pr.Cause = Refused, expectsACheck, "needs-ssh"
 		return pr
 	case pt.SSH != "":
+		// Before the route: a machine behind a router has no SSH server for the
+		// login, whether its route is on or not.
 		h := r.login(ctx, pp, pt.SSH)
 		pr.Halves = []HalfResult{h}
 		pr.Result, pr.Reason, pr.Cause = judgeLogin(pt.Expect, pt.SSH, h)
 		return pr
+	case pp.NoRoute != "":
+		// Nobody gets there, so nothing would be shown of the policy.
+		pr.Result, pr.Reason, pr.Cause = Unknown, pp.NoRoute, suite.CauseRouteNotEnabled
+		return pr
 	}
 	for _, proto := range pt.Protocols {
-		pr.Halves = append(pr.Halves, r.half(ctx, pp, pt.Port, proto))
+		pr.Halves = append(pr.Halves, r.half(ctx, pt.Test, pp, proto))
 	}
 	pr.Result, pr.Reason, pr.Cause = judge(pt.Expect, pr.Halves)
 	// Whoever opened only a port will wonder: the policy doesn't say ping.
@@ -685,10 +693,10 @@ func (r *runner) pair(ctx context.Context, pt suite.Planned, pp suite.PlannedPai
 // half probes one protocol of a pair, and says what the traffic did.
 // Everything about it is that protocol's own: its listener, its probe, what
 // the target's filter admits, and its positive control.
-func (r *runner) half(ctx context.Context, pp suite.PlannedPair, port int, proto string) HalfResult {
-	h := HalfResult{Protocol: proto}
+func (r *runner) half(ctx context.Context, pt suite.Test, pp suite.PlannedPair, proto string) HalfResult {
+	h, port := HalfResult{Protocol: proto}, pt.Port
 	if slices.Contains(pp.NoListener, proto) {
-		h.Saw, h.Reason, h.Cause = sawUnknown, noListener(pp.To, port, proto), "no-listener"
+		h.Saw, h.Reason, h.Cause = sawUnknown, noListener(pt, pp, proto), "no-listener"
 		return h
 	}
 	if h.Probe = pp.ProbeFor(proto); h.Probe == "" {
@@ -728,7 +736,7 @@ func (r *runner) block(ctx context.Context, pp suite.PlannedPair, port int, h *H
 	dead := map[string]string{
 		"tcp":  " alive on that port, so a dead service",
 		"udp":  " alive on that UDP port, so a dead service",
-		"icmp": " answering a ping, so a device that answers none",
+		"icmp": " answering a ping, so a target that answers none",
 	}[h.Protocol]
 	if h.Probe == agent.ProtoSSH {
 		dead = "'s SSH server running, so a dead one"
@@ -736,13 +744,24 @@ func (r *runner) block(ctx context.Context, pp suite.PlannedPair, port int, h *H
 	h.Saw, h.Reason, h.Cause = sawUnknown, "blocked, but the positive control couldn't show "+pp.To+dead+" can't be ruled out", "control-dead"
 }
 
-// noListener says why one half of a policy test wasn't probed, and both
-// ways out: have the lab listen, or have the test say it's about the other
-// protocol only.
-func noListener(to string, port int, proto string) string {
+// noListener says why one half of a test wasn't probed, and the ways out: have
+// the lab listen, or have a test of two protocols say it's about the other one
+// only.
+func noListener(pt suite.Test, pp suite.PlannedPair, proto string) string {
+	field := "devices." + pp.To
+	if pp.Through != nil {
+		field = "lans." + pp.Through.LAN + ".hosts." + pp.To
+	}
+	out := fmt.Sprintf("nothing listens on %s %s %d in the lab; add `{ %s: %d }` to %s.listen", pp.To, strings.ToUpper(proto), pt.Port, proto, pt.Port, field)
+	if len(pt.Protocols) < 2 {
+		return out
+	}
 	other := map[string]string{"tcp": "udp", "udp": "tcp"}[proto]
-	return fmt.Sprintf("nothing listens on %s %s %d in the lab; add `{ %s: %d }` to devices.%s.listen, or give the policy's test `\"proto\": \"%s\"` if only %s matters",
-		to, strings.ToUpper(proto), port, proto, port, to, other, strings.ToUpper(other))
+	say := fmt.Sprintf("the policy's test `\"proto\": \"%s\"`", other)
+	if pt.Source != suite.SourcePolicy {
+		say = "the test `probe: " + other + "`"
+	}
+	return out + ", or give " + say + " if only " + strings.ToUpper(other) + " matters"
 }
 
 // probe sends one probe to a port, or a ping. It never tries a login: on an SSH
@@ -1142,7 +1161,7 @@ func combine(pairs []PairResult) (Result, string) {
 	for _, want := range []Result{Fail, Refused, Unknown} {
 		for _, p := range pairs {
 			if p.Result == want {
-				return want, p.From + " → " + p.To + ": " + p.Reason
+				return want, p.name() + ": " + p.Reason
 			}
 		}
 	}

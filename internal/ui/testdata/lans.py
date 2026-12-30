@@ -1,0 +1,115 @@
+# Machines behind subnet routers on the page (#232, decision 0066).
+# lans_page_test.go runs it in the pinned Playwright image, as:
+#   python3 lans.py <link> [screenshots folder]
+# /out/run.json is the run to show. Synthetic data only.
+import os
+import shutil
+import sys
+from urllib.parse import urlparse
+
+from playwright.sync_api import expect, sync_playwright
+
+shots = sys.argv[2] if len(sys.argv) > 2 else ""
+failures = []
+
+
+def check(cond, what):
+    if not cond:
+        failures.append(what)
+
+
+# Each group of unproven rows: its title, and words its text has to have.
+GROUPS = {
+    "headscale doesn't support subnet routes": "This lab runs on headscale. It doesn't support subnet routes, which this needs.",
+    "The route to scale isn't on": "depot-router advertises 10.30.0.0/16, and tofu/ doesn't turn it on, so nobody reaches scale through it.",
+    "The source is the router of that LAN": "office-router is the router of the LAN office",
+    "The lab sends nothing from printer": "printer is behind a subnet router, and the lab sends nothing from there.",
+    "nas is both a machine on a LAN and a host": "In the policy's own tests, nas is the policy's host, and nothing in the lab has that host's address. The machine that lab.yaml calls nas is another one.",
+}
+
+# What the page says when the target may be a machine: the cause, which of its
+# sentences, the row, and words that have to be there.
+WORDS = [
+    ("unresolved", "prove", {"identity": "no-device", "side": "to", "test": {"to": "x"}}, "Add a device for x to lab.yaml, or a host on one of its LANs, or fix the test's to."),
+    ("unresolved", "prove", {"identity": "no-device", "side": "from", "test": {"from": "x"}}, "Add a device for x to lab.yaml, or fix the test's from."),
+    ("unresolved", "prove", {"identity": "lan-conflict", "side": "to", "test": {"to": "x"}}, "Add a device with that host's address to lab.yaml, or a host on one of its LANs. If the policy means the machine, correct the machine's ip in lab.yaml."),
+    ("unresolved", "prove", {"identity": "lan-conflict", "side": "from", "test": {"from": "x"}}, "Add a device with that host's address to lab.yaml. The lab sends nothing from a LAN's machine."),
+    ("unresolved", "title", {"identity": "no-host", "side": "to", "test": {"to": "10.20.0.0/29"}}, "No machine on that LAN is at 10.20.0.0/29"),
+    ("unresolved", "text", {"identity": "no-host", "side": "to", "test": {"to": "10.20.0.0/29"}}, "none of its hosts is there"),
+    ("unresolved", "prove", {"identity": "no-host", "side": "to", "test": {"to": "10.20.0.0/29"}}, "Add a host there to its LAN in lab.yaml"),
+    ("unresolved", "text", {"identity": "unclear", "side": "to", "test": {"to": "x"}}, "x names nothing in the lab for sure"),
+    ("unresolved", "prove", {"identity": "unclear", "side": "to", "test": {"to": "x"}}, "such as by a name lab.yaml has"),
+    ("route-not-enabled", "text", {"to": "printer"}, "nobody reaches it through its router"),
+    ("no-listener", "prove", {"to": "printer"}, "Add the listener to the target in lab.yaml."),
+    ("no-listener", "prove", {"to": "printer", "port": 9100, "half": {"protocol": "udp"}, "pair": {"through": {"lan": "office"}}, "test": {"source": "tests", "protocols": ["tcp", "udp"]}},
+     "Add { udp: 9100 } to lans.office.hosts.printer.listen in lab.yaml, or give the test probe: tcp if only TCP matters."),
+    ("no-listener", "prove", {"to": "db", "port": 53, "half": {"protocol": "udp"}, "test": {"source": "policy", "protocols": ["tcp", "udp"]}},
+     "Add { udp: 53 } to devices.db.listen in lab.yaml, or give the policy's test \"proto\": \"tcp\" if only TCP matters."),
+    ("other-peer", "text", {}, "shown to be from the target"),
+    ("target-refused", "prove", {"half": {"protocol": "tcp"}}, "starts on the target"),
+    ("control-dead", "text", {"half": {"protocol": "icmp"}}, "a target that answers none"),
+]
+
+with sync_playwright() as p:
+    browser = p.chromium.launch()
+    page = browser.new_context(viewport={"width": 1280, "height": 900}).new_page()
+    origin, external, errors = urlparse(sys.argv[1]), [], []
+    page.on("request", lambda r: external.append(r.url) if urlparse(r.url).netloc != origin.netloc else None)
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(sys.argv[1])
+    expect(page.locator(".A-head h1")).to_have_text("Nothing has run yet.")
+
+    expect(page.locator(".ui")).to_contain_text("checks every path between devices at the end")
+
+    # Every machine is a box with its LAN's name, and the devices look as ever.
+    for name, lan in (("printer", "office"), ("nas", "office"), ("scale", "depot")):
+        box = page.locator('.node-lan[data-node="%s"]' % name)
+        expect(box).to_have_count(1)
+        check(box.locator(".node-s").text_content() == "LAN " + lan, "%s's box doesn't name its LAN" % name)
+        said = box.get_attribute("aria-label")
+        check(said == "%s, on the LAN %s behind %s-router: show its intents" % (name, lan, lan), "%s's label is %r" % (name, said))
+    check(page.locator(".node:not(.node-lan)").count() == 5, "the lab's five devices aren't five boxes")
+    # The rule to the LAN's range draws a line, and names something in the lab.
+    expect(page.locator('.line[data-from="laptop"][data-to="printer"][data-deny="false"]')).to_have_count(1)
+    expect(page.locator('.line[data-from="laptop"][data-to="nas"][data-policy="true"]')).to_have_count(1)
+    check("names no lab device" not in page.locator(".ui").inner_text(), "a rule for a LAN's range names nothing")
+
+    expect(page.locator(".A-map .A-hint")).to_have_text("Pick a line, a device or a machine to see its intents.")
+
+    for cause, part, row, words in WORDS:
+        said = page.evaluate("async ([cause, part, row]) => (await import('/words.mjs')).CAUSE[cause][part](row)", [cause, part, row])
+        check(words in said, "%s's %s doesn't say %r: %s" % (cause, part, words, said))
+
+    shutil.copy("/out/run.json", "/out/results.json.tmp")
+    os.replace("/out/results.json.tmp", "/out/results.json")
+    expect(page.locator(".state")).to_contain_text("results", timeout=10000)
+    for title, text in GROUPS.items():
+        group = page.locator(".A-group").filter(has_text=title)
+        expect(group).to_have_count(1)
+        check(text in group.text_content(), "%r doesn't say %r: %s" % (title, text, group.text_content()))
+    check(page.locator('.row-held[data-to="printer"], .row-failed[data-to="printer"]').count() == 0, "a path to printer has a verdict")
+    check(page.locator('.row-held[data-from="laptop"][data-to="server"]').count() == 1, "the path between devices didn't hold")
+    expect(page.locator(".A-tally + .A-unit")).to_contain_text("An intent is one device reaching one other, or a machine behind one, on one port")
+    # What's counted is said to be between devices, and the run says what isn't.
+    # A router, and a machine behind one, are in the lab whatever a test of them says.
+    check(page.locator(".ghosts").count() == 0, "a box of the map is said not to be in the lab")
+    expect(page.locator(".A-open")).to_contain_text("paths checked between devices")
+    expect(page.locator(".A-warnings")).to_contain_text("Machines behind routers aren't in the matrix or the baseline yet (#173)")
+
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        for width in (1280, 390):
+            page.set_viewport_size({"width": width, "height": 900})
+            wide = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
+            check(wide[0] <= wide[1], "scrolls sideways at %d px: %s" % (width, wide))
+            if shots:
+                page.screenshot(path="%s/lans-%d-%s.png" % (shots, width, scheme), full_page=True)
+    check(not external, "requests outside the UI: %s" % external)
+    check(not errors, "console errors: %s" % errors)
+    browser.close()
+
+if failures:
+    print("FAIL:", *failures, sep="\n  ")
+    sys.exit(1)
+print("ok")

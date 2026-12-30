@@ -22,7 +22,8 @@ func TestTheRunDirectoryValidates(t *testing.T) {
 	if err != nil {
 		t.Fatal("OpenTofu isn't on PATH: run this in nix develop")
 	}
-	r, err := PrepareRun(project(t, nil), "0123abcd", []byte(`{"grants": []}`), Lab{Tailnet: "lab.example", BaseURL: "https://api.example"})
+	values := "devices = {\n  server = { tags = [\"tag:prod\"] }\n  office-router = { tags = [\"tag:router\"], routes = [\"10.20.0.0/24\"] }\n  depot-router = { routes = [\"10.30.0.0/16\"] }\n}\n"
+	r, err := PrepareRun(project(t, map[string]string{ValuesFile: values}), "0123abcd", []byte(`{"grants": []}`), Lab{Tailnet: "lab.example", BaseURL: "https://api.example"})
 	if err != nil {
 		t.Fatal(err)
 	}

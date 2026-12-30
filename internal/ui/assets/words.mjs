@@ -18,7 +18,9 @@ export const CAPABILITY = {
   "grants-acls": "grants or ACLs", "users-groups": "users or groups",
   "autogroup-member": "autogroup:member or autogroup:self", "autogroup-tagged": "autogroup:tagged",
   "autogroup-shared": "autogroup:shared or synced groups", "role-autogroups": "a role autogroup such as autogroup:admin",
-  posture: "a device posture condition", "ip-sets": "an IP set", routing: "routing (via, exit nodes or subnet routes)",
+  posture: "a device posture condition", "ip-sets": "an IP set",
+  "subnet-routes": "subnet routes", "exit-nodes": "exit nodes or autogroup:internet", via: "via, which picks the router to go through",
+  "ipv6-routes": "IPv6 subnet routes", "overlapping-routes": "two routers with a route to the same machine",
   ssh: "SSH servers and logins", "ssh-localpart": "SSH logins tied to the user's name", "ssh-check": "SSH check mode",
   "ssh-recording": "SSH session recording", funnel: "Funnel", "node-attrs": "node attributes", "attr-config": "attrConfig",
   services: "services", "external-tailnets": "external tailnets", "app-grants": "app capabilities",
@@ -331,6 +333,9 @@ export const CAUSE = {
       if (kind === "not-a-group") return `${id} isn't a group in the policy`;
       if (kind === "unbuildable") return `No lab device can stand in for ${id}`;
       if (kind === "conflict") return `${id} is both a device and a host`;
+      if (kind === "lan-conflict") return `${id} is both a machine on a LAN and a host`;
+      if (kind === "lan-source") return `The lab sends nothing from ${id}`;
+      if (kind === "no-host") return `No machine on that LAN is at ${id}`;
       if (kind === "unclear") return `tailsuite can't tell who ${id} names`;
       return `${id} names nobody in this lab`;
     },
@@ -344,17 +349,29 @@ export const CAUSE = {
       if (kind === "not-a-group") return `The policy has no group named ${id}, so tailsuite can't tell who the test means.`;
       if (kind === "unbuildable") return `${id} isn't something the lab builds, such as an IP set or autogroup:internet.`;
       if (kind === "conflict") return `${id} names a lab device and a policy host whose address isn't the device's, so it's ambiguous.`;
-      if (kind === "unclear") return row.detail ? capFirst(stop(row.detail)) + "." : `${id} names no lab device for sure, and may name one.`;
+      if (kind === "lan-conflict") return `In the policy's own tests, ${id} is the policy's host, and nothing in the lab has that host's address. The machine that lab.yaml calls ${id} is another one.`;
+      if (kind === "lan-source") return `${id} is behind a subnet router, and the lab sends nothing from there.`;
+      if (kind === "no-host") return `${id} is on one of lab.yaml's LANs, and none of its hosts is there.`;
+      if (kind === "unclear") return row.detail ? capFirst(stop(row.detail)) + "." : `${id} names nothing in the lab for sure, and may name something.`;
       return `lab.yaml has no device ${id}, and the policy doesn't use it as a user, group, tag or host.`;
     },
     prove: (row) => {
       const id = sideSelector(row), kind = row.identity, side = row.side || "from";
-      if (kind === "no-device" || !kind) return `Add a device for ${id} to lab.yaml, or fix the test's ${side}.`;
+      // Only a to can be a machine behind a router.
+      const add = `Add a device for ${id} to lab.yaml, ${side === "to" ? "or a host on one of its LANs, " : ""}or fix the test's ${side}.`;
+      if (kind === "no-device" || !kind) return add;
       if (kind === "not-a-group") return `Add a group for ${id} to the policy, or fix the test's ${side}.`;
       if (kind === "unbuildable") return "Test a device, user, group or tag this lab has.";
       if (kind === "conflict") return "Make the host's address the device's, or rename one of them.";
-      if (kind === "unclear") return `Write the test's ${side} another way, such as a device's name, then run the tests again.`;
-      return `Add a device for ${id} to lab.yaml, or fix the test's ${side}.`;
+      if (kind === "lan-conflict") {
+        return side === "to"
+          ? `Add a device with that host's address to lab.yaml, or a host on one of its LANs. If the policy means the machine, correct the machine's ip in lab.yaml.`
+          : `Add a device with that host's address to lab.yaml. The lab sends nothing from a LAN's machine.`;
+      }
+      if (kind === "lan-source") return "Test what a device can reach. A LAN's machine can only be the test's to.";
+      if (kind === "no-host") return `Add a host there to its LAN in lab.yaml, or fix the test's ${side}.`;
+      if (kind === "unclear") return `Write the test's ${side} another way, such as by a name lab.yaml has, then run the tests again.`;
+      return add;
     },
   },
   "two-spellings": {
@@ -377,6 +394,19 @@ export const CAUSE = {
     text: () => "Its source and destination are the same device, whose traffic to itself never meets a filter.",
     prove: () => "Name two different devices, or an identity that resolves to another one.",
   },
+  // The two below are of a machine behind a subnet router (0066). The runner's
+  // reason names the route, the router and what to write. It starts with a
+  // device's name, which keeps its own case.
+  "own-lan": {
+    title: () => "The source is the router of that LAN",
+    text: (row) => (row.detail ? stop(row.detail) + "." : "A router reaches its own LAN without the tailnet, so no rule decides it."),
+    prove: () => "Test from another device.",
+  },
+  "route-not-enabled": {
+    title: (row) => `The route to ${row.to} isn't on`,
+    text: (row) => (row.detail ? stop(row.detail) + "." : `tofu/ doesn't turn on the route to ${row.to}, so nobody reaches it through its router, whatever the policy says.`),
+    prove: () => "Turn the route on in tofu/, then run the tests again.",
+  },
   // Either the whole test has no listener, or one protocol of a policy's
   // test does: then the row has a half.
   "no-listener": {
@@ -388,10 +418,12 @@ export const CAUSE = {
       return `${covers}lab.yaml declares no ${proto} listener on that port, so ${proto} wasn't probed: silence couldn't tell a deny from a dead service.`;
     },
     prove: (row) => {
-      if (!row.half) return "Add the listener to the target device in lab.yaml.";
+      if (!row.half) return "Add the listener to the target in lab.yaml.";
       const other = protocols(row.test).find((p) => p !== row.half.protocol);
-      return `Add { ${row.half.protocol}: ${row.port} } to devices.${row.to}.listen in lab.yaml`
-        + (other ? `, or give the policy's test "proto": "${other}" if only ${up(other)} matters.` : ".");
+      const by = row.pair && row.pair.through;
+      const say = row.test.source === "policy" ? `the policy's test "proto": "${other}"` : `the test probe: ${other}`;
+      return `Add { ${row.half.protocol}: ${row.port} } to ${by ? `lans.${by.lan}.hosts` : "devices"}.${row.to}.listen in lab.yaml`
+        + (other ? `, or give ${say} if only ${up(other)} matters.` : ".");
     },
   },
   tofu: {
@@ -525,7 +557,7 @@ export const CAUSE = {
   },
   "other-peer": {
     title: () => "Something else answered",
-    text: () => "An answer came back that couldn't be shown to be from the device that was probed, so the result can't be trusted.",
+    text: () => "An answer came back that couldn't be shown to be from the target, so the result can't be trusted.",
     prove: () => "Check the lab's addresses and listeners, then run the tests again.",
   },
   silent: {
@@ -536,7 +568,7 @@ export const CAUSE = {
   "target-refused": {
     title: (row) => (row.half.protocol === "udp" ? "Port unreachable came back" : "The target refused the connection"),
     text: (row) => `Nothing listened on that port, even though lab.yaml ${isSSH(row.half) ? "gives the device an SSH server" : `declares a ${row.half.protocol === "udp" ? "UDP " : ""}listener there`}, so a block can't be told from a dead service.`,
-    prove: (row) => (isSSH(row.half) ? FIX_SERVER : "Check the listener starts on that device, then run the tests again."),
+    prove: (row) => (isSSH(row.half) ? FIX_SERVER : "Check the listener starts on the target, then run the tests again."),
   },
   "filter-may-admit": {
     title: () => "The target's filter may admit the source",
@@ -552,7 +584,7 @@ export const CAUSE = {
   "control-dead": {
     title: () => "The target couldn't be shown alive",
     text: (row) => (row.half.protocol === "icmp"
-      ? "The ping was blocked, but the target didn't answer the positive control's ping either, so a device that answers none can't be ruled out."
+      ? "The ping was blocked, but the target didn't answer the positive control's ping either, so a target that answers none can't be ruled out."
       : isSSH(row.half)
         ? "The probe was blocked, but nothing showed the target's SSH server running, so a dead one can't be ruled out."
       : `The probe was blocked, but the positive control didn't show the target up on that ${row.half.protocol === "udp" ? "UDP " : ""}port, so a dead service can't be ruled out.`),

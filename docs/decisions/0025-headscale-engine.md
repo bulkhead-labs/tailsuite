@@ -146,6 +146,9 @@ references, in the file's own spelling (0014, 0022):
 | A port or protocol in no form Tailscale's docs give, such as `tcp:80,443` in a grant | The run is REFUSED, naming the place and the form to use: headscale takes some of these (**added by 0055**) | Refusal |
 | `tests`, `sshTests` | Removed: tailsuite runs them itself (0015) | Change, touching no test |
 | `ipsets`, and every rule that names an IP set | Removed | Change: the rule's tests REFUSED |
+| A rule that names a range by its first and last address, such as `10.20.0.10-10.20.0.20`, or a host for one | Removed: headscale rejects the whole policy (**added by 0066**) | Change: the rule's tests REFUSED |
+| A host that is such a range | Removed, used or not (**added by 0066**) | Rewrite |
+| The approvers of a route written as such a range | Removed (**added by 0066**) | Change, touching no test |
 | A rule naming `autogroup:shared` | Removed | Change |
 | `postures`; a rule's `srcPosture` | Removed: the condition, not the rule (0016). An empty `srcPosture` is removed, exactly | Change: the rule's tests REFUSED; or Rewrite |
 | Any other `ssh` rule headscale may not take, such as one from `*` or a host | Removed (**added by 0065**) | Change: only logins REFUSED |

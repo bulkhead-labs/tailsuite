@@ -65,7 +65,7 @@ func WriteMarkdown(w io.Writer, r *Run) error {
 	fmt.Fprintf(&head, "## tailsuite: %s\n\nTests: %d passed, %d failed, %d unknown, %d refused, %d skipped.\n", runTitle(r), s.Pass, s.Fail, s.Unknown, s.Refused, s.Skipped)
 	if r.Matrix != nil && r.Matrix.Summary != nil {
 		m := r.Matrix.Summary
-		fmt.Fprintf(&head, "Paths: %d open, %d closed, %d unknown, %d refused.\n", m.Open, m.Closed, m.Unknown, m.Refused)
+		fmt.Fprintf(&head, "Paths%s: %d open, %d closed, %d unknown, %d refused.\n", between(r.Matrix.lans), m.Open, m.Closed, m.Unknown, m.Refused)
 	}
 	if r.Baseline != nil && len(r.Baseline.Checks) > 0 {
 		b := r.Baseline.Summary
@@ -134,10 +134,20 @@ func WriteDiffMarkdown(w io.Writer, d *Diff) error {
 		head += "\nCompared with commit " + d.Base.Commit[:12] + ".\n"
 	}
 	foot := "Only the devices and the `listen:` ports in `lab.yaml` are checked. A change that opens any other port isn't seen here."
-	if slices.Contains(d.Warnings, loginsNotCompared) {
-		// The page has no other place for a warning, and its reader decides
-		// whether the change is let in.
-		foot = "Only the devices in `lab.yaml`, with their `listen:` ports and SSH servers, are checked. A change that opens any other port isn't seen here. " + loginsNotCompared
+	lans, logins := slices.Contains(d.Warnings, lansNotCompared), slices.Contains(d.Warnings, loginsNotCompared)
+	switch {
+	case logins:
+		foot = "Only the devices in `lab.yaml`, with their `listen:` ports and SSH servers, are checked. A change that opens any other port isn't seen here."
+	case lans:
+		foot = "Only the devices in `lab.yaml`, and the `listen:` ports on them, are checked. A change that opens any other port isn't seen here."
+	}
+	// The page has no other place for a warning, and its reader decides whether
+	// the change is let in.
+	if lans {
+		foot += " " + lansNotCompared
+	}
+	if logins {
+		foot += " " + loginsNotCompared
 	}
 	return writePage(w, head, text.String(), foot+"\n")
 }

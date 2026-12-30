@@ -203,6 +203,10 @@ policy's own tests. A capability with no row is refused.
 exit nodes, and `via` is M4. Recording isn't planned, and no milestone has the
 other node attributes, so neither has a target.
 
+**Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** `routing` is five
+capabilities now, each refused: `subnet-routes`, `exit-nodes`, `via`,
+`ipv6-routes` and `overlapping-routes`.
+
 ### API/OAuth
 
 - **Stdlib only** (`net/http`), no new module. The OAuth token source

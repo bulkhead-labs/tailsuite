@@ -141,14 +141,14 @@ function Headline({ c, canRun }) {
   return html`<div class="A-head">${top}${rest && html`<p>${rest}.</p>`}</div>`;
 }
 
-function Tally({ c, tests }) {
+function Tally({ c, tests, lans }) {
   const seg = (v, k, label) => k > 0 && html`<span class=${"seg seg-" + v} style=${{ flexGrow: k }}>
     <span class="seg-bar"></span><span class="seg-n">${k}</span> <span class="seg-l">${label}</span></span>`;
   return html`<div>
     <div class="A-tally" role="img" aria-label=${`${c.failed} failed, ${c.untested} not tested, ${c.held} held`}>
       ${seg("failed", c.failed, "failed")}${seg("untested", c.untested, "not tested")}${seg("held", c.held, "held")}
     </div>
-    <p class="A-unit">${n(c.total, "intent", "intents")} from ${n(tests, "test", "tests")}. An intent is one device reaching one other on one port, pinging it, or logging in to it as one account, so a test that covers two devices is two.</p>
+    <p class="A-unit">${n(c.total, "intent", "intents")} from ${n(tests, "test", "tests")}. An intent is one device reaching one other${lans ? ", or a machine behind one," : ""} on one port, pinging it, or logging in to it as one account, so a test that covers two ${lans ? "of them" : "devices"} is two.</p>
   </div>`;
 }
 
@@ -346,6 +346,7 @@ function App() {
     if (sel && bar.current) bar.current.scrollIntoView({ block: "nearest" });
   }, [sel]);
   const all = useMemo(() => (view ? buildRows(view, run) : []), [view, run]);
+  const lans = !!view && (view.machines || []).length > 0;
   const policy = useMemo(() => (view ? policyOnly(view, all) : []), [view, all]);
   const undrawn = useMemo(() => (view ? undrawnRules(view).filter((r) => matchesRule(sel, r)) : []), [view, sel]);
   const pickedRules = useMemo(() => (view && sel && sel.from && sel.to && !sel.rule && !sel.deny
@@ -439,7 +440,7 @@ function App() {
       <div class="A-top">
         ${open && open.leads && html`<${OpenPaths} h=${open} />`}
         <${Headline} c=${c} canRun=${canRun} />
-        ${!c.waiting && c.total > 0 && html`<${Tally} c=${c} tests=${c.tests} />`}
+        ${!c.waiting && c.total > 0 && html`<${Tally} c=${c} tests=${c.tests} lans=${lans} />`}
         ${open && !open.leads && html`<${OpenPaths} h=${open} />`}
         ${(canRun || (job && job.status !== "idle")) && html`<${RunBar}
           job=${job} canRun=${canRun} busy=${busy} offline=${offline}
@@ -453,7 +454,7 @@ function App() {
       <div class="A-cols">
         <aside class="A-rail">
           <section class="side A-map">
-            <h4>The lab</h4><span class="A-hint">Pick a line or a device to see its intents.</span>
+            <h4>The lab</h4><span class="A-hint">Pick a line${lans ? ", a device or a machine" : " or a device"} to see its intents.</span>
             <${LabMap} view=${view} rows=${all} policy=${policy} sel=${sel} hot=${hot} onPick=${setSel} />
           </section>
           <section class="side A-wide"><h4>Reading this page</h4><${Legend} /></section>

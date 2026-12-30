@@ -151,6 +151,9 @@ lab runs, so it's part of `go test ./...` on every pull request.
 **Each section of the policy has a file of parts**, so that pull requests for
 SSH (#59), routes (#171) and exit nodes (#172) each change their own.
 
+**Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** `autoApprovers.routes` is
+one of the parts now, and who approves a route is one of the readers.
+
 ## Evidence
 
 - **Tailscale's docs**, checked 2026-12-29: the [policy file][1] page (last

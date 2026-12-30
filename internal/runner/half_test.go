@@ -183,7 +183,7 @@ func TestAPingIsAnsweredByWhoHoldsTheAddress(t *testing.T) {
 	s = lab()
 	s.holds = map[string]string{"laptop": "100.64.0.99"}
 	h := onlyPair(t, execute(t, s.config(), policyTest("dns>laptop:0", suite.Deny, icmp))).Halves[0]
-	if h.Saw != sawUnknown || h.Cause != "control-dead" || h.Control.Alive {
+	if h.Saw != sawUnknown || h.Cause != "control-dead" || h.Control.Alive || !strings.HasSuffix(h.Reason, "so a target that answers none can't be ruled out") {
 		t.Errorf("a control answered by another node: %+v control %+v", h, h.Control)
 	}
 }

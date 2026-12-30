@@ -49,8 +49,11 @@ function columnName(c) {
 // the page then calls "that run".
 export function matrixOf(view, run, older) {
   const out = { kind: "none", text: "", cols: [], rows: [] };
+  // With a LAN, the machines behind routers have paths that aren't here (#173).
+  const lans = !!view && (view.machines || []).length > 0;
+  const every = lans ? "every path between devices" : "every path";
   if (!run) {
-    out.text = "Not checked yet. A run of all the tests checks every path at the end.";
+    out.text = `Not checked yet. A run of all the tests checks ${every} at the end.`;
     return out;
   }
   const m = run.matrix;
@@ -63,7 +66,7 @@ export function matrixOf(view, run, older) {
     out.kind = "skipped";
     const flag = m.skippedBy && m.skippedBy.flag;
     const next = flag === "test"
-      ? "Run the tests to check every path."
+      ? `Run the tests to check ${every}.`
       : "Run without that filter, or under another profile.";
     out.text = `Not checked in ${older ? "that" : "this"} run (${m.skipped}). A run of chosen tests leaves this out. ${next}`;
     return out;
@@ -71,7 +74,9 @@ export function matrixOf(view, run, older) {
   const cells = Array.isArray(m.cells) ? m.cells : [];
   if (cells.length === 0) {
     out.kind = "empty";
-    out.text = "No path to check: that takes two devices, and a listen: entry or ssh: true in lab.yaml.";
+    out.text = lans
+      ? "No path between devices to check: that takes two devices, and one with a listen: entry or ssh: true in lab.yaml."
+      : "No path to check: that takes two devices, and a listen: entry or ssh: true in lab.yaml.";
     return out;
   }
 

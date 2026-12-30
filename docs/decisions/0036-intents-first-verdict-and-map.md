@@ -116,6 +116,11 @@ The design rounds on #93, against the synthetic startup template:
   **Amended by [0065](0065-ssh-rules-change-only-logins.md):** or `incomplete`, for one
   that leaves out what it would take to try it.
 
+  **Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** or `own-lan`, for a
+  router tested against its own LAN. An identity's kind can be `lan-source`,
+  `no-host` or `lan-conflict`. A pair to a machine behind a router can be
+  `route-not-enabled`.
+
   **Amended by [0067](0067-ssh-logins.md):** or `no-ssh-server`, for a
   login on a device without one. A half has five more causes: `no-account`,
   `check-demanded`, `ssh-may-accept`, `ssh-unreadable` and `ssh-rules-differ`. SSH has

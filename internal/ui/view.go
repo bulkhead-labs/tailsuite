@@ -22,8 +22,10 @@ type View struct {
 	Project    string   `json:"project"`
 	PolicyFile string   `json:"policyFile,omitempty"`
 	Devices    []Device `json:"devices"`
-	Rules      []Rule   `json:"rules,omitempty"`
-	Paths      []Path   `json:"paths"`
+	// Machines are the hosts of lab.yaml's LANs, each behind a subnet router.
+	Machines []Machine `json:"machines,omitempty"`
+	Rules    []Rule    `json:"rules,omitempty"`
+	Paths    []Path    `json:"paths"`
 	// Reads are what each rule opens, device to device. The page takes every
 	// "this rule allows it" from here, and reads no port or protocol itself.
 	Reads []Read `json:"reads,omitempty"`
@@ -83,6 +85,15 @@ type Device struct {
 	User string   `json:"user,omitempty"`
 	Tags []string `json:"tags,omitempty"`
 	OS   string   `json:"os,omitempty"`
+}
+
+// Machine is one host of a LAN, which runs no Tailscale.
+type Machine struct {
+	Name string `json:"name"`
+	IP   string `json:"ip"`
+	LAN  string `json:"lan"`
+	// Router is the device between it and the tailnet.
+	Router string `json:"router"`
 }
 
 // Path is one source device reaching one destination, as the policy
@@ -154,6 +165,11 @@ func NewView(p *project.Project) View {
 	for _, d := range p.Tailnet.Devices {
 		v.Devices = append(v.Devices, Device{Name: d.Name, User: d.User, Tags: d.Tags, OS: d.OS})
 	}
+	for _, l := range p.Tailnet.LANs {
+		for _, m := range l.Machines {
+			v.Machines = append(v.Machines, Machine{Name: m.Name, IP: m.IP.String(), LAN: l.Name, Router: l.Router})
+		}
+	}
 	if p.Tailnet.Policy == nil {
 		return v
 	}
@@ -206,17 +222,25 @@ func NewView(p *project.Project) View {
 		return rule
 	}
 	// note says what an entry of a rule names, when that isn't simply some of
-	// the lab's devices.
+	// the lab's devices, or of the machines behind them.
 	note := func(rule *Rule, id string, side suite.Side) {
 		if id == "" && rule.Unread != "" {
 			return // a null, or nothing given, which the rule's Unread says
 		}
-		names := r.Naming(id, side)
+		devices, machines := r.Naming(id, side), []suite.Naming(nil)
+		if side == suite.AsDestination {
+			machines = r.NamingMachines(id)
+		}
 		id = visible(id)
 		list, why := &rule.Missing, id+" names no lab device"
-		if slices.Contains(names, suite.MayName) {
+		switch mayD, mayM := slices.Contains(devices, suite.MayName), slices.Contains(machines, suite.MayName); {
+		case mayD && mayM:
+			list, why = &rule.Unclear, "which lab devices "+id+" names, and which machines behind them"
+		case mayD:
 			list, why = &rule.Unclear, "which lab devices "+id+" names"
-		} else if slices.Contains(names, suite.Names) {
+		case mayM:
+			list, why = &rule.Unclear, "which machines behind a router "+id+" names"
+		case slices.Contains(devices, suite.Names), slices.Contains(machines, suite.Names):
 			return
 		}
 		if !slices.Contains(*list, why) {
@@ -267,7 +291,7 @@ func NewView(p *project.Project) View {
 		note(rule, dst, suite.AsDestination)
 		for _, src := range srcs {
 			note(rule, src, suite.AsSource)
-			for _, j := range r.Joins(src, dst) {
+			for _, j := range append(r.Joins(src, dst), r.JoinsMachines(src, dst)...) {
 				switch {
 				case rule.Unread != "":
 					open(rule, j.Pair, ports, UnsureUnread)

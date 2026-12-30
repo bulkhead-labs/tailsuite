@@ -15,11 +15,12 @@ import (
 // and the page, as the headline's are (0050). A rule is "grant 1", and a port
 // has a usual service: no sentence says one runs there.
 
-// adminTitle says what came of the paths to an admin port.
-func adminTitle(s PathSummary) string {
+// adminTitle says what came of the paths to an admin port. between narrows the
+// paths it counts: see the function of that name.
+func adminTitle(s PathSummary, between string) string {
 	n := s.Open + s.Closed + s.Unknown + s.Refused
 	if n == 0 {
-		return "No path to an admin port to check: that takes two devices in lab.yaml."
+		return "No path" + between + " to an admin port to check: that takes two devices in lab.yaml."
 	}
 	unproven := func() string {
 		var out []string
@@ -32,7 +33,7 @@ func adminTitle(s PathSummary) string {
 		return strings.Join(out, ", and ")
 	}
 	if s.Open > s.Expected {
-		out := fmt.Sprintf("The policy lets devices through on %d of the %d paths to an admin port. Your tests expect ", s.Open, n)
+		out := fmt.Sprintf("The policy lets devices through on %d of the %d paths%s to an admin port. Your tests expect ", s.Open, n, between)
 		if s.Expected == 0 {
 			out += "none of them."
 		} else {
@@ -49,13 +50,13 @@ func adminTitle(s PathSummary) string {
 	}
 	switch {
 	case s.Unknown+s.Refused == n:
-		return fmt.Sprintf("Can't tell whether an admin port is open: of the %d paths to one, %s.", n, unproven())
+		return fmt.Sprintf("Can't tell whether an admin port is open: of the %d paths%s to one, %s.", n, between, unproven())
 	case s.Unknown+s.Refused > 0:
-		return fmt.Sprintf("Can't tell whether every admin port is closed: of the %d paths to one, %s. %d %s closed.%s", n, unproven(), s.Closed, are(s.Closed), expected)
+		return fmt.Sprintf("Can't tell whether every admin port is closed: of the %d paths%s to one, %s. %d %s closed.%s", n, between, unproven(), s.Closed, are(s.Closed), expected)
 	case s.Expected > 0:
-		return fmt.Sprintf("No path to an admin port is open but what your tests expect. Of the %d, %d %s closed, and %d %s open and expected.", n, s.Closed, are(s.Closed), s.Expected, are(s.Expected))
+		return fmt.Sprintf("No path%s to an admin port is open but what your tests expect. Of the %d, %d %s closed, and %d %s open and expected.", between, n, s.Closed, are(s.Closed), s.Expected, are(s.Expected))
 	}
-	return fmt.Sprintf("All %d paths to an admin port are closed.", n)
+	return fmt.Sprintf("All %d paths%s to an admin port are closed.", n, between)
 }
 
 // wildcardSource is what the file was searched for, and all a sentence may say

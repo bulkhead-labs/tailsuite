@@ -26,6 +26,8 @@ type Lab struct {
 	Devices  map[string]LabDevice `yaml:"devices"`
 	Users    map[string]LabUser   `yaml:"users"`
 	Profiles map[string]Profile   `yaml:"profiles"`
+	// LANs are the networks behind the devices' routes, by name (0066).
+	LANs map[string]LabLAN `yaml:"lans"`
 	// Up is how `tailsuite up` starts by default; its flags override it.
 	Up Up `yaml:"up"`
 }
@@ -59,6 +61,8 @@ type LabDevice struct {
 	// SSH says the device runs Tailscale's SSH server, as `tailscale up --ssh`
 	// has it do.
 	SSH bool `yaml:"ssh"`
+	// Routes are the address ranges it advertises, as a subnet router.
+	Routes []string `yaml:"routes"`
 }
 
 // sshServer is the listener that Tailscale's SSH server is.
@@ -180,31 +184,15 @@ func (lab Lab) check() error {
 		if d.SSH && slices.Contains(noSSHServer, d.OS) {
 			bad("device %s: ssh: true, and Tailscale has no SSH server for %s", name, d.OS)
 		}
-		seen := map[Listen]bool{}
 		for _, l := range d.Listen {
-			switch {
-			case slices.Contains(listenProtos, l.Proto):
-			case l.Proto == "icmp":
-				bad("device %s: listen icmp: every device answers pings, so there's nothing to declare; a test pings with probe: icmp", name)
-				continue // it has no port to check
-			case slices.Contains(laterProtos, l.Proto):
-				bad("device %s: listen %s isn't supported yet (#145); want one of %s", name, l.Proto, strings.Join(listenProtos, ", "))
-			default:
-				bad("device %s: listen %s; want one of %s", name, l.Proto, strings.Join(listenProtos, ", "))
-			}
-			if l.Port < 1 || l.Port > 65535 {
-				bad("device %s: listen %s port %d out of range", name, l.Proto, l.Port)
-			}
-			at := Listen{Proto: l.Transport(), Port: l.Port}
-			if d.SSH && at == (Listen{Proto: sshServer.Transport(), Port: sshServer.Port}) {
+			if d.SSH && l.Port == sshServer.Port && l.Transport() == sshServer.Transport() {
 				bad("device %s: listen %s on port 22, where its SSH server already listens; take out that entry, or ssh: true", name, l.Proto)
 			}
-			if seen[at] {
-				bad("device %s: two listeners on port %d, both over %s", name, l.Port, strings.ToUpper(at.Proto))
-			}
-			seen[at] = true
 		}
+		checkListeners(bad, "device "+name, d.Listen)
+		checkRoutes(bad, name, d.Routes)
 	}
+	lab.checkLANs(bad)
 	for _, name := range sortedKeys(lab.Users) {
 		if !policy.LoginShaped(name) {
 			bad("user %q isn't a login, such as alice@example.com", name)
@@ -233,6 +221,32 @@ func (lab Lab) check() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// checkListeners checks what's declared to listen on a device, or on a machine
+// behind one.
+func checkListeners(bad func(string, ...any), on string, listen []Listen) {
+	seen := map[Listen]bool{}
+	for _, l := range listen {
+		switch {
+		case slices.Contains(listenProtos, l.Proto):
+		case l.Proto == "icmp":
+			bad("%s: listen icmp: every device answers pings, so there's nothing to declare; a test pings with probe: icmp", on)
+			continue // it has no port to check
+		case slices.Contains(laterProtos, l.Proto):
+			bad("%s: listen %s isn't supported yet (#145); want one of %s", on, l.Proto, strings.Join(listenProtos, ", "))
+		default:
+			bad("%s: listen %s; want one of %s", on, l.Proto, strings.Join(listenProtos, ", "))
+		}
+		if l.Port < 1 || l.Port > 65535 {
+			bad("%s: listen %s port %d out of range", on, l.Proto, l.Port)
+		}
+		at := Listen{Proto: l.Transport(), Port: l.Port}
+		if seen[at] {
+			bad("%s: two listeners on port %d, both over %s", on, l.Port, strings.ToUpper(at.Proto))
+		}
+		seen[at] = true
+	}
 }
 
 func readLabBytes(b []byte) (Lab, error) { return ReadLab(bytes.NewReader(b)) }

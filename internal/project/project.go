@@ -2,8 +2,8 @@
 // says, into the tailnet model and the lab's own config:
 //
 //	policy.hujson          the policy, the only copy
-//	tofu/tailnet.auto.tfvars  device tags, which OpenTofu applies
-//	lab.yaml               the devices as the lab rebuilds them, listeners, profiles
+//	tofu/tailnet.auto.tfvars  device tags and enabled routes, which OpenTofu applies
+//	lab.yaml               the devices as the lab rebuilds them, the LANs behind them, listeners, profiles
 //
 // A fact lives in the file for whatever makes it true in production, so
 // each fact has one home.
@@ -35,13 +35,17 @@ type Project struct {
 	Tailnet model.Tailnet
 	// Lab is lab.yaml, which the planner reads beside the model.
 	Lab Lab
+	// Warnings are what's right in each file and doesn't fit together: a route
+	// that only tofu/ has.
+	Warnings []string
 }
 
 // Load reads a project folder and checks it, as 0014 says a load does:
 //
 //   - every device named in tofu/ exists in lab.yaml;
 //   - every device has tags or a user;
-//   - names are unique.
+//   - names are unique;
+//   - each LAN has a router that leads to its machines (0066).
 //
 // Every problem found is reported, each naming its file and device. A
 // policy key the typed copy doesn't understand isn't a load error: it's
@@ -69,7 +73,8 @@ func Load(dir string) (*Project, error) {
 	tfRaw, err := os.ReadFile(filepath.Join(dir, TFVarsFile)) //nolint:gosec // G304: the user's own project
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		// No tags: every device needs a user, which the checks below say.
+		// No tags and no routes: every device needs a user, which the checks
+		// below say.
 	case err != nil:
 		return nil, fmt.Errorf("project: %w", err)
 	default:
@@ -81,7 +86,8 @@ func Load(dir string) (*Project, error) {
 	if err := check(lab, tfvars); err != nil {
 		return nil, fmt.Errorf("project: %w", err)
 	}
-	return &Project{Dir: dir, Lab: lab, Tailnet: build(pol, lab, tfvars)}, nil
+	t := build(pol, lab, tfvars)
+	return &Project{Dir: dir, Lab: lab, Tailnet: t, Warnings: onlyEnabled(t.Devices)}, nil
 }
 
 func check(lab Lab, tfvars TFVars) error {
@@ -100,6 +106,7 @@ func check(lab Lab, tfvars TFVars) error {
 			}
 			seen[tag] = true
 		}
+		errs = append(errs, checkEnabled(name, tfvars.Devices[name].Routes)...)
 	}
 	for _, name := range sortedKeys(lab.Devices) {
 		if lab.Devices[name].User == "" && len(tfvars.Devices[name].Tags) == 0 {
@@ -113,7 +120,7 @@ func check(lab Lab, tfvars TFVars) error {
 }
 
 func build(pol *policy.File, lab Lab, tfvars TFVars) model.Tailnet {
-	t := model.Tailnet{Policy: pol}
+	t := model.Tailnet{Policy: pol, LANs: buildLANs(lab)}
 	users := map[string]model.User{}
 	for login, u := range lab.Users {
 		r := slices.Clone(u.Roles)
@@ -140,6 +147,7 @@ func build(pol *policy.File, lab Lab, tfvars TFVars) model.Tailnet {
 			ClientVersion: d.Version,
 			IPv4:          d.IP,
 			SSH:           d.SSH,
+			Routes:        model.Routes{Advertised: ranges(d.Routes), Enabled: ranges(tfvars.Devices[name].Routes)},
 			Origin:        model.Declared,
 		})
 	}

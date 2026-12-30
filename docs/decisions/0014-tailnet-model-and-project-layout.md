@@ -49,6 +49,11 @@ Three findings shaped both (checked 2026-10-24):
     add a dialect, not reshape devices and users.
 - **What it holds:** the policy, devices, users, DNS, settings, and the
   tailnet's name.
+
+  **Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** and LANs behind subnet
+  routers, each with its range, its router and its machines. A LAN is what a
+  tailnet's route leads to, and it's never exported or deployed.
+
 - **What it leaves out:**
   - lab-only config (listeners, engines, profiles), which the planner
     reads beside the model;
@@ -437,6 +442,11 @@ three synthetic policies through a throwaway parser and headscale 0.29.5:
   approved, or the plan drifts. So such a route appears in `policy.hujson`
   as a rule and in `tofu/` as state. Once advertised routes land, a load
   check keeps the two in step (#44, M3).
+
+  **Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** in the lab, only a
+  route that `tofu/` lists is on, whoever approves it. Until #44, nothing says
+  when a project loads that an approver may turn on one it doesn't list.
+
 - **A team's own resources in `tofu/`, of any provider, make lab runs
   REFUSED.**
   - That holds until tailsuite's module covers them, as DNS and settings

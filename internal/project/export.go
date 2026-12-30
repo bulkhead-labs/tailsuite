@@ -16,11 +16,11 @@ const exportHeader = "# Written by tailsuite export from the tailnet model. The 
 
 // ExportTFVars returns the tailnet.auto.tfvars bytes `tailsuite export tofu`
 // writes for a model, and how many devices the model has and how many are
-// tagged. Only tagged devices are written, in name order and with their
-// tags sorted, as literal HCL in the same style SetDevices uses: untagged
-// devices have no variable of their own in M1, and their identity is their
-// user in lab.yaml (0014). Tags are checked here too, in case a model came
-// from somewhere other than project.Load.
+// tagged. Only devices with tags or enabled routes are written, in name order
+// and with both sorted, as literal HCL in the same style SetDevices uses: tofu/
+// sets nothing else of a device, and an untagged one's identity is its user in
+// lab.yaml (0014). Both are checked here too, in case a model came from
+// somewhere other than project.Load.
 func ExportTFVars(t model.Tailnet) ([]byte, int, int, error) {
 	devices := map[string]TFDevice{}
 	seenNames := map[string]bool{}
@@ -41,13 +41,17 @@ func ExportTFVars(t model.Tailnet) ([]byte, int, int, error) {
 			}
 			seenTags[tag] = true
 		}
-		if len(d.Tags) == 0 {
+		routes := routeStrings(d.Routes.Enabled)
+		errs = append(errs, checkEnabled(d.Name, routes)...)
+		if len(d.Tags) == 0 && len(routes) == 0 {
 			continue
 		}
 		tags := slices.Clone(d.Tags)
 		slices.Sort(tags)
-		devices[d.Name] = TFDevice{Tags: tags}
-		tagged++
+		devices[d.Name] = TFDevice{Tags: tags, Routes: routeStrings(ranges(routes))}
+		if len(tags) > 0 {
+			tagged++
+		}
 	}
 	if len(errs) > 0 {
 		return nil, 0, 0, errors.Join(errs...)

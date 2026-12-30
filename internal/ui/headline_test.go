@@ -189,7 +189,7 @@ func filledIn(t *testing.T, p *project.Project, o suite.Options, open func(path 
 			tr.Result = runner.Pass
 		}
 		for _, pp := range pt.Pairs {
-			pr := runner.PairResult{From: pp.From, To: pp.To, Probe: pp.Probe, Result: runner.Pass, Cause: "halves"}
+			pr := runner.PairResult{From: pp.From, To: pp.To, Through: pp.Through, Probe: pp.Probe, Result: runner.Pass, Cause: "halves"}
 			saw := "blocked"
 			if open(pathOf(pp.From, pp.To, pt.Port)) {
 				saw = "reached"

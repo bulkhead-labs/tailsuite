@@ -400,7 +400,7 @@ func (b *Baseline) judgePaths(c *BaselineCheck, p suite.BaselineCheck) {
 	default:
 		c.Result = Clean
 	}
-	c.Title = adminTitle(s)
+	c.Title = adminTitle(s, between(b.planned.LANs))
 }
 
 // firstIn is the cause and reason of the first path in a state.

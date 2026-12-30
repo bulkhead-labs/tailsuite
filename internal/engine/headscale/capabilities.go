@@ -14,7 +14,11 @@ var capabilities = engine.Capabilities{
 	{Capability: engine.RoleAutogroups, Support: engine.Lowered, Note: "as tag owners, to the lab's admin, which can't change who reaches what; elsewhere, to the users lab.yaml gives that role, when every user has their roles listed (decision 0025)"},
 	{Capability: engine.Posture, Support: engine.Refused, Note: "declined upstream (headscale#2458)"},
 	{Capability: engine.IPSets, Support: engine.Refused, Target: engine.Lowered, Milestone: "M4", Note: "to be expanded to addresses (#144)"},
-	{Capability: engine.Routing, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "subnet routes and exit nodes; via is M4 (#178)"},
+	{Capability: engine.SubnetRoutes, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "#171"},
+	{Capability: engine.ExitNodes, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "#172"},
+	{Capability: engine.Via, Support: engine.Refused, Target: engine.Native, Milestone: "M4", Note: "#178"},
+	{Capability: engine.IPv6Routes, Support: engine.Refused, Note: "the lab's probes are IPv4"},
+	{Capability: engine.OverlappingRoutes, Support: engine.Refused, Note: "which router carries the traffic can change, and with it whose filter decides (decision 0066)"},
 
 	{Capability: engine.SSH, Support: engine.Native, Note: "logins into the devices that have ssh: true in lab.yaml, let in or refused; a rule that headscale can't take refuses the logins it could be about (decisions 0065 and 0067)"},
 	{Capability: engine.SSHLocalpart, Support: engine.Refused, Note: "headscale 0.29.6 lets these rules in to the source's own devices too, and nobody has shown whether Tailscale does (decision 0067)"},

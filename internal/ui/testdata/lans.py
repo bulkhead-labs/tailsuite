@@ -20,11 +20,21 @@ def check(cond, what):
 
 # Each group of unproven rows: its title, and words its text has to have.
 GROUPS = {
-    "headscale doesn't support subnet routes": "This lab runs on headscale. It doesn't support subnet routes, which this needs.",
+    "headscale doesn't support two routers with a route to the same machine":
+        "This lab runs on headscale. It doesn't support two routers with a route to the same machine, which this needs.",
+    "office-router wasn't carrying traffic to its LAN": "nobody could have reached nas just then, whatever the policy says",
+    "office-router's filter couldn't be read": "but office-router's compiled filter couldn't be read",
     "The route to scale isn't on": "depot-router advertises 10.30.0.0/16, and tofu/ doesn't turn it on, so nobody reaches scale through it.",
     "The source is the router of that LAN": "office-router is the router of the LAN office",
     "The lab sends nothing from printer": "printer is behind a subnet router, and the lab sends nothing from there.",
     "nas is both a machine on a LAN and a host": "In the policy's own tests, nas is the policy's host, and nothing in the lab has that host's address. The machine that lab.yaml calls nas is another one.",
+}
+
+# What the page says of a path to a machine that's proven.
+ROWS = {
+    "The office can print": "laptop connected to printer on TCP 9100.",
+    "Guests can't print": "guest couldn't connect to printer on TCP 9100. printer was up (it answered laptop), so the block is real.",
+    "Nobody opens the printer's shell": "couldn't connect to printer on TCP 22. printer was up (it answered office-router from inside the LAN), so the block is real.",
 }
 
 # What the page says when the target may be a machine: the cause, which of its
@@ -53,6 +63,9 @@ WORDS = [
     ("other-peer", "text", {}, "shown to be from the target"),
     ("target-refused", "prove", {"half": {"protocol": "tcp"}}, "starts on the target"),
     ("control-dead", "text", {"half": {"protocol": "icmp"}}, "a target that answers none"),
+    ("filter-may-admit", "title", {"half": {"protocol": "tcp"}, "pair": {"through": {"router": "office-router", "lan": "office"}}}, "office-router's filter may admit the source"),
+    ("filter-may-admit", "text", {"half": {"protocol": "tcp"}, "pair": {"through": {"router": "office-router", "lan": "office"}}}, "but office-router's compiled filter has a rule"),
+    ("filter-may-admit", "title", {"half": {"protocol": "tcp"}, "pair": {}}, "The target's filter may admit the source"),
 ]
 
 with sync_playwright() as p:
@@ -93,7 +106,11 @@ with sync_playwright() as p:
         group = page.locator(".A-group").filter(has_text=title)
         expect(group).to_have_count(1)
         check(text in group.text_content(), "%r doesn't say %r: %s" % (title, text, group.text_content()))
-    check(page.locator('.row-held[data-to="printer"], .row-failed[data-to="printer"]').count() == 0, "a path to printer has a verdict")
+    for name, words in ROWS.items():
+        rows = page.locator('.row[data-test="%s"]' % name)
+        check(rows.count() == (4 if "Nobody" in name else 1), "%s has %d rows" % (name, rows.count()))
+        for said in rows.locator(".row-v").all_text_contents():
+            check(said.endswith(words), "%s says %r" % (name, said))
     check(page.locator('.row-held[data-from="laptop"][data-to="server"]').count() == 1, "the path between devices didn't hold")
     expect(page.locator(".A-tally + .A-unit")).to_contain_text("An intent is one device reaching one other, or a machine behind one, on one port")
     # What's counted is said to be between devices, and the run says what isn't.

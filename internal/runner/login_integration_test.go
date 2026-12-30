@@ -80,7 +80,7 @@ func behindTheServer(t *testing.T) *project.Project {
 		project.TFVarsFile: {`{ tags = ["tag:prod"] }`, `{ tags = ["tag:prod"], routes = ["10.20.0.0/24"] }`},
 	} {
 		path := filepath.Join(dir, file)
-		b, err := os.ReadFile(path) //nolint:gosec // G304: the test's own copy
+		b, err := os.ReadFile(path)
 		if err != nil || strings.Count(string(b), change[0]) != 1 {
 			t.Fatalf("%s has no %q to change (%v)", file, change[0], err)
 		}

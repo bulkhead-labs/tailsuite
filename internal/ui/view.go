@@ -184,7 +184,10 @@ func NewView(p *project.Project) View {
 		}{{"src", "users", &rule.Src}, {"dst", "ports", &rule.Dst}} {
 			_, given := f.FilePointer(ptr + "/" + side.field)
 			_, older := f.FilePointer(ptr + "/" + side.older)
-			if !given && !older && !f.IsNull(ptr) {
+			switch {
+			case given && older: // nobody says which counts, and both engines refuse it
+				rule.Unread = cmp.Or(rule.Unread, "its "+side.field+" and its "+side.older+", two spellings of the same list")
+			case !given && !older && !f.IsNull(ptr):
 				rule.Unread = cmp.Or(rule.Unread, "its "+side.field+", which is missing")
 				*side.said = []string{"(none given)"}
 			}

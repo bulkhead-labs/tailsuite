@@ -65,6 +65,8 @@ func TestWildcardRules(t *testing.T) {
 		{"an ACL with no action", `{"acls": [{"src": ["*"], "dst": ["*:22"]}]}`, []WildcardRule{{Rule: "/acls/0", Opens: []Opening{port("*", "", 22)}, Cause: CauseForm}}, ""},
 		{"an ACL's empty proto", `{"acls": [{"action": "accept", "proto": "", "src": ["*"], "dst": ["*:22"]}]}`, []WildcardRule{{Rule: "/acls/0", Cause: CausePorts}}, ""},
 		{"* beside a name nobody knows", `{"grants": [{"src": ["any", "*"], "dst": ["*"], "ip": ["22"]}]}`, one("/grants/0", port("*", "", 22)), ""},
+		{"src and users, and only one of them is *", `{"acls": [{"action": "accept", "src": ["tag:a"], "users": ["*"], "dst": ["*:22"]}]}`, []WildcardRule{{Rule: "/acls/0", Opens: []Opening{port("*", "", 22)}, Cause: CauseForm}}, ""},
+		{"dst and ports", `{"acls": [{"action": "accept", "src": ["*"], "dst": ["*:22"], "ports": ["tag:a:22"]}]}`, []WildcardRule{{Rule: "/acls/0", Opens: []Opening{port("*", "", 22), port("tag:a", "", 22)}, Cause: CauseForm}}, ""},
 		{"a host that's *", `{"hosts": {"lap": "*"}, "grants": [{"src": ["lap"], "dst": ["*"], "ip": ["22"]}]}`, []WildcardRule{{Rule: "/grants/0", Opens: []Opening{port("*", "", 22)}, Cause: CauseForm}}, ""},
 		{"a group with a null in it", `{"groups": {"group:eng": [null]}, "grants": [{"src": ["group:eng"], "dst": ["*"], "ip": ["22"]}]}`, []WildcardRule{{Rule: "/grants/0", Opens: []Opening{port("*", "", 22)}, Cause: CauseForm}}, ""},
 		{"a host with an address, and a group of people", `{"hosts": {"lap": "0.0.0.0/0"}, "groups": {"group:eng": ["alice@example.com"]}, "grants": [{"src": ["lap", "group:eng"], "dst": ["*"], "ip": ["22"]}]}`, nil, ""},

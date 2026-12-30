@@ -129,7 +129,7 @@ func (f *File) AllowAll() AllowAll {
 		switch {
 		case f.RuleHasNull(at):
 			all, readable, cause = true, true, CauseNull
-		case a.Action != accept || from != isEveryone || !sure:
+		case a.Action != accept || a.inBothSpellings() || from != isEveryone || !sure:
 			cause = CauseForm
 		}
 		if settled(at, all, readable, cause) {

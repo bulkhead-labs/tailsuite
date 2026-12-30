@@ -153,6 +153,13 @@ func either(list, older []string) []string {
 	return append(append([]string{}, list...), older...)
 }
 
+// inBothSpellings says whether an ACL gives its sources as src and users, or
+// its destinations as dst and ports. The docs don't say which counts then, and
+// both engines refuse it.
+func (r ACL) inBothSpellings() bool {
+	return r.Src != nil && r.Users != nil || r.Dst != nil && r.Ports != nil
+}
+
 // hostsOf are an ACL's destinations without their ports.
 func hostsOf(dst []string) []string {
 	if dst == nil {

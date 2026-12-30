@@ -102,7 +102,7 @@ func (f *File) WildcardRules() (rules []WildcardRule, cause string) {
 				}
 			}
 		}
-		add("/acls/"+strconv.Itoa(i), f.everySource(either(a.Src, a.Users)), a.Action == accept && dst != nil, r)
+		add("/acls/"+strconv.Itoa(i), f.everySource(either(a.Src, a.Users)), a.Action == accept && dst != nil && !a.inBothSpellings(), r)
 	}
 	return rules, ""
 }

@@ -319,6 +319,14 @@ func ruleCases() []ruleCase {
 			Says:   []string{"From (none given) to tag:prod:80: tailsuite can't read its src, which is missing, so it can't say what this allows."},
 		},
 		{
+			// Both engines refuse it, and nobody says which list counts.
+			Name:   "acl with src and users",
+			Policy: acls(`{"action": "accept", "src": ["tag:db"], "users": ["alice@example.com"], "dst": ["tag:prod:80"]}`),
+			Reads:  []string{"db>server acl 1 any 0-65535 unread", "laptop>server acl 1 any 0-65535 unread"},
+			Allows: anyPath("server", "acl 1?"),
+			Says:   []string{"From tag:db and alice@example.com to tag:prod:80: tailsuite can't read its src and its users, two spellings of the same list, so it can't say what this allows."},
+		},
+		{
 			Name:   "grant from nobody",
 			Policy: grants(`{"src": [], "dst": ["tag:prod"], "ip": ["80"]}`),
 			Says:   []string{"From nobody to tag:prod on port 80 (TCP and UDP): its list of sources is empty, so this allows nothing."},

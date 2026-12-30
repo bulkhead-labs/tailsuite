@@ -101,6 +101,8 @@ func TestAllowAll(t *testing.T) {
 		{"* on one port, and every port of an autogroup nobody knows", acl(`"dst": ["*:22", "autogroup:new-thing:*"]`), unclear("/acls/0", CauseForm)},
 		{"* on some ports, and an odd name on the rest", acl(`"dst": ["*:1-1000", "web:1001-65535"]`), unclear("/acls/0", CauseForm)},
 		{"* on one port, and a port of an odd name nobody can read", acl(`"dst": ["*:22", "web:http"]`), unclear("/acls/0", CausePorts)},
+		{"src and users, and only one of them is *", `{"acls": [{"action": "accept", "src": ["tag:db"], "users": ["*"], "dst": ["*:*"]}]}`, unclear("/acls/0", CauseForm)},
+		{"dst and ports, and only one of them is *", `{"acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"], "ports": ["tag:db:*"]}]}`, unclear("/acls/0", CauseForm)},
 		// What a name stands for is read too.
 		{"a host that's *", `{"hosts": {"lap": "*"}, "grants": [{"src": ["lap"], "dst": ["*"], "ip": ["*"]}]}`, unclear("/grants/0", CauseForm)},
 		{"a host that's null, as a destination", `{"hosts": {"lap": null}, "acls": [{"action": "accept", "src": ["*"], "dst": ["lap:*"]}]}`, unclear("/acls/0", CauseForm)},
@@ -118,6 +120,7 @@ func TestAllowAll(t *testing.T) {
 		{"a group of people", `{"groups": {"group:eng": ["alice@example.com"]}, "grants": [{"src": ["group:eng"], "dst": ["*"], "ip": ["*"]}]}`, notFound},
 		{"an IP set of addresses", `{"ipsets": {"ipset:x": ["add 192.0.2.0/24"]}, "grants": [{"src": ["ipset:x"], "dst": ["*"], "ip": ["*"]}]}`, notFound},
 		{"* and a name nobody can read, on one port each", acl(`"dst": ["*:22", "web:80"]`), notFound},
+		{"src and users, and neither is *", `{"acls": [{"action": "accept", "src": ["tag:db"], "users": ["tag:web"], "dst": ["*:*"]}]}`, notFound},
 		{"an ACL that drops, from one tag", `{"acls": [{"action": "drop", "src": ["tag:a"], "dst": ["*:*"]}]}`, notFound},
 		{"an empty source, which is nobody", `{"grants": [{"src": [], "dst": ["*"], "ip": ["*"]}]}`, notFound},
 		{"an ACL with an empty source in the older spelling", `{"acls": [{"action": "accept", "users": [], "ports": ["*:*"]}]}`, notFound},

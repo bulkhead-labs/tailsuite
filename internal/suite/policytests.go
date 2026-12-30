@@ -65,10 +65,10 @@ func PolicyTests(f *policy.File) []Test {
 		when := postureWhen(pt.SrcPostureAttrs)
 		from, allowed := twice(i, "source", "src", "user"), twice(i, "allowed destinations", "accept", "allow")
 		add := func(field string, entries []string, expect, unread string) {
-			if f.IsNull(at+"/"+field) || f.IsNull(at) {
-				// Nobody says what a null asserts, for the list or the whole test,
-				// so it's UNKNOWN, as a null in the list is, and never no test.
-				entries = []string{""}
+			null := ""
+			if f.IsNull(at + "/" + field) {
+				// Nobody says what a null asserts, so it's UNKNOWN, and never no test.
+				entries, null = []string{""}, "its "+field+" is null, so nobody can say which destinations it's about"
 			}
 			for j, e := range entries {
 				if slices.Index(entries, e) < j {
@@ -90,21 +90,22 @@ func PolicyTests(f *policy.File) []Test {
 					Where:     ptr(base),
 					Comment:   comment(base, at),
 					Protocols: protos,
-					Unread:    unreadAs(CauseTwoSpellings, cmp.Or(from, unread)),
+					Unread:    cmp.Or(unreadAs(CauseTwoSpellings, cmp.Or(from, unread)), unreadAs(CauseIncomplete, null)),
 				})
 			}
 		}
 		add("accept", pt.Accept, Allow, allowed)
-		if f.IsNull(at) {
-			continue // one stands for it
-		}
 		add("allow", pt.Allow, Allow, allowed)
 		add("deny", pt.Deny, Deny, "")
 		if len(out) == before {
+			why := "it has no accept or deny, or only empty ones, so it asserts nothing"
+			if f.IsNull(at) {
+				why = "it's null, so it asserts nothing"
+			}
 			put("", Test{
 				Name: fmt.Sprintf("policy tests[%d]: %s → %s", i, cmp.Or(src, nobody), nobody), From: src, Expect: Allow, When: when,
 				Source: SourcePolicy, Where: ptr(at), Comment: comment(at, at), Protocols: protos,
-				Unread: unreadAs(CauseIncomplete, "it has no accept or deny, or only empty ones, so it asserts nothing"),
+				Unread: unreadAs(CauseIncomplete, why),
 			})
 		}
 	}

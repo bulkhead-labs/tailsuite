@@ -116,7 +116,7 @@ func TestPolicyTestsWithANull(t *testing.T) {
 		"policy tests[0]: alice@example.com → nobody named, in its accept",
 		"policy tests[0]: alice@example.com → nobody named, in its deny",
 		"policy tests[1]: alice@example.com → nobody named",
-		"policy tests[2]: nobody named → nobody named, in its accept",
+		"policy tests[2]: nobody named → nobody named",
 	}; !slices.Equal(names, want) {
 		t.Fatalf("%q, want %q", names, want)
 	}
@@ -125,15 +125,14 @@ func TestPolicyTestsWithANull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, pt := range planned {
-		if pt.Unknown == "" || len(pt.Pairs) > 0 {
-			t.Errorf("%s: %+v", pt.Name, pt)
+	for i, pt := range planned {
+		why := []string{"its accept is null", "its deny is null", "it has no accept or deny", "it's null"}[i]
+		if !strings.Contains(pt.Unknown, why) || pt.Cause != CauseIncomplete || len(pt.Pairs) > 0 {
+			t.Errorf("%s: %+v, want %q", pt.Name, pt, why)
 		}
 	}
 }
 
-// A policy test with a field in both its spellings is UNKNOWN, as an ACL with
-// both is: nobody says which one counts (0063). The rest of it still runs.
 // Nothing in the policy's tests and sshTests vanishes, becomes another test or
 // stops the suite for being null, empty or given twice (0065).
 func TestSSHTestsNullsAndTwins(t *testing.T) {
@@ -167,14 +166,16 @@ func TestSSHTestsNullsAndTwins(t *testing.T) {
 		`"sshTests": [{` + plain + `"accept": null, "deny": ["root"]}]`:       {ssh + "nobody named, in its accept" + incomplete, ssh + "root" + runs},
 		`"sshTests": [{` + plain + `"accept": [null], "deny": [null, null]}]`: {ssh + "nobody named, in its accept" + incomplete, ssh + "nobody named, in its deny" + incomplete},
 		// Twins, which took one name twice.
-		`"sshTests": [{` + plain + `"deny": ["root", "root"]}]`:                                                                       {ssh + "root" + runs},
-		`"sshTests": [{` + plain + `"accept": ["root", "ops"], "deny": ["root"]}]`:                                                    {ssh + "root, in its accept" + runs, ssh + "ops" + runs, ssh + "root, in its deny" + runs},
-		`"sshTests": [{"src": "alice@example.com", "dst": ["tag:prod", "tag:prod"], "deny": ["root"]}]`:                               {ssh + "root" + runs},
-		`"sshTests": [{` + plain + `"accept": ["root", "root, in its accept"], "deny": ["root"]}]`:                                    {ssh + "root, in its accept" + runs, ssh + "root, in its accept (2)" + runs, ssh + "root, in its deny" + runs},
-		`"tests": [{"src": "alice@example.com", "accept": ["tag:prod:80", "tag:prod:80"]}]`:                                           {"policy tests[0]: alice@example.com → tag:prod:80" + runs},
-		`"tests": [{"src": "alice@example.com", "accept": ["tag:prod:80"], "deny": ["tag:prod:80", "tag:prod:9000"]}]`:                {"policy tests[0]: alice@example.com → tag:prod:80, in its accept" + runs, "policy tests[0]: alice@example.com → tag:prod:80, in its deny" + runs, "policy tests[0]: alice@example.com → tag:prod:9000" + runs},
-		`"tests": [{"src": "alice@example.com", "accept": [null, null]}]`:                                                             {"policy tests[0]: alice@example.com → nobody named, in its accept" + unresolved},
-		`"tests": [{}, {"src": "alice@example.com"}]`:                                                                                 {"policy tests[0]: nobody named → nobody named" + incomplete, "policy tests[1]: alice@example.com → nobody named" + incomplete},
+		`"sshTests": [{` + plain + `"deny": ["root", "root"]}]`:                                                        {ssh + "root" + runs},
+		`"sshTests": [{` + plain + `"accept": ["root", "ops"], "deny": ["root"]}]`:                                     {ssh + "root, in its accept" + runs, ssh + "ops" + runs, ssh + "root, in its deny" + runs},
+		`"sshTests": [{"src": "alice@example.com", "dst": ["tag:prod", "tag:prod"], "deny": ["root"]}]`:                {ssh + "root" + runs},
+		`"sshTests": [{` + plain + `"accept": ["root", "root, in its accept"], "deny": ["root"]}]`:                     {ssh + "root, in its accept" + runs, ssh + "root, in its accept (2)" + runs, ssh + "root, in its deny" + runs},
+		`"tests": [{"src": "alice@example.com", "accept": ["tag:prod:80", "tag:prod:80"]}]`:                            {"policy tests[0]: alice@example.com → tag:prod:80" + runs},
+		`"tests": [{"src": "alice@example.com", "accept": ["tag:prod:80"], "deny": ["tag:prod:80", "tag:prod:9000"]}]`: {"policy tests[0]: alice@example.com → tag:prod:80, in its accept" + runs, "policy tests[0]: alice@example.com → tag:prod:80, in its deny" + runs, "policy tests[0]: alice@example.com → tag:prod:9000" + runs},
+		`"tests": [{"src": "alice@example.com", "accept": [null, null]}]`:                                              {"policy tests[0]: alice@example.com → nobody named, in its accept" + unresolved},
+		`"tests": [{}, {"src": "alice@example.com"}]`:                                                                  {"policy tests[0]: nobody named → nobody named" + incomplete, "policy tests[1]: alice@example.com → nobody named" + incomplete},
+		`"tests": [null]`: {"policy tests[0]: nobody named → nobody named" + incomplete},
+		`"tests": [{"src": "alice@example.com", "accept": null, "deny": ["tag:prod:80"]}]`:                                            {"policy tests[0]: alice@example.com → nobody named, in its accept" + incomplete, "policy tests[0]: alice@example.com → tag:prod:80" + runs},
 		`"tests": [{"src": "alice@example.com", "deny": []}]`:                                                                         {"policy tests[0]: alice@example.com → nobody named" + incomplete},
 		`"tests": [{"src": "alice@example.com", "accept": ["tag:prod:80"]}, {"src": "alice@example.com", "accept": ["tag:prod:80"]}]`: {"policy tests[0]: alice@example.com → tag:prod:80" + runs, "policy tests[1]: alice@example.com → tag:prod:80" + runs},
 	} {
@@ -207,6 +208,8 @@ func TestSSHTestsNullsAndTwins(t *testing.T) {
 	}
 }
 
+// A policy test with a field in both its spellings is UNKNOWN, as an ACL with
+// both is: nobody says which one counts (0063). The rest of it still runs.
 func TestPolicyTestsWithBothSpellings(t *testing.T) {
 	p, low := startup(t)
 	const from, allowed = "its source as both src and user", "its allowed destinations as both accept and allow"

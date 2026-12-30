@@ -66,14 +66,17 @@ const (
 	ControlName   = "tailsuite-headscale"
 )
 
-// notRoutable are the addresses that no route of a tailnet can lead to, or that
-// tailsuite needs, each as the end of a sentence about them.
+// notRoutable are the addresses that the lab can't build a route to, each as the
+// end of a sentence about them. It's about the lab alone: production may have a
+// route to some of them. A 4via6 range is among the devices' own IPv6 addresses,
+// so it comes first.
 var notRoutable = []struct {
 	addrs netip.Prefix
 	are   string
 }{
-	{netip.MustParsePrefix("100.64.0.0/10"), "the addresses Tailscale gives devices, so no route can lead there"},
-	{netip.MustParsePrefix("fd7a:115c:a1e0::/48"), "the addresses Tailscale gives devices, so no route can lead there"},
+	{via6, "Tailscale's 4via6 addresses, each of which stands for an IPv4 one behind a router"},
+	{netip.MustParsePrefix("100.64.0.0/10"), "the addresses Tailscale gives devices, and the lab's own devices have theirs there"},
+	{netip.MustParsePrefix("fd7a:115c:a1e0::/48"), "the addresses Tailscale gives devices, and the lab's own devices have theirs there"},
 	{netip.MustParsePrefix("127.0.0.0/8"), "loopback addresses, which never leave a computer"},
 	{netip.MustParsePrefix("::1/128"), "loopback addresses, which never leave a computer"},
 	{netip.MustParsePrefix("169.254.0.0/16"), "link-local addresses, which no router forwards"},
@@ -83,21 +86,30 @@ var notRoutable = []struct {
 	{netip.MustParsePrefix(MarkerAddress + "/32"), "the address tailsuite uses to see that a policy has arrived"},
 }
 
+// via6 is what every 4via6 route is in
+// (https://tailscale.com/docs/features/subnet-routers/4via6-subnets, read
+// 2026-12-30).
+var via6 = netip.MustParsePrefix("fd7a:115c:a1e0:b1a::/64")
+
 // readRange reads an address range as Tailscale wants a route: written from its
-// first address. problem is the rest of a sentence about it.
+// first address. problem is the rest of a sentence about it, and p is then the
+// range that was probably meant, or the zero value.
 func readRange(s string) (p netip.Prefix, problem string) {
 	p, err := netip.ParsePrefix(s)
 	switch {
 	case err != nil || p.Addr().Is4In6():
-		return netip.Prefix{}, fmt.Sprintf("%q isn't an address range, such as 10.20.0.0/24", s)
+		return netip.Prefix{}, fmt.Sprintf("%q isn't written as a route is, such as 10.20.0.0/24", s)
 	case p != p.Masked():
-		return netip.Prefix{}, fmt.Sprintf("%s isn't the first address of its range; write %s", s, p.Masked())
+		return p.Masked(), fmt.Sprintf("%s isn't the first address of its range; write %s", s, p.Masked())
 	}
 	return p, ""
 }
 
 // noRouteThere says why the lab can't have a range behind a router, or "".
 func noRouteThere(p netip.Prefix) string {
+	if !p.IsValid() {
+		return ""
+	}
 	for _, n := range notRoutable {
 		switch {
 		case !p.Overlaps(n.addrs):
@@ -114,17 +126,19 @@ func noRouteThere(p netip.Prefix) string {
 func checkRoutes(bad func(string, ...any), device string, routes []string) {
 	seen := map[netip.Prefix]bool{}
 	for _, r := range routes {
+		// What the lab can't build comes before how it's written, so that no
+		// fix leads to another problem.
 		p, problem := readRange(r)
 		switch {
+		case p.IsValid() && p.Bits() == 0:
+			bad("device %s: route %s makes it an exit node, which the lab doesn't build yet (#172); leave it out of lab.yaml", device, p)
+		case noRouteThere(p) != "":
+			bad("device %s: route %s. The lab can't build a route there; leave it out of lab.yaml", device, noRouteThere(p))
 		case problem != "":
 			bad("device %s: route %s", device, problem)
 			continue
-		case p.Bits() == 0:
-			bad("device %s: route %s makes it an exit node, which the lab doesn't build yet (#172)", device, p)
-		case noRouteThere(p) != "":
-			bad("device %s: route %s", device, noRouteThere(p))
 		case seen[p]:
-			bad("device %s: route %s twice", device, p)
+			bad("device %s: route %s twice; keep one", device, p)
 		}
 		seen[p] = true
 	}
@@ -148,15 +162,15 @@ func (lab Lab) checkLANs(bad func(string, ...any)) {
 		if lan.Range == "" {
 			problem = "it has no range:, such as 10.20.0.0/24"
 		}
-		if problem == "" {
-			problem = noRouteThere(r)
+		if there := noRouteThere(r); there != "" {
+			problem = there + ". The lab can't build a LAN there; leave it out of lab.yaml"
 		}
 		if problem != "" {
 			bad("%s: %s", on, problem)
 		} else {
 			ranges[name] = r
 			if n := room(r); float64(len(lan.Hosts)+2) > n {
-				bad("%s: %s has %.0f addresses, and the lab needs one for each host and 2 for itself", on, r, n)
+				bad("%s: %s has room for %.0f machines, and the lab needs one for each host and 2 for itself", on, r, n)
 			}
 		}
 		router, isDevice := lab.Devices[lan.Router]
@@ -262,6 +276,7 @@ func checkEnabled(device string, routes []string) []error {
 		}
 		if problem != "" {
 			errs = append(errs, fmt.Errorf("%s: device %s: route %s", TFVarsFile, device, problem))
+			continue
 		}
 		seen[p] = true
 	}
@@ -269,7 +284,8 @@ func checkEnabled(device string, routes []string) []error {
 }
 
 // onlyEnabled are the routes tofu/ turns on that the lab's device doesn't
-// advertise, as warnings: the lab has no such route.
+// advertise, as warnings: the lab has no such route. None says to take one out of
+// tofu/, since that turns it off in production.
 func onlyEnabled(devices []model.Device) []string {
 	var out []string
 	for _, d := range devices {
@@ -278,8 +294,10 @@ func onlyEnabled(devices []model.Device) []string {
 			case slices.Contains(d.Routes.Advertised, p):
 			case p.Bits() == 0:
 				out = append(out, fmt.Sprintf("%s turns on %s for %s, which makes it an exit node: the lab doesn't build those yet (#172)", TFVarsFile, p, d.Name))
+			case noRouteThere(p) != "":
+				out = append(out, fmt.Sprintf("%s turns on %s for %s, and the lab can't build a route there, so nothing here tests it: %s", TFVarsFile, p, d.Name, noRouteThere(p)))
 			default:
-				out = append(out, fmt.Sprintf("%s turns on %s for %s, and lab.yaml doesn't say that it advertises exactly that range, so the lab has no such route: add it to devices.%s.routes, or take it out of tofu/", TFVarsFile, p, d.Name, d.Name))
+				out = append(out, fmt.Sprintf("%s turns on %s for %s, and lab.yaml doesn't say that it advertises exactly that range, so the lab has no such route: if %s does advertise it, add it to devices.%s.routes", TFVarsFile, p, d.Name, d.Name, d.Name))
 			}
 		}
 	}

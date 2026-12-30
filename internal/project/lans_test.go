@@ -102,16 +102,22 @@ func TestLANProblems(t *testing.T) {
 		want []string
 	}{
 		"host bits":               {routes("10.20.0.5/24"), []string{"device office-router: route 10.20.0.5/24 isn't the first address of its range; write 10.20.0.0/24"}},
-		"an address":              {routes("10.20.0.5"), []string{`route "10.20.0.5" isn't an address range, such as 10.20.0.0/24`}},
-		"an IPv4 address in IPv6": {routes(`"::ffff:10.20.0.0/120"`), []string{"isn't an address range"}},
-		"exit routes":             {routes(`0.0.0.0/0, "::/0"`), []string{"route 0.0.0.0/0 makes it an exit node, which the lab doesn't build yet (#172)", "route ::/0 makes it an exit node"}},
-		"a route twice":           {routes("10.20.0.0/24, 10.20.0.0/24"), []string{"route 10.20.0.0/24 twice"}},
+		"an address":              {routes("10.20.0.5"), []string{`route "10.20.0.5" isn't written as a route is, such as 10.20.0.0/24`}},
+		"an IPv4 address in IPv6": {routes(`"::ffff:10.20.0.0/120"`), []string{"isn't written as a route is"}},
+		"exit routes":             {routes(`0.0.0.0/0, "::/0"`), []string{"route 0.0.0.0/0 makes it an exit node, which the lab doesn't build yet (#172); leave it out of lab.yaml", "route ::/0 makes it an exit node"}},
+		"a route twice":           {routes("10.20.0.0/24, 10.20.0.0/24"), []string{"route 10.20.0.0/24 twice; keep one"}},
 		"ranges no route leads to": {routes(`100.64.8.0/24, "fd7a:115c:a1e0:1::/64", 127.0.0.0/8, 169.254.1.0/24, "fe80::/64", 224.0.0.0/24, "ff02::/16", 192.0.2.0/24, 100.0.0.0/8`), []string{
-			"route 100.64.8.0/24 is among the addresses Tailscale gives devices, so no route can lead there", "route fd7a:115c:a1e0:1::/64 is among the addresses Tailscale",
+			"route 100.64.8.0/24 is among the addresses Tailscale gives devices, and the lab's own devices have theirs there. The lab can't build a route there; leave it out of lab.yaml", "route fd7a:115c:a1e0:1::/64 is among the addresses Tailscale",
 			"route 127.0.0.0/8 is among loopback", "route 169.254.1.0/24 is among link-local", "route fe80::/64 is among link-local", "route 224.0.0.0/24 is among multicast", "route ff02::/16 is among multicast",
 			"route 192.0.2.0/24 has 192.0.2.77/32 in it, the address tailsuite uses", "route 100.0.0.0/8 has 100.64.0.0/10 in it, the addresses Tailscale gives devices",
 		}},
-		"a LAN there":                  {in("range: 100.64.8.0/24, router: office-router"), []string{"lan office: 100.64.8.0/24 is among the addresses Tailscale gives devices, so no route can lead there"}},
+		"a 4via6 route, and one that isn't in it": {routes(`"fd7a:115c:a1e0:b1a:0:7:a14:0/120", "fd7a:115c:a1e0:b1b::/64"`), []string{
+			"route fd7a:115c:a1e0:b1a:0:7:a14:0/120 is among Tailscale's 4via6 addresses, each of which stands for an IPv4 one behind a router. The lab can't build a route there; leave it out of lab.yaml",
+			"route fd7a:115c:a1e0:b1b::/64 is among the addresses Tailscale gives devices"}},
+		// Written right, these would still not load, so the message says that.
+		"host bits where the lab has no route": {routes(`100.64.8.5/24, 10.0.0.1/0, "fd7a:115c:a1e0:b1a:0:7:a14:5/120"`), []string{
+			"route 100.64.8.0/24 is among", "route 0.0.0.0/0 makes it an exit node", "route fd7a:115c:a1e0:b1a:0:7:a14:0/120 is among Tailscale's 4via6"}},
+		"a LAN there":                  {in("range: 100.64.8.0/24, router: office-router"), []string{"lan office: 100.64.8.0/24 is among the addresses Tailscale gives devices, and the lab's own devices have theirs there. The lab can't build a LAN there; leave it out of lab.yaml"}},
 		"no range, router or address":  {in("hosts: { printer: {} }"), []string{"lan office: it has no range:", "lan office: it has no router:", "lan office: host printer has no ip:"}},
 		"a router that isn't a device": {in("range: 10.20.0.0/24, router: office-gw"), []string{"lan office: router office-gw isn't a device; add it under devices:"}},
 		"no route to a host": {in("range: 10.20.0.0/24, router: depot-router, hosts: { printer: { ip: 10.20.0.15 } }"), []string{
@@ -119,8 +125,8 @@ func TestLANProblems(t *testing.T) {
 		"hosts outside, at its ends and twice": {in("range: 10.20.0.0/24, router: office-router, hosts: { a: { ip: 10.20.1.15 }, b: { ip: 10.20.0.0 }, c: { ip: 10.20.0.255 }, d: { ip: 10.20.0.9 }, e: { ip: 10.20.0.9 }, f: { ip: nine }, g: { ip: \"2001:db8::1\" } }"), []string{
 			"lan office: host a has 10.20.1.15, which isn't in 10.20.0.0/24", "host b has 10.20.0.0, which is the network's own address", "host c has 10.20.0.255, which is the network's own address or its broadcast",
 			"hosts d and e both have 10.20.0.9; give one another address", `host f: ip "nine"; want its address on the LAN`, "host g has 2001:db8::1, which isn't in 10.20.0.0/24"}},
-		"no room":           {in("range: 10.20.0.0/30, router: office-router, hosts: { a: { ip: 10.20.0.1 } }"), []string{"lan office: 10.20.0.0/30 has 2 addresses, and the lab needs one for each host and 2 for itself"}},
-		"no room for any":   {in("range: 10.20.0.0/31, router: office-router"), []string{"lan office: 10.20.0.0/31 has 0 addresses"}},
+		"no room":           {in("range: 10.20.0.0/30, router: office-router, hosts: { a: { ip: 10.20.0.1 } }"), []string{"lan office: 10.20.0.0/30 has room for 2 machines, and the lab needs one for each host and 2 for itself"}},
+		"no room for any":   {in("range: 10.20.0.0/31, router: office-router"), []string{"lan office: 10.20.0.0/31 has room for 0 machines"}},
 		"LANs that overlap": {in("range: 10.20.0.0/24, router: office-router") + "  depot: { range: 10.20.0.128/25, router: depot-router }\n", []string{"lans depot and office overlap (10.20.0.128/25, 10.20.0.0/24), and Docker can't hold both; keep one"}},
 		"names used twice":  {in("range: 10.20.0.0/24, router: office-router, hosts: { office-router: { ip: 10.20.0.1 }, nas: { ip: 10.20.0.2 }, tailsuite-headscale: { ip: 10.20.0.3 }, Printer: { ip: 10.20.0.4 } }") + "  depot: { range: 10.30.0.0/24, router: depot-router, hosts: { nas: { ip: 10.30.0.2 } } }\n", []string{"office-router is both a device and a host on the LAN office; rename one", "nas is a host on both the LANs depot and office; rename one", "host tailsuite-headscale has the name of the lab's own control server; rename it", `host "Printer": a name is lower-case letters`}},
 		"a LAN's name":      {strings.Replace(in("range: 10.20.0.0/24, router: office-router"), "office:", "The Office:", 1), []string{`lan "The Office": a name is lower-case letters, digits and hyphens`}},
@@ -153,7 +159,7 @@ func TestLANProblems(t *testing.T) {
   db     = { tags = ["tag:db"] }
 }
 `}))
-	for _, want := range []string{"tofu/tailnet.auto.tfvars: device server: route 10.20.0.5/24 isn't the first address of its range; write 10.20.0.0/24", "route 10.30.0.0/16 twice", `route "all" isn't an address range`} {
+	for _, want := range []string{"tofu/tailnet.auto.tfvars: device server: route 10.20.0.5/24 isn't the first address of its range; write 10.20.0.0/24", "route 10.30.0.0/16 twice", `route "all" isn't written as a route is`} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("no %q in: %v", want, err)
 		}
@@ -182,5 +188,51 @@ func TestSetDevicesKeepsRoutes(t *testing.T) {
 	}
 	if n := strings.Count(string(out), "routes"); n != 2 {
 		t.Errorf("%d devices have routes, want 2:\n%s", n, out)
+	}
+}
+
+// Every kind of range, in each file, and then with the advice followed. What
+// tofu/ has is production's, so no message says to take it out, and none sends
+// anyone to lab.yaml with a range that doesn't load there.
+func TestAdviceAboutRoutes(t *testing.T) {
+	const lab = "version: 1\ndevices:\n  r: { user: a@example.com%s }\n"
+	for _, c := range []struct{ route, says string }{
+		{"10.20.0.0/24", "if r does advertise it, add it to devices.r.routes"},
+		{"10.20.0.15/32", "if r does advertise it, add it to devices.r.routes"},
+		{"203.0.113.0/24", "if r does advertise it, add it to devices.r.routes"},
+		{"2001:db8:20::/64", "if r does advertise it, add it to devices.r.routes"},
+		{"fd00:20::/64", "if r does advertise it, add it to devices.r.routes"},
+		{"0.0.0.0/0", "makes it an exit node: the lab doesn't build those yet (#172)"},
+		{"::/0", "makes it an exit node: the lab doesn't build those yet (#172)"},
+		{"fd7a:115c:a1e0:b1a:0:7:a14:0/120", "nothing here tests it: fd7a:115c:a1e0:b1a:0:7:a14:0/120 is among Tailscale's 4via6 addresses"},
+		{"fd7a:115c:a1e0::/48", "nothing here tests it: fd7a:115c:a1e0::/48 has fd7a:115c:a1e0:b1a::/64 in it"},
+		{"0.0.0.0/1", "nothing here tests it: 0.0.0.0/1 has 100.64.0.0/10 in it"},
+		{"128.0.0.0/1", "nothing here tests it"},
+		{"100.80.0.0/16", "nothing here tests it: 100.80.0.0/16 is among the addresses Tailscale gives devices"},
+		{"127.0.0.0/8", "nothing here tests it"},
+		{"169.254.0.0/16", "nothing here tests it"},
+		{"fe80::/10", "nothing here tests it"},
+		{"224.0.0.0/4", "nothing here tests it"},
+		{"192.0.2.0/24", "nothing here tests it: 192.0.2.0/24 has 192.0.2.77/32 in it"},
+	} {
+		load := func(routes string) (*Project, error) {
+			return Load(project(t, map[string]string{LabFile: fmt.Sprintf(lab, routes), TFVarsFile: fmt.Sprintf("devices = { r = { routes = [%q] } }\n", c.route)}))
+		}
+		p, err := load("")
+		if err != nil {
+			t.Errorf("%s in tofu/ doesn't load: %v", c.route, err)
+			continue
+		}
+		if len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], c.says) || strings.Contains(p.Warnings[0], "out of tofu/") {
+			t.Errorf("%s in tofu/ alone: %q, want %q", c.route, p.Warnings, c.says)
+		}
+		p, err = load(fmt.Sprintf(", routes: [%q]", c.route))
+		if strings.Contains(c.says, "add it to") {
+			if err != nil || len(p.Warnings) != 0 {
+				t.Errorf("%s, added to lab.yaml as it says: %v, %v", c.route, p, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), "leave it out of lab.yaml") {
+			t.Errorf("%s in lab.yaml: %v", c.route, err)
+		}
 	}
 }

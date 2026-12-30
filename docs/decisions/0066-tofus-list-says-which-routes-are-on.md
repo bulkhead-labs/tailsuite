@@ -62,10 +62,15 @@ devices = {
 - **Machines and devices share one set of names**, since tests, results and the
   page name both the same way.
 - **`lab.yaml` is checked as a whole**, and each problem says what to write. A
-  range has to be one a route can lead to, so none among Tailscale's own addresses,
-  and the router has to advertise a route to each host.
-- **`tofu/` takes any valid range**, IPv6 and exit routes included, because it's
-  production's. One that `lab.yaml` doesn't advertise gives a warning.
+  range has to be one the lab can build, so none that meets the addresses the
+  lab's own devices have. That leaves out a
+  [4via6](https://tailscale.com/docs/features/subnet-routers/4via6-subnets) route,
+  whose addresses are all in `fd7a:115c:a1e0:b1a::/64`: production can have one,
+  and the lab can't build it. The router has to advertise a route to each host.
+- **`tofu/` takes any valid range**, IPv6, 4via6 and exit routes included, because
+  it's production's. One that `lab.yaml` doesn't advertise gives a warning, which
+  says to add it there only when the lab can have it. **No message says to take a
+  route out of `tofu/`**, since the next apply would turn it off in production.
 
 ### Which routes are on
 

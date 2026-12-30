@@ -55,6 +55,8 @@ type Netmap struct {
 	Peers []Peer
 	// Filter is the node's compiled filter.
 	Filter Filter
+	// SSH is the node's compiled SSH policy.
+	SSH SSHPolicy
 }
 
 // Peer is one peer in a node's network map.
@@ -91,6 +93,9 @@ func ParseNetmap(b []byte) (Netmap, error) {
 			}
 			IPProto []int
 		}
+		// Read on its own: most nodes run no SSH server, and what theirs says
+		// doesn't matter.
+		SSHPolicy json.RawMessage
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return Netmap{}, fmt.Errorf("reading the netmap: %w", err)
@@ -116,6 +121,7 @@ func ParseNetmap(b []byte) (Netmap, error) {
 		}
 		nm.Filter.Rules = append(nm.Filter.Rules, fr)
 	}
+	nm.SSH = parseSSHPolicy(raw.SSHPolicy)
 	return nm, nil
 }
 

@@ -1,0 +1,17 @@
+# Synthetic. Each login that must be refused has one beside it that gets in: the
+# same account from another device, or the same device as another account.
+version: 1
+tests:
+  - { name: laptop logs in as root, from: laptop, to: server, ssh: root, expect: allow }
+  - { name: laptop logs in as admin, from: laptop, to: server, ssh: admin, expect: allow }
+  - { name: phone logs in as deploy, from: phone, to: server, ssh: deploy, expect: allow }
+  - { name: phone reaches the server, from: phone, to: server, port: 22, expect: allow }
+  - { name: phone can't log in as root, from: phone, to: server, ssh: root, expect: deny }
+  - { name: kiosk can't log in as root, from: kiosk, to: server, ssh: root, expect: deny }
+  - { name: the server logs in to the database, from: server, to: db, ssh: root, expect: allow }
+  - { name: laptop can't log in to the database, from: laptop, to: db, ssh: root, expect: deny }
+  - { name: phone can't log in to the database, from: phone, to: db, ssh: root, expect: deny }
+  - { name: phone can't reach the database's SSH server, from: phone, to: db, port: 22, expect: deny }
+  - { name: laptop logs in to its owner's desk, from: laptop, to: desk, ssh: alice, expect: allow }
+  - { name: nobody logs in to the vault, from: laptop, to: vault, ssh: root, expect: deny }
+  - { name: alice is held up as ops, from: laptop, to: server, ssh: ops, expect: allow }

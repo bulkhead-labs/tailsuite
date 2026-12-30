@@ -35,8 +35,21 @@ type scripted struct {
 	answer func(from, to string, port int) *agent.ProbeResult
 	reply  func(from, to string, spec agent.ProbeSpec) *agent.ProbeResult
 	filter func(node string) (*engine.Filter, error)
+	// ssh are the nodes that run Tailscale's SSH server, and logins what their
+	// SSH policy lets in: "laptop>server root". What reaches port 22 of one, by
+	// open, gets the server's first line, and its login is accepted or denied by
+	// this. A server never answers its own node.
+	ssh    []string
+	logins []string
+	// server, if set, replaces what a node's client says of its SSH server.
+	server func(node string) (*engine.SSHServer, error)
+	// unmade are the accounts a node can't have, "server ops", and accounts, if
+	// set, is how its agent answers when asked for some.
+	unmade   []string
+	accounts func(node string, names []string) (made []agent.Account, err string)
 	// holds, if set, is the address a node's agent says it has on the
-	// tailnet interface, in place of the one the lab gave it.
+	// tailnet interface, in place of the one the lab gave it. Where that's "",
+	// the agent can't say.
 	holds map[string]string
 	// hang are paths whose probe never answers.
 	hang []string
@@ -82,6 +95,13 @@ func (s *scripted) StartNode(context.Context, sandbox.NodeSpec) (sandbox.Node, e
 }
 func (s *scripted) Teardown(context.Context) error { return nil }
 
+// addr6 is a node's other address, with the same last number.
+func (s *scripted) addr6(name string) netip.Addr {
+	b := netip.MustParseAddr("fd7a:115c:a1e0::").As16()
+	b[15] = s.addr(name).As4()[3]
+	return netip.AddrFrom16(b)
+}
+
 func (s *scripted) addr(node string) netip.Addr {
 	return netip.AddrFrom4([4]byte{100, 64, 0, byte(slices.Index(s.nodes, node) + 1)}) //nolint:gosec // G115: a scripted lab has a handful of nodes
 }
@@ -89,7 +109,7 @@ func (s *scripted) addr(node string) netip.Addr {
 func (s *scripted) Nodes() []engine.Node {
 	var out []engine.Node
 	for _, n := range s.nodes {
-		out = append(out, engine.Node{Name: n, IPv4: s.addr(n), Sandbox: sandbox.Node{Name: n, ID: n}})
+		out = append(out, engine.Node{Name: n, IPv4: s.addr(n), IPv6: s.addr6(n), Sandbox: sandbox.Node{Name: n, ID: n}, SSH: slices.Contains(s.ssh, n)})
 	}
 	return out
 }
@@ -142,6 +162,41 @@ func (s *scripted) CompiledFilter(ctx context.Context, n engine.Node) (engine.Fi
 	return f, nil
 }
 
+func (s *scripted) SSHServer(ctx context.Context, n engine.Node) (engine.SSHServer, error) {
+	s.note("ssh server %s", n.Name)
+	if err := ctx.Err(); err != nil {
+		return engine.SSHServer{}, err
+	}
+	if s.server != nil {
+		if got, err := s.server(n.Name); got != nil || err != nil {
+			if err != nil {
+				return engine.SSHServer{}, err
+			}
+			return *got, nil
+		}
+	}
+	out := engine.SSHServer{On: slices.Contains(s.ssh, n.Name), Current: true}
+	for _, l := range s.logins {
+		if p, user, _ := strings.Cut(l, " "); strings.HasSuffix(p, ">"+n.Name) {
+			from, _, _ := strings.Cut(p, ">")
+			out.Policy.Rules = append(out.Policy.Rules, engine.SSHRule{Principals: []map[string]any{{"nodeIP": s.addr(from).String()}},
+				Users: map[string]string{user: user}, Action: &engine.SSHAction{Accept: true}})
+		}
+	}
+	return out, nil
+}
+
+// onSSH is how a node that runs Tailscale's SSH server answers what reaches it.
+func (s *scripted) onSSH(from, to, user string) agent.ProbeResult {
+	switch {
+	case from == to:
+		return agent.ProbeResult{Outcome: agent.Refused, Detail: "connection refused"}
+	case user == "" || slices.Contains(s.logins, from+">"+to+" "+user):
+		return agent.ProbeResult{Outcome: agent.Success, Connected: true}
+	}
+	return agent.ProbeResult{Outcome: agent.Denied, Connected: true, Detail: "tailscale: tailnet policy does not permit you to SSH to this node"}
+}
+
 func (s *scripted) probe(from string, spec agent.ProbeSpec) agent.ProbeResult {
 	to := s.nameOf(spec.Host)
 	if s.answer != nil {
@@ -162,6 +217,8 @@ func (s *scripted) probe(from string, spec agent.ProbeSpec) agent.ProbeResult {
 		return spec.Proto == "icmp" || (c.Port == spec.Port && (c.Protocol == "udp") == (spec.Proto == "udp"))
 	})
 	switch {
+	case through && spec.Proto == agent.ProtoSSH && slices.Contains(s.ssh, to):
+		return s.onSSH(from, to, spec.User)
 	case through && spec.Proto == "icmp":
 		return agent.ProbeResult{Outcome: agent.Success, Sent: 1}
 	case through && spec.Proto == "udp":
@@ -238,7 +295,24 @@ func (s *scripted) Exec(ctx context.Context, node sandbox.Node, spec sandbox.Exe
 			if a, ok := s.holds[node.Name]; ok {
 				holds, _ = netip.ParseAddr(a)
 			}
+			if a, ok := s.holds[node.Name]; ok && a == "" && s.count("hello "+node.Name) > 1 { // the first opens the session
+				resp.Error = "a scripted failure"
+				break
+			}
 			resp.Hello = &agent.Hello{Version: agent.ProtocolVersion, Node: node.Name, Addrs: map[string][]netip.Addr{"eth0": {s.addr(node.Name)}, "tailscale0": {holds}}}
+		case agent.OpAccounts:
+			s.note("accounts %s %s", node.Name, strings.Join(req.Names, ","))
+			if s.accounts != nil {
+				resp.Accounts, resp.Error = s.accounts(node.Name, req.Names)
+				break
+			}
+			for _, name := range req.Names {
+				a := agent.Account{Name: name, Exists: !slices.Contains(s.unmade, node.Name+" "+name)}
+				if !a.Exists {
+					a.Detail = "adduser: a scripted failure"
+				}
+				resp.Accounts = append(resp.Accounts, a)
+			}
 		case agent.OpSetListeners, agent.OpListeners:
 			s.note("%s %s", req.Op, node.Name)
 			s.mu.Lock()
@@ -364,7 +438,7 @@ func (s *scripted) muteListeners(node string) {
 func (s *scripted) config(cells ...suite.Cell) Config {
 	lab := project.Lab{Devices: map[string]project.LabDevice{}}
 	for _, n := range s.nodes {
-		lab.Devices[n] = project.LabDevice{}
+		lab.Devices[n] = project.LabDevice{SSH: slices.Contains(s.ssh, n)}
 	}
 	return Config{Sandbox: s, Lab: s, Engine: "scripted", Version: "scripted 0", Project: &project.Project{Lab: lab},
 		Options: suite.Options{Profile: "default"}, Matrix: &suite.Matrix{Cells: cells}}

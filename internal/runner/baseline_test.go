@@ -585,8 +585,7 @@ func TestBaselineHangsNearTheDeadline(t *testing.T) {
 			}
 			cfg := r.cfg
 			cfg.matrixTimeout, cfg.matrixChecks, cfg.matrixParallel, cfg.ProbeTimeout = defaultMatrixTimeout, defaultMatrixChecks, defaultMatrixParallel, time.Second
-			run := &runner{cfg: cfg, nodes: nodes, sessions: map[string]*control.Session{}, gens: map[string]uint64{}, silent: map[string]bool{},
-				controls: map[string]*Control{}, filters: map[string]engine.Filter{}, unread: map[string][]error{}, missed: map[string]error{}, busy: map[string]chan struct{}{}}
+			run := newRunner(cfg)
 			for n := range nodes {
 				s, err := control.Start(ctx, r.lab, nodes[n].Sandbox)
 				if err != nil {

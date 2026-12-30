@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -474,6 +475,45 @@ func TestTailscaledUnderTheAgent(t *testing.T) {
 			t.Fatalf("after 20s: %v", err)
 		}
 		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// The node image's own adduser makes the accounts, and nothing it already had
+// changes. The unit tests have a stand-in for it.
+func TestAccountsOnTheNodeImage(t *testing.T) {
+	ctx := context.Background()
+	l := newLab(t)
+	n := l.node(t, "server")
+	s := l.session(t, n)
+	const files = "cat /etc/passwd /etc/group"
+	before := l.sh(t, n, files)
+
+	// The image has a group www-data, and no such account.
+	names := []string{"root", "nobody", "deploy", "web-1", "_svc", "a" + strings.Repeat("0", 31), "www-data", "deploy", "Root"}
+	for range 2 {
+		got, err := s.MakeAccounts(ctx, names)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, a := range got {
+			if want := names[i] != "Root"; a.Exists != want || (a.Detail == "") != want {
+				t.Errorf("%s: %+v, want it to exist: %t", names[i], a, want)
+			}
+		}
+	}
+	after := strings.Split(l.sh(t, n, files), "\n")
+	for _, line := range strings.Split(before, "\n") {
+		// Only the group that the new account www-data uses gains a member.
+		if !slices.Contains(after, line) && !strings.HasPrefix(line, "www-data:") {
+			t.Errorf("the image's %q is gone", line)
+		}
+	}
+	// As Tailscale's SSH server looks an account and its groups up.
+	for _, name := range names[:len(names)-1] {
+		l.sh(t, n, fmt.Sprintf("getent passwd %[1]s && id %[1]s", name))
+	}
+	if got := strings.TrimSpace(l.sh(t, n, "getent passwd deploy | cut -d: -f7")); got != "/bin/sh" {
+		t.Errorf("deploy's shell is %q", got)
 	}
 }
 

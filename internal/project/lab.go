@@ -58,11 +58,28 @@ type LabDevice struct {
 	IP string `yaml:"ip"`
 	// Listen is what listens on it in the lab, explicitly (0014).
 	Listen []Listen `yaml:"listen"`
+	// SSH says the device runs Tailscale's SSH server, as `tailscale up --ssh`
+	// has it do.
+	SSH bool `yaml:"ssh"`
 	// Routes are the address ranges it advertises, as a subnet router.
 	Routes []string `yaml:"routes"`
 }
 
-// Listen is one listen: entry, such as {http: 80}.
+// sshServer is the listener that Tailscale's SSH server is.
+var sshServer = Listen{Proto: "ssh", Port: 22}
+
+// Listeners are everything that listens on the device: what Listen declares,
+// which the node agent opens, and Tailscale's SSH server, which the device's
+// own client runs.
+func (d LabDevice) Listeners() []Listen {
+	if !d.SSH {
+		return d.Listen
+	}
+	return append(slices.Clone(d.Listen), sshServer)
+}
+
+// Listen is one listen: entry, such as {http: 80}, or the SSH server that
+// ssh: true stands for, whose Proto is ssh.
 type Listen struct {
 	Proto string
 	Port  int
@@ -71,7 +88,8 @@ type Listen struct {
 // Transport is what carries the listener's traffic, tcp or udp. One port
 // can have a listener on each.
 func (l Listen) Transport() string {
-	if l.Proto == "http" {
+	switch l.Proto {
+	case "http", "ssh":
 		return "tcp"
 	}
 	return l.Proto
@@ -107,6 +125,7 @@ var (
 	listenProtos = []string{"tcp", "http", "udp"}
 	laterProtos  = []string{"https", "postgres"}
 	engines      = []string{"headscale", "tailscale"}
+	noSSHServer  = []string{"windows", "ios", "android"} // Tailscale's client has no SSH server there (1.102.5)
 	roles        = []string{"owner", "admin", "it-admin", "network-admin", "billing-admin", "auditor", "member"}
 	unproven     = []string{"report", "fail"}
 	findings     = []string{"report", "fail"}
@@ -160,6 +179,14 @@ func (lab Lab) check() error {
 		if d.IP != "" {
 			if a, err := netip.ParseAddr(d.IP); err != nil || !a.Is4() || !cgnat.Contains(a) {
 				bad("device %s: ip %q; want a Tailscale IPv4 address, in 100.64.0.0/10", name, d.IP)
+			}
+		}
+		if d.SSH && slices.Contains(noSSHServer, d.OS) {
+			bad("device %s: ssh: true, and Tailscale has no SSH server for %s", name, d.OS)
+		}
+		for _, l := range d.Listen {
+			if d.SSH && l.Port == sshServer.Port && l.Transport() == sshServer.Transport() {
+				bad("device %s: listen %s on port 22, where its SSH server already listens; take out that entry, or ssh: true", name, l.Proto)
 			}
 		}
 		checkListeners(bad, "device "+name, d.Listen)

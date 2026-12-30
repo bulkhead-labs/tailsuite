@@ -27,7 +27,7 @@ import (
 
 // SchemaVersion is the version of model.json. It changes whenever the
 // file's shape does.
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 // Origin says where a record came from.
 type Origin string
@@ -101,6 +101,8 @@ type Device struct {
 	ClientVersion string `json:"clientVersion,omitempty"`
 	// IPv4 is its Tailscale IPv4 address, if pinned.
 	IPv4 string `json:"ipv4,omitempty"`
+	// SSH says the device runs Tailscale's SSH server.
+	SSH bool `json:"ssh,omitempty"`
 	// Routes are the ranges behind it, for a subnet router.
 	Routes Routes `json:"routes,omitzero"`
 

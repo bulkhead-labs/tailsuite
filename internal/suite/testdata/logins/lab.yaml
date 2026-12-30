@@ -1,0 +1,11 @@
+# Synthetic. Four devices run Tailscale's SSH server. vault's tag is one that the
+# policy never defines, so nobody may reach it.
+version: 1
+devices:
+  laptop: { user: alice@example.com, os: macos }
+  desk: { user: alice@example.com, os: linux, ssh: true }
+  phone: { user: bob@example.com, os: ios }
+  kiosk: { os: linux }
+  server: { os: linux, ssh: true }
+  db: { os: linux, ssh: true, listen: [{ tcp: 5432 }] }
+  vault: { os: linux, ssh: true }

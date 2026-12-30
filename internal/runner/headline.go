@@ -88,9 +88,9 @@ func NewHeadline(m *Matrix, reading policy.AllowAll, failed bool) *Headline {
 	case m.Skipped != "":
 		h.Title = "Open paths weren't checked in this run (" + m.Skipped + ")."
 	case paths.total() == 0:
-		h.Title = "No path to check: that takes two devices, and a listen: entry in lab.yaml."
+		h.Title = "No path to check: that takes two devices, and a listen: entry or ssh: true in lab.yaml."
 		if m.lans {
-			h.Title = "No path between devices to check: that takes two devices, and one with a listen: entry in lab.yaml."
+			h.Title = "No path between devices to check: that takes two devices, and one with a listen: entry or ssh: true in lab.yaml."
 		}
 	default:
 		h.Title = paths.title(between(m.lans))

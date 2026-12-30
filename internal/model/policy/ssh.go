@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bulkhead-labs/tailsuite/internal/login"
 )
 
 // What to write instead, for the reasons below. Each is a form Tailscale's
@@ -20,11 +22,13 @@ const (
 const maxCheckPeriod = 168 * time.Hour
 
 // unreadableSSH gives add every place in an ssh rule that has a form in decision
-// 0065's table of refusals: one that Tailscale's API is known to reject, or a
-// destination that its docs don't allow. It reads an action, a user, a source and
-// a destination without the spaces around them, so those are no reason. Tailscale
-// says no to some other forms too, such as a source of *, and 0065 says why they
-// aren't here. Where an engine may not take one, its copy leaves the rule out.
+// 0065's table of refusals: one that Tailscale's API is known to reject, a
+// destination that its docs don't allow, or a login that starts as tailsuite's own
+// SSH marker's do, which would pass for one (#221). It reads an action, a user, a
+// source and a destination without the spaces around them, so those are no reason.
+// Tailscale says no to some other forms too, such as a source of *, and 0065 says
+// why they aren't here. Where an engine may not take one, its copy leaves the rule
+// out.
 func (f *File) unreadableSSH(add func(canonical, reason string)) {
 	for i, r := range f.Policy.SSH {
 		at := "/ssh/" + strconv.Itoa(i)
@@ -89,6 +93,8 @@ func (f *File) unreadableUsers(at string, users []string, add func(canonical, re
 			why = ", and Tailscale takes no * there: " + sshUsers
 		case anyDomain(u, "localpart:*@"):
 			why = noDomain
+		case strings.HasPrefix(name, login.MarkerPrefix):
+			why = ", and tailsuite keeps the names that start with " + login.MarkerPrefix + " for itself: give the account another name"
 		default:
 			continue
 		}

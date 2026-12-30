@@ -586,7 +586,7 @@ func TestHeadlineWithNothingCounted(t *testing.T) {
 		}
 	}
 	h := headlineOf()
-	if h.Title != "No path to check: that takes two devices, and a listen: entry in lab.yaml." || h.Detail != "" || h.Leads || h.Policy != noAllowAll {
+	if h.Title != "No path to check: that takes two devices, and a listen: entry or ssh: true in lab.yaml." || h.Detail != "" || h.Leads || h.Policy != noAllowAll {
 		t.Errorf("no path: %+v", h)
 	}
 	// A run asked for no matrix has no headline either.

@@ -40,6 +40,19 @@ func TestAPairToAMachine(t *testing.T) {
 		t.Errorf("with no listener: %+v", silent)
 	}
 
+	// Nor does one take a login, whether its route is on or not. It isn't tried.
+	login := suite.Planned{Test: suite.Test{Port: 22, SSH: "root", Expect: suite.Deny, Protocols: []string{"tcp"}}}
+	for _, noRoute := range []string{"", "office-router's route is off"} {
+		p := r.pair(t.Context(), login, suite.PlannedPair{Pair: pair, Through: behindRouter, NoRoute: noRoute})
+		if p.Result != Unknown || len(p.Halves) != 1 || p.Halves[0].Cause != suite.CauseNoSSHServer || p.Halves[0].Probe != "" || p.Halves[0].Outcome != nil ||
+			p.Reason != "printer is behind office-router and runs no Tailscale, so it has no Tailscale SSH server to log in to" {
+			t.Errorf("a login: %+v", p)
+		}
+	}
+	if p := r.pair(t.Context(), login, suite.PlannedPair{Pair: pair, Through: behindRouter, Needs: missing}); p.Result != Refused || len(p.Halves) != 0 {
+		t.Errorf("a login, with an engine that can't build it: %+v", p)
+	}
+
 	b, err := json.Marshal(refused)
 	if err != nil || !strings.Contains(string(b), `"through":{"router":"office-router","lan":"office","route":"10.20.0.0/24"}`) {
 		t.Errorf("%s, %v", b, err)
@@ -59,6 +72,11 @@ func TestAPairToAMachine(t *testing.T) {
 	if d := Compare(run(refused), run(other)); len(d) != 1 || !strings.Contains(d[0], "through") {
 		t.Errorf("another way there: %q", d)
 	}
+	// It's told of where a login was refused too, and of both at once.
+	other.Halves = []HalfResult{{Saw: sawBlocked, StoppedAt: stoppedAtSSH}}
+	if d := Compare(run(refused), run(other)); len(d) != 2 || !strings.Contains(d[0], "through") || !strings.Contains(d[1], `refused at: "" != "ssh"`) {
+		t.Errorf("another way there, and refused there: %q", d)
+	}
 }
 
 // The matrix has every path between devices, and with a LAN those aren't all
@@ -76,7 +94,7 @@ func TestSentencesWithALAN(t *testing.T) {
 		cells []CellResult
 		says  string
 	}{
-		{nil, "No path between devices to check: that takes two devices, and one with a listen: entry in lab.yaml. "},
+		{nil, "No path between devices to check: that takes two devices, and one with a listen: entry or ssh: true in lab.yaml. "},
 		// The printer listens on 22, and no device does.
 		{[]CellResult{cell("server", 443, open), cell("db", 443, closed)}, "1 of the 2 paths checked between devices is open. 3 devices. No admin port is declared on a device in lab.yaml, so none was checked."},
 		// One open path between devices, to an admin port.
@@ -161,5 +179,22 @@ func TestDiffSaysLANsArentCompared(t *testing.T) {
 		if got := strings.HasPrefix(text.String(), "The only path checked between devices is unchanged"); got != c.warns {
 			t.Errorf("%s: %s", name, text.String())
 		}
+	}
+	// With an SSH server too, it says both, and the page names what is checked.
+	both := withLAN(project.Lab{Devices: map[string]project.LabDevice{"server": {SSH: true}}})
+	d, err := NewDiff(DiffSide{Lab: none, Run: run()}, DiffSide{Lab: both, Run: run()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page bytes.Buffer
+	if err := WriteDiffMarkdown(&page, d); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(d.Warnings, []string{lansNotCompared, loginsNotCompared}) ||
+		!strings.HasSuffix(strings.TrimSpace(page.String()), "with their `listen:` ports and SSH servers, are checked. A change that opens any other port isn't seen here. "+lansNotCompared+" "+loginsNotCompared) {
+		t.Errorf("with a LAN and an SSH server: %q\n%s", d.Warnings, page.String())
+	}
+	if d.Title != "The only path checked between devices is unchanged" {
+		t.Errorf("with a LAN and an SSH server: %q", d.Title)
 	}
 }

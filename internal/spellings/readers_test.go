@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -33,7 +34,7 @@ type reader struct{ name, engine string }
 
 const (
 	paths       = "paths"        // the matrix: the lowering and the planner
-	sshLogins   = "ssh"          // the same, for a test of an SSH login
+	sshLogins   = "ssh"          // the same, for a login: the path to TCP 22, and an ssh rule
 	policyTests = "policy tests" // the policy's own tests, as a suite plans them
 	expected    = "expected"     // whether one of those excuses the path being open
 	page        = "page"         // what the page says each rule opens
@@ -86,7 +87,7 @@ func answers(t *testing.T, src []byte, v value) map[reader]saw {
 		{name: approvers}: approversSaw(p, pair),
 	}
 	for _, e := range engines {
-		for name, s := range engineSaw(t, p, e, pair) {
+		for name, s := range engineSaw(t, p, e, pair, cmp.Or(v.login, "root")) {
 			out[reader{name, e.name}] = s
 		}
 	}
@@ -106,7 +107,7 @@ var baselinePack = sync.OnceValues(func() ([]suite.Planned, error) {
 })
 
 // engineSaw asks what depends on an engine's copy of the policy.
-func engineSaw(t *testing.T, p *project.Project, e labEngine, pair suite.Pair) map[string]saw {
+func engineSaw(t *testing.T, p *project.Project, e labEngine, pair suite.Pair, login string) map[string]saw {
 	t.Helper()
 	pack, err := baselinePack()
 	if err != nil {
@@ -127,10 +128,20 @@ func engineSaw(t *testing.T, p *project.Project, e labEngine, pair suite.Pair) m
 			out[paths] = needsSaw(c.Needs)
 		}
 	}
-	login := suite.Test{SSH: "root", Port: 22, Protocols: []string{"tcp"}}
-	out[sshLogins] = needsSaw(suite.NewPlanner(p.Tailnet, e.caps, low).Needs(login, pair))
-	planned, err := suite.Build(p, suite.PolicyTests(p.Tailnet.Policy), e.caps, low)
-	out[policyTests] = testsSaw(planned, err, pair)
+	// A login needs the path as well as a rule for it.
+	asLogin := suite.Test{SSH: login, Port: 22, Protocols: []string{"tcp"}}
+	needs := suite.NewPlanner(p.Tailnet, e.caps, low).Needs(asLogin, pair)
+	if out[sshLogins] = needsSaw(needs); out[sshLogins] == open && (out[paths] != open || len(needs.SSHRules) == 0) {
+		out[sshLogins] = nothing
+	}
+	// A test of a login needs Tailscale's SSH server at its end. A test of TCP 22
+	// needs a listener there, since not every engine has the server yet.
+	own := p
+	if len(p.Tailnet.Policy.Policy.SSHTests) > 0 {
+		own = withServers(p)
+	}
+	planned, err := suite.Build(own, suite.PolicyTests(p.Tailnet.Policy), e.caps, low)
+	out[policyTests] = testsSaw(planned, err, pair, login)
 	base := suite.BuildBaseline(p, e.caps, low, planned, pack)
 	// A path that no test expects is a finding when it's open, so that claims
 	// nothing. One that's expected isn't.
@@ -155,8 +166,9 @@ func needsSaw(n suite.Needs) saw {
 	return nothing
 }
 
-// testsSaw says whether a test of the policy's own is about the pair.
-func testsSaw(planned []suite.Planned, err error, pair suite.Pair) saw {
+// testsSaw says whether a test of the policy's own is about the pair, and about
+// the login when it has one.
+func testsSaw(planned []suite.Planned, err error, pair suite.Pair, login string) saw {
 	if err != nil {
 		return cantTell
 	}
@@ -167,6 +179,7 @@ func testsSaw(planned []suite.Planned, err error, pair suite.Pair) saw {
 		for _, p := range t.Pairs {
 			switch {
 			case p.Pair != pair:
+			case t.SSH != "" && t.SSH != login && !strings.Contains(t.SSH, ":"): // another account's
 			case p.Probe == "" || len(p.Needs.Refused) > 0:
 				return cantTell
 			default:

@@ -5,6 +5,10 @@ import "github.com/bulkhead-labs/tailsuite/internal/engine"
 // ownersApart is why no path depends on tagOwners.
 const ownersApart = "a device's tags come from the tailnet's description, whoever may give them"
 
+// ownedTags is why a login depends on which tags have owners, where a path
+// doesn't.
+const ownedTags = "an ssh rule can only name a tag that's defined here (0065)"
+
 var nameParts = []part{
 	{at: "groups", required: true, values: []value{srcLogin},
 		policy: `{"groups": {"group:eng": ["§"]}, "grants": [{"src": ["group:eng"], "dst": ["tag:prod"], "ip": ["tcp:22"]}]}`},
@@ -32,6 +36,6 @@ var nameParts = []part{
 
 	{at: "tagOwners", apart: ownersApart, unseen: true, values: []value{srcLogin, srcGroup, {kind: autogroup, plain: "autogroup:admin", gone: "autogroup:owner"}},
 		policy: `{"tagOwners": {"tag:prod": ["§"], "tag:db": []}, ` + aliceReaches + `}`},
-	{at: "tagOwners key", apart: ownersApart, unseen: true, values: []value{{kind: tag, plain: "tag:prod", gone: "tag:other"}},
+	{at: "tagOwners key", loginsOnly: ownedTags, values: []value{{kind: tag, plain: "tag:prod", gone: "tag:other"}},
 		policy: `{"tagOwners": {"§": ["alice@example.com"], "tag:db": []}, ` + aliceReaches + `}`},
 }

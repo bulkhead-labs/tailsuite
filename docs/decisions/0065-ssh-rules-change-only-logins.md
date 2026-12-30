@@ -53,12 +53,14 @@ let in, through an accept rule, a login that the policy holds up.
 **An `ssh` rule with a form in this table of refusals refuses the whole run on both
 engines, before a lab starts**, as an ACL's odd action does (0063). Tailscale's API
 is known to reject the form, or it's a destination that its docs don't allow, so a
-lab could answer for a policy that no tailnet has. The refusal names the place in
-the file and what to write.
+lab could answer for a policy that no tailnet has. The last row is tailsuite's own.
+The refusal names the place in the file and what to write.
 
-**The table is the whole list**, but for a key that tailsuite doesn't know or that's
-written twice, which refuses the run in any section. Tailscale's API or docs say no
-to some other forms too. Those run, and the reasons are below the table.
+**The table is the whole list of forms.** What refuses a run in any section does here
+too: a key that tailsuite doesn't know or that's written twice, and a section that's
+`null`. A value of the wrong type, such as `"users": "root"`, stops the run earlier,
+as a policy that can't be read. Tailscale's API or docs say no to some other forms
+too. Those run, and what's known of them is below the table, with the reasons.
 
 | Form | Why |
 |---|---|
@@ -71,8 +73,10 @@ to some other forms too. Those run, and the reasons are below the table.
 | `*`, an address, a port, or a user beside any other source, in `dst` | The [policy file][1] page rules each of them out. Its API's answer isn't known |
 | An IP set or a Service in `dst` | The [selectors][3] page says no to both. Its API's answer isn't known |
 | `""`, or a name of any other kind, such as a bare one, in `dst` | No page allows one. Its API's answer isn't known |
+| A name in `users` that starts with `tailsuite-marker-` (**added by 0067**) | Tailscale has nothing against it. tailsuite marks each policy it applies with such a name, to tell when an SSH server holds it, and a rule with one could pass for the mark |
 
-headscale 0.29.6 rejects each of these too, but for the domain with a `*`.
+headscale 0.29.6 rejects each of these too, but for the domain with a `*` and
+tailsuite's own names.
 
 - **A `null` where one of these belongs counts as an empty value.** Its API has
   said so of `"users": null`, and not been asked about the others.
@@ -128,14 +132,17 @@ too. Why these sources don't refuse the run:
 That's a choice, not proof. For `*`, an IP set or a Service, there's no more behind
 a destination than behind a source.
 
-**Nor do these three, which the docs rule out and nobody has asked its API about.**
+**Nor do these five, which the docs rule out and nobody has asked its API about.**
 Where an engine may not take one, its copy leaves the rule out:
 
 - a check from a tag: such a rule "cannot be in check mode" ([Tailscale SSH][2]);
 - a tag to `autogroup:self`, allowed only "if the source contains only users or
   groups" ([policy file][1]);
 - a `checkPeriod` within the limits beside `accept`: it's "only for check actions"
-  (both pages).
+  (both pages);
+- a user in `dst` with no source at all, and `user:*@example.com` as both source and
+  destination. A user is allowed there only "if the source contains only the same
+  named user" ([policy file][1]).
 
 ### Rules an engine's copy leaves out
 
@@ -157,6 +164,10 @@ are REFUSED.
 | A `checkPeriod` without a check, or an odd one its API isn't known to reject | Left out | Left out |
 
 A kept rule isn't a login that's supported: both engines still refuse them all.
+
+**Amended by [0067](0067-ssh-logins.md):** headscale tries logins now. A kept
+rule with a check, a `localpart:` login or an autogroup still refuses the logins it
+could be about.
 
 - **An `ssh` rule from the readiness marker's address** no longer refuses the run.
   The wait reads what the network rules let through.
@@ -226,6 +237,8 @@ suite** for being `null`, empty or given twice.
   on real Tailscale has run one yet.
 - `internal/spellings` misspells what an `ssh` rule and an `sshTests` entry say. It
   can't show what a login depends on while both engines refuse them, so making
-  `ssh` native fails it until `parts_ssh_test.go` says so.
+  `ssh` native fails it until `parts_ssh_test.go` says so. **Amended by
+  [0067](0067-ssh-logins.md):** `ssh` is native on headscale, and it says so.
 - When an engine tries logins, a check or a `localpart:` rule that stays in its
-  copy has to refuse the logins it's about. Nothing does that yet.
+  copy has to refuse the logins it's about. Nothing does that yet. **Amended by
+  [0067](0067-ssh-logins.md):** the planner does.

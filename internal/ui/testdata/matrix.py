@@ -769,10 +769,10 @@ with sync_playwright() as p:
             run["matrix"] = {"cells": []}
             show(page, template, run)
             check(page.locator(".mx-table").count() == 0, "no cells: has table")
-            check("No path to check: that takes two devices, and a listen: entry in lab.yaml."
+            check("No path to check: that takes two devices, and a listen: entry or ssh: true in lab.yaml."
                   in page.locator(".mx-sec").inner_text(), "no cells text")
             check(
-                "No path to check: that takes two devices, and a listen: entry in lab.yaml."
+                "No path to check: that takes two devices, and a listen: entry or ssh: true in lab.yaml."
                 in page.locator(".mx-sec").inner_text(), "no cells text")
             run = copy.deepcopy(base)
         for tpl_run in ("refused",):

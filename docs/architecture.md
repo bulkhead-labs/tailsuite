@@ -165,10 +165,10 @@ Plain data ([0014](decisions/0014-tailnet-model-and-project-layout.md),
 ### Engines
 
 `Capabilities()`, `Lower(model)`, `Start(plan)`; the lab:
-`CompiledFilter(node)`, `Teardown()`. Both engines also have `Attach`, which
-reopens a lab another process started; headscale's has `Apply` and both have
-`StillHolds`, which checks no other process replaced the policy since
-([0030](decisions/0030-the-cli.md),
+`CompiledFilter(node)`, `SSHServer(node)`, `Teardown()`. Both engines also have
+`Attach`, which reopens a lab another process started; headscale's has `Apply`
+and both have `StillHolds`, which checks no other process replaced the policy
+since ([0030](decisions/0030-the-cli.md),
 [0043](decisions/0043-tailscale-engine-and-cleanup.md)). The records are
 [0002](decisions/0002-two-engines.md),
 [0016](decisions/0016-engine-interface-capabilities.md),
@@ -207,8 +207,14 @@ reopens a lab another process started; headscale's has `Apply` and both have
   [0063](decisions/0063-unreadable-is-never-nobody.md)).
 
 - `Start` returns once every node's filter holds the apply's readiness marker,
-  each node knows its own DERP region, and every peer its filters call for is
-  online with one.
+  the SSH policy of every node that runs an SSH server holds that apply's SSH
+  marker, each node knows its own DERP region, and every peer its filters call
+  for is online with one.
+
+- A device with `ssh: true` runs Tailscale's own SSH server on headscale. The
+  Tailscale engine refuses the `ssh` capability until
+  [#222](https://github.com/bulkhead-labs/tailsuite/issues/222), so its lab leaves
+  the server out ([SSH logins](#ssh-logins)).
 
 ### Sandbox
 
@@ -251,8 +257,9 @@ channel (newline-delimited JSON), never over a network, so never the tailnet.
 [0020](decisions/0020-node-agent.md),
 [0049](decisions/0049-udp-and-icmp-probes.md)).
 
-- **Built:** `tailsuite-agent`, a small stdlib-only binary and each node's
-  entrypoint, running the node's own command under it.
+- **Built:** `tailsuite-agent`, a small binary and each node's entrypoint,
+  running the node's own command under it. Its one dependency outside Go's
+  standard library is Go's SSH client, `golang.org/x/crypto/ssh`.
 
 - It owns the node's listeners, so they outlive sessions, and `up` and `test`
   share them.
@@ -260,6 +267,13 @@ channel (newline-delimited JSON), never over a network, so never the tailnet.
 - TCP, HTTP and UDP listeners name their node; TCP, HTTP, UDP and ICMP probes
   have four outcomes that are never merged: success, refused, timeout (what a
   filter drop looks like), error.
+
+- An `ssh` probe tries one login on Tailscale's SSH server, or without a login reads
+  the server's first line. It has three more outcomes: denied, check and
+  no-account.
+
+- It makes the accounts that a run's logins need, with the image's own `adduser`,
+  and says which it couldn't make.
 
 - A UDP answer carries the probe's own random value, and every UDP probe has a
   source port the node never used before.
@@ -294,9 +308,11 @@ records are [0015](decisions/0015-test-file-labels-profiles.md),
   steps stay explicitly SKIPPED/unproven.
 
 - A test names devices or identities (every matching device), probes the real
-  protocol (TCP, HTTP, UDP or a ping so far,
-  [0049](decisions/0049-udp-and-icmp-probes.md)), and expects allow, deny or,
-  for SSH, check.
+  protocol (TCP, HTTP, UDP or a ping,
+  [0049](decisions/0049-udp-and-icmp-probes.md), or an SSH login,
+  [0067](decisions/0067-ssh-logins.md)), and expects allow, deny or, for SSH,
+  check. A test that expects a check is REFUSED until
+  [#170](https://github.com/bulkhead-labs/tailsuite/issues/170).
 
 - The planner computes each test's needs, and turns a missing capability into
   REFUSED or UNKNOWN before anything runs.
@@ -312,7 +328,8 @@ records are [0015](decisions/0015-test-file-labels-profiles.md),
   check. The forms that refuse the run are in 0065's
   [table of refusals](decisions/0065-ssh-rules-change-only-logins.md#rules-that-refuse-the-run).
 
-- Every deny gets a positive control, over its own protocol.
+- Every deny gets a positive control, over its own protocol. A login that an SSH
+  server refused is its own.
 
 - **One Go test holds every part of the policy to "never nobody"**
   (`internal/spellings`, [0063](decisions/0063-unreadable-is-never-nobody.md)):
@@ -418,8 +435,8 @@ Every test ends in one of four results:
 - **FAIL**: it didn't: the policy and the test disagree.
 - **UNKNOWN**: the lab can't set up something the result depends on. For
   example, a device the test names that isn't in the lab, a posture rule on
-  the device's country (`ip:country`), or completing an SSH check, which
-  needs a person.
+  the device's country (`ip:country`), an account that the lab can't make, or
+  completing an SSH check, which needs a person.
 - **REFUSED**: not run, because a result could be wrong. Either:
   - the engine can't do something the test depends on: copy a rule of the
     policy, such as posture or an IP set on headscale, or a feature the test
@@ -432,8 +449,9 @@ Every test ends in one of four results:
 UNKNOWN and REFUSED are never shown as a pass or a deny. A test that a
 profile or flag leaves out is counted as skipped, never dropped silently.
 The local UI says the same thing in its own words: a row is one device
-pair on one port, or one device pinging another, its plain sentence leads
-("laptop should not connect to db on TCP 5432"), and its verdict is "The
+pair on one port, one device pinging another, or one login, its plain sentence leads
+("laptop should not connect to db on TCP 5432", or "phone should not log in to
+server as root"), and its verdict is "The
 block held" or "The block failed", or "The allow held" or "The allow
 failed". PASS, FAIL, UNKNOWN and REFUSED stay as small grey tags, each
 explaining what it means on hover or keyboard focus. Nothing unproven ever
@@ -528,6 +546,8 @@ What follows from that:
   probe is added or repeated, and what proves a path is the same.
 - **A probe goes through `tailscale0` or isn't sent.** `no_route` means the
   node had no route there, so nothing left it.
+- **A login is let in, or refused in one of two places**, and more has to be ruled
+  out before a refusal counts: [SSH logins](#ssh-logins).
 
 In the JSON, a half says its `protocol`, the `probe` it was sent (absent when
 nothing was), what it `saw`, and its `outcome`. A policy test's UDP half that
@@ -546,18 +566,21 @@ was proven blocked:
 
 - **`outcome.sent`** is how many datagrams or pings went out.
 - **`outcome.no_route`** comes with `error`, and means that none did.
-- **`outcome.connected`** is about TCP only.
+- **`outcome.connected`** is about TCP only, SSH included.
+- **`stoppedAt`** and **`control.sshServer`** are for [SSH logins](#ssh-logins).
 
 ### The reachability matrix
 
 A test checks one path the user named. The matrix checks them all: after
 the tests, `tailsuite test` probes one **cell** for each ordered pair of
 different devices and each `listen:` entry of the destination
-([0048](decisions/0048-matrix-run.md)). Both templates have the same
-nine; in `wide-open`, all nine are open. Cells come from `lab.yaml` alone,
+([0048](decisions/0048-matrix-run.md)), and for port 22 of a device with
+`ssh: true`. Both templates have the same nine; in `wide-open`, all nine are open. Cells come from `lab.yaml` alone,
 so a port nobody declared has none, and nor does a ping. A port declared
 over TCP and UDP has a cell for each. A cell is probed exactly as a test's
-pair is, with the listener's own protocol, and ends in one of four states:
+pair is, with the listener's own protocol. On an SSH server that's its first line,
+with no login: the cell says who reaches the server, not who may log in. It ends in
+one of four states:
 
 | State | Means |
 |---|---|
@@ -569,7 +592,9 @@ pair is, with the listener's own protocol, and ends in one of four states:
 - **The positive control** is a lab device the destination's filter
   admits. When it admits no other device, or none of those it admits got
   through, the destination probes its own tailnet address, which never
-  meets the filter.
+  meets the filter. An SSH server can't do that: for one, its own
+  Tailscale client is the control, and only when the filter admits no other
+  device ([SSH logins](#ssh-logins)).
 - **When `control.from` equals `to`**, all the control proves is that the
   service was up: not that the policy lets nobody in, nor that any path to
   the service works. What shows that no lab device may reach a port is
@@ -630,8 +655,8 @@ What a reader of it can rely on:
 
 - **A cell's key is `from`, `to`, `protocol` and `port`.** `protocol` is
   what a rule allows and `probe` is what was sent: an `http` listener has
-  `protocol: tcp` and `probe: http`. Every declared path has a cell,
-  whatever its state, so a key in only one of two runs means a device or
+  `protocol: tcp` and `probe: http`, and an SSH server `probe: ssh`. Every
+  declared path has a cell, whatever its state, so a key in only one of two runs means a device or
   a port was added or removed. Cells are sorted by destination, port,
   protocol and source.
 - **`state` is the only verdict.** On an UNKNOWN or REFUSED cell,
@@ -669,6 +694,11 @@ stopped is labelled, and the section calls it "that run"; a disconnected page
 is labelled too. The table scrolls in its own
 box with a sticky device column, and sits after Failed and before "Couldn't
 be tested here".
+
+A cell on an SSH server says that the server answered, and that who may log in is for
+a test to say. The page doesn't list `ssh` rules yet, so a login's row names none, and
+a login never counts as a test of a network rule
+([#174](https://github.com/bulkhead-labs/tailsuite/issues/174)).
 
 **Which rules allow a path is read in Go, once.** `policy.GrantPorts` and
 `policy.ACLPorts` read a rule's protocols and ports (names and IANA numbers,
@@ -775,9 +805,12 @@ In the JSON it's the run's `headline`:
 ([0051](decisions/0051-the-diff.md)). It checks the matrix on the project as
 that commit has it, then on the project as it is now, uncommitted changes
 included, and compares the two results path by path. It never compares rules
-on paper. **Only the devices and `listen:` ports in `lab.yaml` are checked**, so
-a change that opens any other port isn't seen, nor is a ping, and when nothing
-opens the first line says "None of the 9 paths checked opens". One port over
+on paper. **Only the devices in `lab.yaml`, with their `listen:` ports and SSH
+servers, are checked**, so a change that opens any other port isn't seen, nor is
+a ping, and when nothing opens the first line says "None of the 9 paths checked
+opens". Nor is who may log in to an SSH server, until
+[#173](https://github.com/bulkhead-labs/tailsuite/issues/173): a diff with such a
+server on either side warns of that. One port over
 TCP and UDP is two paths, each with its own change. For Alice's laptop newly
 allowed to the database, on `startup`:
 
@@ -842,7 +875,8 @@ Couldn't be compared (never counted as unchanged):
   `summary`.
 - **`warnings`** also go to stderr, once each: the base has commits this branch lacks,
   its `tailnet.auto.tfvars` isn't committed, a lab wasn't fully removed, or either
-  version has a LAN, whose machines aren't compared.
+  version has a LAN, whose machines aren't compared, or an SSH server, whose logins
+  aren't.
 
 ### The GitHub Action
 
@@ -973,10 +1007,82 @@ Not built yet ([#169](https://github.com/bulkhead-labs/tailsuite/issues/169), [M
 
 ### SSH logins
 
-Not built yet ([#59](https://github.com/bulkhead-labs/tailsuite/issues/59), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
-Until then every login is REFUSED, and an `ssh` rule that doesn't refuse the run
-changes nothing else
-([0065](decisions/0065-ssh-rules-change-only-logins.md)).
+**Built on headscale** ([0067](decisions/0067-ssh-logins.md)). `tailsuite test` tries
+each login that a test in `tests/` or the policy's `sshTests` names, on the device's
+own Tailscale SSH server, with no credential. It opens no session. **On the Tailscale
+engine every login is REFUSED, and so is every path to port 22 of an SSH server**
+([#222](https://github.com/bulkhead-labs/tailsuite/issues/222)): no login has been
+tried on real Tailscale.
+
+```yaml
+# lab.yaml (synthetic): this device runs Tailscale's SSH server
+devices:
+  server: { os: linux, ssh: true }
+
+# tests/ssh.yaml
+tests:
+  - name: phone can't log in as root
+    from: phone
+    to: server
+    ssh: root
+    expect: deny
+```
+
+**A login needs two answers from the policy**, a network rule for port 22 and an
+`ssh` rule that names it. A result says which one refused it:
+
+| `stoppedAt` | What's shown |
+|---|---|
+| `ssh`, at the SSH rule | The server answered this device, and said that the policy doesn't let it log in. The address is the server's own, the account exists, and the SSH policy that the server holds is this run's and has no rule that may let this device in as that login. And no `ssh` rule in your policy lets it in, as it's written |
+| `network` | There was no answer. The server's own filter lets nothing from this device in on port 22, and a positive control shows that the server is running |
+
+Anything less is UNKNOWN, since the server says the same when it has no policy yet,
+and can when it has no such account.
+
+**A login that gets in counts only when an `ssh` rule lets it in as it's written.** The
+server decides by the rules that headscale compiled, and those can let in more than
+the policy says. The rules' text never makes a PASS or a FAIL. It only takes one away.
+
+- **The control for port 22** is another device that the filter lets in, or might, and
+  that gets the server's first line. **When it lets in no other device, it's the
+  server's own Tailscale client**, which has to say that its SSH server is on
+  (`"sshServer": "on"`). That's weaker: it doesn't show that the server ever answered
+  anybody.
+- **No probe starts before the new SSH policy is there.** Each apply adds a marker to
+  it, a login that no device has an account for, and the wait lasts until every device
+  that runs a server holds it.
+- **The lab makes the accounts** that the policy's `ssh` rules and `sshTests` and the
+  run's tests name. A result says what the policy allows, not that your real server
+  has that account.
+- **An `ssh` rule that headscale's lab can't show**, such as one with a check, a
+  `localpart:` login or `autogroup:member`, refuses the logins it could be about.
+  Those aren't always only the ones into its `dst`: a rule with a `localpart:` login
+  could also let its source in to the same user's other devices.
+  [This table](decisions/0067-ssh-logins.md#which-logins-are-refused) says which. One
+  that doesn't refuse the run changes nothing else
+  ([0065](decisions/0065-ssh-rules-change-only-logins.md)).
+- **A check is neither yes nor no** until
+  [#170](https://github.com/bulkhead-labs/tailsuite/issues/170). Should a server
+  demand one of a login that was tried, that's UNKNOWN, and nobody opens its link.
+- **Reaching port 22 is a result of its own.** A test of that port without `ssh:`, the
+  matrix, the baseline checks and the diff ask only whether the server answers.
+- **Causes of its own:** `no-ssh-server` (the device has no `ssh: true`, or it's a
+  machine behind a router, which can't have it), `no-account`, `check-demanded`,
+  `ssh-may-accept` (the server refused a login that its own policy may allow),
+  `ssh-unreadable` and `ssh-rules-differ` (the server let in a login that no `ssh`
+  rule lets in as it's written, or refused one that a rule does).
+
+In the JSON, the test has `ssh`, its login. A half that the server refused:
+
+```json
+{
+  "protocol": "tcp", "probe": "ssh", "saw": "blocked", "stoppedAt": "ssh",
+  "reason": "the SSH server refused the login",
+  "outcome": {"outcome": "denied", "connected": true, "connect": "1ms", "total": "8ms",
+              "detail": "tailscale: tailnet policy does not permit you to SSH as user \"root\""},
+  "control": {"from": "phone", "alive": true}
+}
+```
 
 ### Subnet routers
 
@@ -988,7 +1094,9 @@ LAN: **every path to a machine behind a router is REFUSED on both engines**
 - **Rules, tests and the page name such a machine** by its name, its address, a
   range or a host. It's only ever a destination. A test whose `to` is `*` or a range
   has a path to each machine in it, and is otherwise what it was without the LAN:
-  only a test that names one machine needs it to listen on the port. On the map
+  only a test that names one machine needs it to listen on the port. A machine runs
+  no Tailscale SSH server, so a test of a login needs a device
+  ([0067](decisions/0067-ssh-logins.md#servers-and-accounts-in-the-lab)). On the map
   it's a dashed box that says which LAN it's on.
 - **The matrix, the headline, the baseline checks and the diff are about devices
   alone.** For a project with a LAN, `up`, `test` and `diff` warn of it, and their

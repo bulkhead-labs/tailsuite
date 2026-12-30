@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
-	"github.com/bulkhead-labs/tailsuite/internal/agent/control"
-	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
@@ -61,7 +59,7 @@ func under(s *scripted) *wire {
 		if from != to && !w.passes(from, to, givesUp) {
 			open = nil
 		}
-		res := (&scripted{nodes: s.nodes, open: open}).probe(from, spec)
+		res := (&scripted{nodes: s.nodes, open: open, ssh: s.ssh, logins: s.logins}).probe(from, spec)
 		if res.Outcome == agent.Timeout {
 			time.Sleep(time.Until(givesUp))
 		}
@@ -118,12 +116,7 @@ func driving(t *testing.T, s *scripted) *runner {
 	t.Helper()
 	cfg := s.config()
 	cfg.ProbeTimeout = DefaultProbeTimeout
-	r := &runner{cfg: cfg, nodes: map[string]engine.Node{}, sessions: map[string]*control.Session{}, gens: map[string]uint64{}, silent: map[string]bool{},
-		controls: map[string]*Control{}, filters: map[string]engine.Filter{}, unread: map[string][]error{}, missed: map[string]error{},
-		holds: map[string]bool{}, busy: map[string]chan struct{}{}, tunnels: map[[2]string]*tunnel{}}
-	for _, n := range s.Nodes() {
-		r.nodes[n.Name] = n
-	}
+	r := newRunner(cfg)
 	if err := r.declare(t.Context()); err != nil {
 		t.Fatal(err)
 	}

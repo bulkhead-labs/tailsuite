@@ -50,6 +50,12 @@ func newAgent(t *testing.T, node string) *Agent {
 	t.Helper()
 	a := New(node)
 	t.Cleanup(a.Close)
+	// Whatever a test asks for, it never makes an account on this machine.
+	a.accounts.etc = t.TempDir()
+	a.accounts.adduser = func(context.Context, ...string) error {
+		t.Error("the test ran adduser")
+		return errors.New("not in a test")
+	}
 	return a
 }
 
@@ -248,6 +254,7 @@ func TestSetListenersErrors(t *testing.T) {
 	for name, want := range map[string][]Listener{
 		"unknown protocol": {{Proto: "sctp", Port: 53}},
 		"a ping":           {{Proto: ProtoICMP, Port: 53}},
+		"an SSH server":    {{Proto: ProtoSSH, Port: 22}},
 		"port 0":           {{Proto: ProtoTCP, Port: 0}},
 		"port too big":     {{Proto: ProtoTCP, Port: 70000}},
 		"wanted twice":     {local(ProtoTCP, 4000), local(ProtoTCP, 4000)},
@@ -628,6 +635,17 @@ func TestBadProbeSpecs(t *testing.T) {
 		"a ping with a path":           {Proto: ProtoICMP, Host: "127.0.0.1", Path: "/"},
 		"a ping over IPv6":             {Proto: ProtoICMP, Host: "::1"},
 		"a ping to 0.0.0.0":            {Proto: ProtoICMP, Host: "0.0.0.0"},
+		"an SSH probe of port 0":       {Proto: ProtoSSH, Host: "127.0.0.1", Port: 0, User: "root"},
+		"an SSH probe of a name":       {Proto: ProtoSSH, Host: "localhost", Port: web.Port, User: "root"},
+		"an SSH probe with a path":     {Proto: ProtoSSH, Host: "127.0.0.1", Port: web.Port, Path: "/"},
+		"a user on a TCP probe":        {Proto: ProtoTCP, Host: "127.0.0.1", Port: web.Port, User: "root"},
+		"a user on a ping":             {Proto: ProtoICMP, Host: "127.0.0.1", User: "root"},
+		"a user no account can have":   {Proto: ProtoSSH, Host: "127.0.0.1", Port: web.Port, User: "Root"},
+		"a user who is a number":       {Proto: ProtoSSH, Host: "127.0.0.1", Port: web.Port, User: "123"},
+		"a user who is an autogroup":   {Proto: ProtoSSH, Host: "127.0.0.1", Port: web.Port, User: "autogroup:nonroot"},
+		"a user with a second line":    {Proto: ProtoSSH, Host: "127.0.0.1", Port: web.Port, User: "root\n"},
+		"a user with a suffix":         {Proto: ProtoSSH, Host: "127.0.0.1", Port: web.Port, User: "root+password"},
+		"a marker's user":              {Proto: ProtoSSH, Host: "127.0.0.1", Port: web.Port, User: "tailsuite-marker-41234"},
 		"a via too long for a name":    {Proto: ProtoTCP, Host: "127.0.0.1", Port: web.Port, Via: "sixteen-letters0"},
 		"a via with a slash":           {Proto: ProtoTCP, Host: "127.0.0.1", Port: web.Port, Via: "../lo"},
 		"a via with a space":           {Proto: ProtoTCP, Host: "127.0.0.1", Port: web.Port, Via: "lo 0"},

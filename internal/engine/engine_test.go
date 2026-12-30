@@ -128,16 +128,16 @@ func TestWithMarker(t *testing.T) {
 }
 
 func TestNewMarkerPortAvoidsCurrentMarkers(t *testing.T) {
-	var current []Filter
+	var current []Netmap
 	for p := markerPortMin; p < markerPortMax-1; p++ {
-		current = append(current, Filter{Rules: []FilterRule{{SrcIPs: []string{"192.0.2.77"}, DstPorts: []DstPort{{IP: "*", Ports: PortRange{uint16(p), uint16(p)}}}}}})
+		current = append(current, Netmap{Filter: Filter{Rules: []FilterRule{{SrcIPs: []string{"192.0.2.77"}, DstPorts: []DstPort{{IP: "*", Ports: PortRange{uint16(p), uint16(p)}}}}}}})
 	}
 	if got, err := NewMarkerPort(current); err != nil || got != markerPortMax-1 {
 		t.Errorf("got %d, %v; the only free port is %d", got, err, markerPortMax-1)
 	}
 	// A rule from the marker's address on every port leaves none: an
 	// error, not a loop.
-	all := []Filter{{Rules: []FilterRule{{SrcIPs: []string{"192.0.2.77"}, DstPorts: []DstPort{{IP: "*", Ports: PortRange{0, 65535}}}}}}}
+	all := []Netmap{{Filter: Filter{Rules: []FilterRule{{SrcIPs: []string{"192.0.2.77"}, DstPorts: []DstPort{{IP: "*", Ports: PortRange{0, 65535}}}}}}}}
 	if _, err := NewMarkerPort(all); err == nil {
 		t.Error("a port with every port taken")
 	}
@@ -150,7 +150,7 @@ func TestWaitReady(t *testing.T) {
 	marker := FilterRule{SrcIPs: []string{"192.0.2.77"}, DstPorts: []DstPort{{IP: "*", Ports: PortRange{41000, 41000}}}, IPProto: []int{6}}
 	fromA := FilterRule{SrcIPs: []string{a.String()}, DstPorts: []DstPort{{IP: b.String(), Ports: PortRange{80, 80}}}}
 	w := Wait{Bound: 300 * time.Millisecond, Poll: 10 * time.Millisecond}
-	names := []string{"a", "b", "c"}
+	nodes := []Node{{Name: "a"}, {Name: "b"}, {Name: "c"}}
 
 	// a may reach b, so a and b are each other's peers; c is no one's.
 	nets := func(bHasA bool, cMarked bool) []Netmap {
@@ -170,7 +170,7 @@ func TestWaitReady(t *testing.T) {
 	read := func(nm []Netmap) func(context.Context, int) (Netmap, error) {
 		return func(_ context.Context, i int) (Netmap, error) { return nm[i], nil }
 	}
-	if err := WaitReady(context.Background(), names, read(nets(true, true)), 41000, w); err != nil {
+	if err := WaitReady(context.Background(), nodes, read(nets(true, true)), 41000, w); err != nil {
 		t.Errorf("ready lab: %v", err)
 	}
 	// Tailscale's cloud control plane can leave HomeDERP at zero while
@@ -180,7 +180,7 @@ func TestWaitReady(t *testing.T) {
 	relayOnly[0].SelfRelay = "sfo"
 	relayOnly[0].Peers[0].HomeDERP = 0
 	relayOnly[0].Peers[0].Relay = "sfo"
-	if err := WaitReady(context.Background(), names, read(relayOnly), 41000, w); err != nil {
+	if err := WaitReady(context.Background(), nodes, read(relayOnly), 41000, w); err != nil {
 		t.Errorf("ready lab with status Relay only: %v", err)
 	}
 	missingPeer := nets(true, true)
@@ -203,7 +203,7 @@ func TestWaitReady(t *testing.T) {
 		"offline peer with relay": offlineRelay,
 		"no marker":               nets(true, false),
 	} {
-		err := WaitReady(context.Background(), names, read(nm), 41000, w)
+		err := WaitReady(context.Background(), nodes, read(nm), 41000, w)
 		var nr *NotReadyError
 		if !errors.As(err, &nr) || !errors.Is(err, ErrNotReady) {
 			t.Errorf("%s: %v", name, err)
@@ -218,7 +218,7 @@ func TestWaitReady(t *testing.T) {
 		"self": {noSelfHome, "network map and status"},
 		"peer": {noPeerHome, "network map or status"},
 	} {
-		err := WaitReady(context.Background(), names, read(tc.nm), 41000, w)
+		err := WaitReady(context.Background(), nodes, read(tc.nm), 41000, w)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s DERP diagnostic = %v, want %q", name, err, tc.want)
 		}
@@ -267,7 +267,7 @@ func TestWaitReady(t *testing.T) {
 		},
 	} {
 		polls := 0
-		err := WaitReady(context.Background(), names, func(ctx context.Context, i int) (Netmap, error) {
+		err := WaitReady(context.Background(), nodes, func(ctx context.Context, i int) (Netmap, error) {
 			if i == 0 {
 				polls++
 			}

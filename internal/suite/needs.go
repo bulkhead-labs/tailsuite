@@ -29,6 +29,13 @@ type Needs struct {
 	// without some of them allows no more than the policy does. Traffic
 	// that's blocked still proves nothing: a rule left out might allow it.
 	OpenProvable bool
+	// SSHRules are the ssh rules that could let the test's login in, as the
+	// planner reads them, by their pointers, such as /ssh/0. It's empty for a test
+	// with no login, since an ssh rule opens no network path (0065). For a pair
+	// that isn't REFUSED each one surely does let it in, so the runner doubts a
+	// login that gets in with none, and one that's turned down with some: the
+	// engine may read a rule in another way than it's written (0067).
+	SSHRules []string
 }
 
 // Refusal is one reason a pair is REFUSED.
@@ -119,9 +126,8 @@ func (pl *Planner) findLeftOut() {
 		}
 	}
 	pol := &pl.t.Policy.Policy
-	for _, r := range pl.rules(pol, true) {
-		if r.section == "acls" && pol.ACLs[r.index].Action != "accept" ||
-			r.section == "ssh" && strings.TrimSpace(pol.SSH[r.index].Action) != "accept" {
+	for _, r := range pl.rules(pol) {
+		if r.section == "acls" && pol.ACLs[r.index].Action != "accept" || r.check {
 			continue
 		}
 		if at := pl.filePointer(r.pointer()); removed[at] {
@@ -139,10 +145,26 @@ func (pl *Planner) filePointer(canonical string) string {
 	return canonical
 }
 
-// inSSHRule says whether a place, in the file's own spelling, is an ssh rule or
-// in one.
-func (pl *Planner) inSSHRule(at string) bool {
-	return pl.t.Policy != nil && strings.HasPrefix(at, pl.filePointer("/ssh")+"/")
+// otherLogin says whether a place, in the file's own spelling, is an ssh rule or
+// in one, and that rule can't be about the test: it has no login, since an ssh
+// rule opens no network path (0065), or the rule is for other logins.
+func (pl *Planner) otherLogin(t Test, at string) bool {
+	if pl.t.Policy == nil || !strings.HasPrefix(at, pl.filePointer("/ssh")+"/") {
+		return false
+	}
+	i, ok := pl.sshRuleAt(at)
+	return t.SSH == "" || ok && !readUsers(pl.t.Policy.Policy.SSH[i].Users, t.SSH).could
+}
+
+// needsServer says whether a test is about Tailscale's SSH server on a device:
+// a login always is, and so is any path to TCP port 22 of a device that runs
+// one. An engine that can't run it yet has nothing listening there.
+func (pl *Planner) needsServer(t Test, p Pair) bool {
+	if t.SSH != "" {
+		return true
+	}
+	d, ok := pl.t.Device(p.To)
+	return ok && d.SSH && t.Port == 22 && (len(t.Protocols) == 0 || slices.Contains(t.Protocols, "tcp"))
 }
 
 // Needs computes what a pair of a test needs. It always over-approximates
@@ -150,7 +172,8 @@ func (pl *Planner) inSSHRule(at string) bool {
 // counts, ignoring ports and conditions. A rule that may name one of them,
 // when tailsuite can't tell, refuses the pair: the lab may read the name
 // another way than Tailscale does (0056). An ssh rule counts only for a test
-// with a login, since it opens no network path (0065).
+// with a login, since it opens no network path (0065), and only when it could be
+// about that login (#221).
 func (pl *Planner) Needs(t Test, p Pair) Needs {
 	type reason struct{ why, rule string }
 	need := map[engine.Capability]reason{}
@@ -168,8 +191,14 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 	for c, why := range pl.machineNeeds(p.To) {
 		add(c, why, "")
 	}
+	if pl.needsServer(t, p) {
+		why := "it's an SSH test"
+		if t.SSH == "" {
+			why = "port 22 on " + p.To + " is its Tailscale SSH server"
+		}
+		add(engine.SSH, why, "")
+	}
 	if t.SSH != "" {
-		add(engine.SSH, "it's an SSH test", "")
 		if t.Expect == Check {
 			add(engine.SSHCheck, "it expects an SSH check", "")
 		}
@@ -192,16 +221,36 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 	var unclear []unread
 	if pl.t.Policy != nil {
 		pol := &pl.t.Policy.Policy
-		rules := pl.rules(pol, t.SSH != "")
-		for _, r := range rules {
+		for _, r := range pl.rules(pol) {
+			users := usersReading{}
+			if r.section == "ssh" {
+				if pl.otherLogin(t, pl.filePointer(r.pointer())) {
+					continue
+				}
+				users = readUsers(pol.SSH[r.index].Users, t.SSH)
+			}
 			src, dst := pl.side(r.src, AsSource, p.From), pl.side(r.dst, AsDestination, p.To)
-			if src.Naming == NamesNot || dst.Naming == NamesNot {
+			own := dst.Naming == NamesNot && r.section == "ssh" && pl.reachesOwn(r, p)
+			if src.Naming == NamesNot || dst.Naming == NamesNot && !own {
 				continue
+			}
+			if r.section == "ssh" {
+				n.SSHRules = append(n.SSHRules, r.pointer())
 			}
 			for c, why := range pl.ruleNeeds(r) {
 				add(c, why, r.pointer())
 			}
+			if users.ownName != "" {
+				why := fmt.Sprintf("SSH rule %s ties logins to the source's own (%s)", r.pointer(), users.ownName)
+				if own {
+					why += ", and may let them in to that user's other devices too"
+				}
+				add(engine.SSHLocalpart, why, r.pointer())
+			}
 			u := unread{rule: r}
+			if users.why != "" {
+				u.why = append(u.why, users.why)
+			}
 			for _, s := range []struct {
 				reading
 				entries
@@ -243,10 +292,10 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 	// pair refuses it, whatever the capability's row says.
 	var touched []string
 	for _, c := range pl.low.Changes {
-		if t.SSH == "" && pl.inSSHRule(c.Pointer) {
+		if pl.otherLogin(t, c.Pointer) {
 			continue
 		}
-		if pl.changeTouches(c, p) {
+		if pl.changeTouches(c, p) || pl.changeReachesOwn(c, p) {
 			if c.Capability == UnclearName {
 				// The name's own reason, below, says more.
 				if !slices.ContainsFunc(unclear, func(u unread) bool { return pl.filePointer(u.rule.pointer()) == c.Pointer }) {
@@ -326,6 +375,7 @@ type rule struct {
 	via     []string
 	posture bool
 	app     bool
+	check   bool // an ssh rule that may hold a login up
 }
 
 // entries are what one side of a rule names. missing is set, to the field's
@@ -346,7 +396,7 @@ func (pl *Planner) entries(at, field string, list []string, older string, more [
 	return e
 }
 
-func (pl *Planner) rules(p *policy.Policy, ssh bool) []rule {
+func (pl *Planner) rules(p *policy.Policy) []rule {
 	var out []rule
 	for i, a := range p.ACLs {
 		r := rule{section: "acls", index: i, posture: len(a.SrcPosture) > 0}
@@ -362,14 +412,17 @@ func (pl *Planner) rules(p *policy.Policy, ssh bool) []rule {
 		r.src, r.dst = pl.entries(r.pointer(), "src", g.Src, "", nil), pl.entries(r.pointer(), "dst", g.Dst, "", nil)
 		out = append(out, r)
 	}
-	if ssh {
-		for i, s := range p.SSH {
-			r := rule{section: "ssh", index: i, posture: len(s.SrcPosture) > 0}
-			r.src, r.dst = pl.entries(r.pointer(), "src", s.Src, "", nil), pl.entries(r.pointer(), "dst", s.Dst, "", nil)
-			out = append(out, r)
-		}
+	for i := range p.SSH {
+		out = append(out, pl.sshRule(i))
 	}
 	return out
+}
+
+func (pl *Planner) sshRule(i int) rule {
+	s := pl.t.Policy.Policy.SSH[i]
+	r := rule{section: "ssh", index: i, posture: len(s.SrcPosture) > 0, check: asksForACheck(s)}
+	r.src, r.dst = pl.entries(r.pointer(), "src", s.Src, "", nil), pl.entries(r.pointer(), "dst", s.Dst, "", nil)
+	return r
 }
 
 // pointer is the rule's place in the policy: /grants/2.
@@ -381,6 +434,9 @@ func (pl *Planner) ruleNeeds(r rule) map[engine.Capability]string {
 	out := map[engine.Capability]string{engine.GrantsACLs: "rule " + where}
 	if r.section == "ssh" {
 		out[engine.SSH] = "SSH rule " + where
+	}
+	if r.check {
+		out[engine.SSHCheck] = "SSH rule " + where + " asks for a check"
 	}
 	need := func(names []string, side Side) {
 		for _, e := range names {

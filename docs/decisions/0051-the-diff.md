@@ -44,6 +44,12 @@ for UDP 5432, unless `lab.yaml` declares `{ udp: 5432 }` too. **Nor does the
 diff say who can ping what.** A ping isn't a declared port, but any rule that
 opens anything from one device to another lets its pings through (0049).
 
+**Amended by [0067](0067-ssh-logins.md):** port 22 of a device with `ssh: true`
+is a declared port too. **The diff compares who reaches it, not who may log in**, so
+a change that lets somebody in as root moves nothing. Until #173 compares logins, a
+diff where either version has such a device says so, on the terminal, in the JSON's
+warnings and on the job page.
+
 | Base | Now | Result |
 |---|---|---|
 | closed | open | **opens** |

@@ -29,11 +29,12 @@ type LabHost struct {
 	Listen []Listen `yaml:"listen"`
 }
 
-// Listeners is what lab.yaml says listens on a device, or on a machine behind
-// one. The two share one set of names.
+// Listeners is what lab.yaml says listens on a device, its SSH server included,
+// or on a machine behind one, which has no such server. The two share one set of
+// names.
 func (lab Lab) Listeners(name string) []Listen {
 	if d, ok := lab.Devices[name]; ok {
-		return d.Listen
+		return d.Listeners()
 	}
 	_, h, _ := lab.host(name)
 	return h.Listen

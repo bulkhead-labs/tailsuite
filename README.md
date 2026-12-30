@@ -30,7 +30,7 @@ tailsuite init --template startup   # a project folder you own; --nix for a pinn
 tailsuite up                        # the lab plus a local UI in your browser, until Ctrl-C
                                     # press Run the tests on the page, or in another terminal:
 
-tailsuite test --profile pr         # (in another terminal) real HTTP, TCP, UDP and pings today; allow and deny, both proven
+tailsuite test --profile pr         # (in another terminal) real HTTP, TCP, UDP, pings and SSH logins today; allow and deny, both proven
 
 tailsuite diff --base origin/main   # which paths to declared ports your change opens or closes, proven on two labs
 
@@ -179,10 +179,21 @@ not built yet. What isn't proven is said too.
   Not built yet ([#169](https://github.com/bulkhead-labs/tailsuite/issues/169), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)), and planned for headscale only.
 
 - **SSH logins.**
-  Not built yet ([#59](https://github.com/bulkhead-labs/tailsuite/issues/59), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)): a test of one is REFUSED.
-  On `main`, an `ssh` rule that doesn't refuse the run changes no other result
-  ([0065](docs/decisions/0065-ssh-rules-change-only-logins.md)). That's tested
-  without a tailnet, and no lab on real Tailscale has run one yet.
+  On `main`, on headscale: `ssh: true` on a device in `lab.yaml` gives it Tailscale's
+  own SSH server, and `test` logs in to it. A login is let in, refused by the network
+  rules or refused by the `ssh` rules, and the result says which
+  ([0067](docs/decisions/0067-ssh-logins.md)). The policy's `sshTests` run the same
+  way. When nobody may reach a server at all, that it was running is only its own
+  Tailscale client's word.
+  Still REFUSED: a login that a rule the lab can't show could be about, such as one with
+  a check ([#170](https://github.com/bulkhead-labs/tailsuite/issues/170)) or a
+  `localpart:` login
+  ([which logins](docs/decisions/0067-ssh-logins.md#which-logins-are-refused)), and
+  every login on the Tailscale engine
+  ([#222](https://github.com/bulkhead-labs/tailsuite/issues/222)). None has been
+  tried on real Tailscale.
+  An `ssh` rule that doesn't refuse the run changes no other result
+  ([0065](docs/decisions/0065-ssh-rules-change-only-logins.md)).
 
 - **Subnet routers.**
   Not built yet ([#171](https://github.com/bulkhead-labs/tailsuite/issues/171), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
@@ -267,8 +278,10 @@ it.
   shouldn't, or one of tailsuite's own checks finds it and the default profile
   in `lab.yaml` says `findings: fail`. Without that line, nothing those checks
   find fails the job.
-- **The comparison covers only the devices and the `listen:` ports in
-  `lab.yaml`**, over TCP and UDP. It doesn't say who can ping what.
+- **The comparison covers only the devices in `lab.yaml` and their ports**: those
+  under `listen:`, over TCP and UDP, and on `main` also port 22 of a device with
+  `ssh: true`. It doesn't say who can ping what, who may log in, or who reaches a
+  machine behind a subnet router.
 - **A green check helps you review. It doesn't stop the author.** A pull
   request can change the workflow, your tests and `lab.yaml` along with the
   policy. Read changes to `.github/` and to the project's folder as code, for

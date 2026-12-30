@@ -1,0 +1,22 @@
+// Synthetic. Reaching port 22 and being let in are two rules.
+{
+	"tagOwners": {"tag:prod": [], "tag:db": [], "tag:kiosk": []},
+	"grants": [
+		// Everybody reaches the web tier's port 22, the kiosk too.
+		{"src": ["alice@example.com", "bob@example.com", "tag:kiosk"], "dst": ["tag:prod"], "ip": ["tcp:22"]},
+		{"src": ["tag:prod"], "dst": ["tag:db"], "ip": ["tcp:22"]},
+		{"src": ["alice@example.com"], "dst": ["tag:db"], "ip": ["tcp:5432"]},
+		{"src": ["alice@example.com"], "dst": ["alice@example.com"], "ip": ["tcp:22"]},
+	],
+	"ssh": [
+		{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod", "tag:db"], "users": ["root", "admin"]},
+		{"action": "accept", "src": ["bob@example.com"], "dst": ["tag:prod"], "users": ["autogroup:nonroot"]},
+		{"action": "accept", "src": ["tag:prod"], "dst": ["tag:db"], "users": ["root"]},
+		{"action": "accept", "src": ["alice@example.com"], "dst": ["alice@example.com"], "users": ["alice"]},
+		// Alice signs in again before she's ops.
+		{"action": "check", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["ops"]},
+	],
+	"sshTests": [
+		{"src": "bob@example.com", "dst": ["tag:prod"], "accept": ["deploy"], "deny": ["root"]},
+	],
+}

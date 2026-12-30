@@ -105,7 +105,7 @@ const Cli = ({ w }) => w
 // Say is the intent in a plain sentence. Allow or block is said in words,
 // never in color.
 function Say({ r }) {
-  return html`<span class="say"><code class="nm">${r.from}</code> should ${r.deny ? html`<b class="not">not</b> ` : ""}${r.verb} <code class="nm">${r.to}</code>${r.on && ` on ${r.on}`}</span>`;
+  return html`<span class="say"><code class="nm">${r.from}</code> should ${r.deny ? html`<b class="not">not</b> ` : ""}${r.verb} <code class="nm">${r.to}</code>${r.tail}</span>`;
 }
 
 // Why is the reason something wasn't tested, and what would prove it.
@@ -148,7 +148,7 @@ function Tally({ c, tests, lans }) {
     <div class="A-tally" role="img" aria-label=${`${c.failed} failed, ${c.untested} not tested, ${c.held} held`}>
       ${seg("failed", c.failed, "failed")}${seg("untested", c.untested, "not tested")}${seg("held", c.held, "held")}
     </div>
-    <p class="A-unit">${n(c.total, "intent", "intents")} from ${n(tests, "test", "tests")}. An intent is one device reaching one other${lans ? ", or a machine behind one," : ""} on one port, or by a ping, so a test that covers two ${lans ? "of them" : "devices"} is two.</p>
+    <p class="A-unit">${n(c.total, "intent", "intents")} from ${n(tests, "test", "tests")}. An intent is one device reaching one other${lans ? ", or a machine behind one," : ""} on one port, pinging it, or logging in to it as one account, so a test that covers two ${lans ? "of them" : "devices"} is two.</p>
   </div>`;
 }
 
@@ -285,7 +285,7 @@ function RunBar({ job, canRun, busy, offline, profiles, chosen, onProfile, onRun
   </div>`;
 }
 
-// RuleList says each accept rule in plain words, with its author's
+// RuleList says each grant and ACL in plain words, with its author's
 // comment and the entries the map can't draw. Picking a rule lights its
 // lines and filters the piles.
 function RuleList({ rules, sel, onPick }) {
@@ -483,7 +483,7 @@ function App() {
           ${run && run.baseline && (run.baseline.checks || []).length > 0 && html`<${Baseline} b=${run.baseline} />`}
           ${(view.rules || []).length > 0 && html`<section class="A-sec A-sec-rules">
             <h2><span class="A-h">The policy's rules</span><span class="A-n">${view.rules.length}</span>
-              <span class="A-sub">Each accept rule the policy writes, in plain words. No traffic has proven them yet.</span></h2>
+              <span class="A-sub">Each grant and ACL the policy writes, in plain words. No traffic has proven them yet.</span></h2>
             <${RuleList} rules=${view.rules} sel=${sel} onPick=${setSel} />
           </section>`}
           ${bare.length + undrawn.length > 0 && html`<section class="A-sec A-sec-notest">

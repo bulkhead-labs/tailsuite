@@ -431,9 +431,12 @@ func (c *checker) ready(ctx context.Context, port uint16) error {
 	if d, ok := ctx.Deadline(); ok {
 		w.Bound = min(w.Bound, (time.Until(d) / 2).Round(time.Millisecond))
 	}
-	devices := Devices()
-	return engine.WaitReady(ctx, devices, func(ctx context.Context, i int) (engine.Netmap, error) {
-		return c.Netmap(ctx, devices[i])
+	var nodes []engine.Node
+	for _, d := range Devices() {
+		nodes = append(nodes, engine.Node{Name: d})
+	}
+	return engine.WaitReady(ctx, nodes, func(ctx context.Context, i int) (engine.Netmap, error) {
+		return c.Netmap(ctx, nodes[i].Name)
 	}, port, w)
 }
 

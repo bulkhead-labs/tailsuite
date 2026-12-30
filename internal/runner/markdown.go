@@ -134,10 +134,20 @@ func WriteDiffMarkdown(w io.Writer, d *Diff) error {
 		head += "\nCompared with commit " + d.Base.Commit[:12] + ".\n"
 	}
 	foot := "Only the devices and the `listen:` ports in `lab.yaml` are checked. A change that opens any other port isn't seen here."
-	if slices.Contains(d.Warnings, lansNotCompared) {
-		// The page has no other place for a warning, and its reader decides
-		// whether the change is let in.
-		foot = "Only the devices in `lab.yaml`, and the `listen:` ports on them, are checked. A change that opens any other port isn't seen here. " + lansNotCompared
+	lans, logins := slices.Contains(d.Warnings, lansNotCompared), slices.Contains(d.Warnings, loginsNotCompared)
+	switch {
+	case logins:
+		foot = "Only the devices in `lab.yaml`, with their `listen:` ports and SSH servers, are checked. A change that opens any other port isn't seen here."
+	case lans:
+		foot = "Only the devices in `lab.yaml`, and the `listen:` ports on them, are checked. A change that opens any other port isn't seen here."
+	}
+	// The page has no other place for a warning, and its reader decides whether
+	// the change is let in.
+	if lans {
+		foot += " " + lansNotCompared
+	}
+	if logins {
+		foot += " " + loginsNotCompared
 	}
 	return writePage(w, head, text.String(), foot+"\n")
 }

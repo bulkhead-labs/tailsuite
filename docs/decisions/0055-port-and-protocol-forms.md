@@ -27,6 +27,10 @@ refuses the run).
    ACLs is in a form Tailscale's docs give.** Any other spelling refuses the
    whole run on both engines, before a lab starts, and names the place in the
    file. Leaving out only that rule would answer for a policy nobody wrote.
+
+   **Amended by [0063](0063-unreadable-is-never-nobody.md):** an ACL's `action` is held
+   to the same, and `accept` is the only one the docs give.
+
 2. **One reader decides** (`internal/model/policy/ports.go`): the engines, the
    allow-all line, the wildcard check and the page all use it.
 3. **A form is proven by traffic where the lab has a probe**: TCP, UDP and

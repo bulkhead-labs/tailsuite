@@ -198,9 +198,10 @@ reopens a lab another process started; headscale's has `Apply` and both have
   for every test it touches) or refused. Lowering is pure, and every test an
   inexact rewrite would touch is REFUSED.
 
-- A grant or an ACL with a port or protocol in no form Tailscale's docs give
-  refuses the run on both, before a lab starts
-  ([0055](decisions/0055-port-and-protocol-forms.md)).
+- A grant or an ACL with a port or protocol in no form Tailscale's docs give,
+  or an ACL with any action but `accept`, refuses the run on both, before a lab
+  starts ([0055](decisions/0055-port-and-protocol-forms.md),
+  [0063](decisions/0063-unreadable-is-never-nobody.md)).
 
 - `Start` returns once every node's filter holds the apply's readiness marker,
   each node knows its own DERP region, and every peer its filters call for is
@@ -298,6 +299,12 @@ records are [0015](decisions/0015-test-file-labels-profiles.md),
   REFUSED or UNKNOWN before anything runs.
 
 - Every deny gets a positive control, over its own protocol.
+
+- **One Go test holds every part of the policy to "never nobody"**
+  (`internal/spellings`, [0063](decisions/0063-unreadable-is-never-nobody.md)):
+  it misspells one value at a time and asks everything that reads a policy. Code
+  that reads a new part, or makes a capability native, fails it until that part
+  has values in the `parts_*_test.go` file for its section.
 
 - Labels and profiles choose what runs where; the page can run the suite, a
   profile or one test by exact name.
@@ -665,7 +672,9 @@ panel, a test's row, a failed deny, the map and "In the policy, with no test".
   might allow says "tailsuite can't say whether these allow it", never "No
   rule". A `null` in a rule makes it one of these, as it makes the wildcard
   check UNKNOWN. Where the `null` stands for a source or a destination, that
-  could be any device.
+  could be any device. A rule with no source, no destination or nothing it opens,
+  and an ACL with any action but `accept`, are read the same way
+  ([0063](decisions/0063-unreadable-is-never-nobody.md)).
 - **`autogroup:danger-all` as a source is every device**, as in the headline and
   the wildcard check.
 - **The same goes for** a rule with a condition (`srcPosture`,
@@ -695,7 +704,9 @@ What a run says first, on `startup`
   neither open nor closed has its own number. It's never counted as closed,
   and with even one of them no sentence says "all", or "the only open path".
 - **The third reads the policy file** (`policy.File.AllowAll`): `found`, with
-  the rule or the lack of any that makes it allow-all; `unclear`, with why;
+  the rule or the lack of any that makes it allow-all; `unclear`, with why, also
+  for a rule that could be allow-all but for a part nobody can read
+  ([0063](decisions/0063-unreadable-is-never-nobody.md));
   or `not-found`, which means only that no one rule does it. A path proven
   closed turns `found` into `unclear`. Traffic never makes the claim.
 - **Admin ports** (`suite.AdminPort`) are TCP 22, 2375, 3389, 5432, 6379,
@@ -725,7 +736,7 @@ In the JSON it's the run's `headline`:
 - **`allowAll.rule`** is a pointer into the policy file, such as `/grants/0`,
   in the file's own spelling: `/ACLs/0` if it says `"ACLs"`.
   **`allowAll.cause`** says why it's `unclear`: `posture`, `default-posture`,
-  `via`, `ports`, `unknown-key`, `duplicate-key`, `null`, `no-policy`, `tofu`
+  `via`, `ports`, `form`, `unknown-key`, `duplicate-key`, `null`, `no-policy`, `tofu`
   or `closed-path`. With `found` it's `no-section`, or there's none.
 - **`adminPorts`** lists only the declared ones, and counts only their TCP
   paths: a UDP cell on 5432 is in `matrix`, and not here. **`detail`** isn't
@@ -863,8 +874,8 @@ Baseline checks (findings don't fail this run):
 | Check | Rests on | `finding` | `clean` |
 |---|---|---|---|
 | `admin-ports` | traffic, between every two devices on each of the seven admin ports | a path is open that no test of the project expects | every path is proven closed, or is open and expected |
-| `wildcard-sources` | the file names the rules, traffic proves them | every other device got through to a device the rule leads to | no `grants` rule or accepting ACL has `*` or `autogroup:danger-all` as a source. One can still cover every device another way |
-| `funnel` | the policy file | a `nodeAttrs` entry allows Funnel | none does |
+| `wildcard-sources` | the file names the rules, traffic proves them | every other device got through to a device the rule leads to | no `grants` rule or ACL has `*` or `autogroup:danger-all` as a source, or one that could be read as either. One can still cover every device another way |
+| `funnel` | the policy file | a `nodeAttrs` entry allows Funnel | none does, and no attribute could be read as `funnel` |
 
 - **`REFUSED` and `UNKNOWN`** mean what they do in the matrix, and win over
   `clean`. A finding wins over both.
@@ -924,8 +935,8 @@ its paths. In the JSON it's the run's `baseline`, here shortened:
 - **A path has a cell's fields**, and `service`, `standIn` and `expectedBy`.
 - **`cause` and `reason`** say why a check or a rule is REFUSED or UNKNOWN: a
   cell's causes, `no-stand-in` for a port tailsuite couldn't listen on, and for
-  a rule with nothing to try, `no-listener`, `no-probe`, `no-device`, `ports` or
-  `null`.
+  a rule with nothing to try, `no-listener`, `no-probe`, `no-device`, `ports`,
+  `null` or `form`: a part that's missing, or in no form Tailscale's docs give.
   **`entries`** are the `nodeAttrs` entries that allow Funnel.
 - **A check that was left out** has `skipped` and `skippedBy`, and no `result`.
 - **A results file from before 0053 has no `baseline`.**

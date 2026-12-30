@@ -75,6 +75,10 @@ and adds tailsuite's marker.
 | `unclear` | That rule has a `srcPosture`, a `defaultSrcPosture` it falls back to, or a `via`. Or tailsuite can't read one of its ports, or something in the file. Or `tofu/` isn't tailsuite's module alone: it has more in it, or `tailsuite.tf` is missing or edited. Or the lab proved a path closed |
 | `not-found` | Anything else |
 
+**Amended by [0063](0063-unreadable-is-never-nobody.md):** the answer is `unclear` too
+(cause `form`) for a rule that could be allow-all but for a part that's missing,
+or in no form Tailscale's docs give.
+
 - **`not-found` is worded literally**: "This policy has no allow-all rule".
   It never says the policy isn't allow-all, because several rules can add up
   to that. Adding them up would be judging the policy on paper (0001). The
@@ -149,6 +153,9 @@ paths. The rows marked 0021 were measured on real Tailscale on 2026-10-25.
 **Amended by [0056](0056-names-in-rules.md):** a range such as `100.64.0.0/10` is
 every device too, for the tests and the matrix. This reading of allow-all is as
 it was: it looks for `*` and `autogroup:danger-all` only.
+
+**Amended by [0063](0063-unreadable-is-never-nobody.md):** it still claims allow-all for
+those two only. Text that could be one of them, such as `" *"`, is `unclear`.
 
 \* A refused run has no results, so nobody sees this line yet. The code still
 needs a safe answer.

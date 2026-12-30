@@ -1,0 +1,154 @@
+# 0063: Text nobody can read is never nobody, and one test holds every part to it
+
+Status: **accepted** (2026-12-29). Built in #193. Amends
+[0050](0050-the-headline.md) and [0053](0053-the-baseline-pack.md): what each
+says of a rule or an attribute in no form Tailscale's docs give, or with a part
+missing; and [0055](0055-port-and-protocol-forms.md): an ACL's `action` can
+refuse a run too.
+
+## Context
+
+- **The same mistake was made four times.** Text tailsuite couldn't read counted
+  as "names nobody", and a path the policy may open was reported closed, or a
+  policy clean: the ports ([#141](https://github.com/bulkhead-labs/tailsuite/issues/141)),
+  the page's rules ([0054](0054-the-matrix-on-the-page.md)), the names in rules
+  ([#187](https://github.com/bulkhead-labs/tailsuite/issues/187)), and the four
+  below. Each was found by reading the code.
+- **Each fix brought its own tests**, for its own reader. Nothing made the next
+  part of the policy, or the next reader, face the same question.
+- **Four readers still did it on 2026-12-29:**
+
+  | Text | What was said |
+  |---|---|
+  | A source of `" *"`, or a `*` rule with no `ip` | "No allow-all rule", and the wildcard check clean. headscale 0.29.6 reads `" *"` as `*` |
+  | `"attr": ["Funnel"]` | The Funnel check clean |
+  | An ACL whose `action` is `Accept`, `drop` or missing | On the page, no rule. In a run, whatever the engine made of it |
+  | `tag:prod:+22` in the policy's own `tests` | Read as port 22 |
+
+## Decision
+
+### What a reader may say
+
+**A reader says "nobody", "no rule", "closed" or "clean" only of text in a form
+Tailscale's docs give.** For the rest it says that it can't tell, and what it
+couldn't read. A part that's missing where a rule needs one is the same: only an
+empty list is nobody.
+
+- **The headline and the wildcard check** have a cause for it, `form`: a rule
+  that could be allow-all, or could have every device as its source, but for a
+  part that's missing or in no form the docs give. The forms they do give are
+  listed in `internal/model/policy/everyone.go`, by the side of a rule they're
+  given for. A rule with a side that names somebody in one of those forms isn't
+  every device to every device, whatever else is in it, so its answer stays.
+- **The Funnel check** says it can't tell when an attribute isn't in a form the
+  docs give (lowercase, with a value after a colon), or has the word "funnel" in
+  it and isn't `funnel`.
+- **The page** lists a rule with a part missing as one it can't read, and says
+  which part.
+- **The policy's own `tests`**: a port is read only as the docs write one, and
+  brackets only around an IPv6 address. A `null` for a test, or where its
+  destinations belong, makes it UNKNOWN; it was left out without a word.
+
+### An ACL's action refuses the run
+
+**An ACL whose `action` is missing, or is anything but `accept`, refuses the
+whole run on both engines, before a lab starts**, as an unreadable port does
+(0055).
+
+- **Why refuse:** the [policy file][1] page says "the only possible action is
+  accept", and nothing about what Tailscale does with another, or with none. So
+  nobody can say which paths the rule opens, or whether Tailscale would save the
+  policy.
+- **Why the run, and not the rule's pairs:** headscale 0.29.6 rejects a policy
+  with another action, so there's no lab to try the other pairs in. Leaving the
+  rule out would answer for a policy nobody wrote.
+- **What it costs:** a policy with such a rule can't be tested until that line
+  is changed, even where an engine takes it. The refusal names the place.
+
+### One test for every part and every reader
+
+`internal/spellings` holds every part of the policy with plain values, misspells
+one value at a time, and asks everything that reads a policy what it sees now:
+both engines' lowerings with the planner, the policy's own tests, each baseline
+check, the page and the headline. No lab runs, so it's part of `go test ./...`
+on every pull request.
+
+- **For a path**, an odd spelling must end as "can't tell", or as a policy that
+  doesn't parse. Open is as wrong as closed.
+- **For any other reader**, it must when the plain spelling shows there, and
+  another valid one doesn't.
+- **The odd spellings are written by hand**, with a `null` and the field left
+  out. The test never asks tailsuite's own readers what's odd.
+- **Controls:** each plain spelling opens its path on every engine that supports
+  what it needs, and is refused on the others. A valid spelling for somebody else changes
+  the answer. So a reader that always says "can't tell" fails too.
+- **Three kinds of exception, each with its reason beside it:** a spelling that
+  is rightly read as the plain one (`same`), a part no path depends on (`apart`),
+  and a capability no form needs (`notForms`).
+
+### A new part can't be left out
+
+| Option | |
+|---|---|
+| Scan the source for reads of the policy's fields | No. Helpers and renames break it, and it can't tell reading from copying |
+| The engines' capability tables alone | Not enough. Sources, ports and Funnel have no row that changes |
+| The fields of the parsed policy alone | Not enough. It sees a new field, but not that an old one is read now |
+| **Both lists, and how the readers behave** | **Chosen** |
+
+`TestEveryPartIsRegistered` and `TestSpellings` fail when:
+
+- a field of `policy.Policy` has no part, the names a section defines included;
+- a row of an engine's capability table has no part that needs it;
+- a baseline check has no reader in the test;
+- a part that says nothing reads it is read: its capability is no longer refused,
+  or some reader answers differently with it than without it.
+
+**Each section of the policy has a file of parts**, so that pull requests for
+SSH (#59), routes (#171) and exit nodes (#172) each change their own.
+
+## Evidence
+
+- **Tailscale's docs**, checked 2026-12-29: the [policy file][1] page (last
+  validated 2026-04-08) for actions, attributes and hosts, the [selectors][2]
+  (2026-01-05) for the autogroups and the side each is given for, and the pages
+  that use `svc:` and `appc:` names. `autogroup:members`, the older name of
+  `autogroup:member`, "will continue to work".
+- **headscale 0.29.6** trims a name in a rule
+  ([types.go](https://github.com/juanfont/headscale/blob/v0.29.6/hscontrol/policy/v2/types.go#L1095-L1104)),
+  and takes brackets only around an IPv6 address.
+- **Asking every reader about every part found more than the four**: a rule with no `src`, `dst` or `ip`
+  that the page showed as no rule, an ACL's `"proto": ""` that it read as TCP and
+  UDP, and a `null` that the headline read as no allow-all rule.
+- **It fails when a mistake is put back.** Each was made in the code, run and
+  undone (2026-12-29):
+
+  | Put back or changed | The test says |
+  |---|---|
+  | #187's exact comparison of names | An odd member of a group is "nothing" to the page, the admin ports check and the paths |
+  | #141, in both lowerings | Paths are "open" on every odd spelling of `tcp:22` |
+  | Each of the four readings above | "nothing", or "open", from the reader it's in |
+  | `ssh` made native on headscale | What `ssh` says is read there: give the part values |
+  | A new field in `policy.Policy` | No part is registered for it |
+  | A new row in headscale's table | No part needs it |
+
+[1]: https://tailscale.com/docs/reference/syntax/policy-file
+[2]: https://tailscale.com/docs/reference/targets-and-selectors
+
+## What the test can't catch
+
+- A new form in a field that already has a part, if nobody adds it. For names,
+  0056's closed list refuses it.
+- A new command or page that reads the policy and isn't one of the test's
+  readers.
+- Code that reads a part marked as unread in a way its one sample doesn't show.
+- A mistake that takes two odd values at once
+  ([#42](https://github.com/bulkhead-labs/tailsuite/issues/42)).
+- A wrong reason under `same`, `apart` or `notForms`. Somebody has to read those.
+- Whether an engine reads a spelling as tailsuite does. Only a lab shows that.
+
+## Given up
+
+- **A policy with an odd attribute or autogroup** gets "can't tell" from the
+  headline or a baseline check, even when it's harmless. When Tailscale documents
+  a new autogroup, the headline can't tell until it's on the list, for a rule
+  that would be allow-all without it.

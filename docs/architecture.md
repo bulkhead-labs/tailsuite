@@ -211,6 +211,10 @@ since ([0030](decisions/0030-the-cli.md),
   marker, each node knows its own DERP region, and every peer its filters call
   for is online with one.
 
+- With machines behind subnet routers, the lab also waits for their routes, and checks
+  that no traffic goes past them ([Subnet routers](#subnet-routers)). A lab without
+  routes is started as if there were no such thing.
+
 - A device with `ssh: true` runs Tailscale's own SSH server on headscale. The
   Tailscale engine refuses the `ssh` capability until
   [#222](https://github.com/bulkhead-labs/tailsuite/issues/222), so its lab leaves
@@ -245,7 +249,8 @@ records are [0003](decisions/0003-docker-one-container-per-node.md),
   nodes can answer or take a packet there. The same goes for the lab's own network
   beside it, if that's internal. No node of such a lab answers for another's address,
   whatever the host's `proxy_arp` is. Its machines have the addresses `lab.yaml` gives
-  them, and no capability. Podman can't hold one. **No command makes one yet.**
+  them, and no capability. Podman can't hold one. `docker.CheckRanges` finds which of
+  Docker's networks has a LAN's range, before anything is created.
 
 - Docker Engines whose internal networks leak DNS (CVE-2024-29018) are
   refused; Podman isn't checked.
@@ -529,7 +534,8 @@ A result comes from what one device's traffic did, per protocol: TCP
   1. nothing came back, or the source had no route on the tailnet and so
      sent nothing;
   2. the target's compiled filter was read, and nothing in it might admit
-     the source on that port over that protocol;
+     the source on that port over that protocol. For a machine behind a subnet
+     router it's the router's, and [more has to hold](#subnet-routers);
   3. a positive control was answered over the same protocol and port in this
      run.
 - **`unknown`**, with a `cause`: anything else. **Silence alone never proves
@@ -1094,11 +1100,40 @@ In the JSON, the test has `ssh`, its login. A half that the server refused:
 
 ### Subnet routers
 
-Not built yet ([#171](https://github.com/bulkhead-labs/tailsuite/issues/171), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
-A project can describe one already, with the LAN behind it, but no lab builds the
-LAN: **every path to a machine behind a router is REFUSED on both engines**
-([0066](decisions/0066-tofus-list-says-which-routes-are-on.md)). Until then:
+A subnet router leads to a LAN whose machines run no Tailscale. On headscale the lab
+builds the LAN with its real IPv4 range and the machines in `lab.yaml`, and a test
+proves who reaches them
+([0066](decisions/0066-tofus-list-says-which-routes-are-on.md),
+[0068](decisions/0068-a-lan-in-the-lab.md),
+[0069](decisions/0069-what-proves-a-path-behind-a-router.md)). **Every such path is
+REFUSED on the Tailscale engine** until
+[#234](https://github.com/bulkhead-labs/tailsuite/issues/234), and its lab leaves the
+LANs out. On both engines, so are paths to an IPv6 LAN and to a machine that two devices
+route to.
 
+- **A route is on when `lab.yaml` advertises it and `tofu/` lists exactly that range.**
+  Each apply turns on those and no others, then sets the policy. A path over a route
+  that isn't on is UNKNOWN (`route-not-enabled`), never a deny.
+- **No probe starts before the routes are there.** Each machine has a marker of its own,
+  which its router's filter holds only while it serves that machine. The lab waits for
+  those, and until each device that may reach one has the route in its kernel.
+- **A deny needs all of these, asked after the blocked probe**, and each "no" is UNKNOWN
+  with its own cause:
+
+  | Needed | Else |
+  |---|---|
+  | The router's filter can be read | `filter-unreadable` |
+  | It holds the machine's marker | `route-down` |
+  | The router's kernel would forward to its LANs, and nowhere else | `route-down` |
+  | The machine answers another device through the router, over the same protocol. When the policy lets no other in, it answers the router from its own side of the LAN (`"onLAN": true`), which is weaker | `control-dead` |
+  | Nothing in the filter might let the source in to this address and port | `filter-may-admit` |
+
+- **Nothing goes past the LANs.** Before a device joins, `engine.Guard` gives its kernel
+  the rules for that, and `CheckGuard` asks for them at the start, whenever a command
+  attaches to the lab, and after each blocked probe.
+- **`up`, `test` and `diff` stop before they create anything when another Docker network
+  has the range**, with exit 3. They name the range, the network and the fix. A computer
+  that's on that very network is no clash. One lab at a time can have a range.
 - **Rules, tests and the page name such a machine** by its name, its address, a
   range or a host. It's only ever a destination. A test whose `to` is `*` or a range
   has a path to each machine in it, and is otherwise what it was without the LAN:
@@ -1112,14 +1147,6 @@ LAN: **every path to a machine behind a router is REFUSED on both engines**
 - **In the JSON**, a pair to a machine has
   `"through": {"router": "office-router", "lan": "office", "route": "10.20.0.0/24"}`.
   `route` is the narrowest one that's on, and is left out when none is.
-
-- **The parts of a LAN are there, and no engine or command uses them yet**
-  ([0068](decisions/0068-a-lan-in-the-lab.md)). `engine.PlanLANs` picks the lab's own
-  addresses, `StartLANs` starts the networks and machines, and `Guard` keeps traffic
-  from going past them. `CheckGuard` asks a device's kernel whether the host is off its
-  networks, whether each of the guard's rules is there and nothing before it, and where
-  packets would go, with a default route or without. `docker.CheckRanges` finds which
-  of Docker's networks has a LAN's range.
 
 ### Exit nodes
 

@@ -222,6 +222,11 @@ name nobody can tell has the cause `unclear-name`, not `engine`.
   has a path with, so "unreachable" between lab nodes is the policy at
   work, as a drop is. Reading it as an error would leave every deny
   between unrelated devices UNKNOWN.
+
+  **Amended by [0069](0069-what-proves-a-path-behind-a-router.md):** for a machine
+  behind a subnet router it isn't one by itself, since a route that's off looks the
+  same. The router has to show that it serves the machine, and its filter decides.
+
 - **`refused` is never a deny, nor a FAIL.** A Tailscale filter drops;
   something answered, so the policy didn't decide it.
 - **A control from an admitted source** also shows the path works; the

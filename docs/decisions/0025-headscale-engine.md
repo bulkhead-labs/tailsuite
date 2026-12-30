@@ -148,7 +148,7 @@ references, in the file's own spelling (0014, 0022):
 | `ipsets`, and every rule that names an IP set | Removed | Change: the rule's tests REFUSED |
 | A rule that names a range by its first and last address, such as `10.20.0.10-10.20.0.20`, or a host for one | Removed: headscale rejects the whole policy (**added by 0066**) | Change: the rule's tests REFUSED |
 | A host that is such a range | Removed, used or not (**added by 0066**) | Rewrite |
-| The approvers of a route written as such a range | Removed (**added by 0066**) | Change, touching no test |
+| The approvers of routes, a range written like that included | Removed: the lab turns on what `tofu/` lists, and headscale would turn one back on that it no longer does (**added by 0066, amended by 0069**) | Rewrite |
 | A rule naming `autogroup:shared` | Removed | Change |
 | `postures`; a rule's `srcPosture` | Removed: the condition, not the rule (0016). An empty `srcPosture` is removed, exactly | Change: the rule's tests REFUSED; or Rewrite |
 | Any other `ssh` rule headscale may not take, such as one from `*` or a host | Removed (**added by 0065**) | Change: only logins REFUSED |
@@ -161,7 +161,7 @@ references, in the file's own spelling (0014, 0022):
 | `derpMap`, `oneCGNATRoute`, `disableIPv4: false` | Removed: they don't change who reaches what | Rewrite |
 | An ACL's legacy `users` and `ports` | Moved to `src` and `dst` | Rewrite |
 | Role autogroups as tag owners | The lab's admin, `lab-admin@tailsuite.invalid` | Rewrite |
-| Role autogroups in rules and route approvers | The users lab.yaml gives that role (below) | Rewrite, or Change |
+| Role autogroups in rules and exit node approvers (**amended by 0069**) | The users lab.yaml gives that role (below) | Rewrite, or Change |
 
 - **If removals leave no rule in `acls` and `grants`** that the user had,
   and some were removed because headscale can't do them, the run is

@@ -33,6 +33,10 @@ place for one, and what tailsuite said beside one was wrong or missing. On
 count as on, and which rules name a machine. Until the next part, every path to a
 machine behind a router is REFUSED on both engines.
 
+**Amended by [0069](0069-what-proves-a-path-behind-a-router.md):** on headscale,
+labs build IPv4 LANs now, and paths to their machines are proven. So `subnet-routes`
+is native there, below, and the other four capabilities are still refused on both.
+
 ## Decision
 
 ### A project describes the LAN, and `tofu/` turns the route on

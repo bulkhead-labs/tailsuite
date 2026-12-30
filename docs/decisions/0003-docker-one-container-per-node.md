@@ -53,4 +53,8 @@ Tailscale's Kubernetes operator or to run large labs on a remote cluster.
   **Amended by [0068](0068-a-lan-in-the-lab.md):** the host's routes are no clash, nor are
   its addresses. Another Docker network with the range is.
 
+  **Amended by [0069](0069-what-proves-a-path-behind-a-router.md):** `up`, `test`
+  and `diff` look for one before they create anything, and stop with its name and the
+  way to free the range.
+
 - **macOS and Windows aren't real** in the default lab.

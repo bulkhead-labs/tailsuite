@@ -25,6 +25,10 @@ start.** What goes the other way waits until that probe is over, however it
 ends, or for 1 s.
 
 - **What goes the same way never waits.** It shares the handshake.
+
+  **Amended by [0069](0069-what-proves-a-path-behind-a-router.md):** on the way to a
+  machine behind a subnet router, the two ends are the device and the router.
+
 - **It holds for every probe of a run:** tests, positive controls, the matrix's
   cells and the baseline checks. They all go through one function, so it's the
   same for both engines and every protocol.

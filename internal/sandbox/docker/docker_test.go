@@ -303,7 +303,7 @@ func TestHostGatewayWarning(t *testing.T) {
 
 func TestNetworkCreateOptions(t *testing.T) {
 	labLabels := labels("0a1b2c3d", "lan", "")
-	internal := networkCreateOptions(sandbox.NetworkSpec{Name: "lan"}, labLabels, true)
+	internal := networkCreateOptions(sandbox.NetworkSpec{Name: "lan"}, labLabels, true, false)
 	if !internal.Internal || internal.Driver != "bridge" {
 		t.Errorf("internal network options = %+v, want bridge and internal", internal)
 	}
@@ -314,36 +314,77 @@ func TestNetworkCreateOptions(t *testing.T) {
 		t.Errorf("labels = %v", internal.Labels)
 	}
 
-	wan := networkCreateOptions(sandbox.NetworkSpec{Name: "wan", Internet: true}, labels("0a1b2c3d", "wan", ""), true)
+	wan := networkCreateOptions(sandbox.NetworkSpec{Name: "wan", Internet: true}, labels("0a1b2c3d", "wan", ""), true, false)
 	if wan.Internal || len(wan.Options) != 0 {
 		t.Errorf("Internet network options = %+v, want no isolated gateway", wan)
 	}
 
-	old := networkCreateOptions(sandbox.NetworkSpec{Name: "lan"}, labLabels, false)
+	old := networkCreateOptions(sandbox.NetworkSpec{Name: "lan"}, labLabels, false, false)
 	if !old.Internal || len(old.Options) != 0 {
 		t.Errorf("older engine network options = %+v, want internal with no unsupported option", old)
 	}
 }
 
-// A LAN's network is the same on every Docker version, and leaves the host no
-// address in its range.
+// A LAN's network is the same on every Docker version, and the host isn't on it,
+// nor on another internal network of the same run.
 func TestLANNetworkOptions(t *testing.T) {
 	r, spare := netip.MustParsePrefix("10.20.0.0/24"), netip.MustParseAddr("10.20.0.253")
+	lan, tailnet := sandbox.NetworkSpec{Name: "lan-office", Range: r, Spare: spare}, sandbox.NetworkSpec{Name: "tailnet"}
+	// Said, so that no default of Docker's own settings puts it on a real card.
+	apart := map[string]string{"parent": "", "macvlan_mode": "bridge"}
 	for _, isolated := range []bool{false, true} {
-		o := networkCreateOptions(sandbox.NetworkSpec{Name: "lan-office", Range: r, Spare: spare}, labels("0a1b2c3d", "lan-office", ""), isolated)
-		if !o.Internal || o.Driver != "bridge" || !maps.Equal(o.Options, map[string]string{networkInhibitIPv4: "true"}) {
+		o := networkCreateOptions(lan, labels("0a1b2c3d", "lan-office", ""), isolated, true)
+		if !o.Internal || o.Driver != "macvlan" || !maps.Equal(o.Options, apart) {
 			t.Errorf("isolated %v: %+v", isolated, o)
 		}
 		if o.IPAM == nil || len(o.IPAM.Config) != 1 || o.IPAM.Config[0].Subnet != r || o.IPAM.Config[0].Gateway != spare {
 			t.Errorf("isolated %v: addresses %+v", isolated, o.IPAM)
 		}
+		if o := networkCreateOptions(tailnet, nil, isolated, true); !o.Internal || o.Driver != "macvlan" || !maps.Equal(o.Options, apart) || o.IPAM != nil {
+			t.Errorf("isolated %v: the lab's own network beside a LAN: %+v", isolated, o)
+		}
 	}
-	if o := networkCreateOptions(sandbox.NetworkSpec{Name: "tailnet"}, nil, true); o.IPAM != nil {
-		t.Errorf("a network without a range asks for one: %+v", o.IPAM)
+	// A way out goes through the host.
+	if o := networkCreateOptions(sandbox.NetworkSpec{Name: "tailnet", Internet: true}, nil, true, true); o.Internal || o.Driver != "bridge" || len(o.Options) != 0 {
+		t.Errorf("a network with a way out, beside a LAN: %+v", o)
 	}
-	// Podman puts the host on every network, so it gets no LAN.
+	// Podman would put a LAN on a real card, so it gets none.
 	s := &Sandbox{podman: true}
-	if _, err := s.CreateNetwork(context.Background(), sandbox.NetworkSpec{Name: "lan-office", Range: r, Spare: spare}); !errors.Is(err, errPodmanLAN) {
+	if _, err := s.CreateNetwork(context.Background(), lan); !errors.Is(err, errPodmanLAN) {
 		t.Errorf("a LAN on Podman: %v", err)
+	}
+}
+
+// Once a run has a LAN, its other networks follow, so the LANs come first. And
+// a Docker that can't make such a network says what it takes.
+func TestLANsComeFirst(t *testing.T) {
+	ctx := context.Background()
+	lan := sandbox.NetworkSpec{Name: "lan-office", Range: netip.MustParsePrefix("10.20.0.0/24"), Spare: netip.MustParseAddr("10.20.0.253")}
+	run := func(answers map[string]string) *Sandbox {
+		return &Sandbox{cli: engineAnswers(t, answers), runID: "0a1b2c3d", networks: map[string]sandbox.Network{}}
+	}
+	made := map[string]string{"/networks/create": `{"Id": "made"}`}
+	s := run(made)
+	if _, err := s.CreateNetwork(ctx, sandbox.NetworkSpec{Name: "tailnet"}); err != nil || s.lans {
+		t.Errorf("a run without a LAN: %v, lans %v", err, s.lans)
+	}
+	if _, err := s.CreateNetwork(ctx, lan); err == nil || !strings.Contains(err.Error(), "LANs have to come before") {
+		t.Errorf("a LAN after the lab's own network: %v", err)
+	}
+	s = run(made)
+	second := lan
+	second.Name = "lan-workshop"
+	for _, spec := range []sandbox.NetworkSpec{lan, second, {Name: "tailnet"}} {
+		if _, err := s.CreateNetwork(ctx, spec); err != nil || !s.lans {
+			t.Errorf("%s: %v, lans %v", spec.Name, err, s.lans)
+		}
+	}
+	s = run(nil)
+	if _, err := s.CreateNetwork(ctx, lan); err == nil || !strings.Contains(err.Error(), "its macvlan driver") || !strings.Contains(err.Error(), "the engine is unwell") || s.lans {
+		t.Errorf("a Docker without macvlan: %v, lans %v", err, s.lans)
+	}
+	s.lans = true
+	if _, err := s.CreateNetwork(ctx, sandbox.NetworkSpec{Name: "tailnet"}); err == nil || !strings.Contains(err.Error(), "its macvlan driver") {
+		t.Errorf("the lab's own network beside a LAN isn't asked for as macvlan: %v", err)
 	}
 }

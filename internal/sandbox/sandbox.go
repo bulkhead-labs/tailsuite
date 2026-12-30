@@ -89,27 +89,17 @@ type NetworkSpec struct {
 	Internet bool
 
 	// Range makes it a LAN with these IPv4 addresses, the real ones of the
-	// network it stands for (decision 0068). It's internal, and on every Docker
-	// version the host has no address and no route in it. Every node on it needs
-	// an address in NodeSpec.Addrs.
+	// network it stands for (decision 0068). It's internal, and the computer
+	// that runs it isn't on it: only its nodes hear what's sent there, so
+	// nothing else answers or takes a packet when one of them is gone. The
+	// same goes for each internal network that the run creates after it, so a
+	// run's LANs come first. Every node on it needs an address in
+	// NodeSpec.Addrs.
 	Range netip.Prefix
 
 	// Spare is an address in Range that no node will have. Docker keeps one
 	// back for a gateway, and takes the first unless it's told which.
 	Spare netip.Addr
-}
-
-// HostAddrs are the addresses of the computer that a sandbox's networks are on.
-// Asked on a LAN who has one of them, that computer may answer in a machine's
-// place (decision 0068).
-type HostAddrs struct {
-	// Known says that Addrs are all of them. Without it, the computer may have
-	// any address, so whoever answers a ping, which carries no name, may not be
-	// the machine. The zero value knows nothing.
-	Known bool
-	Addrs []netip.Addr
-	// Why says why they aren't known, in words for the user.
-	Why string
 }
 
 // A Network is one the sandbox created.

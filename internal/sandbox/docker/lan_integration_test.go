@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"net"
 	"net/netip"
 	"os"
 	"slices"
@@ -39,6 +40,22 @@ func inspect(t *testing.T, sb *Sandbox, n sandbox.Node) *container.HostConfig {
 		t.Fatal(err)
 	}
 	return got.Container.HostConfig
+}
+
+// hostAddrs are this computer's IPv4 addresses.
+func hostAddrs(t *testing.T) []netip.Addr {
+	t.Helper()
+	list, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []netip.Addr
+	for _, a := range list {
+		if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().Is4() {
+			out = append(out, p.Addr())
+		}
+	}
+	return out
 }
 
 // hostRoutes are the ranges in this computer's main routing table.
@@ -100,24 +117,21 @@ func TestALANOfItsOwn(t *testing.T) {
 	}
 
 	t.Run("the host", func(t *testing.T) {
-		own, err := HostAddrs(ctx, sb.cli)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !own.Known {
-			t.Skip("this test can't read the addresses and routes of Docker's computer: " + own.Why)
-		}
-		// The control: a network with a way out gives the host both.
+		// The control: a network with a way out gives the host both. Where it
+		// didn't, Docker's computer isn't this one.
 		wan, err := sb.cli.NetworkInspect(ctx, out[0].ID, client.NetworkInspectOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		theirs := wan.Network.IPAM.Config[0].Subnet
-		routes := hostRoutes(t)
-		if !slices.ContainsFunc(own.Addrs, theirs.Contains) || !slices.Contains(routes, theirs) {
-			t.Fatalf("the host has no address or no route in %s, so its absence elsewhere shows nothing", theirs)
+		own, routes := hostAddrs(t), hostRoutes(t)
+		if !slices.ContainsFunc(own, theirs.Contains) {
+			t.Skip("this test can't read the addresses and routes of Docker's computer: it's another one")
 		}
-		if slices.ContainsFunc(own.Addrs, r.Contains) {
+		if !slices.Contains(routes, theirs) {
+			t.Fatalf("the host has no route to %s, so its absence elsewhere shows nothing", theirs)
+		}
+		if slices.ContainsFunc(own, r.Contains) {
 			t.Errorf("the host has an address in %s", r)
 		}
 		if slices.ContainsFunc(routes, func(p netip.Prefix) bool { return p.Bits() > 0 && p.Overlaps(r) }) {
@@ -131,6 +145,10 @@ func TestALANOfItsOwn(t *testing.T) {
 		}
 		if got := shell(t, sb, machine, "ip -4 route"); strings.Contains(got, "\n") || !strings.HasPrefix(got, "10.22.0.0/24 dev ") {
 			t.Errorf("its routes: %q; want the one to its LAN", got)
+		}
+		// So the host doesn't hear what it sends.
+		if got := shell(t, sb, machine, "ip -d link show eth0"); !strings.Contains(got, "macvlan mode bridge") {
+			t.Errorf("its interface: %q; want a macvlan one", got)
 		}
 		if got := shell(t, sb, machine, "grep -E 'Cap(Prm|Eff|Bnd)' /proc/1/status | grep -vc 0000000000000000 || true"); got != "0" {
 			t.Errorf("it has capabilities: %s", shell(t, sb, machine, "grep Cap /proc/1/status"))
@@ -187,6 +205,102 @@ func TestALANOfItsOwn(t *testing.T) {
 	}
 }
 
+// This computer is on the LAN's range, and has a machine's very own address. The
+// machine still answers for it, over ping too, which carries no name. Once a node
+// is gone, nobody answers in its place: for a machine, for a router, on the lab's
+// own network, and for an address that nobody ever had. No message here gives an
+// address, since they're this computer's.
+func TestALANWithThisComputersAddress(t *testing.T) {
+	ctx := context.Background()
+	sb := newSandbox(t)
+	networks, err := sb.cli.NetworkList(ctx, client.NetworkListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var its netip.Addr
+	var r netip.Prefix
+	for _, a := range hostAddrs(t) {
+		r = netip.PrefixFrom(a, 24).Masked()
+		if last := a.As4()[3]; a.IsPrivate() && last != 0 && last != 255 && len(Clashes(networks.Items, []model.LAN{{Range: r}})) == 0 {
+			its = a
+			break
+		}
+	}
+	if !its.IsValid() {
+		t.Skip("this computer has no private address outside Docker's networks")
+	}
+	next := r.Addr()
+	other := func() netip.Addr {
+		if next = next.Next(); next == its {
+			next = next.Next()
+		}
+		return next
+	}
+	lan, err := sb.CreateNetwork(ctx, sandbox.NetworkSpec{Name: "lan-office", Range: r, Spare: other()})
+	if err != nil {
+		t.Fatal("creating the LAN failed")
+	}
+	tailnet, err := sb.CreateNetwork(ctx, sandbox.NetworkSpec{Name: "tailnet"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func(name string, role sandbox.Role, at netip.Addr, networks ...sandbox.Network) sandbox.Node {
+		spec := sandbox.NodeSpec{Name: name, Role: role, Image: tailscaleImage, Networks: networks, Forward: role == "", Entrypoint: []string{"sleep", "infinity"}}
+		if at.IsValid() {
+			spec.Addrs = map[string]netip.Addr{"lan-office": at}
+		}
+		n, err := sb.StartNode(ctx, spec)
+		if err != nil {
+			t.Fatalf("starting %s failed", name)
+		}
+		return n
+	}
+	routerIP, nobody := other(), other()
+	printer := start("printer", sandbox.RoleMachine, its, lan)
+	camera := start("camera", sandbox.RoleMachine, other(), lan)
+	router := start("office-router", "", routerIP, tailnet, lan)
+	laptop := start("laptop", "", netip.Addr{}, tailnet)
+	mac := func(n sandbox.Node) string { return shell(t, sb, n, "cat /sys/class/net/eth0/address") }
+	// asks pings an address, and gives the answers and who said to have it.
+	asks := func(from sandbox.Node, to netip.Addr) string {
+		return shell(t, sb, from, "ping -c 2 -W 1 "+to.String()+" | sed -n 's/.*transmitted, \\([0-9]*\\) .*received.*/\\1/p'; ip neigh show "+to.String()+" | sed -n 's/.*lladdr \\([^ ]*\\).*/\\1/p'")
+	}
+	want := func(what, got, want string) {
+		t.Helper()
+		if got != want {
+			t.Errorf("%s: %q answers; want %q", what, got, want)
+		}
+	}
+	stop := func(n sandbox.Node) {
+		now := 0
+		if _, err := sb.cli.ContainerStop(ctx, n.ID, client.ContainerStopOptions{Timeout: &now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want("office-router asks printer", asks(router, its), "2\n"+mac(printer))
+	want("office-router asks an address nobody has", asks(router, nobody), "0")
+	want("camera asks an address nobody has", asks(camera, nobody), "0")
+
+	stop(printer)
+	// It still has the stopped one's entry, so what it sends goes to nobody.
+	if got := asks(router, its); !strings.HasPrefix(got, "0") {
+		t.Errorf("office-router asks printer, just stopped: %q answers", got)
+	}
+	shell(t, sb, router, "ip neigh flush all")
+	want("office-router asks printer, stopped", asks(router, its), "0")
+	want("camera asks printer, stopped", asks(camera, its), "0")
+	if _, err := sb.cli.ContainerStart(ctx, printer.ID, client.ContainerStartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	want("office-router asks printer, started again", asks(router, its), "2\n"+mac(printer))
+	want("camera asks printer, started again", asks(camera, its), "2\n"+mac(printer))
+
+	stop(router)
+	want("camera asks office-router, stopped", asks(camera, routerIP), "0")
+	want("laptop asks office-router on the lab's own network, stopped", asks(laptop, router.Addrs["tailnet"]), "0")
+}
+
 // Whatever has a LAN's range, the same words say so, before anything is made
 // and when it's found out only then.
 func TestALANsRangeInUse(t *testing.T) {
@@ -195,13 +309,13 @@ func TestALANsRangeInUse(t *testing.T) {
 	r := netip.MustParsePrefix("10.23.0.0/24")
 	spec := sandbox.NetworkSpec{Name: "lan-office", Range: r, Spare: netip.MustParseAddr("10.23.0.253")}
 	lans := []model.LAN{{Name: "office", Range: r, Router: "office-router"}}
-	if _, err := CheckRanges(ctx, sb.cli, lans); err != nil {
+	if err := CheckRanges(ctx, sb.cli, lans); err != nil {
 		t.Fatalf("before anything has it: %v", err)
 	}
 	inUse := func(what, want string) {
 		t.Helper()
 		var clash *RangeError
-		if _, err := CheckRanges(ctx, sb.cli, lans); !errors.As(err, &clash) || err.Error() != "lan office: "+want+" Nothing was created." {
+		if err := CheckRanges(ctx, sb.cli, lans); !errors.As(err, &clash) || err.Error() != "lan office: "+want+" Nothing was created." {
 			t.Errorf("%s, before: %v\nwant: %s", what, err, want)
 		}
 		if _, err := sb.CreateNetwork(ctx, spec); !errors.As(err, &clash) || err.Error() != want {
@@ -234,7 +348,7 @@ func TestALANsRangeInUse(t *testing.T) {
 		}()
 	}
 	// Once it's free, the LAN can have it.
-	if _, err := CheckRanges(ctx, sb.cli, lans); err != nil {
+	if err := CheckRanges(ctx, sb.cli, lans); err != nil {
 		t.Error(err)
 	}
 	if _, err := sb.CreateNetwork(ctx, spec); err != nil {

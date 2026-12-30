@@ -26,12 +26,10 @@ type LAN struct {
 	Spare netip.Addr
 }
 
-// PlanLANs chooses the lab's own two addresses on each LAN: the highest that
-// neither a machine nor this computer has. own is what docker.CheckRanges gives:
-// a host on a network with the same range may answer for its address on the
-// lab's too. Where own isn't known, that can't be avoided. An IPv6 LAN isn't
-// built, since every path to one is REFUSED (0066).
-func PlanLANs(lans []model.LAN, own sandbox.HostAddrs) ([]LAN, error) {
+// PlanLANs chooses the lab's own two addresses on each LAN: the highest that no
+// machine has. An IPv6 LAN isn't built, since every path to one is REFUSED
+// (0066).
+func PlanLANs(lans []model.LAN) ([]LAN, error) {
 	var out []LAN
 	var errs []error
 	for _, l := range lans {
@@ -40,12 +38,12 @@ func PlanLANs(lans []model.LAN, own sandbox.HostAddrs) ([]LAN, error) {
 		}
 		var free []netip.Addr
 		for a := lastIPv4(l.Range).Prev(); len(free) < 2 && l.Range.Contains(a) && a != l.Range.Addr(); a = a.Prev() {
-			if (!own.Known || !slices.Contains(own.Addrs, a)) && !slices.ContainsFunc(l.Machines, func(m model.Machine) bool { return m.IP == a }) {
+			if !slices.ContainsFunc(l.Machines, func(m model.Machine) bool { return m.IP == a }) {
 				free = append(free, a)
 			}
 		}
 		if len(free) < 2 {
-			errs = append(errs, fmt.Errorf("lan %s: the lab needs 2 addresses in %s for itself, and its machines and this computer leave %d. Run tailsuite on another computer, such as in CI, or take a machine out of lab.yaml", l.Name, l.Range, len(free)))
+			errs = append(errs, fmt.Errorf("lan %s: the lab needs 2 addresses in %s for itself, and its machines leave %d. Take a machine out of lab.yaml", l.Name, l.Range, len(free)))
 			continue
 		}
 		out = append(out, LAN{LAN: l, RouterIP: free[0], Spare: free[1]})
@@ -74,7 +72,8 @@ type LANs struct {
 
 // StartLANs creates the LANs' networks, then starts their machines. Start them
 // before the lab's own network: Docker picks that one's range around those it
-// has. image is the pinned Tailscale image, of which a machine runs nothing.
+// has, and the sandbox then keeps the computer off that one too. image is the
+// pinned Tailscale image, of which a machine runs nothing.
 func StartLANs(ctx context.Context, sb sandbox.Sandbox, plan []LAN, image string, agentBinary []byte) (*LANs, error) {
 	l := &LANs{plan: plan}
 	for _, lan := range plan {

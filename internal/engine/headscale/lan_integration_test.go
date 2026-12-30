@@ -43,9 +43,7 @@ var sinkCounts = []string{"10.20.0.0/16", "10.21.0.0/16", "10.99.0.1", "100.64.0
 // again, with a used key.
 //
 // The sink is the far end of a cable inside the device, so nothing can get out,
-// whatever the guard does. A sink in another container on the lab's internal
-// network would see nothing: Docker drops a packet to any other network there,
-// also between two containers on one bridge.
+// whatever the guard does.
 func withSink(command []string) []string {
 	script := `set -e
 ip link add out0 type veth peer name out1
@@ -240,7 +238,7 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 		lan("annex", "annex-router", "10.21.0.0/24", "camera", "10.21.0.15"),
 		lan("office", "office-router", "10.20.0.0/24", "printer", "10.20.0.15"),
 		lan("workshop", "office-router", "10.20.8.0/24", "lathe", "10.20.8.15"),
-	}, sandbox.HostAddrs{})
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,6 +320,16 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 	for _, n := range sb.devices {
 		if err := engine.CheckGuard(ctx, base, n, plan); err != nil {
 			t.Error(err)
+		}
+	}
+	// The computer is on none of the lab's networks, its own included, so it
+	// takes nothing that's sent to a node that's gone (0068).
+	for _, n := range slices.Concat(sb.devices, sb.lans.Machines()) {
+		for name, a := range n.Addrs {
+			out, err := sb.exec(ctx, n, `ip -d link show "$(ip -o -4 addr show to `+a.String()+` | awk '{print $2}')"`)
+			if err != nil || !strings.Contains(out, " macvlan mode bridge ") {
+				t.Errorf("%s isn't on %s by a macvlan interface: %q, %v", n.Name, name, out, err)
+			}
 		}
 	}
 

@@ -43,6 +43,7 @@ type Sandbox struct {
 	gatewayGap      string
 
 	mu       sync.Mutex
+	lans     bool // the run has a LAN
 	networks map[string]sandbox.Network
 	nodes    map[string]sandbox.Node
 }
@@ -337,23 +338,27 @@ func (s *Sandbox) RunID() string { return s.runID }
 // is no gateway_mode_ipv6 to set; if they get IPv6, it gets isolated too.
 const networkGatewayModeIPv4 = "com.docker.network.bridge.gateway_mode_ipv4"
 
-// networkInhibitIPv4 is Docker's bridge option for a bridge with no address on
-// the host. Unlike "isolated", every version accepted here has it, so a LAN is
-// made the same way on all of them (0068).
-const networkInhibitIPv4 = "com.docker.network.bridge.inhibit_ipv4"
-
-func networkCreateOptions(spec sandbox.NetworkSpec, labels map[string]string, isolatedGateway bool) client.NetworkCreateOptions {
+// networkCreateOptions is the network a spec asks for. lans says that the run
+// has a LAN, which spec may be.
+func networkCreateOptions(spec sandbox.NetworkSpec, labels map[string]string, isolatedGateway, lans bool) client.NetworkCreateOptions {
 	opts := client.NetworkCreateOptions{
 		Driver:   "bridge",
 		Internal: !spec.Internet,
 		Labels:   labels,
 	}
-	// A LAN has the range of a real network, which the host may be on too. So
-	// it gets no address or route there: the host's own traffic to that network
-	// goes where it went before.
 	if spec.Range.IsValid() {
 		opts.IPAM = &network.IPAM{Config: []network.IPAMConfig{{Subnet: spec.Range, Gateway: spec.Spare}}}
-		opts.Options = map[string]string{networkInhibitIPv4: "true"}
+	}
+	// The host hears everything on a bridge, with an address there or without.
+	// Asked who has the address of a node that's gone, it can answer, and pass
+	// what it then gets on to a real network (0068). It isn't on a macvlan
+	// network: that one hangs on a device that drops whatever no node takes.
+	// Docker makes one where the parent is empty. Both options are said,
+	// since Docker's settings can have a default for them, and a parent
+	// would be a real network card.
+	if lans && !spec.Internet {
+		opts.Driver = "macvlan"
+		opts.Options = map[string]string{"parent": "", "macvlan_mode": "bridge"}
 		return opts
 	}
 	// Only internal networks get isolated mode; a WAN network needs its
@@ -367,8 +372,8 @@ func networkCreateOptions(spec sandbox.NetworkSpec, labels map[string]string, is
 
 // CreateNetwork implements sandbox.Sandbox. A network without Internet is
 // internal: Docker gives it no route out of the host, and on Docker 28+ no
-// address on the host either. One with a Range has neither on any version, and
-// a *RangeError says what else has its range.
+// address on the host either. In a run with a LAN the host isn't on it at all,
+// on any version. A *RangeError says what else has a LAN's range.
 func (s *Sandbox) CreateNetwork(ctx context.Context, spec sandbox.NetworkSpec) (sandbox.Network, error) {
 	if err := sandbox.CheckNetworkSpec(spec); err != nil {
 		return sandbox.Network{}, err
@@ -378,22 +383,31 @@ func (s *Sandbox) CreateNetwork(ctx context.Context, spec sandbox.NetworkSpec) (
 	}
 	s.mu.Lock()
 	_, dup := s.networks[spec.Name]
+	late := spec.Range.IsValid() && !s.lans && len(s.networks) > 0
+	lans := s.lans || spec.Range.IsValid()
 	s.mu.Unlock()
 	if dup {
 		return sandbox.Network{}, fmt.Errorf("network %s already exists in run %s", spec.Name, s.runID)
 	}
+	if late {
+		return sandbox.Network{}, fmt.Errorf("network %s: a run's LANs have to come before its other networks", spec.Name)
+	}
 	name := sandbox.ResourceName(s.runID, spec.Name)
-	opts := networkCreateOptions(spec, s.withProject(labels(s.runID, spec.Name, "")), s.isolatedGateway)
+	opts := networkCreateOptions(spec, s.withProject(labels(s.runID, spec.Name, "")), s.isolatedGateway, lans)
 	res, err := s.cli.NetworkCreate(ctx, name, opts)
 	if err != nil {
 		if spec.Range.IsValid() && isOverlap(err) {
 			return sandbox.Network{}, rangeTaken(ctx, s.cli, spec.Range, err)
+		}
+		if opts.Driver == "macvlan" {
+			return sandbox.Network{}, fmt.Errorf("creating network %s: a lab with a LAN needs networks that Docker's computer isn't on, and this Docker can't make one (its macvlan driver): %w", spec.Name, err)
 		}
 		return sandbox.Network{}, fmt.Errorf("creating network %s: %w", spec.Name, err)
 	}
 	n := sandbox.Network{Name: spec.Name, ID: res.ID}
 	s.mu.Lock()
 	s.networks[spec.Name] = n
+	s.lans = lans
 	s.mu.Unlock()
 	return n, nil
 }
@@ -588,6 +602,7 @@ func (s *Sandbox) Teardown(ctx context.Context) error {
 		s.mu.Lock()
 		clear(s.networks)
 		clear(s.nodes)
+		s.lans = false
 		s.mu.Unlock()
 	}
 	return err

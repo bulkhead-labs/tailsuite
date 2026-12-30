@@ -3,11 +3,9 @@ package docker
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -50,8 +48,6 @@ func TestRangeClashes(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		networks []network.Summary
-		own      []string
-		unknown  bool // whether own is what the computer has
 		want     []string
 	}{
 		"nothing": {},
@@ -70,24 +66,12 @@ func TestRangeClashes(t *testing.T) {
 		}},
 		// Docker checks none of these against a local network's range.
 		"ranges Docker keeps apart": {networks: []network.Summary{swarm, template, dhcp}},
-		// The computer is on the same range, and that's no clash.
-		"a computer on that network": {own: []string{"127.0.0.1", "10.20.0.77", "::1"}},
-		"a machine's own address": {own: []string{"127.0.0.1", "10.20.0.15"}, want: []string{
-			"lan office: this computer's own address is 10.20.0.15, which is printer's. Run tailsuite on another computer, such as in CI, or take printer out of lab.yaml.",
-		}},
-		// CheckRanges tells the caller that this one wasn't checked.
-		"addresses nobody could ask for": {own: []string{"10.20.0.15"}, unknown: true},
-		"all of them": {networks: []network.Summary{net4("a", "bridge", "10.20.0.0/25", nil), net4("b", "bridge", "10.20.0.128/25", nil)}, own: []string{"10.20.0.14"}, want: []string{
+		"all of them": {networks: []network.Summary{net4("a", "bridge", "10.20.0.0/25", nil), net4("b", "bridge", "10.20.0.128/25", nil)}, want: []string{
 			taken("a", "10.20.0.0/25"), taken("b", "10.20.0.128/25"),
-			"lan office: this computer's own address is 10.20.0.14, which is camera's. Run tailsuite on another computer, such as in CI, or take camera out of lab.yaml.",
 		}},
 	} {
-		own := sandbox.HostAddrs{Known: !tc.unknown}
-		for _, a := range tc.own {
-			own.Addrs = append(own.Addrs, netip.MustParseAddr(a))
-		}
 		var got []string
-		for _, c := range Clashes(tc.networks, own, []model.LAN{office}) {
+		for _, c := range Clashes(tc.networks, []model.LAN{office}) {
 			got = append(got, c.String())
 		}
 		if !slices.Equal(got, tc.want) {
@@ -97,7 +81,7 @@ func TestRangeClashes(t *testing.T) {
 
 	// A lab builds no IPv6 LAN, so nothing can clash with one.
 	v6 := model.LAN{Name: "lab6", Range: netip.MustParsePrefix("fd00::/64"), Machines: []model.Machine{{Name: "m", IP: netip.MustParseAddr("fd00::1")}}}
-	if got := Clashes([]network.Summary{six}, sandbox.HostAddrs{Known: true, Addrs: []netip.Addr{netip.MustParseAddr("fd00::1")}}, []model.LAN{v6}); len(got) != 0 {
+	if got := Clashes([]network.Summary{six}, []model.LAN{v6}); len(got) != 0 {
 		t.Errorf("an IPv6 LAN: %v", got)
 	}
 }
@@ -126,38 +110,28 @@ func engineAnswers(t *testing.T, answers map[string]string) *client.Client {
 }
 
 func TestCheckRanges(t *testing.T) {
-	host, err := os.Hostname()
-	if err != nil {
-		t.Fatal(err)
-	}
 	const (
 		version = `{"Version": "28.5.2", "ApiVersion": "1.51"}`
 		none    = `[]`
 		shop    = `[{"Name": "shop_default", "Scope": "local", "Driver": "bridge", "IPAM": {"Driver": "default", "Config": [{"Subnet": "10.20.0.0/16"}]}}]`
 		podman  = `{"Version": "5.2.0", "Components": [{"Name": "Podman Engine", "Version": "5.2.0"}]}`
 	)
-	here := `{"Name": "` + host + `"}`
 	lans := []model.LAN{officeLAN()}
 	for name, tc := range map[string]struct {
 		answers map[string]string
 		lans    []model.LAN
 		want    string // in the error, or "" for none
 		clash   bool
-		why     string // in why this computer's addresses aren't known, or "" where they are
 	}{
-		"free": {answers: map[string]string{"/version": version, "/networks": none, "/info": here}, lans: lans},
-		// No clash that it could see, and it says what it couldn't.
-		"free, on another computer": {answers: map[string]string{"/version": version, "/networks": none, "/info": `{"Name": "docker-desktop.example"}`}, lans: lans, why: "docker-desktop.example"},
-		"no LANs, nothing asked":    {},
-		"taken": {answers: map[string]string{"/version": version, "/networks": shop, "/info": here}, lans: lans, clash: true,
+		"free":                   {answers: map[string]string{"/version": version, "/networks": none}, lans: lans},
+		"no LANs, nothing asked": {},
+		"taken": {answers: map[string]string{"/version": version, "/networks": shop}, lans: lans, clash: true,
 			want: "Remove that network, or give it another range, and run this again. Nothing was created."},
-		"Podman":                       {answers: map[string]string{"/version": podman, "/networks": none, "/info": here}, lans: lans, want: "need Docker"},
-		"the version can't be read":    {answers: map[string]string{"/networks": none, "/info": here}, lans: lans, want: "the engine is unwell"},
-		"the networks can't be read":   {answers: map[string]string{"/version": version, "/info": here}, lans: lans, want: "listing Docker's networks"},
-		"which computer can't be read": {answers: map[string]string{"/version": version, "/networks": none}, lans: lans, want: "which computer Docker runs on"},
-		"which computer isn't said":    {answers: map[string]string{"/version": version, "/networks": none, "/info": `{}`}, lans: lans, want: "can't tell whether Docker runs on this computer"},
+		"Podman":                     {answers: map[string]string{"/version": podman, "/networks": none}, lans: lans, want: "need Docker"},
+		"the version can't be read":  {answers: map[string]string{"/networks": none}, lans: lans, want: "the engine is unwell"},
+		"the networks can't be read": {answers: map[string]string{"/version": version}, lans: lans, want: "listing Docker's networks"},
 	} {
-		own, err := CheckRanges(context.Background(), engineAnswers(t, tc.answers), tc.lans)
+		err := CheckRanges(context.Background(), engineAnswers(t, tc.answers), tc.lans)
 		var clash *RangeError
 		switch {
 		case tc.want == "" && err != nil:
@@ -167,48 +141,6 @@ func TestCheckRanges(t *testing.T) {
 		case errors.As(err, &clash) != tc.clash:
 			t.Errorf("%s: %v is a clash: %v", name, err, !tc.clash)
 		}
-		if err == nil && tc.lans != nil && (own.Known != (tc.why == "") || !strings.Contains(own.Why, tc.why)) {
-			t.Errorf("%s: this computer's addresses are known: %v, %q; want %q", name, own.Known, own.Why, tc.why)
-		}
-	}
-}
-
-// This computer's addresses count only where Docker runs on it. Anywhere else
-// they aren't known, which is another answer than having none.
-func TestHostAddrs(t *testing.T) {
-	host, err := os.Hostname()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ask := func(info string) (sandbox.HostAddrs, error) {
-		return HostAddrs(context.Background(), engineAnswers(t, map[string]string{"/info": info}))
-	}
-	here, err := ask(`{"Name": "` + host + `", "SecurityOptions": ["name=seccomp,profile=builtin"]}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	own, err := net.InterfaceAddrs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !here.Known || here.Why != "" || len(here.Addrs) != len(own) || !slices.Contains(here.Addrs, netip.MustParseAddr("127.0.0.1")) {
-		t.Errorf("known: %v, %q; got %d addresses of %d, or not the loopback one", here.Known, here.Why, len(here.Addrs), len(own))
-	}
-	for info, why := range map[string]string{
-		`{"Name": "docker-desktop.example"}`:                                  `called "docker-desktop.example" and this one`,
-		`{"Name": "` + host + `", "SecurityOptions": ["name=rootless"]}`:      "without root",
-		`{"Name": "elsewhere.example", "SecurityOptions": ["name=rootless"]}`: "elsewhere.example",
-	} {
-		if got, err := ask(info); err != nil || got.Known || got.Addrs != nil || !strings.Contains(got.Why, why) {
-			t.Errorf("%s: %+v, %v; want them not known, with %q", info, got, err, why)
-		}
-	}
-	// Not even which computer it is: an error, and not "another one".
-	if got, err := ask(`{"Name": ""}`); err == nil || got.Known {
-		t.Errorf("no name: %+v, %v", got, err)
-	}
-	if got, err := ownAddrs(nil); err == nil || got.Known {
-		t.Errorf("a computer without any address: %+v, %v", got, err)
 	}
 }
 

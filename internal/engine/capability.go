@@ -20,7 +20,8 @@ const (
 // Capability names one row of 0016's matrix.
 type Capability string
 
-// The capabilities. A feature with no row is refused on every engine.
+// The capabilities. A feature with no row is refused on every engine. A new row
+// needs a part of the policy in internal/spellings (0063).
 const (
 	GrantsACLs       Capability = "grants-acls"          // grants and ACLs, in every port and protocol form the docs give (0055), between tags, hosts, users and groups
 	UsersGroups      Capability = "users-groups"         // users and groups as sources and destinations

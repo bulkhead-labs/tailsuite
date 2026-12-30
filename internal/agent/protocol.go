@@ -12,7 +12,8 @@
 // response carries the same ID, and requests run concurrently, so
 // responses may come back in any order.
 //
-// This package uses only the standard library, to keep the agent small.
+// To keep the agent small, this package uses the standard library, internal/login,
+// which imports nothing, and one module: golang.org/x/crypto/ssh, for logins.
 package agent
 
 import (
@@ -22,7 +23,7 @@ import (
 )
 
 // ProtocolVersion changes whenever a message changes incompatibly.
-const ProtocolVersion = 2
+const ProtocolVersion = 3
 
 // Ops a request can name.
 const (
@@ -66,12 +67,14 @@ type Hello struct {
 }
 
 // Protocols a listener serves or a probe speaks. ICMP is a probe's only: a
-// ping, which every node's own kernel answers.
+// ping, which every node's own kernel answers. So is SSH: the server is
+// Tailscale's own, which the node's client runs.
 const (
 	ProtoTCP  = "tcp"
 	ProtoHTTP = "http"
 	ProtoUDP  = "udp"
 	ProtoICMP = "icmp"
+	ProtoSSH  = "ssh"
 )
 
 // Listener is one listener on the node: wanted, in a set_listeners
@@ -93,6 +96,10 @@ type ProbeSpec struct {
 	// Path is the HTTP request's path, a plain path with no query,
 	// fragment or escape. Empty means "/".
 	Path string `json:"path,omitempty"`
+	// User is the login an SSH probe tries, a name that login.CanBeAccount
+	// takes. Empty tries none: the probe then reads the server's first line and
+	// stops, which shows that the network lets it in and nothing about logins.
+	User string `json:"user,omitempty"`
 	// Via names the network interface the probe has to go through, such as
 	// tailscale0. If the node's route to Host doesn't lead there, nothing
 	// is sent, and the result says NoRoute. Empty lets the probe take any
@@ -112,7 +119,9 @@ type Outcome string
 const (
 	// Success: the connection opened, and for HTTP, a response came back.
 	// For UDP: a datagram came back from the probed address and port. For
-	// ICMP: the reply to this probe's ping came back from the address.
+	// ICMP: the reply to this probe's ping came back from the address. For
+	// SSH: Tailscale's server accepted the login, or, without a User, it sent
+	// its first line.
 	Success Outcome = "success"
 	// Refused: something answered with a refusal; for UDP, a port
 	// unreachable. Usually that's the target, with nothing listening on the
@@ -123,17 +132,33 @@ const (
 	// Timeout: no answer within the timeout. A Tailscale filter drops
 	// denied packets silently, so a deny looks like this; so does a node
 	// that's down. For UDP it's all silence can mean: a closed port may
-	// stay silent too, since kernels limit how many refusals they send.
+	// stay silent too, since kernels limit how many refusals they send. For
+	// SSH, Connected tells a connection that never opened from a server that
+	// then said nothing.
 	Timeout Outcome = "timeout"
-	// Error: anything else, such as no route to the address (NoRoute).
-	// Detail says what.
+	// Denied, SSH only: the server said, in exactly the words it has for it,
+	// that the policy doesn't let this device log in. It says the same when it
+	// has no policy yet, and it can when it has no such account, so on its own
+	// this isn't the policy's deny.
+	Denied Outcome = "denied"
+	// Check, SSH only: the server asked for an SSH check, which somebody would
+	// have to complete in a browser. The probe hung up. The login was neither
+	// accepted nor refused.
+	Check Outcome = "check"
+	// NoAccount, SSH only: the policy lets the login in, and the server has no
+	// account with that name.
+	NoAccount Outcome = "no-account"
+	// Error: anything else, such as no route to the address (NoRoute), or
+	// words from an SSH server that the probe doesn't know. Detail says what.
 	Error Outcome = "error"
 )
 
 // ProbeResult is what one probe saw.
 type ProbeResult struct {
 	Outcome Outcome `json:"outcome"`
-	// Detail is the error behind any outcome but Success.
+	// Detail is the error behind any outcome but Success, or what an SSH
+	// server said. It never has a link: one from an SSH check would let its
+	// reader complete the check.
 	Detail string `json:"detail,omitempty"`
 	// NoRoute says the node has no route to the address through the spec's
 	// Via, so nothing was sent. It comes with Error, and only from looking
@@ -147,7 +172,7 @@ type ProbeResult struct {
 	// if it reported one. It proves which node answered. For UDP it's
 	// only taken from an answer that carries this probe's random value;
 	// a Success without it means nothing that came back did. ICMP never
-	// has one: a kernel's reply names no node.
+	// has one: a kernel's reply names no node. Nor does SSH.
 	Peer string `json:"peer,omitempty"`
 	// HTTPStatus is the response's status code, for HTTP.
 	HTTPStatus int `json:"http_status,omitempty"`

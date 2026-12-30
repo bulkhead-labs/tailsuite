@@ -52,10 +52,11 @@
           # The hash of the Go dependencies. Every change to go.sum changes
           # it: set it to the hash `nix build` reports. CI fails until it
           # matches.
-          vendorHash = "sha256-cLoNPEtTpuTXWXoEjlzqxhAK/Wm8I/bIGsoDHkUpS2M=";
+          vendorHash = "sha256-PucERlTwnp7ooRHl7o5q2kFAF8uUZDzx8Fjhc0M1Hqs=";
           subPackages = [ "cmd/tailsuite" ];
-          # The node agent for both Linux architectures, embedded (#52). It
-          # uses only the standard library, so it builds offline here.
+          # The node agent for both Linux architectures, embedded (#52). Its one
+          # dependency, golang.org/x/crypto, is vendored with tailsuite's own, so
+          # it builds offline here.
           preBuild = ''
             go generate ./internal/agentbin
           '';

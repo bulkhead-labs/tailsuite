@@ -15,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/bulkhead-labs/tailsuite/internal/login"
 )
 
 // bannerPrefix starts the line a tailsuite TCP listener sends on accept,
@@ -34,7 +36,7 @@ const bannerWait = 500 * time.Millisecond
 // and never reports it as an outcome.
 func CheckProbeSpec(spec ProbeSpec) error {
 	switch spec.Proto {
-	case ProtoTCP, ProtoHTTP, ProtoUDP, ProtoICMP:
+	case ProtoTCP, ProtoHTTP, ProtoUDP, ProtoICMP, ProtoSSH:
 	default:
 		return fmt.Errorf("probe: unknown protocol %q", spec.Proto)
 	}
@@ -69,6 +71,12 @@ func CheckProbeSpec(spec ProbeSpec) error {
 	if strings.ContainsAny(spec.Path, "?#%") {
 		return fmt.Errorf("probe: path %q has a query, fragment or escape; want a plain path", spec.Path)
 	}
+	if spec.User != "" && spec.Proto != ProtoSSH {
+		return fmt.Errorf("probe: user %q on a %s probe; only ssh has one", spec.User, spec.Proto)
+	}
+	if spec.User != "" && !login.CanBeAccount(spec.User) {
+		return fmt.Errorf("probe: user %q isn't a name an account in the lab can have", spec.User)
+	}
 	if spec.Via != "" && !interfaceName(spec.Via) {
 		return fmt.Errorf("probe: via %q isn't a network interface's name", spec.Via)
 	}
@@ -102,6 +110,8 @@ func (a *Agent) Probe(ctx context.Context, spec ProbeSpec) ProbeResult {
 			res = a.probeUDP(ctx, spec)
 		case ProtoICMP:
 			res = probeICMP(ctx, spec)
+		case ProtoSSH:
+			res = probeSSH(ctx, spec)
 		default:
 			res = probeTCP(ctx, spec)
 		}

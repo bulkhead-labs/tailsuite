@@ -67,6 +67,8 @@ hides what that one opens nor adds to it.
 - **The policy's own `tests`**: a port is read only as the docs write one, and
   brackets only around an IPv6 address. A `null` for a test, or where its
   destinations belong, makes it UNKNOWN; it was left out without a word.
+- **A `null` for a grant's `via`** is none. It's the one `null` the docs give a
+  meaning: leave `via` out, "or set it to `[]` or `null`" ([grants][4]).
 
 ### An ACL's action refuses the run
 
@@ -156,6 +158,7 @@ SSH (#59), routes (#171) and exit nodes (#172) each change their own.
   | A host's name with anything but an `@` | Either side, a target | The policy file |
   | `appc:` and an app's name, which can have a space | A destination | [MagicIP mode][8], [app connectors][9] |
   | A user in an IP set | An IP set | The selectors. The IP sets page says users can't be in one. A login isn't every device either way |
+  | `"via": null` | A grant | [Grants][4] |
   | `"ip": ["*:*"]` | A grant | One example, on the [subnet routers][10] page, with no word on what it means. It still refuses the run (0055), and the refusal says so |
 
 - **headscale 0.29.6** trims a name in a rule
@@ -187,6 +190,7 @@ SSH (#59), routes (#171) and exit nodes (#172) each change their own.
 [1]: https://tailscale.com/docs/reference/syntax/policy-file
 [2]: https://tailscale.com/docs/reference/targets-and-selectors
 [3]: https://tailscale.com/docs/features/tailnet-policy-file/ip-sets
+[4]: https://tailscale.com/docs/reference/syntax/grants
 [5]: https://tailscale.com/docs/integrations/identity/okta/okta-scim
 [6]: https://tailscale.com/docs/integrations/identity/entra/entra-id-scim
 [7]: https://tailscale.com/docs/features/declarative-node-sharing

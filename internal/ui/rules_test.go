@@ -898,7 +898,9 @@ func TestTheViewNamesTheNull(t *testing.T) {
 		``:                     "the policy's defaultSrcPosture, which is null",
 		`, "srcPosture": []`:   "",
 		`, "srcPosture": null`: "a null in it",
-		`, "app": null`:        "a null in it",
+		// The docs give a null via a meaning: none.
+		`, "srcPosture": [], "via": null`: "",
+		`, "app": null`:                   "a null in it",
 	} {
 		if got := (ruleCase{Policy: rule(more)}).view(t).Rules[0].Unread; got != want {
 			t.Errorf("%q: unread %q, want %q", more, got, want)

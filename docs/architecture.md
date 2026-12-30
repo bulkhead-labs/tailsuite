@@ -678,8 +678,8 @@ panel, a test's row, a failed deny, the map and "In the policy, with no test".
   lowercase) draws nothing. Its own words say what can't be read, and a path it
   might allow says "tailsuite can't say whether these allow it", never "No
   rule". A `null` in a rule makes it one of these, as it makes the wildcard
-  check UNKNOWN. Where the `null` stands for a source or a destination, that
-  could be any device. A rule with no source, no destination or nothing it opens,
+  check UNKNOWN, but for a `null` `via`, which the docs say is none. Where the
+  `null` stands for a source or a destination, that could be any device. A rule with no source, no destination or nothing it opens,
   and an ACL with any action but `accept`, or with both `src` and `users` or both
   `dst` and `ports`, are read the same way
   ([0063](decisions/0063-unreadable-is-never-nobody.md)).

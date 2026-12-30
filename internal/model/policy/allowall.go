@@ -140,11 +140,12 @@ func (f *File) AllowAll() AllowAll {
 }
 
 // condition is what limits a rule that would otherwise open everything, as a
-// cause, or "". An empty srcPosture turns defaultSrcPosture off, and an empty
-// via is the same as none. A null is neither, so it's a cause of its own.
+// cause, or "". An empty srcPosture turns defaultSrcPosture off. A null one is
+// neither that nor none, so it's a cause of its own. Leaving via out is the same
+// as "[] or null" (https://tailscale.com/docs/reference/syntax/grants).
 func (f *File) condition(at string, posture, via []string) string {
 	switch {
-	case at != "" && (f.IsNull(at+"/srcPosture") || f.IsNull(at+"/via")):
+	case at != "" && f.IsNull(at+"/srcPosture"):
 		return CauseNull
 	case len(posture) > 0:
 		return CausePosture

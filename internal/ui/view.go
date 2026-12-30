@@ -170,7 +170,7 @@ func NewView(p *project.Project) View {
 		cause := f.Condition(ptr)
 		rule.Condition = conditionField[cause]
 		switch {
-		case f.RuleHasNull(ptr) || f.IsNull(ptr+"/srcPosture") || f.IsNull(ptr+"/via"):
+		case f.RuleHasNull(ptr) || f.IsNull(ptr+"/srcPosture"):
 			rule.Unread = "a null in it"
 			rule.Src, rule.Dst = nullsNamed(src), nullsNamed(dst)
 		case cause == policy.CauseNull:

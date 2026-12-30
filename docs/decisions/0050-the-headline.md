@@ -138,7 +138,7 @@ paths. The rows marked 0021 were measured on real Tailscale on 2026-10-25.
 | ACL `*` → `*:*`, or the older `users` and `ports` | The default policy [2] | 9 open | exact | `found` |
 | Neither section | "equivalent to the default allow all policy" [2] | 9 open | allows everything (0021) | `found` |
 | That grant beside `acls: []`, or with its ports written `1-65535` | "every grant is an allow rule" [3]; ranges are allowed [4] | 9 open | not checked | `found` |
-| That grant with `via: []` or `srcPosture: []` | An empty `via` is the same as none [4]. An empty `srcPosture` turns the default posture off [3] | 9 open | exact | `found` |
+| That grant with `via: []`, `via: null` or `srcPosture: []` | An empty or `null` `via` is the same as none [4]. An empty `srcPosture` turns the default posture off [3] | 9 open | exact | `found` |
 | That grant with an `app` too | "An app grant opens no ports" [3], but its `ip` does | 9 REFUSED | 9 REFUSED | `found` |
 | `autogroup:danger-all` → `*` on `*` | "includes all devices, even those outside your tailnet" [5] | 9 REFUSED | 9 REFUSED | `found` |
 | That grant with a `srcPosture` | Only for devices that meet it [3] | 9 REFUSED | 9 REFUSED | `unclear` |

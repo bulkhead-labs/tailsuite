@@ -117,10 +117,11 @@ func (s *lanSandbox) each(counts string) string {
 	return strings.Join(all, ", ")
 }
 
-// breakGuard takes each rule of a device's guard out, one at a time, and wants
-// CheckGuard to notice, and to say which. Where nodes have no way out, which
-// makes it harder to tell, it also puts things before a whole guard. what is how
-// the lab is set up meanwhile.
+// breakGuard takes each rule of a device's guard out, one at a time, and moves
+// each of its addresses to an interface of another kind, and wants CheckGuard to
+// notice, and to say which. Where nodes have no way out, which makes it harder to
+// tell, it also puts things before a whole guard. what is how the lab is set up
+// meanwhile.
 func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWayOut bool) {
 	ctx := context.Background()
 	run := func(script string) string {
@@ -158,6 +159,16 @@ func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWa
 		}
 		ways = append(ways, broken{"ip " + kind + " add " + rule, "ip " + kind + " del " + rule, want})
 	}
+	// Leave them all, and move an address. A dummy interface isn't macvlan.
+	elsewhere := func(a netip.Addr, andBack, network string) {
+		from := iface(a)
+		at := addrs[slices.Index(addrs, from)-1]
+		ways = append(ways, broken{
+			"ip link add far0 type dummy && ip link set far0 up && ip addr del " + at + " dev " + from + " && ip addr add " + at + " dev far0",
+			"ip link del far0 && ip addr add " + at + " brd + dev " + from + andBack,
+			"its interface far0 on " + network + " isn't a macvlan one",
+		})
+	}
 	router := false
 	for _, l := range s.plan {
 		r := l.Range.String()
@@ -170,14 +181,19 @@ func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWa
 		via := iface(l.RouterIP)
 		without(r+" dev "+via+" table 171 scope link src "+l.RouterIP.String(), "route", r+" dev "+via+" src "+l.RouterIP.String()+" table 171")
 		without("101: from all to "+r+" lookup 171", "rule", "pref 101 to "+r+" lookup 171")
-		ahead("rule", "pref 50 to "+r+" iif lo lookup main", "its own traffic for its LAN "+l.Name+" ("+r+") to "+via+" by table main")
+		ahead("rule", "pref 50 to "+r+" iif lo lookup main", "from all to "+r+" iif lo lookup main\", which goes before")
+		ahead("route", netip.PrefixFrom(l.Range.Addr(), 28).String()+" dev "+iface(lab)+" table 171", "/28 dev "+iface(lab)+" table 171 scope link\", which goes before")
+		// Taking the address away takes the guard's route along.
+		elsewhere(l.RouterIP, " && ip route replace "+r+" dev "+via+" src "+l.RouterIP.String()+" table 171", "the LAN "+l.Name+" ("+r+")")
 	}
+	elsewhere(lab, "", "the lab's own network")
 	without("throw 100.64.0.0/10 metric 4096", "route", "throw 100.64.0.0/10 metric 4096")
 	if router {
 		without("unreachable default table 171", "route", "unreachable default table 171")
 		without("100: from all iif tailscale0 lookup 171", "rule", "pref 100 iif tailscale0 lookup 171")
 		near := netip.PrefixFrom(lab, 24).Masked().String()
-		ahead("rule", "pref 50 iif tailscale0 to "+near+" lookup main", "past its LANs, for ")
+		ahead("rule", "pref 50 iif tailscale0 to "+near+" lookup main", "which goes before")
+		ahead("rule", "pref 50 iif tailscale0 ipproto tcp dport 443 lookup main", "which goes before")
 	}
 	// All but Tailscale's own table, 52, which it changes whenever it likes.
 	const all = "(ip -4 rule show; ip -4 route show table all | grep -v ' table 52') | sort"

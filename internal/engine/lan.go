@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent/control"
@@ -130,6 +131,8 @@ const (
 	// guardTable is the routing table of the guard: what comes from the tailnet
 	// goes by it alone.
 	guardTable = "171"
+	// guardLastRule is the last of the guard's rules, by its number.
+	guardLastRule = 101
 	// bypassMark is on every packet that tailscaled itself sends, so that it
 	// goes by the main routing table and not into the tunnel (tailscale
 	// v1.102.5, LinuxBypassMark).
@@ -198,8 +201,8 @@ func guardRules(device string, plan []LAN, ifaces map[string]string) []guardRule
 			}, guardRule{
 				// Before the tunnel's routes, for a router that also takes another
 				// one's wider route.
-				fmt.Sprintf("rule add pref 101 to %s lookup %s", l.Range, guardTable),
-				fmt.Sprintf("101: from all to %s lookup %s", l.Range, guardTable),
+				fmt.Sprintf("rule add pref %d to %s lookup %s", guardLastRule, l.Range, guardTable),
+				fmt.Sprintf("%d: from all to %s lookup %s", guardLastRule, l.Range, guardTable),
 			})
 		}
 	}
@@ -227,18 +230,24 @@ func guardRules(device string, plan []LAN, ifaces map[string]string) []guardRule
 // whether a router forwards to each of its LANs. It sends nothing. The device
 // has to have joined.
 //
-// It asks in two ways, since neither is enough alone:
+// It asks in three ways, since none is enough alone:
 //
-//   - Whether each rule is there. Where a packet would go can't tell: on a node
-//     without a default route, as in headscale's labs, a packet for another
-//     network has nowhere to go with the guard or without it.
+//   - Whether the device's networks are of the kind that the computer isn't on:
+//     a router's LANs, and the lab's own, unless that's the way out. On any
+//     other, it could answer in the place of a node that's gone, and what it
+//     takes would be past every rule here.
+//   - Whether each rule is there, and nothing before it. For what a router
+//     passes on, that's the whole answer. Where a packet would go can't tell: on
+//     a node without a default route, as in headscale's labs, a packet for
+//     another network has nowhere to go with the guard or without it.
 //   - Where packets would go, for one address in each range that matters. That
-//     finds a rule or a route that goes before the guard's.
+//     shows whether a router forwards, and finds a route that goes before a
+//     device's throw.
 func CheckGuard(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LAN) error {
 	if len(plan) == 0 {
 		return nil
 	}
-	ifaces, addrs, err := lanIfaces(ctx, sb, node, plan)
+	ifaces, lab, err := lanIfaces(ctx, sb, node, plan)
 	if err != nil {
 		return err
 	}
@@ -246,7 +255,7 @@ func CheckGuard(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan
 		return err
 	}
 	if len(ifaces) > 0 {
-		if err := checkForwarding(ctx, sb, node, plan, ifaces, addrs); err != nil {
+		if err := checkForwarding(ctx, sb, node, plan, ifaces, lab); err != nil {
 			return err
 		}
 	}
@@ -254,8 +263,8 @@ func CheckGuard(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan
 }
 
 // checkRules asks a device's kernel for its rules and routes, and says which of
-// the guard's aren't among them. A line that ip words in another way counts as
-// missing, so it can't pass for one that's there.
+// the guard's aren't among them, or what goes before them. A line that ip words
+// in another way counts as missing, so it can't pass for one that's there.
 func checkRules(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LAN, ifaces map[string]string) error {
 	out, err := ip(ctx, sb, node, "rule show\nroute show table all\n", "-4", "-batch", "-")
 	if err != nil {
@@ -266,34 +275,56 @@ func checkRules(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan
 		// Until the device joins, its rule says "iif tailscale0 [detached]".
 		has[strings.Join(strings.Fields(strings.Replace(line, "[detached]", "", 1)), " ")] = true
 	}
-	var missing []string
+	var missing, before []string
 	for _, r := range guardRules(node.Name, plan, ifaces) {
 		if !has[r.listed] {
 			missing = append(missing, fmt.Sprintf("%q", r.listed))
 		}
+		delete(has, r.listed)
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("node %s: the guard around its LANs isn't whole: its kernel doesn't have %s", node.Name, strings.Join(missing, ", "))
 	}
+	for line := range has {
+		if goesBefore(line) {
+			before = append(before, fmt.Sprintf("%q", line))
+		}
+	}
+	if len(before) > 0 {
+		slices.Sort(before)
+		return fmt.Errorf("node %s: its kernel has %s, which goes before the guard around its LANs", node.Name, strings.Join(before, ", "))
+	}
 	return nil
+}
+
+// goesBefore says whether a rule or a route that isn't the guard's can decide in
+// its place: a rule up to its last one, a route in its table, or one in the
+// kernel's first table, which holds only a node's own addresses.
+func goesBefore(listed string) bool {
+	if pref, _, ok := strings.Cut(listed, ":"); ok {
+		n, err := strconv.Atoi(pref)
+		return err != nil || n <= guardLastRule && listed != "0: from all lookup local"
+	}
+	f := strings.Fields(listed)
+	switch i := slices.Index(f, "table"); {
+	case i < 0 || i+1 == len(f):
+		return false
+	case f[i+1] == "local":
+		return f[0] != "local" && f[0] != "broadcast"
+	default:
+		return f[i+1] == guardTable
+	}
 }
 
 // checkForwarding asks a router's kernel where packets from the tailnet would
 // go: for each of its LANs there, and by the guard's table. For anything else
 // nowhere, not even to the lab's own network, which every router has a route to.
-func checkForwarding(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LAN, ifaces map[string]string, addrs []nodeAddr) error {
+func checkForwarding(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LAN, ifaces map[string]string, lab []nodeAddr) error {
 	past := []netip.Addr{pastEveryLAN}
-	for _, name := range slices.Sorted(maps.Keys(node.Addrs)) {
-		if slices.ContainsFunc(plan, func(l LAN) bool { return l.network() == name }) {
-			continue
-		}
-		at, err := find(node, addrs, node.Addrs[name])
-		if err != nil {
-			return err
-		}
+	for _, at := range lab {
 		past = append(past, neighbour(at.own))
 	}
-	if len(past) == 1 {
+	if len(lab) == 0 {
 		return fmt.Errorf("node %s has no address on the lab's own network, so nothing shows whether it passes traffic from the tailnet on to there", node.Name)
 	}
 	fromTunnel := []string{"from", fromTailnet.String(), "iif", TailnetInterface}
@@ -352,28 +383,57 @@ func checkOwnTraffic(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node,
 	return nil
 }
 
-// lanIfaces finds a device's interfaces on the LANs that it's the router of, by
-// the LAN's name. For a router it gives all of its addresses too.
+// lanIfaces finds a device's interfaces: on the LANs that it's the router of, by
+// the LAN's name, and on the lab's own network. It checks that the computer
+// isn't on any of them, but for the lab's own where that's the way out: there
+// it has a route to every node, and Linux doesn't answer in a node's place for
+// what it would send back the way it came.
 func lanIfaces(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LAN) (map[string]string, []nodeAddr, error) {
+	addrs, err := addrsOf(ctx, sb, node)
+	if err != nil {
+		return nil, nil, err
+	}
+	apart, err := macvlans(ctx, sb, node)
+	if err != nil {
+		return nil, nil, err
+	}
+	shared := func(at nodeAddr, network string) error {
+		return fmt.Errorf("node %s: its interface %s on %s isn't a macvlan one, so the computer that runs the lab may be on that network too, and answer in the place of a node that's gone", node.Name, at.iface, network)
+	}
 	ifaces := map[string]string{}
-	var addrs []nodeAddr
 	for _, l := range plan {
 		if l.Router != node.Name {
 			continue
-		}
-		if addrs == nil {
-			var err error
-			if addrs, err = addrsOf(ctx, sb, node); err != nil {
-				return nil, nil, err
-			}
 		}
 		at, err := find(node, addrs, l.RouterIP)
 		if err != nil {
 			return nil, nil, err
 		}
+		if !slices.Contains(apart, at.iface) {
+			return nil, nil, shared(at, fmt.Sprintf("the LAN %s (%s)", l.Name, l.Range))
+		}
 		ifaces[l.Name] = at.iface
 	}
-	return ifaces, addrs, nil
+	var lab []nodeAddr
+	for _, name := range slices.Sorted(maps.Keys(node.Addrs)) {
+		if slices.ContainsFunc(plan, func(l LAN) bool { return l.network() == name }) {
+			continue
+		}
+		at, err := find(node, addrs, node.Addrs[name])
+		if err != nil {
+			return nil, nil, err
+		}
+		if !slices.Contains(apart, at.iface) {
+			switch out, err := wayOut(ctx, sb, node, pastEveryLAN, "mark", bypassMark); {
+			case err != nil:
+				return nil, nil, err
+			case out.dev != at.iface:
+				return nil, nil, shared(at, "the lab's own network")
+			}
+		}
+		lab = append(lab, at)
+	}
+	return ifaces, lab, nil
 }
 
 // A nodeAddr is an address of a node, with the size of its network, and the
@@ -381,6 +441,26 @@ func lanIfaces(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan 
 type nodeAddr struct {
 	iface string
 	own   netip.Prefix
+}
+
+// macvlans are a node's interfaces on networks that the computer isn't on: what
+// a node sends into a macvlan one goes to the network's other nodes, and to
+// nothing else. The kind is read from each line, since ip ignores a filter for
+// it when it shows addresses.
+func macvlans(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node) ([]string, error) {
+	out, err := ip(ctx, sb, node, "", "-o", "-d", "link", "show")
+	if err != nil {
+		return nil, fmt.Errorf("node %s: asking its kernel for its interfaces: %w", node.Name, err)
+	}
+	var names []string
+	for line := range strings.Lines(out) {
+		// 7: eth1@if6: <BROADCAST,…> mtu 1500 … macvlan mode bridge …
+		if f := strings.Fields(line); len(f) > 1 && strings.Contains(line, " macvlan mode bridge ") {
+			name, _, _ := strings.Cut(strings.TrimSuffix(f[1], ":"), "@")
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 
 func addrsOf(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node) ([]nodeAddr, error) {

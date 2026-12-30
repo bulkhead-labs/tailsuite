@@ -213,10 +213,17 @@ throw 10.21.0.0/24 metric 4096
 throw 100.64.0.0/10 metric 4096 
 100.100.100.100 dev tailscale0 table 52 
 `
-	routerAddrs = `1: lo    inet 127.0.0.1/8 scope host lo\       valid_lft forever preferred_lft forever
+	laptopAddrs = `1: lo    inet 127.0.0.1/8 scope host lo\       valid_lft forever preferred_lft forever
 4: tailscale0    inet 100.64.0.2/32 scope global tailscale0\       valid_lft forever preferred_lft forever
 5: eth0    inet 172.18.0.4/16 brd 172.18.255.255 scope global eth0\       valid_lft forever preferred_lft forever
-7: eth7    inet 10.20.0.254/24 brd 10.20.0.255 scope global eth7\       valid_lft forever preferred_lft forever
+`
+	routerAddrs = laptopAddrs + `7: eth7    inet 10.20.0.254/24 brd 10.20.0.255 scope global eth7\       valid_lft forever preferred_lft forever
+`
+	laptopLinks = `1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00 promiscuity 0 allmulti 0 minmtu 0 maxmtu 0 addrgenmode eui64 numtxqueues 1 numrxqueues 1 
+4: tailscale0: <POINTOPOINT,MULTICAST,NOARP,UP,LOWER_UP> mtu 1280 qdisc fq_codel state UNKNOWN mode DEFAULT group default qlen 500\    link/none  promiscuity 0 allmulti 0 minmtu 68 maxmtu 65535 \    tun type tun pi off vnet_hdr on persist off addrgenmode random numtxqueues 1 numrxqueues 1 
+5: eth0@if6: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default \    link/ether 02:00:00:00:00:04 brd ff:ff:ff:ff:ff:ff link-netnsid 0 promiscuity 0 allmulti 0 minmtu 68 maxmtu 0 \    macvlan mode bridge bcqueuelen 1000 usedbcqueuelen 1000 addrgenmode eui64 numtxqueues 1 numrxqueues 1 
+`
+	routerLinks = laptopLinks + `7: eth7@if8: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UNKNOWN mode DEFAULT group default \    link/ether 02:00:00:00:00:fe brd ff:ff:ff:ff:ff:ff link-netnsid 0 promiscuity 0 allmulti 0 minmtu 68 maxmtu 0 \    macvlan mode bridge bcqueuelen 1000 usedbcqueuelen 1000 addrgenmode eui64 numtxqueues 1 numrxqueues 1 
 `
 	routerRules = `0:	from all lookup local
 100:	from all iif tailscale0 lookup 171
@@ -227,6 +234,8 @@ throw 100.64.0.0/10 metric 4096
 	routerRoutes = `10.20.0.0/24 dev eth7 table 171 scope link src 10.20.0.254 
 unreachable default table 171 
 10.20.0.0/24 dev eth7 proto kernel scope link src 10.20.0.254 
+local 10.20.0.254 dev eth7 table local proto kernel scope host src 10.20.0.254 
+broadcast 10.20.0.255 dev eth7 table local proto kernel scope link src 10.20.0.254 
 ` + throwsListed
 )
 
@@ -251,11 +260,19 @@ func guarded(node string) func(string) (string, string, int) {
 			if !router {
 				return reject("Network unreachable")
 			}
+		case "ip -o -4 addr show":
+			if !router {
+				return laptopAddrs, "", 0
+			}
+			return routerAddrs, "", 0
+		case "ip -o -d link show":
+			if !router {
+				return laptopLinks, "", 0
+			}
+			return routerLinks, "", 0
 		}
 		if router {
 			switch command {
-			case "ip -o -4 addr show":
-				return routerAddrs, "", 0
 			case "ip route get 10.20.0.253":
 				return "10.20.0.253 dev eth7 table 171 src 10.20.0.254 uid 0 \n    cache \n", "", 0
 			case "ip route get 10.20.0.253 from 100.100.100.100 iif tailscale0":
@@ -340,6 +357,86 @@ func TestCheckGuardMissesEachRule(t *testing.T) {
 	}
 }
 
+// Nothing goes before a whole guard, though every question about a packet is
+// answered as before: they ask about one address in each range.
+func TestCheckGuardMissesNothingBeforeIt(t *testing.T) {
+	const (
+		tcp   = "50: from all to 10.20.0.128/25 iif tailscale0 ipproto tcp dport 443 lookup main"
+		first = "0: from all iif tailscale0 lookup main"
+		inIt  = "10.20.0.128/25 dev eth0 table 171 scope link"
+		local = "10.99.0.0/16 dev eth0 table local scope link"
+	)
+	for node, lines := range map[string][]string{"laptop": {tcp, first, local}, "office-router": {tcp, first, inIt, local, "101: from all to 10.99.0.0/16 lookup main"}} {
+		for _, line := range lines {
+			inPlace := guarded(node)
+			sb := &ipSandbox{say: func(command string) (string, string, int) {
+				out, stderr, code := inPlace(command)
+				if command == "ip -4 -batch -" {
+					out += line + " \n"
+				}
+				return out, stderr, code
+			}}
+			if err := CheckGuard(context.Background(), sb, aNode(node), twoLANs(t)); err == nil || !strings.Contains(err.Error(), "node "+node+": its kernel has \""+line+"\", which goes before the guard") {
+				t.Errorf("%s with %q: %v", node, line, err)
+			}
+		}
+	}
+	for _, after := range []string{"0: from all lookup local", "5210: from all fwmark 0x80000/0xff0000 lookup main", "default via 172.18.0.1 dev eth0", "10.0.0.0/8 dev tailscale0 table 52", "local 100.64.0.2 dev tailscale0 table local proto kernel scope host src 100.64.0.2"} {
+		if goesBefore(after) {
+			t.Errorf("%q is taken for one that goes before the guard", after)
+		}
+	}
+}
+
+// onBridge is what ip says of links when this one is on a bridge.
+func onBridge(links, iface string) string {
+	var out strings.Builder
+	for line := range strings.Lines(links) {
+		if strings.Contains(line, ": "+iface+"@") {
+			line = strings.Replace(line, "macvlan mode bridge bcqueuelen 1000 usedbcqueuelen 1000", "veth", 1)
+		}
+		out.WriteString(line)
+	}
+	return out.String()
+}
+
+// The computer can be on the lab's own network only where that's the way out,
+// as on the Tailscale engine. It's never on a LAN.
+func TestCheckGuardAndTheComputer(t *testing.T) {
+	const out = "ip route get 192.0.2.77 mark 0x80000"
+	for name, tc := range map[string]struct{ iface, wayOut, want string }{
+		"the lab's own, on macvlan":               {"", "", ""},
+		"the lab's own is the way out":            {"eth0", "eth0", ""},
+		"the lab's own, without a way out":        {"eth0", "", "its interface eth0 on the lab's own network isn't a macvlan one"},
+		"the lab's own, with another way out":     {"eth0", "out0", "its interface eth0 on the lab's own network isn't a macvlan one"},
+		"the lab's own, and nobody knows the way": {"eth0", "?", "asking its kernel about 192.0.2.77"},
+	} {
+		for _, node := range []string{"laptop", "office-router"} {
+			inPlace := guarded(node)
+			sb := &ipSandbox{say: func(command string) (string, string, int) {
+				switch {
+				case command == "ip -o -d link show":
+					links, _, _ := inPlace(command)
+					return onBridge(links, tc.iface), "", 0
+				case command == out && tc.wayOut == "":
+					return "", "RTNETLINK answers: Network unreachable\n", 2
+				case command == out && tc.wayOut == "?":
+					return "", "Cannot open netlink socket\n", 1
+				case command == out:
+					return "192.0.2.77 via 172.18.0.1 dev " + tc.wayOut + " src 172.18.0.4 mark 0x80000 uid 0 \n    cache \n", "", 0
+				}
+				return inPlace(command)
+			}}
+			for what, check := range map[string]func(context.Context, sandbox.Sandbox, sandbox.Node, []LAN) error{"Guard": Guard, "CheckGuard": CheckGuard} {
+				err := check(context.Background(), sb, aNode(node), twoLANs(t))
+				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), "node "+node+": "+tc.want)) {
+					t.Errorf("%s: %s on %s: %v, want %q", name, what, node, err, tc.want)
+				}
+			}
+		}
+	}
+}
+
 // Each question matters: with one answer changed, the check fails and says
 // why. An answer that isn't one never passes for "the kernel rejects it".
 func TestCheckGuardFails(t *testing.T) {
@@ -348,6 +445,7 @@ func TestCheckGuardFails(t *testing.T) {
 		past  = "ip route get 192.0.2.77 from 100.100.100.100 iif tailscale0"
 		toLab = "ip route get 172.18.0.1 from 100.100.100.100 iif tailscale0"
 		addrs = "ip -o -4 addr show"
+		links = "ip -o -d link show"
 		mine  = "ip route get 10.20.0.253"
 		other = "ip route get 10.21.0.253 mark 0x80000"
 		own   = "ip route get 100.100.100.100 mark 0x80000"
@@ -366,6 +464,9 @@ func TestCheckGuardFails(t *testing.T) {
 		"to the lab's network":            {"office-router", toLab, by("172.18.0.1", "eth0"), "", 0, "past its LANs, for 172.18.0.1 to eth0"},
 		"not on its LAN":                  {"office-router", addrs, strings.Replace(routerAddrs, "10.20.0.254/", "10.20.0.25/", 1), "", 0, "0 of its interfaces have 10.20.0.254"},
 		"on its LAN twice":                {"office-router", addrs, routerAddrs + "9: eth9    inet 10.20.0.254/24 scope global eth9\n", "", 0, "2 of its interfaces have 10.20.0.254"},
+		"its LAN on a bridge":             {"office-router", links, onBridge(routerLinks, "eth7"), "", 0, "interface eth7 on the LAN office (10.20.0.0/24) isn't a macvlan one"},
+		"only another one is macvlan":     {"office-router", links, strings.Replace(routerLinks, "7: eth7@", "7: eth70@", 1), "", 0, "interface eth7 on the LAN office (10.20.0.0/24) isn't a macvlan one"},
+		"a macvlan one of another mode":   {"office-router", links, strings.ReplaceAll(routerLinks, "mode bridge", "mode passthru"), "", 0, "interface eth7 on the LAN office (10.20.0.0/24) isn't a macvlan one"},
 		"not on the lab's":                {"office-router", addrs, strings.Replace(routerAddrs, "172.18.0.4/", "172.18.0.40/", 1), "", 0, "0 of its interfaces have 172.18.0.4"},
 		"no addresses it can read":        {"office-router", addrs, "", "", 0, "0 of its interfaces have 10.20.0.254"},
 		"its own, to the tunnel":          {"office-router", mine, by("10.20.0.253", "tailscale0"), "", 0, "its own traffic for its LAN office (10.20.0.0/24) to tailscale0 by table main"},

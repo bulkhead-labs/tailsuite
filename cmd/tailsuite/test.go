@@ -152,7 +152,7 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 	cfg := runner.Config{Engine: e.Name(), Version: e.Version(), Project: p, Options: o,
 		Matrix: suite.BuildMatrix(p, e.Capabilities(), low, o), MatrixStarts: sayMatrixStarts(stderr, "The tests are done. Checking every device against every declared port before the results"),
 		Baseline: pack, BaselineStarts: sayMatrixStarts(stderr, "Running tailsuite's baseline checks, on its own listeners where lab.yaml declares none")}
-	plan := engine.PlanEveryDevice(p.Tailnet)
+	plan := planFor(e, p.Tailnet)
 
 	st, up, err := readState(dir)
 	if err != nil {
@@ -218,7 +218,7 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 	case st.Engine != cfg.Options.Engine:
 		return nil, fmt.Errorf("the lab that's up (run %s) runs %s, and this run asks for %s%s, or choose --engine %s", st.Run, st.Engine, cfg.Options.Engine, again, st.Engine)
 	case !samePlan(plan.Devices, st.Devices):
-		return nil, fmt.Errorf("lab.yaml or tailnet.auto.tfvars changed a device since the lab came up (run %s): a node keeps the user and tags it joined with%s", st.Run, again)
+		return nil, fmt.Errorf("lab.yaml or tailnet.auto.tfvars changed a device since the lab came up (run %s): a node keeps the user, tags and SSH server it joined with%s", st.Run, again)
 	}
 	if cfg.Engine == tsengine.Name && (st.Marker == 0 || st.Policy == "" || st.Policy != policyHash(low.Policy)) {
 		// Checked before Docker is touched: a Tailscale lab's credentials

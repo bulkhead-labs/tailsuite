@@ -2,6 +2,7 @@ package project
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -145,6 +146,12 @@ func TestLoadChecks(t *testing.T) {
 			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, listen: [{ udp: 53 }, { udp: 53 }] }\n", TFVarsFile: ""}, "two listeners on port 53, both over UDP"},
 		"a UDP port out of range": {
 			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, listen: [{ udp: 65536 }] }\n", TFVarsFile: ""}, "listen udp port 65536 out of range"},
+		"a TCP listener where the SSH server is": {
+			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, ssh: true, listen: [{ udp: 22 }, { tcp: 22 }] }\n", TFVarsFile: ""}, "device db: listen tcp on port 22, where its SSH server already listens"},
+		"an HTTP listener where the SSH server is": {
+			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, ssh: true, listen: [{ http: 22 }] }\n", TFVarsFile: ""}, "device db: listen http on port 22, where its SSH server already listens"},
+		"an SSH server that isn't true or false": {
+			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, ssh: 22 }\n", TFVarsFile: ""}, "cannot unmarshal !!int `22` into bool"},
 		"an address outside Tailscale's range": {
 			map[string]string{LabFile: "version: 1\ndevices:\n  db: { user: a@example.com, ip: 192.0.2.1 }\n", TFVarsFile: ""}, "100.64.0.0/10"},
 		"an unknown engine": {
@@ -263,6 +270,57 @@ func TestLabUpDefaults(t *testing.T) {
 	}
 	if !lab.Up.Detach || !lab.Up.Clean {
 		t.Errorf("up = %+v", lab.Up)
+	}
+}
+
+// ssh: true reaches the model, and only an OS whose client has an SSH server can
+// have it.
+func TestLabSSH(t *testing.T) {
+	const lab = "version: 1\ndevices:\n  server: { ssh: true, os: %s }\n  db: { ssh: false }\n  laptop: { user: alice@example.com }\n"
+	for name, runs := range map[string]bool{"linux": true, "macos": true, `""`: true, "windows": false, "ios": false, "android": false} {
+		p, err := Load(project(t, map[string]string{LabFile: fmt.Sprintf(lab, name)}))
+		if !runs {
+			if err == nil || !strings.Contains(err.Error(), "device server: ssh: true, and Tailscale has no SSH server for "+name) {
+				t.Errorf("os %s: %v", name, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("os %s: %v", name, err)
+			continue
+		}
+		for _, d := range p.Tailnet.Devices {
+			if d.SSH != (d.Name == "server") {
+				t.Errorf("os %s: %s runs an SSH server: %t", name, d.Name, d.SSH)
+			}
+		}
+	}
+}
+
+// A device's SSH server is what listens on its TCP 22, beside what listen:
+// declares.
+func TestSSHServerIsPort22(t *testing.T) {
+	lab, err := readLabBytes([]byte("version: 1\ndevices:\n  server: { ssh: true }\n  dns: { ssh: true, listen: [{ udp: 22 }, { tcp: 53 }] }\n  db: { listen: [{ tcp: 22 }] }\n  laptop: {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := Listen{Proto: "ssh", Port: 22}
+	for name, want := range map[string][]Listen{
+		"server": {server},
+		"dns":    {{Proto: "udp", Port: 22}, {Proto: "tcp", Port: 53}, server},
+		"db":     {{Proto: "tcp", Port: 22}},
+		"laptop": nil,
+	} {
+		if got := lab.Devices[name].Listeners(); !slices.Equal(got, want) {
+			t.Errorf("%s: listeners %v, want %v", name, got, want)
+		}
+		// The agent opens these, and never the SSH server's port.
+		if got := lab.Devices[name].Listen; slices.Contains(got, server) {
+			t.Errorf("%s: listen: has the SSH server: %v", name, got)
+		}
+	}
+	if got := server.Transport(); got != "tcp" {
+		t.Errorf("the SSH server is over %s", got)
 	}
 }
 

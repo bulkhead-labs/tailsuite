@@ -43,8 +43,9 @@ type labState struct {
 	Dir    string `json:"dir"`
 	Engine string `json:"engine"`
 	Build  build  `json:"build"`
-	// Devices are the plan the lab was started with. A node's user and
-	// tags are fixed when it joins, so a changed plan needs a new lab.
+	// Devices are the plan the lab was started with. A node's user, its tags
+	// and whether it runs an SSH server are fixed when it joins, so a changed
+	// plan needs a new lab.
 	Devices []engine.PlanDevice `json:"devices"`
 	// Holder is the process holding the lab: up, in the foreground or
 	// detached. Ready is set once the lab is up.
@@ -110,10 +111,11 @@ func buildOf(agent []byte) build {
 	return build{Tailsuite: version.String(), Images: []string{headscale.HeadscaleImage, tsengine.TailscaleImage}, Agent: hex.EncodeToString(sum[:])}
 }
 
-// samePlan compares two plans device by device: name, user, tags, IPv4.
+// samePlan compares two plans device by device: name, user, tags, IPv4, and
+// whether it runs an SSH server.
 func samePlan(a, b []engine.PlanDevice) bool {
 	return slices.EqualFunc(a, b, func(x, y engine.PlanDevice) bool {
-		return x.Name == y.Name && x.User == y.User && x.IPv4 == y.IPv4 && slices.Equal(x.Tags, y.Tags)
+		return x.Name == y.Name && x.User == y.User && x.IPv4 == y.IPv4 && x.SSH == y.SSH && slices.Equal(x.Tags, y.Tags)
 	})
 }
 
@@ -353,7 +355,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	defer func() { _ = sb.Close() }()
 	warning := sb.HostGatewayWarning()
 	warnLabStart(warning, holder, stderr)
-	plan := engine.PlanEveryDevice(p.Tailnet)
+	plan := planFor(e, p.Tailnet)
 	st := labState{Run: sb.RunID(), Dir: abs, Engine: o.Engine, Build: buildOf(agent), Devices: plan.Devices, Holder: os.Getpid(), Token: *token, Warning: warning, Policy: policyHash(low.Policy)}
 	// Written first, so a crash while starting still leaves the run ID
 	// for down.

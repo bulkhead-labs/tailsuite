@@ -83,6 +83,9 @@ type PlanDevice struct {
 	// IPv4 is the device's pinned Tailscale address, if any. Whether an
 	// engine can pin it is a capability (PinnedIPv4).
 	IPv4 string
+	// SSH says the device runs Tailscale's SSH server. Whether an engine can
+	// run it is a capability (SSH).
+	SSH bool
 }
 
 // PlanEveryDevice plans a lab with every device in the model.
@@ -93,7 +96,7 @@ func PlanEveryDevice(t model.Tailnet) LabPlan {
 		if len(d.Tags) > 0 {
 			user = "" // a tagged device's identity is its tags
 		}
-		p.Devices = append(p.Devices, PlanDevice{Name: d.Name, User: user, Tags: d.Tags, IPv4: d.IPv4})
+		p.Devices = append(p.Devices, PlanDevice{Name: d.Name, User: user, Tags: d.Tags, IPv4: d.IPv4, SSH: d.SSH})
 	}
 	return p
 }

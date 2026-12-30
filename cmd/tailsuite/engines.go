@@ -11,6 +11,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	tsengine "github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
+	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 )
 
@@ -44,6 +45,19 @@ func tailscaleCredentials() (tsengine.OAuthClient, error) {
 		return tsengine.OAuthClient{}, errors.New("the Tailscale engine needs TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET (the test organization's OAuth client)")
 	}
 	return tsengine.OAuthClient{ID: id, Secret: secret}, nil
+}
+
+// planFor is the lab an engine runs for a model: every device. Where the engine
+// refuses SSH logins, no device runs an SSH server. No result could be about one,
+// and it would take port 22 from the listener that the baseline checks put there.
+func planFor(e engine.Engine, t model.Tailnet) engine.LabPlan {
+	plan := engine.PlanEveryDevice(t)
+	if e.Capabilities().Support(engine.SSH) == engine.Refused {
+		for i := range plan.Devices {
+			plan.Devices[i].SSH = false
+		}
+	}
+	return plan
 }
 
 type startConfig struct {

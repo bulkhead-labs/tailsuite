@@ -139,6 +139,7 @@ func build(pol *policy.File, lab Lab, tfvars TFVars) model.Tailnet {
 			OS:            d.OS,
 			ClientVersion: d.Version,
 			IPv4:          d.IP,
+			SSH:           d.SSH,
 			Origin:        model.Declared,
 		})
 	}

@@ -78,6 +78,10 @@ type Sandbox interface {
 - **Every resource carries the run's ID.**
   - Names are `tailsuite-<run>-<name>`. A run ID is 8 random hex digits,
     and names are DNS labels.
+
+    **Amended by [0068](0068-a-lan-in-the-lab.md):** a network's name can have 127
+    characters, since a LAN's own may already be as long as a DNS label.
+
   - Labels are `com.bulkheadlabs.tailsuite.run`, `.name` and `.role`.
 - **Teardown finds a run by its label**, so it needs no state file.
   - It force-removes the containers, then the networks, and is idempotent.

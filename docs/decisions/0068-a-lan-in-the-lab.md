@@ -109,7 +109,7 @@ ip route replace throw 100.64.0.0/10 metric 4096
 
 | What has the range, or a part of it | Is it a clash? |
 |---|---|
-| This computer: an interface, or a route | **No.** Each side keeps to its own |
+| This computer: an interface, or a route | **No.** Each side keeps to its own, except at the computer's own address: where its `rp_filter` is 0, it answers for that one on the lab's network too. Where it knows that address, tailsuite gives it to nothing of the lab's own, and no test can name it |
 | Another Docker network, of any driver | Yes. Docker refuses to hold both |
 | Another tailsuite lab | Yes, for the same reason. The message says which `tailsuite down` frees it |
 | This computer has a machine's own address | Yes. It can answer for it on the lab's network, and win |
@@ -208,7 +208,19 @@ on 28.0.4 too, in CI, which runs them on every pull request.
 - A lab without a LAN is the same as before: no rule, no question to Docker, no other
   option on its network or its containers.
 - `diff` builds labs of its own, so beside an `up` with the same LAN it will stop.
-- **Not covered:** on a lab with internet, Docker looks up public names from inside the
-  device's own network namespace. If this computer's name server is itself in a LAN's
-  range, the guard stops those lookups too. No lab has both yet.
-  [#234](https://github.com/bulkhead-labs/tailsuite/issues/234) has to settle it.
+- **Not covered: the guard also stops lookups by some name servers.** On a lab with
+  internet, Docker looks up public names from inside the device's own network
+  namespace, so the guard applies to what it sends. No lab has both yet.
+  [#234](https://github.com/bulkhead-labs/tailsuite/issues/234) has to settle it, and
+  [#240](https://github.com/bulkhead-labs/tailsuite/issues/240) too, if every node on
+  that engine gets the `throw` for the tailnet's range.
+  - **This computer's name server is in a LAN's range:** measured, above.
+  - **It's `100.100.100.100`,** as on a computer that runs Tailscale with MagicDNS.
+    That's in the tailnet's range, and until a device joins, nothing but the guard's
+    `throw` covers it. So its lookups before then would be rejected, those for
+    Tailscale's own servers included, and it couldn't join. **This is reasoned** from
+    the rules and from Docker's source, **and not measured.**
+  - **A way that keeps the guard whole:** a resolver in a container of its own on the
+    lab's network, given to each device as its name server (Docker's `--dns`). That
+    container isn't on the tailnet and no route or test leads to it, so it needs no
+    guard, and its lookups leave as any other container's do.

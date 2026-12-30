@@ -306,7 +306,8 @@ records are [0015](decisions/0015-test-file-labels-profiles.md),
 
 - **An `ssh` rule changes only logins** (0065). One an engine's copy leaves out, or
   changes, refuses no plain test, matrix cell or baseline check. One that
-  Tailscale wouldn't save refuses the run.
+  Tailscale's API or docs rule out refuses the run, but for a domain that isn't
+  the tailnet's, which tailsuite can't tell.
 
 - Every deny gets a positive control, over its own protocol.
 

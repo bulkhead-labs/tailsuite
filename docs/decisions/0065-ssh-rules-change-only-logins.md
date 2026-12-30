@@ -50,10 +50,10 @@ let in, through an accept rule, a login that the policy holds up.
 
 ### Rules that refuse the run
 
-**An `ssh` rule Tailscale wouldn't save refuses the whole run on both engines,
-before a lab starts**, as an ACL's odd action does (0063). Nobody has such a
-policy, so a lab would answer for one that doesn't exist. The refusal names the
-place in the file and what to write.
+**An `ssh` rule that Tailscale's API is known to reject, or its docs rule out,
+refuses the whole run on both engines, before a lab starts**, as an ACL's odd
+action does (0063). Nobody has such a policy, so a lab would answer for one that
+doesn't exist. The refusal names the place in the file and what to write.
 
 | Form | Why |
 |---|---|
@@ -61,19 +61,42 @@ place in the file and what to write.
 | No `users`, or an empty name or `*` among them | Its API: "users must be specified", `user "*" is not valid` |
 | `""` in `acceptEnv` | Its API: "acceptEnv values cannot be empty" |
 | A `checkPeriod` that's no time, negative or over 168 hours | Its API: `time: invalid duration "abc"`, "is above the max (168h)" |
+| `localpart:*@*` in `users`, or any other `*` in its domain. The same of `user:*@*` in `src` | Its API: `* is not associated with this Tailnet`. It was asked about `localpart:*@*`, and gives that answer for any domain that isn't the tailnet's, in `src` too. No tailnet has a domain with a `*` |
 | A host's name in `dst` | Its API: `invalid dst "srv"` |
-| Anything else in `dst` but a tag, an autogroup, or one user who is also the only source: `*`, an address, a port, a group, an IP set | Its docs give only a tag, `autogroup:self` and that user, and headscale rejects the others too. Its API's answer isn't known |
+| `*`, an address, a port, or a user who isn't the only source, in `dst` | The [policy file][1] page rules each of them out. Its API's answer isn't known |
+| An IP set or a Service in `dst` | The [selectors][3] page says no to both. Its API's answer isn't known |
+| `""` or a bare name in `dst` | No page gives one. Its API's answer isn't known |
 
-A `null` where one of these belongs counts as an empty value. Its API has said so
-of `"users": null`, and not been asked about the others.
+headscale 0.29.6 rejects each of these too, but for the domain with a `*`.
+
+- **A `null` where one of these belongs counts as an empty value.** Its API has
+  said so of `"users": null`, and not been asked about the others.
+- **A `checkPeriod` was only asked about in a rule with a check.** One with
+  `accept` is held to the same limits, which are the docs' too.
+
+**One form its API rejects isn't caught: a domain that isn't the tailnet's**, in
+`localpart:*@<domain>` or `user:*@<domain>`. It takes the tailnet's own domain,
+and not the same one in capitals. Nothing in a project says which domains are the
+tailnet's, so such a policy runs. Only its logins could be wrong, and they're
+REFUSED.
 
 **What its API does save never refuses a run**, however odd: a space around an
 action, an account or a name; no `src` or `dst`; a `checkPeriod` of 30 seconds,
 though the docs' shortest is a minute; `tag:foo` as an account.
 
-**An autogroup as a destination doesn't either.** The policy file page allows only
-`autogroup:self`, the [selectors][3] page `autogroup:tagged` too, and headscale
-takes `autogroup:member` as well.
+**An autogroup or a group as a destination doesn't either**, because Tailscale's
+docs disagree with themselves and nobody has asked its API (pages read
+2026-12-30):
+
+| Page | What it allows in `dst` |
+|---|---|
+| [Policy file][1], under `src` | "yourself, a group, a tag, or an autogroup" |
+| [Policy file][1], under `dst` | A tag, `autogroup:self`, or the one user who is the only source |
+| [Tailscale SSH][2] | "a user, tag, or autogroup" |
+| [Selectors][3] | A tag, `autogroup:self` and `autogroup:tagged`. No group, and no user |
+
+headscale takes `autogroup:self`, `autogroup:tagged` and `autogroup:member`, and
+rejects a group.
 
 ### Rules an engine's copy leaves out
 
@@ -87,8 +110,9 @@ whole, the patch and its changes say so, and its logins are REFUSED.
 | A check, or a `checkPeriod` beside one | Kept | Left out: a tagged device can't be in check mode |
 | A `localpart:` login | Kept | Left out: a tagged device has no login |
 | `autogroup:member`, `self` or `tagged` | Kept, unless a tag would reach a user's device | Left out |
+| A group as a destination | Left out: headscale rejects it | Left out: the docs disagree, above |
 | A role, such as `autogroup:owner` | A source becomes the users who hold it. A destination is left out | Left out |
-| `*`, an address, a host or `autogroup:danger-all` as a source | Left out | Left out: the docs' selectors page allows none of them |
+| `*`, an address, a host or `autogroup:danger-all` as a source | Left out | Left out: the Tailscale SSH page's list of sources has no `*`, address or host, and the selectors page says no to `autogroup:danger-all` |
 | A group or tag the policy doesn't define, or a name nobody can read | Left out | Left out. A login nobody can read becomes a tag, as in a grant (0056) |
 | A `checkPeriod` without a check, or an odd one its API isn't known to reject | Left out | Left out |
 
@@ -110,11 +134,14 @@ another group in it (0043).
 suite** for being `null`, empty or given twice.
 
 - **One that asserts nothing is one UNKNOWN test**: `null`, `{}`, no destination,
-  or no list with anything in it. Its cause is `incomplete`, and the reason says
-  what's missing. So is a `null` list in `sshTests`, and an empty or `null` login.
+  no list, or only empty lists. Its cause is `incomplete`, and the reason says
+  what's missing. A list that is `null` is one such test too, and so is an empty
+  or `null` login.
+- **An empty or `null` name for a device is UNKNOWN as any name no device has**,
+  with the cause `unresolved`: a source, or an entry in a list of destinations.
 - **The same entry twice in one list is one test.** In two lists, such as `accept`
   and `deny`, it's two, and each has its list in its name: `…, in its deny`. Every
-  other test keeps its name.
+  other test that can be read keeps its name.
 - **None of them excuses an open admin port.**
 
 ## Rejected
@@ -133,12 +160,18 @@ suite** for being `null`, empty or given twice.
   sent it in April and May 2026, kept with their answers in
   [ssh_results](https://github.com/juanfont/headscale/tree/v0.29.6/hscontrol/policy/v2/testdata/ssh_results)
   (read 2026-12-30). tailsuite hasn't asked it itself. `internal/engine/sshforms`
-  lists 116 rules, and says which its API is known to save.
+  lists 130 rules, and says which its API is known to save.
+- **All 108 were put through both engines' lowerings** (2026-12-30). Each of the
+  24 it rejects over a form in the `ssh` section refuses the run, but for four that
+  name a domain that isn't the tailnet's. No `ssh` rule it saves does. It rejects
+  four more over the policy's other sections: a group inside a group (three), and a
+  tag in Cyrillic in `tagOwners`.
 - **headscale 0.29.6 was asked about each of them** (2026-12-30), with nothing else
   changed in the policy. It takes its copy of every rule that doesn't refuse the
-  run, and rejects every rule that does. Of those its copy leaves out it takes
-  seven, which have a `null` or a name nobody can read. An integration test asks
-  about the copies on every pull request.
+  run. As they're written, it rejects 37 of the 41 that do, and takes the four with
+  a `*` for a domain. Of those its copy leaves out it takes eight, which have a
+  `null` or a name nobody can read. An integration test asks about the copies, and
+  about each rule left out as one headscale doesn't take, on every pull request.
 - **The same rules go through both engines' lowerings** and everything planned from
   them, in unit tests: the matrix, the baseline, the policy's own tests and the
   needs of every pair are what they are without the rule.

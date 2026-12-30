@@ -60,8 +60,9 @@ Then narrow the policy and watch paths close.
 - **Only what Tailscale documents.** A grant or an ACL with a port or protocol
   in no form Tailscale's docs give, such as `"ip": ["tcp:80,443"]`, stops the
   run before a lab starts, and tailsuite says how to write it. So does an `ssh`
-  rule that Tailscale wouldn't save. Protocols other than TCP, UDP and pings have
-  no probe yet, so a test over one is UNKNOWN.
+  rule that Tailscale's API or docs rule out, but for one that names a domain
+  that isn't the tailnet's, which tailsuite can't tell. Protocols other than TCP,
+  UDP and pings have no probe yet, so a test over one is UNKNOWN.
 
 - **Every deny has a positive control.** A dead service looks exactly like
   a blocked one, so each deny is paired with proof that the target is alive.

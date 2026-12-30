@@ -135,7 +135,7 @@ references, in the file's own spelling (0014, 0022):
 | A key the typed copy doesn't understand, or a duplicate key | The run is REFUSED, naming the key: headscale rejects unknown fields | Refusal |
 | `defaultSrcPosture` | The run is REFUSED: it applies to every rule (0016). An empty list is removed, exactly | Refusal, or Rewrite |
 | `acls` or `grants` written as `null` | The run is REFUSED: headscale reads it as absent (allow-all), Tailscale's reading isn't checked, and the marker would make the lab deny everything | Refusal |
-| An `ssh` rule Tailscale wouldn't save, such as one with `"action": "deny"` | The run is REFUSED, naming the place and what to write (**added by [0065](0065-ssh-rules-change-only-logins.md)**) | Refusal |
+| An `ssh` rule that Tailscale's API or docs rule out, such as one with `"action": "deny"` | The run is REFUSED, naming the place and what to write (**added by [0065](0065-ssh-rules-change-only-logins.md)**) | Refusal |
 | A rule whose source is exactly the marker's address, `192.0.2.77` or `192.0.2.77/32`, or a host for it | The run is REFUSED: the wait couldn't tell the rule from the marker. Wider prefixes and destinations, such as an exit node's `0.0.0.0/0`, are different rules. An `ssh` rule isn't one of these (**amended by 0065**) | Refusal |
 | `disableIPv4: true` | The run is REFUSED: the lab's probes are IPv4 | Refusal |
 | A port or protocol in no form Tailscale's docs give, such as `tcp:80,443` in a grant | The run is REFUSED, naming the place and the form to use: headscale takes some of these (**added by 0055**) | Refusal |

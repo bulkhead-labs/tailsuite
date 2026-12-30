@@ -172,7 +172,7 @@ pointers, applying an RFC 6902 patch which keeps comments:
   section written as null (e.g. `acls`, `grants`, `tagOwners`), a rule
   whose source is the readiness marker's address, a port or protocol in
   no form Tailscale's docs give (**added by 0055**), an `ssh` rule
-  Tailscale wouldn't save (**added by 0065**),
+  that Tailscale's API or docs rule out (**added by 0065**),
   `disableIPv4: true`, non-empty `defaultSrcPosture`, and removals that
   leave no user rule in `acls`/`grants`.
 - **Exact settings** (`derpMap`, `oneCGNATRoute`, `disableIPv4: false`)

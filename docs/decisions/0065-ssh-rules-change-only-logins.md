@@ -36,14 +36,12 @@ login.** Plain tests, the matrix, the baseline checks and the diff are planned a
 if the rule weren't there. A login the rule could be about is REFUSED, and the
 reason names the rule.
 
-**This rests on Tailscale's word for real Tailscale.** Its docs say that "the
-tailnet policy file must contain rules permitting both network access and SSH
-access" ([policy file][1], [Tailscale SSH][2], checked 2026-12-30). On headscale
-0.29.6 it was measured (2026-12-29): two devices with only an `ssh` rule between
-them got no answer from each other, and neither became the other's peer. So it was with
-the Tailscale engine's own copy of a policy, on headscale (2026-12-30). **No run on
-real Tailscale has shown it**
-([0067](0067-ssh-logins.md#not-yet-shown-on-real-tailscale)).
+Tailscale's docs say that "the tailnet policy file must contain rules permitting both
+network access and SSH access" ([policy file][1], [Tailscale SSH][2], checked
+2026-12-30). **It was measured on both engines.** On headscale 0.29.6 (2026-12-29), two
+devices with only an `ssh` rule between them got no answer from each other, and neither
+became the other's peer. It was the same on real Tailscale
+([2026-12-31](https://github.com/bulkhead-labs/tailsuite/actions/runs/52787178037)).
 
 **A login that gets in past a left-out rule is proof only if that rule accepts.**
 Tailscale reads the rules that demand a check first. So a copy without one could

@@ -189,8 +189,9 @@ not built yet. What isn't proven is said too.
   a check ([#170](https://github.com/bulkhead-labs/tailsuite/issues/170)) or a
   `localpart:` login
   ([which logins](docs/decisions/0067-ssh-logins.md#which-logins-are-refused)).
-  No login has been tried on real Tailscale yet
-  ([what's left to show](docs/decisions/0067-ssh-logins.md#not-yet-shown-on-real-tailscale)).
+  On real Tailscale, only the engine's own tests have tried logins so far, not
+  `tailsuite test`
+  ([2026-12-31](docs/decisions/0067-ssh-logins.md#on-real-tailscale)).
   An `ssh` rule that doesn't refuse the run changes no other result
   ([0065](docs/decisions/0065-ssh-rules-change-only-logins.md)).
 

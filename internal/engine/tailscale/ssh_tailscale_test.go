@@ -78,16 +78,16 @@ func TestSSHLogins(t *testing.T) {
 }
 
 // TestSSHForms asks Tailscale's API about ssh rules, on a throwaway tailnet of its own
-// with no device or user (askSSHForms). It must take the engine's copy of each rule
-// that the engine keeps, SSH markers included (0065); if it doesn't, the log has what it
-// says without them. The log also has what it makes of each rule that nobody is known to
-// have asked it about, as the rule is written, and of the marker's next shape. It's the
-// last test here to use the API.
+// with no device or user (askSSHForms). It fails when the API doesn't take one of the
+// engine's copies that it hasn't saved before, SSH markers included (0065). The log also
+// has what the API makes of each rule that no copy holds and that tailsuite has no answer
+// about, as the rule is written; none of those fails it. It's the last test here to use
+// the API, which holds saves back.
 func TestSSHForms(t *testing.T) {
 	creds := orgCreds(t)
 	ctx, cancel := context.WithTimeout(t.Context(), testLimit(t, formsBound, 0))
 	defer cancel()
-	for _, problem := range askSSHForms(ctx, t, emptyTailnet(ctx, t, creds), t.Logf) {
-		t.Errorf("the API doesn't take %s", problem)
+	for _, problem := range askSSHForms(ctx, t, emptyTailnet(ctx, t, creds), savedRules(t), t.Logf) {
+		t.Error(problem)
 	}
 }

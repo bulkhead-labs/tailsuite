@@ -584,39 +584,6 @@ func TestInternetStaysRefused(t *testing.T) {
 	}
 }
 
-// Nothing tofu/ or the policy says of exit nodes puts one in the lab: an exit
-// route is no route to a machine, and no second one.
-func TestExitNodesStayRefused(t *testing.T) {
-	p := withPolicy(t, office(t), `{"autoApprovers": {"exitNode": ["tag:prod"]}, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`)
-	exit := []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}
-	for i, d := range p.Tailnet.Devices {
-		if d.Name == "server" || d.Name == "depot-router" {
-			p.Tailnet.Devices[i].Routes.Enabled = exit
-		}
-	}
-	for name, e := range both(t, p) {
-		if got := e.caps.Support(engine.ExitNodes); got != engine.Refused {
-			t.Errorf("%s's row for exit-nodes says %s", name, got)
-		}
-		planned, err := Build(p, []Test{{Name: "x", From: "laptop", To: "*", Port: 22, Expect: Deny, Source: SourcePolicy, Protocols: []string{"tcp"}}}, building(e.caps), e.low)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, pp := range planned[0].Pairs {
-			switch pp.To {
-			case "printer": // one route, and the exit node's isn't another
-				if len(pp.Needs.Refused) != 0 || pp.NoRoute != "" || pp.Through.Route != "10.20.0.0/24" {
-					t.Errorf("%s: printer: %+v", name, pp)
-				}
-			case "scale": // its own router has only an exit route on
-				if pp.NoRoute == "" || pp.Through.Route != "" {
-					t.Errorf("%s: scale: %+v", name, pp)
-				}
-			}
-		}
-	}
-}
-
 // The lab's probes are IPv4.
 func TestIPv6RoutesStayRefused(t *testing.T) {
 	p := withPolicy(t, office(t), `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`)
@@ -664,8 +631,8 @@ func TestNoLANInTheMatrixOrTheBaseline(t *testing.T) {
 	p := withPolicy(t, office(t), `{"groups": {"group:office": ["alice@example.com"]}, "grants": [{"src": ["*"], "dst": ["10.20.0.0/24"], "ip": ["*"]}, {"src": ["*"], "dst": ["tag:prod"], "ip": ["*"]}]}`)
 	e := both(t, p)[headscale.Name]
 	m, b := BuildMatrix(p, e.caps, e.low, Options{}), planBaseline(t, p, Options{})
-	if !m.LANs || !b.LANs || len(m.Cells) != 4 || len(b.Paths) == 0 {
-		t.Fatalf("matrix: LANs %v, %d cells; baseline: LANs %v, %d paths", m.LANs, len(m.Cells), b.LANs, len(b.Paths))
+	if !m.Beyond || !b.Beyond || len(m.Cells) != 4 || len(b.Paths) == 0 {
+		t.Fatalf("matrix: LANs %v, %d cells; baseline: LANs %v, %d paths", m.Beyond, len(m.Cells), b.Beyond, len(b.Paths))
 	}
 	var tos []string
 	for _, c := range m.Cells {
@@ -685,8 +652,8 @@ func TestNoLANInTheMatrixOrTheBaseline(t *testing.T) {
 		t.Errorf("rules %+v", r)
 	}
 	none, _ := startup(t)
-	if m, b := matrixOf(t, Options{}, nil), planBaseline(t, none, Options{}); m.LANs || b.LANs {
-		t.Errorf("with no LAN: %v, %v", m.LANs, b.LANs)
+	if m, b := matrixOf(t, Options{}, nil), planBaseline(t, none, Options{}); m.Beyond || b.Beyond {
+		t.Errorf("with no LAN: %v, %v", m.Beyond, b.Beyond)
 	}
 }
 

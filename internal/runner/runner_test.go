@@ -552,6 +552,15 @@ func TestJSONCompatibility(t *testing.T) {
 	if len(run.Tests) != 1 || run.Tests[0].Result != Pass || run.Tests[0].Cause != "" || run.Tests[0].Pairs[0].Cause != "" {
 		t.Errorf("old JSON: %+v", run)
 	}
+	// So does a refusal that the engine no longer gives: it stays what it was
+	// until the next run (0072).
+	var refused Run
+	if err := json.Unmarshal([]byte(`{"engine":"headscale","tests":[{"name":"a","source":"tests","expect":"allow","port":80,"result":"REFUSED","cause":"engine","pairs":[{"from":"laptop","to":"desk","probe":"http","result":"REFUSED","cause":"engine","refusals":[{"engine":"headscale","capability":"autogroup-member","rule":"/grants/0"}]}]}],"summary":{"refused":1},"exit":0}`), &refused); err != nil {
+		t.Fatal(err)
+	}
+	if p := refused.Tests[0].Pairs[0]; p.Result != Refused || len(p.Refusals) != 1 || p.Refusals[0].Capability != engine.AutogroupMember || p.Refusals[0].Rule != "/grants/0" {
+		t.Errorf("a saved refusal reads back as %+v", p)
+	}
 	// Nor does it have a matrix, which isn't the same as an empty one.
 	if run.Matrix != nil {
 		t.Errorf("old JSON has the matrix %+v", run.Matrix)

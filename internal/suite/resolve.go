@@ -50,6 +50,10 @@ type Match struct {
 	// routers, which only a destination names (0066).
 	Machines        []string
 	UnclearMachines []Unclear
+	// Internet says it names the internet, behind an exit node, and
+	// UnclearInternet, unless it's "", why that can't be told (0071).
+	Internet        bool
+	UnclearInternet string
 
 	id string
 }
@@ -94,9 +98,10 @@ func (e *ResolveError) Error() string { return e.Identity + ": " + e.Reason }
 
 // Resolve returns the lab devices an identity names: a device by name, or
 // every device the identity matches (0015), as a rule on that side would name
-// them. A destination names the machines behind subnet routers too (0066). What
-// it may name, when tailsuite can't tell, is in the match's Unclear or
-// UnclearMachines, so nothing is quietly narrower than what it names (0056).
+// them. A destination names the machines behind subnet routers too (0066), and the
+// internet (0071). What it may name, when tailsuite can't tell, is in the match's
+// Unclear, UnclearMachines or UnclearInternet, so nothing is quietly narrower than
+// what it names (0056).
 func (r *Resolver) Resolve(id string, side Side) (Match, error) {
 	t := r.t
 	var hosts map[string]string
@@ -111,6 +116,9 @@ func (r *Resolver) Resolve(id string, side Side) (Match, error) {
 	}
 	if _, _, ok := t.Machine(id); ok {
 		return r.aMachine(id, side, hosts)
+	}
+	if id == model.Internet {
+		return r.theInternet(id, side)
 	}
 	return r.matching(id, side)
 }
@@ -130,8 +138,11 @@ func (r *Resolver) matching(id string, side Side) (Match, error) {
 			return Match{}, &ResolveError{Identity: id, Kind: ResolveNotAGroup, Reason: "isn't a group in the policy"}
 		}
 	case policy.Autogroup:
+		if id == autogroupInternet {
+			return r.theInternet(id, side)
+		}
 		// Another one isn't known, so it can't be said to name no device.
-		if slices.Contains([]string{"autogroup:internet", "autogroup:shared", "autogroup:danger-all"}, id) {
+		if slices.Contains([]string{"autogroup:shared", "autogroup:danger-all"}, id) {
 			return Match{}, &ResolveError{Identity: id, Kind: ResolveUnbuildable, Reason: "names no device the lab can build"}
 		}
 	case policy.IPSet, policy.Other:
@@ -141,7 +152,7 @@ func (r *Resolver) matching(id string, side Side) (Match, error) {
 		}
 		return Match{}, &ResolveError{Identity: id, Kind: kind, Reason: "isn't a device in lab.yaml, or an identity the policy uses"}
 	}
-	m := Match{Self: id == "autogroup:self", id: id}
+	m := Match{Self: id == autogroupSelf, id: id}
 	for _, d := range t.Devices {
 		switch in := r.names(id, side, d); in.Naming {
 		case Names:
@@ -151,12 +162,17 @@ func (r *Resolver) matching(id string, side Side) (Match, error) {
 		}
 	}
 	r.resolveMachines(&m, id, side)
-	if len(m.Devices)+len(m.Machines) > 0 {
+	r.resolveInternet(&m, id, side)
+	if len(m.Devices)+len(m.Machines) > 0 || m.Internet {
 		return m, nil
 	}
-	if unclear := slices.Concat(m.Unclear, m.UnclearMachines); len(unclear) > 0 {
+	unclear := slices.Concat(m.Unclear, m.UnclearMachines)
+	if m.UnclearInternet != "" {
+		unclear = append(unclear, Unclear{Device: model.Internet, Why: m.UnclearInternet})
+	}
+	if len(unclear) > 0 {
 		what := "names no device for sure"
-		if len(m.Unclear) == 0 {
+		if len(m.Unclear) == 0 && len(m.UnclearMachines) > 0 {
 			what = "names no machine for sure"
 		}
 		return Match{}, &ResolveError{Identity: id, Kind: ResolveUnclear, Reason: whether(what, unclear[0].Device, unclear[0].Why)}
@@ -204,7 +220,7 @@ func (r *Resolver) Pairs(from, to Match) []Joined {
 					continue
 				}
 				if j.Sure && same.Naming == MayName {
-					j.Sure, j.Why = false, whether("the test's to is autogroup:self", b.Name, fmt.Sprintf("its user is %s, and %s's is %s. %s", b.User, a.Name, a.User, capFirst(same.why)))
+					j.Sure, j.Why = false, whether("the test's to is autogroup:self", b.Name, same.why)
 				}
 			}
 			out = append(out, j)

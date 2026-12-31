@@ -189,6 +189,9 @@ func NewDiff(base, now DiffSide) (*Diff, error) {
 	if len(base.Lab.LANs)+len(now.Lab.LANs) > 0 {
 		d.Warnings = append(d.Warnings, lansNotCompared)
 	}
+	if len(base.Lab.ExitNodes())+len(now.Lab.ExitNodes()) > 0 {
+		d.Warnings = append(d.Warnings, exitsNotCompared)
+	}
 	if hasSSHServer(base.Lab) || hasSSHServer(now.Lab) {
 		d.Warnings = append(d.Warnings, loginsNotCompared)
 	}
@@ -268,7 +271,7 @@ func (d *Diff) title() string {
 	s := d.Summary
 	compared := s.Opens + s.Closes + s.Unchanged
 	both, one := compared+s.NotCompared, s.OnlyBase+s.OnlyNow
-	between := between(slices.Contains(d.Warnings, lansNotCompared))
+	between := between(d.beyond())
 	if both+one == 0 {
 		if between != "" {
 			return "No path between devices to compare: that takes two devices, and one with a listen: entry or ssh: true in lab.yaml"

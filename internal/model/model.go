@@ -27,7 +27,7 @@ import (
 
 // SchemaVersion is the version of model.json. It changes whenever the
 // file's shape does.
-const SchemaVersion = 4
+const SchemaVersion = 5
 
 // Origin says where a record came from.
 type Origin string
@@ -105,6 +105,9 @@ type Device struct {
 	SSH bool `json:"ssh,omitempty"`
 	// Routes are the ranges behind it, for a subnet router.
 	Routes Routes `json:"routes,omitzero"`
+	// ExitNode says it offers a way to the internet: that it advertises
+	// 0.0.0.0/0 and ::/0, which Routes.Advertised never has (decision 0071).
+	ExitNode bool `json:"exitNode,omitempty"`
 
 	Origin Origin `json:"origin"`
 	// Inferred lists the fields tailsuite filled in.

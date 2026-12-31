@@ -141,14 +141,14 @@ function Headline({ c, canRun }) {
   return html`<div class="A-head">${top}${rest && html`<p>${rest}.</p>`}</div>`;
 }
 
-function Tally({ c, tests, lans }) {
+function Tally({ c, tests, lans, internet }) {
   const seg = (v, k, label) => k > 0 && html`<span class=${"seg seg-" + v} style=${{ flexGrow: k }}>
     <span class="seg-bar"></span><span class="seg-n">${k}</span> <span class="seg-l">${label}</span></span>`;
   return html`<div>
     <div class="A-tally" role="img" aria-label=${`${c.failed} failed, ${c.untested} not tested, ${c.held} held`}>
       ${seg("failed", c.failed, "failed")}${seg("untested", c.untested, "not tested")}${seg("held", c.held, "held")}
     </div>
-    <p class="A-unit">${n(c.total, "intent", "intents")} from ${n(tests, "test", "tests")}. An intent is one device reaching one other${lans ? ", or a machine behind one," : ""} on one port, pinging it, or logging in to it as one account, so a test that covers two ${lans ? "of them" : "devices"} is two.</p>
+    <p class="A-unit">${n(c.total, "intent", "intents")} from ${n(tests, "test", "tests")}. An intent is one device reaching one other${lans && internet ? ", a machine behind one or the internet," : lans ? ", or a machine behind one," : internet ? ", or the internet," : ""} on one port, pinging it, or logging in to it as one account, so a test that covers two ${lans || internet ? "of them" : "devices"} is two.</p>
   </div>`;
 }
 
@@ -440,7 +440,7 @@ function App() {
       <div class="A-top">
         ${open && open.leads && html`<${OpenPaths} h=${open} />`}
         <${Headline} c=${c} canRun=${canRun} />
-        ${!c.waiting && c.total > 0 && html`<${Tally} c=${c} tests=${c.tests} lans=${lans} />`}
+        ${!c.waiting && c.total > 0 && html`<${Tally} c=${c} tests=${c.tests} lans=${lans} internet=${!!view && !!view.internet} />`}
         ${open && !open.leads && html`<${OpenPaths} h=${open} />`}
         ${(canRun || (job && job.status !== "idle")) && html`<${RunBar}
           job=${job} canRun=${canRun} busy=${busy} offline=${offline}

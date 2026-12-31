@@ -229,7 +229,7 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 				}
 				users = readUsers(pol.SSH[r.index].Users, t.SSH)
 			}
-			src, dst := pl.side(r.src, AsSource, p.From), pl.side(r.dst, AsDestination, p.To)
+			src, dst := pl.side(r.src, AsSource, p.From), pl.destination(r.dst, p)
 			own := dst.Naming == NamesNot && r.section == "ssh" && pl.reachesOwn(r, p)
 			if src.Naming == NamesNot || dst.Naming == NamesNot && !own {
 				continue
@@ -477,9 +477,9 @@ func (pl *Planner) entryNeed(e string, side Side) (engine.Capability, bool) {
 		return engine.IPSets, true
 	case policy.Autogroup:
 		switch {
-		case (e == "autogroup:self" || e == "autogroup:internet") && side == AsSource:
+		case (e == autogroupSelf || e == "autogroup:internet") && side == AsSource:
 			return UnclearName, true
-		case e == "autogroup:member" || e == "autogroup:self":
+		case e == "autogroup:member" || e == autogroupSelf:
 			return engine.AutogroupMember, true
 		case e == "autogroup:tagged":
 			return engine.AutogroupTagged, true
@@ -535,8 +535,39 @@ func (pl *Planner) addressNeed(a string) (engine.Capability, bool) {
 func (pl *Planner) side(e entries, side Side, device string) reading {
 	read, ok := pl.r.reader(device)
 	if !ok {
-		return cantTell("could name %s, which isn't a device in lab.yaml", device)
+		return notInLab(device)
 	}
+	return readSide(e, side, device, read)
+}
+
+// destination reads a rule's dst against a pair. autogroup:self there is the
+// source's own devices, where side, which has one device to go by, takes it for
+// every user's.
+func (pl *Planner) destination(e entries, p Pair) reading {
+	read, ok := pl.r.reader(p.To)
+	if !ok {
+		return notInLab(p.To)
+	}
+	return readSide(e, AsDestination, p.To, func(id string, side Side) reading {
+		in := read(id, side)
+		if id != autogroupSelf || in.Naming != Names {
+			return in // a tagged device and a machine are nobody's own
+		}
+		from, isFrom := pl.t.Device(p.From)
+		to, isTo := pl.t.Device(p.To)
+		if !isFrom || !isTo {
+			return notInLab(p.From)
+		}
+		return sameUser(from, to)
+	})
+}
+
+func notInLab(device string) reading {
+	return cantTell("could name %s, which isn't a device in lab.yaml", device)
+}
+
+// readSide is side and destination, with what reads one entry.
+func readSide(e entries, side Side, device string, read func(id string, side Side) reading) reading {
 	out := surely(false)
 	if e.missing != "" {
 		who := map[Side]string{AsSource: "who it's for", AsDestination: "what it's to"}[side]
@@ -609,7 +640,7 @@ func lastAddr(p netip.Prefix) netip.Addr {
 }
 
 // changeTouches says whether a change could touch a pair. What can't be told
-// could.
+// could. autogroup:self is every user's device here: that only refuses more.
 func (pl *Planner) changeTouches(c engine.Change, p Pair) bool {
 	could := func(names []string, side Side, device string) bool {
 		return pl.side(entries{names: names}, side, device).Naming != NamesNot

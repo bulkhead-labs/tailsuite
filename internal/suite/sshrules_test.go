@@ -114,16 +114,17 @@ func TestWhichLoginsEachEngineTries(t *testing.T) {
 	pair := Pair{From: "laptop", To: "server"}
 	for _, c := range []struct {
 		rule    string
-		refuses engine.Capability // or "", when both engines try the login
+		refuses engine.Capability // or "", when the engines try the login
+		only    string            // the one engine that refuses it, or "" for both
 	}{
-		{rule("accept", "alice@example.com", "root"), ""},
-		{rule("accept", "group:eng", "autogroup:nonroot"), ""},
-		{rule("accept", "*", "deploy"), ""}, // no copy has it, and it isn't about root
-		{sshforms.Default, ""},              // it says nothing of a tagged server
-		{rule("accept", "*", "root"), engine.SSH},
-		{rule("check", "alice@example.com", "root"), engine.SSHCheck},
-		{rule("accept", "alice@example.com", "localpart:*@example.com"), engine.SSHLocalpart},
-		{rule("accept", "autogroup:member", "root"), engine.AutogroupMember},
+		{rule("accept", "alice@example.com", "root"), "", ""},
+		{rule("accept", "group:eng", "autogroup:nonroot"), "", ""},
+		{rule("accept", "*", "deploy"), "", ""}, // no copy has it, and it isn't about root
+		{sshforms.Default, "", ""},              // it says nothing of a tagged server
+		{rule("accept", "*", "root"), engine.SSH, ""},
+		{rule("check", "alice@example.com", "root"), engine.SSHCheck, ""},
+		{rule("accept", "alice@example.com", "localpart:*@example.com"), engine.SSHLocalpart, ""},
+		{rule("accept", "autogroup:member", "root"), engine.AutogroupMember, tailscale.Name},
 	} {
 		for _, e := range []string{headscale.Name, tailscale.Name} {
 			p, caps, low := sshLab(t, e, sshforms.Policy(c.rule))
@@ -137,7 +138,7 @@ func TestWhichLoginsEachEngineTries(t *testing.T) {
 				refuses = append(refuses, r.Capability)
 			}
 			var want []engine.Capability
-			if c.refuses != "" {
+			if c.refuses != "" && (c.only == "" || c.only == e) {
 				want = []engine.Capability{c.refuses}
 			}
 			if got := slices.Compact(refuses); !slices.Equal(got, want) {

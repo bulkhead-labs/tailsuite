@@ -196,7 +196,7 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 |---|---|---|
 | Grants, ACLs, ports, hosts, tags (**amended by 0055**) | native, in every port and protocol form Tailscale documents; proven with TCP, UDP and pings, and UNKNOWN for traffic over another protocol | the same forms, passed on as written; proven the same way on real Tailscale (2026-12-29) |
 | Users and groups | native (matched by email) | lowered: one user becomes one tag (#6, 0043). Rules whose meaning depends on the source's login are refused until #21 (rows below) |
-| `autogroup:member`, `autogroup:self` (**amended by 0059**) | planned for M3 (#169), refused until then | refused: no human users; #21 (M4) has the hard cases |
+| `autogroup:member`, `autogroup:self` (**amended by 0059**, **amended by 0072**) | native since 2026-12-31 (#169), in grants, ACLs and `ssh` rules, but for the forms in 0072's table that refuse the run or a login | refused: no human users; #21 (M4) has the hard cases |
 | `autogroup:tagged` | native from M4 | refused while users are lowered to tags, since every device is then tagged (#21) |
 | `autogroup:shared`, groups synced from an identity provider | refused | refused |
 | Role autogroups (`autogroup:admin`…) | lowered from M4: as tag owners, to the lab's admin, which can't change who reaches what because tags come from `tofu/`; in rules, to the users with that role in `lab.yaml`, else refused | refused: no human users (Tailscale says users are coming) |
@@ -206,9 +206,9 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 | IPv6 subnet routes (**added by 0066**) | refused: the lab's probes are IPv4 | the same |
 | A machine two devices route to (**added by 0066**) | refused: which router carries the traffic can change, and with it whose filter decides | the same |
 | `via` (**amended by 0059:** M4, not M3) | native from M4 (#178) | native from M4 (#178) |
-| Exit nodes, `autogroup:internet` (**amended by 0059**) | native from M3 (#172) | native from M3 (#172), only if a test shows that the exit node reaches nothing but the lab's stand-in internet; otherwise refused |
+| Exit nodes, `autogroup:internet` (**amended by 0059 and 0071**) | native from M3 (#172) | native from M3 (#249), only if a test shows that the exit node reaches nothing but the lab's stand-in internet; otherwise refused |
 | SSH session recording (**amended by 0059**) | refused, not planned | refused, not planned: Tailscale has deprecated it (checked 2026-12-29) |
-| SSH accept and deny (**amended by 0067**) | native since 2026-12-30 (#221), but for the rules 0065 leaves out of the copy | the same (#222). It leaves out more rules (0065), and 0067's evidence says what has been shown there |
+| SSH accept and deny (**amended by 0067**) | native since 2026-12-30 (#221), but for the rules 0065 leaves out of the copy | the same (#222), shown on real Tailscale (2026-12-31). It leaves out more rules (0065) |
 | SSH logins tied to the source's login (`localpart:*@<domain>`) | refused: headscale 0.29.6 lets these rules in to the source's own devices too, and nobody has shown whether Tailscale does (**0067**) | refused: a tagged device has no login (#21) |
 | SSH check | native from M3 (#170): the demand is proven, completing it is UNKNOWN. Refused until then (**0067**) | refused: "an SSH access rule from a tagged device cannot be in check mode" |
 | Funnel (`nodeAttrs`) (**amended by 0053**) | refused in the copy of the policy; the baseline check reads the entry from the user's file | the same; #57 settles `nodeAttrs` in API-only tailnets; traffic from the internet is UNKNOWN |

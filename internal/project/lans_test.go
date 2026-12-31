@@ -108,7 +108,7 @@ func TestLANProblems(t *testing.T) {
 		"host bits":               {routes("10.20.0.5/24"), []string{"device office-router: route 10.20.0.5/24 isn't the first address of its range; write 10.20.0.0/24"}},
 		"an address":              {routes("10.20.0.5"), []string{`route "10.20.0.5" isn't written as a route is, such as 10.20.0.0/24`}},
 		"an IPv4 address in IPv6": {routes(`"::ffff:10.20.0.0/120"`), []string{"isn't written as a route is"}},
-		"exit routes":             {routes(`0.0.0.0/0, "::/0"`), []string{"route 0.0.0.0/0 makes it an exit node, which the lab doesn't build yet (#172); leave it out of lab.yaml", "route ::/0 makes it an exit node"}},
+		"exit routes":             {routes(`0.0.0.0/0, "::/0"`), []string{"route 0.0.0.0/0 makes it an exit node; write `exit_node: true` in its place", "route ::/0 makes it an exit node"}},
 		"a route twice":           {routes("10.20.0.0/24, 10.20.0.0/24"), []string{"route 10.20.0.0/24 twice; keep one"}},
 		"ranges no route leads to": {routes(`100.64.8.0/24, "fd7a:115c:a1e0:1::/64", 127.0.0.0/8, 169.254.1.0/24, "fe80::/64", 224.0.0.0/24, "ff02::/16", 192.0.2.0/24, 100.0.0.0/8`), []string{
 			"route 100.64.8.0/24 is among the addresses Tailscale gives devices, and the lab's own devices have theirs there. The lab can't build a route there; leave it out of lab.yaml", "route fd7a:115c:a1e0:1::/64 is among the addresses Tailscale",
@@ -213,8 +213,8 @@ func TestAdviceAboutRoutes(t *testing.T) {
 		{"203.0.113.0/24", "if r does advertise it, add it to devices.r.routes"},
 		{"2001:db8:20::/64", "if r does advertise it, add it to devices.r.routes"},
 		{"fd00:20::/64", "if r does advertise it, add it to devices.r.routes"},
-		{"0.0.0.0/0", "makes it an exit node: the lab doesn't build those yet (#172)"},
-		{"::/0", "makes it an exit node: the lab doesn't build those yet (#172)"},
+		{"0.0.0.0/0", "if r does advertise it, write `exit_node: true` under devices.r"},
+		{"::/0", "if r does advertise it, write `exit_node: true` under devices.r"},
 		{"fd7a:115c:a1e0:b1a:0:7:a14:0/120", "nothing here tests it: fd7a:115c:a1e0:b1a:0:7:a14:0/120 is among Tailscale's 4via6 addresses"},
 		{"fd7a:115c:a1e0::/48", "nothing here tests it: fd7a:115c:a1e0::/48 has fd7a:115c:a1e0:b1a::/64 in it"},
 		{"0.0.0.0/1", "nothing here tests it: 0.0.0.0/1 has 100.64.0.0/10 in it"},
@@ -238,12 +238,78 @@ func TestAdviceAboutRoutes(t *testing.T) {
 			t.Errorf("%s in tofu/ alone: %q, want %q", c.route, p.Warnings, c.says)
 		}
 		p, err = load(fmt.Sprintf(", routes: [%q]", c.route))
+		if strings.Contains(c.says, "exit_node") {
+			if err == nil || !strings.Contains(err.Error(), "write `exit_node: true` in its place") {
+				t.Errorf("%s in lab.yaml: %v", c.route, err)
+			}
+			continue // TestExitNodes follows the advice
+		}
 		if strings.Contains(c.says, "add it to") {
 			if err != nil || len(p.Warnings) != 0 {
 				t.Errorf("%s, added to lab.yaml as it says: %v, %v", c.route, p, err)
 			}
 		} else if err == nil || !strings.Contains(err.Error(), "leave it out of lab.yaml") {
 			t.Errorf("%s in lab.yaml: %v", c.route, err)
+		}
+	}
+}
+
+// lab.yaml says that a device is an exit node, and tofu/'s 0.0.0.0/0 turns it on.
+// Neither range is ever among the routes that it advertises, so that nothing takes
+// one for a route to a LAN.
+func TestExitNodes(t *testing.T) {
+	const tagged = "devices = {\n  exit-1 = { tags = [\"tag:exit\"]%s }\n}\n"
+	lab := "version: 1\ndevices:\n  laptop: { user: a@example.com }\n  exit-1: { exit_node: %s, routes: [10.20.0.0/24] }\n"
+	for _, c := range []struct {
+		exit, routes string
+		on           bool
+		warns        []string
+	}{
+		{"true", `, routes = ["10.20.0.0/24", "0.0.0.0/0", "::/0"]`, true, nil},
+		{"true", `, routes = ["0.0.0.0/0"]`, true, nil},
+		{"true", `, routes = ["10.20.0.0/24"]`, false, nil},
+		{"true", ``, false, nil},
+		{"true", `, routes = ["::/0"]`, false, []string{"turns on ::/0 for exit-1 and not 0.0.0.0/0, so it isn't on as an exit node: list both"}},
+		{"false", `, routes = ["0.0.0.0/0"]`, false, []string{"lab.yaml doesn't say that it is one"}},
+	} {
+		p, err := Load(project(t, map[string]string{LabFile: fmt.Sprintf(lab, c.exit), TFVarsFile: fmt.Sprintf(tagged, c.routes)}))
+		if err != nil {
+			t.Errorf("%+v: %v", c, err)
+			continue
+		}
+		d, _ := p.Tailnet.Device("exit-1")
+		if d.ExitNode != (c.exit == "true") || d.ExitNodeOn() != c.on || !slices.Equal(d.Routes.Advertised, prefixes("10.20.0.0/24")) || slices.Contains(d.Routes.On(), model.ExitRoute) {
+			t.Errorf("%+v: %+v, on %v", c, d, d.ExitNodeOn())
+		}
+		if len(p.Warnings) != len(c.warns) || len(c.warns) > 0 && !strings.Contains(p.Warnings[0], c.warns[0]) {
+			t.Errorf("%+v warns %q", c, p.Warnings)
+		}
+		// What an export writes loads as the same project.
+		out, _, _, err := ExportTFVars(p.Tailnet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, err := Load(project(t, map[string]string{LabFile: fmt.Sprintf(lab, c.exit), TFVarsFile: string(out)}))
+		if err != nil {
+			t.Fatalf("%+v, exported: %v\n%s", c, err, out)
+		}
+		before, _ := p.Tailnet.MarshalJSON()
+		after, _ := again.Tailnet.MarshalJSON()
+		if string(before) != string(after) || strings.Contains(string(before), `"exitNode": true`) != d.ExitNode {
+			t.Errorf("%+v: exported and read again:\n%s\nwas\n%s", c, after, before)
+		}
+	}
+	// In a project with an exit node, nothing else can have the internet's name.
+	const taken = "version: 1\ndevices:\n  r: { user: a@example.com, exit_node: %v, routes: [10.20.0.0/24] }\n"
+	for rest, says := range map[string]string{
+		"  internet: { user: a@example.com }\n":                                                          "internet is a device, and with the exit node r it's what a test calls the internet; rename it",
+		"lans:\n  office: { range: 10.20.0.0/24, router: r, hosts: { internet: { ip: 10.20.0.15 } } }\n": "internet is a host on the LAN office, and with the exit node r",
+	} {
+		if _, err := ReadLab(strings.NewReader(fmt.Sprintf(taken, true) + rest)); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v, want %q", rest, err, says)
+		}
+		if _, err := ReadLab(strings.NewReader(fmt.Sprintf(taken, false) + rest)); err != nil {
+			t.Errorf("%s, with no exit node: %v", rest, err)
 		}
 	}
 }

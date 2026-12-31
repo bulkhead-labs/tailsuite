@@ -1,7 +1,9 @@
 package tailscale
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"maps"
 	"reflect"
 	"slices"
@@ -369,6 +371,37 @@ func TestLowerApprovers(t *testing.T) {
 	// A rule that names the same group still refuses the run.
 	if l := lower(t, `{`+rule+`, "acls": [{"action": "accept", "src": ["group:nope"], "dst": ["*:*"]}], "autoApprovers": {"routes": {"10.20.0.0/24": ["group:nope"]}}}`); !l.Refused() {
 		t.Error("a rule for an undefined group doesn't refuse the run")
+	}
+}
+
+// emptyApprovers are policies whose approvers are all people, as many projects have
+// them. No approver is left in the copy of either, and a section is empty. tailsuite hasn't
+// seen Tailscale's API save such a policy yet: TestNoApproverIsLeft asks it (0070).
+var emptyApprovers = []struct{ name, policy, copied string }{
+	{"routes that admins approve", approvedBy(`{"routes": {"10.36.0.0/24": ["autogroup:admin"], "10.37.0.0/24": ["autogroup:network-admin"]}}`), `{"routes":{}}`},
+	{"an exit node that admins approve", approvedBy(`{"exitNode": ["autogroup:admin"]}`), `{}`},
+}
+
+func approvedBy(approvers string) string {
+	return `{
+	"tagOwners": {"tag:router": ["autogroup:admin"]},
+	"grants": [{"src": ["alice@example.com"], "dst": ["tag:router"], "ip": ["tcp:22"]}],
+	"autoApprovers": ` + approvers + `
+}`
+}
+
+func TestNoApproverIsLeftInTheCopy(t *testing.T) {
+	for _, c := range emptyApprovers {
+		// With the markers, as a run saves it.
+		marked, err := withMarkers(lower(t, c.policy).Policy, 41000, nil, 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var saved struct{ AutoApprovers json.RawMessage }
+		var got bytes.Buffer
+		if err := errors.Join(json.Unmarshal(marked, &saved), json.Compact(&got, saved.AutoApprovers)); err != nil || got.String() != c.copied {
+			t.Errorf("%s: the copy has %s, want %s (%v)", c.name, got.String(), c.copied, err)
+		}
 	}
 }
 

@@ -76,6 +76,10 @@ devices = {
   says to add it there only when the lab can have it. **No message says to take a
   route out of `tofu/`**, since the next apply would turn it off in production.
 
+  **Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** for `0.0.0.0/0` and
+  `::/0` it says to write `exit_node: true` in `lab.yaml`, which takes neither among a
+  device's `routes`.
+
 ### Which routes are on
 
 **A route is on when `lab.yaml` advertises it and `tofu/` lists exactly that range

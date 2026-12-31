@@ -142,6 +142,9 @@ its capability.
   machines behind subnet routers, by a closed list of their own, since they have
   no tags and no user.
 
+  **Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** the internet is read by
+  that list too, and an exit node's approvers as a route's are.
+
 ## Evidence
 
 Checked 2026-12-28:

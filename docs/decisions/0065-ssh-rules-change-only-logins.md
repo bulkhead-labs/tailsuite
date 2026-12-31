@@ -203,7 +203,8 @@ alone, and what would follow if the API has changed its mind:
 |---|---|
 | A space before an action is saved. It's the only such form whose logins are tried | **On the Tailscale engine the run ends**, with exit 3 and the API's reason. headscale takes the space, so a run there goes on |
 | The forms in the table of refusals that have the API's word, but for the first two rows | **The run ends** before a lab starts, and tells a user to change a line that Tailscale takes |
-| A check from a user, its `checkPeriod`, a `localpart:` login, `autogroup:member` or `tagged` as a source, and a tag with a space after it are saved | **The run goes on, and its logins stay REFUSED**: the Tailscale engine's copy has none of these rules |
+| A check from a user, its `checkPeriod`, a `localpart:` login, `autogroup:member` or `tagged` as a source, and a tag with a space after it are saved | **The run goes on, and its logins stay REFUSED**: the Tailscale engine's copy has none of these rules. But headscale tries those of `autogroup:member` ([0072](0072-members-and-their-own-devices.md)), and they're right for the policy |
+| A rule with no `src` or `dst` is refused in every tailnet, and not only in one with no users, as the test's was | **The run ends** before a lab starts, and tells a user to fill in a list that Tailscale lets them leave empty. `TestSSHForms` can't tell |
 | A domain that isn't the tailnet's is rejected | Nothing: such a policy runs already |
 
 **None of them can make a result say something else than the policy does.** When a run
@@ -211,12 +212,13 @@ goes on, its results are right for the policy, but Tailscale wouldn't save it un
 line is fixed. Fixing it changes no network rule. For the space it changes no login
 either: without it, the rule says the same.
 
-`TestSSHForms` asks about each in the next branch run, but for three that name a domain
-that its tailnet doesn't have.
+`TestSSHForms` asks about the others in the next branch run, but for three that name a
+domain that its tailnet doesn't have.
 
 ### headscale's newer recordings
 
-**Nothing here uses these yet** (read 2026-12-31). headscale's `main` has 147
+**Nothing here uses these yet** ([#260](https://github.com/bulkhead-labs/tailsuite/issues/260),
+read 2026-12-31). headscale's `main` has 147
 [recordings](https://github.com/juanfont/headscale/tree/fe073de1c621ce3f729145a1271c8c2d70d42fb4/hscontrol/policy/v2/testdata/ssh_results):
 the 108 below, asked again on 2026-10-22 with the same verdicts, and 39 new ones of
 that day and of 2026-11-04. By this record's own rule they would change what refuses a
@@ -281,9 +283,10 @@ suite** for being `null`, empty or given twice.
   else changed in the policy. It takes its copy of every rule that doesn't refuse the
   run. As they're written, it rejects 38 of the 50 that do. It takes six with no names
   in `src` or `dst`, two checks from a tag, and the four with a `*` for a domain. Of
-  those its copy leaves out it takes six, each with a name nobody can read. An
-  integration test asks about the copies, and about each rule left out as one headscale
-  doesn't take, on every pull request.
+  those its copy leaves out it takes seven: six with a name nobody can read, and
+  `autogroup:member` as a destination (0072). An integration test asks about the
+  copies, and about each rule left out as one headscale doesn't take, on every pull
+  request.
 - **The same rules go through both engines' lowerings** and everything planned from
   them, in unit tests: the matrix, the baseline, the policy's own tests and the
   needs of every pair are what they are without the rule.

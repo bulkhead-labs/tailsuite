@@ -23,8 +23,9 @@ import (
 // answer must never hide another.
 //
 // The API holds saves back: it answers five at once, and then one every 5 s, whether it
-// saves or refuses. In the run of 2026-12-31 those answers came 5.000 s apart for five
-// minutes, while the test waited 0.25 s at most between two. It holds no checks back
+// saves or refuses. In the run of 2026-12-31 nearly all of those answers kept to one 5 s
+// grid, while the test waited 0.25 s at most between two. A second burst, of four, came
+// a minute in. It holds no checks back
 // (/acl/validate): the same run made 77 in 3 s. So the rules that no copy holds are only
 // checked, and the engine's copies, which a run has to save, are saved together.
 

@@ -1,5 +1,6 @@
-// The ssh rules in the engine's own copies that Tailscale's API saved on 2026-12-31, as
-// https://github.com/bulkhead-labs/tailsuite/actions/runs/52787178037 logged them.
+// The ssh rules in the engine's own copies that Tailscale's API saved on 2026-12-31, in
+// https://github.com/bulkhead-labs/tailsuite/actions/runs/52787178037. Its log has them,
+// but for the markers and the suite's rule: those were in copies that it saved.
 // TestSSHForms doesn't ask again about a copy whose rules are all here. Add a rule only
 // from the log of a run in which the API saved it.
 {"ssh": [

@@ -5,7 +5,6 @@ package headscale
 import (
 	"context"
 	"net/netip"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -91,11 +90,11 @@ func TestExitNodeOnHeadscale(t *testing.T) {
 	for _, n := range []string{"server", "printer", "camera", model.Internet} {
 		l.listenOn(n, agent.Listener{Proto: "tcp", Port: 443}, agent.Listener{Proto: "udp", Port: 443})
 	}
-	sessions := map[string]func(to, proto string, wait time.Duration) (agent.ProbeResult, error){}
+	sessions := map[string]func(to, proto string) (agent.ProbeResult, error){}
 	for _, n := range users {
 		s := l.session(n.Name)
-		sessions[n.Name] = func(to, proto string, wait time.Duration) (agent.ProbeResult, error) {
-			spec := agent.ProbeSpec{Proto: proto, Host: l.nodes[to].IPv4.String(), Port: 443, Via: engine.TailnetInterface, Timeout: agent.Duration(wait)}
+		sessions[n.Name] = func(to, proto string) (agent.ProbeResult, error) {
+			spec := agent.ProbeSpec{Proto: proto, Host: l.nodes[to].IPv4.String(), Port: 443, Via: engine.TailnetInterface, Timeout: agent.Duration(1500 * time.Millisecond)}
 			if proto == "icmp" {
 				spec.Port = 0
 			}
@@ -104,8 +103,7 @@ func TestExitNodeOnHeadscale(t *testing.T) {
 	}
 	// opens probes every path in want, the devices at once, over all three protocols
 	// where it's to the internet. "+" is one that has to be open. Each step has open
-	// ones, so its closed ones aren't a lab where nothing works. An open one has the time
-	// for a lost first handshake to be sent again (0062), and a slow one is logged.
+	// ones, so its closed ones aren't a lab where nothing works.
 	opens := func(when string, want map[string]string) {
 		t.Helper()
 		var all sync.WaitGroup
@@ -118,18 +116,7 @@ func TestExitNodeOnHeadscale(t *testing.T) {
 						protocols = append(protocols, "udp", "icmp")
 					}
 					for _, proto := range protocols {
-						wait, began := 1500*time.Millisecond, time.Now()
-						if open {
-							wait = 12 * time.Second
-						}
-						r, err := sessions[from](to, proto, wait)
-						if took := time.Since(began); open && took > time.Second {
-							t.Logf("%s: %s → %s over %s took %s, from %s", when, from, to, proto, took, began.UTC().Format(time.TimeOnly))
-							for _, n := range []string{from, exit.Name} {
-								out, _ := exec.CommandContext(ctx, "docker", "logs", "--since", "30s", sandbox.ResourceName(l.sb.RunID(), n)).CombinedOutput() //nolint:gosec // G204: this lab's own containers
-								t.Logf("%s:\n%s", n, out)
-							}
-						}
+						r, err := sessions[from](to, proto)
 						if err != nil || (r.Outcome == agent.Success) != open || open && proto != "icmp" && r.Peer != to {
 							t.Errorf("%s: %s → %s over %s: %+v, %v; want it open: %v", when, from, to, proto, r, err, open)
 						}
@@ -281,8 +268,16 @@ func TestExitNodeOnHeadscale(t *testing.T) {
 		eventually(t, "the lab holds again", func() bool { return lab.StillHolds(ctx) == nil })
 	})
 
-	// phone chose the exit node while the policy hid it.
+	// phone was told of the exit node while the policy hid it, and sends to a cloud's
+	// metadata address all the time, as a cloud's machine does. exit-1 is held up, so it
+	// learns of phone after phone learns of it.
 	t.Run("a later policy", func(t *testing.T) {
+		if _, err := l.run(ctx, l.nodes["phone"].Sandbox, nil, "sh", "-c", "(while :; do ping -c 1 -W 1 169.254.169.254; sleep 0.02; done) >/dev/null 2>&1 &"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.run(ctx, exit.Sandbox, nil, "sh", "-c", "(sleep 1; killall -STOP tailscaled; sleep 1.5; killall -CONT tailscaled) >/dev/null 2>&1 &"); err != nil {
+			t.Fatal(err)
+		}
 		again(lower(t, `{
 			"tagOwners": {"tag:prod": [], "tag:router": [], "tag:exit": []},
 			"grants": [{"src": ["bob@example.com"], "dst": ["*"], "ip": ["*"]}, {"src": ["alice@example.com"], "dst": ["tag:prod"], "ip": ["*"]}],

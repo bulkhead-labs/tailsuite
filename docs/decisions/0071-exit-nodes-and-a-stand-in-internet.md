@@ -190,11 +190,18 @@ questions:
 **The order keeps the lab closed.** It's the networks, each device's guard, and the devices'
 joining, with every guard checked after that. Then each apply:
 
-1. turns the routes on and off, so `tofu/`'s list holds (0069);
-2. sets the policy;
-3. checks the exit node's guard again. If it isn't whole, the run stops with exit 3;
-4. tells every other device to use the exit node, or to use none while it's off;
-5. waits for the signs below, and only then is the lab ready.
+1. tells every device to use no exit node;
+2. turns the routes on and off, so `tofu/`'s list holds (0069), and sets the policy;
+3. waits until the exit node and whoever it lets in know each other;
+4. checks the exit node's guard again. If it isn't whole, the run stops with exit 3;
+5. tells every other device to use the exit node, if it's on;
+6. waits for the rest of the signs below, and only then is the lab ready.
+
+**The third step is for what a device sends by itself.** On a cloud's machine, such as CI's,
+something on it asks for `169.254.169.254` again and again, through the exit node, whose
+guard rejects it. A device that had chosen the exit node while the policy hid it started its
+tunnel like that before the exit node knew it. That's tried again only after 5 s, so an
+allowed path had no answer for 3 to 4.6 s.
 
 **Every device is told, also those that the policy keeps out,** by the exit node's stable
 ID, through `tailscale debug localapi`. Then its preferences are read back.
@@ -338,6 +345,9 @@ LAN `annex` too, and the router of the LAN `office` uses the exit node:
   and shut out somebody who was in before.
 - **With `0.0.0.0/0` out of `tofu/`** the next apply left no device using the exit node.
 - **With the guard broken** the apply stopped, and no device was told to use the exit node.
+- **What a device sends by itself** doesn't delay it. With `phone` sending all the time and
+  the exit node held up for 1.5 s, 18 of 20 later policies had a slow first answer before the
+  third step was there, and none of 20 with it.
 - **`headscale policy check`** rejects a grant to `0.0.0.0/0` or `::/0`, and `autogroup:member`
   as an exit node's approver. It takes an ACL to `0.0.0.0/0:*`.
 

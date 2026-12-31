@@ -1212,7 +1212,7 @@ until [#249](https://github.com/bulkhead-labs/tailsuite/issues/249)
   ([the questions](decisions/0071-exit-nodes-and-a-stand-in-internet.md#what-proves-a-path-to-the-internet)).
   An engine that builds one implements `engine.InternetLab`.
 - **Every other device is told to use the exit node last**, after its routes are on, the
-  policy is set and its guard has been checked. The lab is ready when the exit node's filter
+  policy is set, those that it lets in are its peers and its guard has been checked. The lab is ready when the exit node's filter
   has the stand-in's marker, its own network map has `0.0.0.0/0`, and each device that it
   lets in sends the stand-in's address through the tunnel
   ([how](decisions/0071-exit-nodes-and-a-stand-in-internet.md#an-exit-node-on-headscale)).

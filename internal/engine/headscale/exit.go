@@ -105,33 +105,43 @@ func (l *Lab) exitOf(ctx context.Context, n engine.Node) (string, error) {
 	return *prefs.ExitNodeID, nil
 }
 
-// chooseExit tells every device but the exit node to use it while it's on, and to use
-// none while it's off. It asks for the exit node's guard first, so no device ever
-// sends it anything that could go past the stand-in.
+// chooseExit tells every device but the exit node to use it, if it's on. It asks for
+// the exit node's guard first, so no device ever sends it anything that could go past
+// the stand-in. And it waits until the exit node and whoever it lets in know each other:
+// a device's own software may send at once, such as to a cloud's metadata address, and
+// a tunnel that the exit node doesn't know the other end of yet is tried again after 5 s.
+func (l *Lab) chooseExit(ctx context.Context, port uint16) error {
+	if !l.exitOn {
+		return nil
+	}
+	if err := l.waitReady(ctx, port, false); err != nil {
+		return err
+	}
+	exit, err := l.node(l.standIn.Router)
+	if err != nil {
+		return err
+	}
+	nm, err := l.Netmap(ctx, exit)
+	if err != nil {
+		return err
+	}
+	if nm.StableID == "" {
+		return fmt.Errorf("headscale: node %s's network map doesn't have its ID, so no device can be told to use it", exit.Name)
+	}
+	if err := engine.CheckGuard(ctx, l.sb, exit.Sandbox, l.lans); err != nil {
+		return fmt.Errorf("headscale: %w", err)
+	}
+	return l.tellExit(ctx, nm.StableID)
+}
+
+// tellExit tells every device but the exit node which one to use, or none for "".
 //
 // By its ID, since a policy may hide the exit node from a device: `tailscale set
 // --exit-node` fails then, and a choice by address isn't looked up again once a later
 // policy lets the device in.
-func (l *Lab) chooseExit(ctx context.Context) error {
+func (l *Lab) tellExit(ctx context.Context, id string) error {
 	if !l.hasStandIn {
 		return nil
-	}
-	id := ""
-	if l.exitOn {
-		exit, err := l.node(l.standIn.Router)
-		if err != nil {
-			return err
-		}
-		nm, err := l.Netmap(ctx, exit)
-		if err != nil {
-			return err
-		}
-		if id = nm.StableID; id == "" {
-			return fmt.Errorf("headscale: node %s's network map doesn't have its ID, so no device can be told to use it", exit.Name)
-		}
-		if err := engine.CheckGuard(ctx, l.sb, exit.Sandbox, l.lans); err != nil {
-			return fmt.Errorf("headscale: %w", err)
-		}
 	}
 	errs := make([]error, len(l.nodes))
 	var wg sync.WaitGroup

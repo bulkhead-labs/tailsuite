@@ -340,10 +340,10 @@ func TestTheExitNodeIsChosenLast(t *testing.T) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
-	// The next run has nothing to tell them.
+	// The next run tells both to use none before it changes anything.
 	l = s.attach(t, both...)
-	if _, err := l.Apply(t.Context(), []byte(exitPolicy)); err != nil || s.ran(choosing) != 0 {
-		t.Errorf("%v, and told %d devices again", err, s.ran(choosing))
+	if _, err := l.Apply(t.Context(), []byte(exitPolicy)); err != nil || s.ran(choosing) != 4 || s.at(choosing) > s.at("policy set") {
+		t.Errorf("%v, and told the devices %d times:\n%s", err, s.ran(choosing), strings.Join(s.log, "\n"))
 	}
 }
 
@@ -384,6 +384,9 @@ func TestWaitForTheExitNode(t *testing.T) {
 		s.late[late] = 1 << 30
 		if _, err := l.Apply(t.Context(), []byte(exitPolicy)); !errors.Is(err, engine.ErrNotReady) || !strings.HasSuffix(err.Error(), says) {
 			t.Errorf("%s, never there: %v, want %q", late, err, says)
+		}
+		if late != "kernel" && s.chosen["laptop"] != "" {
+			t.Errorf("%s, never there, and laptop was told to use exit-1", late)
 		}
 	}
 }

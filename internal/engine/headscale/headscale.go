@@ -708,6 +708,9 @@ func (l *Lab) Apply(ctx context.Context, pol []byte) ([]byte, error) {
 		}
 		ops = append(ops, lanOps...)
 	}
+	if err := l.tellExit(ctx, ""); err != nil {
+		return nil, err
+	}
 	if err := l.setRoutes(ctx); err != nil {
 		return nil, err
 	}
@@ -717,7 +720,7 @@ func (l *Lab) Apply(ctx context.Context, pol []byte) ([]byte, error) {
 	l.mu.Lock()
 	l.applied, l.marker, l.port, l.machine = withMarker, ops, port, machine
 	l.mu.Unlock()
-	if err := l.chooseExit(ctx); err != nil {
+	if err := l.chooseExit(ctx, port); err != nil {
 		return nil, err
 	}
 	if err := l.WaitReady(ctx, port); err != nil {
@@ -776,7 +779,11 @@ func (l *Lab) StillHolds(ctx context.Context) error {
 // WaitReady waits, bounded, for every node to show the apply whose marker
 // is on port and for every expected peer to be reachable, and in a lab with LANs,
 // for each machine too, and the stand-in for the internet.
-func (l *Lab) WaitReady(ctx context.Context, port uint16) error {
+func (l *Lab) WaitReady(ctx context.Context, port uint16) error { return l.waitReady(ctx, port, true) }
+
+// waitReady is WaitReady. Unless the devices were told to use the exit node, it doesn't
+// ask their kernels for the way to the internet.
+func (l *Lab) waitReady(ctx context.Context, port uint16, told bool) error {
 	read := func(ctx context.Context, i int) (engine.Netmap, error) {
 		return l.Netmap(ctx, l.nodes[i])
 	}
@@ -784,6 +791,9 @@ func (l *Lab) WaitReady(ctx context.Context, port uint16) error {
 		return engine.WaitReady(ctx, l.nodes, read, port, l.wait)
 	}
 	return engine.WaitRoutes(ctx, l.nodes, read, port, l.lacks, l.wait, l.served, func(ctx context.Context, n engine.Node, to []netip.Addr) (netip.Addr, error) {
+		if !told {
+			to = slices.DeleteFunc(to, func(a netip.Addr) bool { return a == l.standIn.IPv4 })
+		}
 		return engine.Unsent(ctx, l.sb, n.Sandbox, to)
 	})
 }

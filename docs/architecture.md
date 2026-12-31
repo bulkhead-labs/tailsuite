@@ -1199,6 +1199,13 @@ until [#249](https://github.com/bulkhead-labs/tailsuite/issues/249)
   which of them a device uses.
 - **`autoApprovers.exitNode` turns nothing on**, and a mistyped approver there is a warning,
   as a route's is.
+- **The lab's stand-in for the internet and the exit node's guard are built, and no command
+  uses them yet** ([how](decisions/0071-exit-nodes-and-a-stand-in-internet.md#the-stand-in-and-the-exit-nodes-guard)).
+  The stand-in is a container without a capability, on a network of its own that has no way
+  out. `engine.PlanStandIn` chooses that network's `/28` among addresses reserved for
+  documentation, beside the project's ranges and Docker's (`docker.Ranges`). The exit node's
+  `engine.Guard` lets it pass traffic on to there and to its own LANs, and to nowhere else,
+  nor over IPv6. `CheckGuard` asks its kernel for each part of that.
 - **What proves a path to the internet is settled, and waits for a lab to use it.** The runner sends only
   to a stand-in at an address reserved for documentation, and asks about the exit node after
   each blocked probe and at the end of the tests

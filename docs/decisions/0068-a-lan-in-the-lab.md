@@ -156,6 +156,11 @@ ip route replace throw 100.64.0.0/10 metric 4096
   from an address it has no route to. So before a device joins, `Guard` checks that
   its kernel has every rule, and where its own packets would go.
 
+**Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md#the-stand-in-and-the-exit-nodes-guard):**
+the lab's stand-in for the internet is one more network like a LAN's, whose router is the
+exit node. That device has these rules for it too. Its address there is a `/32`, and its
+kernel rejects what it would pass on over IPv6.
+
 ### When the range is in use
 
 | What has the range, or a part of it | Is it a clash? |

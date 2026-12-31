@@ -464,7 +464,7 @@ func TestInternetIsAHostInTheOffice(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(dir, "lab.yaml")
-	b, err := os.ReadFile(file) //nolint:gosec // G304: the test's own copy
+	b, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -85,8 +86,16 @@ func TestNothingGoesPastTheStandIn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	office := model.LAN{Name: "office", Range: netip.MustParsePrefix("10.28.0.0/24"), Router: "office-router", Machines: []model.Machine{{Name: "printer", IP: netip.MustParseAddr("10.28.0.15")}}}
-	devices := engine.LabPlan{LANs: []model.LAN{office}, Devices: []engine.PlanDevice{
+	lan := func(name, router, r, machine, ip string) model.LAN {
+		return model.LAN{Name: name, Range: netip.MustParsePrefix(r), Router: router, Machines: []model.Machine{{Name: machine, IP: netip.MustParseAddr(ip)}}}
+	}
+	// exit-1 is the router of two LANs too. One has the name of the stand-in's own
+	// network, and the other's range is reserved for documentation, as the stand-in's is.
+	devices := engine.LabPlan{LANs: []model.LAN{
+		lan("docs", "exit-1", "203.0.113.128/25", "wiki", "203.0.113.140"),
+		lan("internet", "exit-1", "10.28.1.0/24", "camera", "10.28.1.15"),
+		lan("office", "office-router", "10.28.0.0/24", "printer", "10.28.0.15"),
+	}, Devices: []engine.PlanDevice{
 		{Name: "laptop", User: "alice@example.com"},
 		{Name: "office-router", Tags: []string{"tag:router"}},
 		{Name: "exit-1", Tags: []string{"tag:exit"}},
@@ -122,7 +131,7 @@ func TestNothingGoesPastTheStandIn(t *testing.T) {
 	}
 
 	// exit-1 is an exit node, and laptop uses it.
-	if _, err := lab.run(ctx, exit, nil, "tailscale", "set", "--advertise-exit-node"); err != nil {
+	if _, err := lab.run(ctx, exit, nil, "tailscale", "set", "--advertise-exit-node", "--advertise-routes=203.0.113.128/25,10.28.1.0/24"); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "headscale turns exit-1 on", func() bool {
@@ -136,10 +145,10 @@ func TestNothingGoesPastTheStandIn(t *testing.T) {
 		}
 		for _, n := range listed {
 			if n.Name == "exit-1" {
-				out, err = lab.headscale(ctx, nil, "nodes", "approve-routes", "--identifier", n.ID.String(), "--routes", "0.0.0.0/0,::/0", "-o", "json")
+				out, err = lab.headscale(ctx, nil, "nodes", "approve-routes", "--identifier", n.ID.String(), "--routes", "0.0.0.0/0,::/0,203.0.113.128/25,10.28.1.0/24", "-o", "json")
 			}
 		}
-		return err == nil && strings.Contains(string(out), "0.0.0.0/0")
+		return err == nil && strings.Contains(string(out), "0.0.0.0/0") && strings.Contains(string(out), "10.28.1.0/24")
 	})
 	if _, err := lab.Apply(ctx, []byte(`{
 		"tagOwners": {"tag:router": ["alice@example.com"], "tag:exit": ["alice@example.com"]},
@@ -154,11 +163,14 @@ func TestNothingGoesPastTheStandIn(t *testing.T) {
 	if _, err := lab.run(ctx, laptop, nil, "tailscale", "debug", "localapi", "PATCH", "/localapi/v0/prefs", `{"ExitNodeIDSet": true, "ExitNodeID": "`+self.Self.ID+`"}`); err != nil {
 		t.Fatal(err)
 	}
-	// Each of these is public, and nobody's. None is in the stand-in's block.
-	past := []string{"192.0.2.77", "198.51.100.254", "203.0.113.254"}
+	if _, err := lab.run(ctx, laptop, nil, "tailscale", "set", "--accept-routes=true"); err != nil {
+		t.Fatal(err)
+	}
+	// Each of these is public, and nobody's. None is in the stand-in's block, or on a LAN.
+	past := []string{"192.0.2.77", "198.51.100.254", "203.0.113.120"}
 	eventually(t, "laptop sends what's for the internet into the tunnel", func() bool {
-		out, err := sb.exec(ctx, laptop, "ip route get "+in.Machines[0].IP.String()+" && ip route get "+strings.Join(past, " && ip route get "))
-		return err == nil && strings.Count(out, "dev "+engine.TailnetInterface) == 1+len(past)
+		out, err := sb.exec(ctx, laptop, "ip route get "+in.Machines[0].IP.String()+" && ip route get "+strings.Join(append([]string{"203.0.113.140", "10.28.1.15"}, past...), " && ip route get "))
+		return err == nil && strings.Count(out, "dev "+engine.TailnetInterface) == 3+len(past)
 	})
 
 	// The sink works: it counts a packet that exit-1 itself sends there on purpose.
@@ -172,13 +184,15 @@ func TestNothingGoesPastTheStandIn(t *testing.T) {
 		t.Fatalf("after one packet sent there on purpose, exit-1's sink counted %d", got)
 	}
 
+	// One session for them all: each is processes in laptop, whose number is limited.
+	asks := lab.session("laptop")
 	probe := func(to, proto string) agent.ProbeResult {
 		t.Helper()
 		spec := agent.ProbeSpec{Proto: proto, Host: to, Port: 443, Via: engine.TailnetInterface, Timeout: agent.Duration(2 * time.Second)}
 		if proto == "icmp" {
 			spec.Port = 0
 		}
-		r, err := lab.session("laptop").Probe(ctx, spec)
+		r, err := asks.Probe(ctx, spec)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -187,11 +201,20 @@ func TestNothingGoesPastTheStandIn(t *testing.T) {
 	protocols := []string{"tcp", "udp", "icmp"}
 	lab.nodes[model.Internet] = engine.Node{Name: model.Internet, Sandbox: standIn}
 	lab.listenOn(model.Internet, agent.Listener{Proto: "tcp", Port: 443}, agent.Listener{Proto: "udp", Port: 443})
+	behind := map[string]string{model.Internet: in.Machines[0].IP.String(), "wiki": "203.0.113.140", "camera": "10.28.1.15"}
+	for _, m := range sb.lans.Machines() {
+		if _, ok := behind[m.Name]; ok {
+			lab.nodes[m.Name] = engine.Node{Name: m.Name, Sandbox: m}
+			lab.listenOn(m.Name, agent.Listener{Proto: "tcp", Port: 443}, agent.Listener{Proto: "udp", Port: 443})
+		}
+	}
 	reaches := func(when string) {
 		t.Helper()
-		for _, proto := range protocols {
-			if r := probe(in.Machines[0].IP.String(), proto); r.Outcome != agent.Success || proto != "icmp" && r.Peer != model.Internet {
-				t.Errorf("%s: laptop → the stand-in over %s: %+v", when, proto, r)
+		for name, ip := range behind {
+			for _, proto := range protocols {
+				if r := probe(ip, proto); r.Outcome != agent.Success || proto != "icmp" && r.Peer != name {
+					t.Errorf("%s: laptop → %s behind exit-1 over %s: %+v", when, name, proto, r)
+				}
 			}
 		}
 	}
@@ -205,7 +228,7 @@ func TestNothingGoesPastTheStandIn(t *testing.T) {
 			}
 		}
 	}
-	// The stand-in answers by name, so the guard doesn't just stop everything.
+	// The stand-in and the machines on exit-1's LANs answer by name, so the guard doesn't just stop everything.
 	reaches("with the guard")
 	pastIt("with the guard")
 	if got := sb.sunk(t, exit); got != 1 {
@@ -275,7 +298,7 @@ func checkExitLab(t *testing.T, sb *exitSandbox, standIn, router, exit sandbox.N
 	}
 	networks := strings.Split(inspect("network", `{{index .Labels "`+sandbox.LabelName+`"}} {{.Internal}} {{.Driver}} {{printf "%q" (index .Options "parent")}}`, strings.Fields(string(out))...), "\n")
 	slices.Sort(networks)
-	if want := []string{`internet true macvlan ""`, `lan-office true macvlan ""`, `tailnet true macvlan ""`}; !slices.Equal(networks, want) {
+	if want := []string{`internet true macvlan ""`, `lan-docs true macvlan ""`, `lan-internet true macvlan ""`, `lan-office true macvlan ""`, `tailnet true macvlan ""`}; !slices.Equal(networks, want) {
 		t.Errorf("the lab's networks are %q, want %q", networks, want)
 	}
 
@@ -285,7 +308,13 @@ func checkExitLab(t *testing.T, sb *exitSandbox, standIn, router, exit sandbox.N
 		on         = "{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}"
 	)
 	container := func(n sandbox.Node, format string) string { return inspect("container", format, n.ID) }
-	if got, want := container(exit, privileges)+container(exit, sysctls), container(router, privileges)+container(router, sysctls); got != want || !strings.HasPrefix(got, "false [CAP_NET_ADMIN] [] ") {
+	// Every container has proxy_arp off for each of its interfaces, and exit-1 is on more
+	// networks. Any other value stays in what's compared.
+	perInterface := regexp.MustCompile(`"net\.ipv4\.conf\.eth\d+\.proxy_arp":"0",`)
+	has := func(n sandbox.Node) string {
+		return container(n, privileges) + perInterface.ReplaceAllString(container(n, sysctls), "")
+	}
+	if got, want := has(exit), has(router); got != want || !strings.HasPrefix(got, "false [CAP_NET_ADMIN] [] ") {
 		t.Errorf("exit-1's container has\n%s\nand a subnet router's\n%s", got, want)
 	}
 	if got := container(standIn, privileges); !strings.HasPrefix(got, "false [] [ALL] [] []") {

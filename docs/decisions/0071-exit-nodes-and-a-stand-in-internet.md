@@ -161,6 +161,9 @@ ip -6 rule add pref 100 iif tailscale0 lookup 171
 - **The other devices have 0068's `throw`** for the block, so what they send to the stand-in
   goes through the tunnel or nowhere.
 - **It takes no new privilege.** The container is the same as a subnet router's.
+- **The exit node may be the router of LANs too.** One of them may be called `internet`,
+  since the guard goes by the networks' names and those differ. One may also be in a
+  documentation range, beside the stand-in's block.
 
 **`CheckGuard` asks the exit node's kernel for all of it, and sends nothing.** Beside 0068's
 questions:
@@ -169,7 +172,9 @@ questions:
 - Are both rules for IPv6 there, with nothing before them?
 - Where would it pass on a packet for the stand-in's block, for public addresses past it in
   each of the three documentation ranges, and for one over IPv6? Only the first may go
-  anywhere.
+  anywhere. In the stand-in's two ranges those are the first and the last address that's on
+  none of the exit node's own networks. If its LANs leave none in one of them, the others
+  are still asked about, and the markers' `192.0.2.77` always is: no LAN can have it.
 
 ### What proves a path to the internet
 
@@ -272,22 +277,23 @@ cause. Those tests show what the runner does with an answer, and nothing about h
 
 **By `TestNothingGoesPastTheStandIn`** (#254), in a lab on headscale whose devices each have
 a default route to a sink, as in 0068's test. The sink is inside the device, counts packets,
-and lets none out:
+and lets none out. The exit node is the router of two LANs too: one called `internet`, and one
+on `203.0.113.128/25`:
 
 - **The sink counts:** one packet that the exit node sent there on purpose.
 - **With the guard,** the stand-in answered `laptop` by name through the exit node, over TCP
-  and UDP, and to a ping. Probes to `192.0.2.77`, `198.51.100.254` and `203.0.113.254` over
-  each of the three added no packet.
+  and UDP, and to a ping. So did the machine on each of those two LANs. Probes to
+  `192.0.2.77`, `198.51.100.254` and `203.0.113.120` over each of the three added no packet.
 - **Without the guard's first rule,** the same nine probes added 24. With the rule back,
   none again.
-- **In 84 cases `CheckGuard` noticed what was wrong.** They're each rule taken out alone,
+- **In 124 cases `CheckGuard` noticed what was wrong.** They're each rule taken out alone,
   and each address moved to another kind of interface, on the exit node, a subnet router
   and `laptop`. On the exit node, also its address as a `/28`, and each rule for IPv6. All
   that with a default route and without, and without one also what goes before a whole
   guard.
 - **Docker's own answer:** each of the lab's networks is internal, `macvlan`, and without a
   parent. The exit node's container has the capabilities, devices and settings of a subnet
-  router's. The stand-in's has no capability, and one route, to its block.
+  router's, with `proxy_arp` off on each interface of either. The stand-in's has no capability, and one route, to its block.
 - **Not shown with packets: IPv6.** No container of a lab forwards it, so there's nothing for
   a sink to count without the rules either. The kernel is asked, and the rules are listed.
 

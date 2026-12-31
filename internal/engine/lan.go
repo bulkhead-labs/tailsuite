@@ -255,15 +255,15 @@ func lines(rules []guardRule) string {
 type guardRule struct{ set, listed string }
 
 // guardRules are the guard's lines for one device. ifaces are its interfaces on
-// the LANs that it's the router of, by the LAN's name, and lab its addresses on
-// the lab's own network.
+// the LANs that it's the router of, by the network's name (LAN.network), and lab its
+// addresses on the lab's own network.
 func guardRules(device string, plan []LAN, ifaces map[string]string, lab []nodeAddr) []guardRule {
 	var rules []guardRule
 	for _, l := range plan {
 		if l.Router == device {
 			rules = append(rules, guardRule{
-				fmt.Sprintf("route add %s dev %s src %s table %s", l.Range, ifaces[l.Name], l.RouterIP, guardTable),
-				fmt.Sprintf("%s dev %s table %s scope link src %s", l.Range, ifaces[l.Name], guardTable, l.RouterIP),
+				fmt.Sprintf("route add %s dev %s src %s table %s", l.Range, ifaces[l.network()], l.RouterIP, guardTable),
+				fmt.Sprintf("%s dev %s table %s scope link src %s", l.Range, ifaces[l.network()], guardTable, l.RouterIP),
 			}, guardRule{
 				// Before the tunnel's routes, for a router that also takes another
 				// one's wider route.
@@ -395,8 +395,9 @@ func checkListed(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, fam
 // kernel's first table that isn't there for one of the node's own addresses. The
 // kernel answers a ping itself for whatever a "local" route there covers.
 func goesBefore(listed string, addrs []nodeAddr) bool {
-	// "100: from all …" is a rule. An IPv6 route has colons too, and no space after one.
-	if pref, _, ok := strings.Cut(listed, ": "); ok {
+	// "100: from all …" is a rule. An IPv6 route has colons too, and a space after the
+	// last one where its address ends in "::", but never one colon alone before it.
+	if pref, _, ok := strings.Cut(listed, ": "); ok && !strings.Contains(pref, ":") {
 		n, err := strconv.Atoi(pref)
 		return err != nil || n <= guardLastRule && listed != "0: from all lookup local"
 	}
@@ -435,13 +436,13 @@ func ownRoute(kind, to string, addrs []nodeAddr) bool {
 // anything else nowhere, not even to the lab's own network, which every device has
 // a route to.
 func checkForwarding(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LAN, ifaces map[string]string, lab []nodeAddr) error {
-	past := append([]netip.Addr{pastEveryLAN}, pastStandIn(plan, node.Name)...)
+	past := append([]netip.Addr{pastEveryLAN}, pastStandIn(plan, node.Name, lab)...)
 	for _, at := range lab {
 		past = append(past, neighbour(at.own))
 	}
 	fromTunnel := []string{"from", fromTailnet.String(), "iif", TailnetInterface}
 	for _, l := range plan {
-		iface, ok := ifaces[l.Name]
+		iface, ok := ifaces[l.network()]
 		if !ok {
 			continue
 		}
@@ -470,7 +471,7 @@ func checkForwarding(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node,
 // LANs and to the tailnet, if it didn't go through the tunnel: nowhere.
 func checkOwnTraffic(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LAN, ifaces map[string]string) error {
 	for _, l := range plan {
-		if iface, ok := ifaces[l.Name]; ok {
+		if iface, ok := ifaces[l.network()]; ok {
 			switch got, err := wayOut(ctx, sb, node, l.Spare); {
 			case err != nil:
 				return err
@@ -496,9 +497,10 @@ func checkOwnTraffic(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node,
 }
 
 // lanIfaces finds a device's interfaces by its addresses, addrs: on the LANs that
-// it's the router of, by the LAN's name, and on the lab's own network. It checks
-// that the computer isn't on any of them, but for the lab's own where that's the
-// way out: there it has a route to every node, and Linux doesn't answer in a
+// it's the router of, by the network's name, and on the lab's own network. (A LAN may
+// be called internet, as the stand-in is. Their networks' names always differ.) It
+// checks that the computer isn't on any of them, but for the lab's own where that's
+// the way out: there it has a route to every node, and Linux doesn't answer in a
 // node's place for what it would send back the way it came.
 func lanIfaces(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LAN, addrs []nodeAddr) (map[string]string, []nodeAddr, error) {
 	apart, err := macvlans(ctx, sb, node)
@@ -520,7 +522,7 @@ func lanIfaces(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan 
 		if !slices.Contains(apart, at.iface) {
 			return nil, nil, shared(at, l.String())
 		}
-		ifaces[l.Name] = at.iface
+		ifaces[l.network()] = at.iface
 	}
 	var lab []nodeAddr
 	for _, name := range slices.Sorted(maps.Keys(node.Addrs)) {

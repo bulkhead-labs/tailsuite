@@ -255,10 +255,141 @@ route replace throw 100.64.0.0/10 metric 4096
 	}
 	// An exit node can be a subnet router too, and has the lines of both.
 	both := lines(guardRules("office-router", append(twoLANs(t), LAN{LAN: model.LAN{Name: "internet", Range: plan[0].Range, Router: "office-router"}, RouterIP: plan[0].RouterIP, internet: true}),
-		map[string]string{"office": "eth7", "internet": "eth8"}, onLab))
+		map[string]string{"lan-office": "eth7", "internet": "eth8"}, onLab))
 	for _, want := range []string{"rule add pref 101 to 10.20.0.0/24 lookup 171\n", "rule add pref 101 to 198.51.100.0/28 lookup 171\n", "route add 198.51.100.0/28 dev eth8 src 198.51.100.14 table 171\n"} {
 		if !strings.Contains(both, want) {
 			t.Errorf("a router that's an exit node too isn't given %q:\n%s", want, both)
+		}
+	}
+}
+
+// An exit node may be the router of LANs too, whatever they're called and also where
+// their ranges are among those reserved for documentation. Each has its own interface
+// in the guard, and CheckGuard takes no LAN of its own for a place past the stand-in.
+func TestGuardOfAnExitNodeWithLANs(t *testing.T) {
+	ctx, in := context.Background(), standIn(t)
+	node := exitNode()
+	node.Addrs["lan-internet"] = netip.MustParseAddr("203.0.113.254")
+	node.Addrs["lan-docs"] = netip.MustParseAddr("198.51.100.254")
+	lans, err := PlanLANs([]model.LAN{aLAN("docs", "exit-1", "198.51.100.128/25", "wiki=198.51.100.130"), aLAN("internet", "exit-1", "203.0.113.0/24", "printer=203.0.113.15")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const listed = `101:	from all to 203.0.113.0/24 lookup 171
+101:	from all to 198.51.100.128/25 lookup 171
+203.0.113.0/24 dev eth8 table 171 scope link src 203.0.113.254 
+198.51.100.128/25 dev eth9 table 171 scope link src 198.51.100.254 
+throw 203.0.113.0/24 metric 4096 
+throw 198.51.100.128/25 metric 4096 
+local 203.0.113.254 dev eth8 table local proto kernel scope host src 203.0.113.254 
+local 198.51.100.254 dev eth9 table local proto kernel scope host src 198.51.100.254 
+`
+	const past = " from 100.100.100.100 iif tailscale0"
+	behind := map[string]string{"eth8": "203.0.113.0/24", "eth9": "198.51.100.128/25"}
+	// says is exit-1's kernel. leaks is an address that it passes on past the guard.
+	says := func(k *exitKernel, leaks string) func(string) (string, string, int) {
+		return func(command string) (string, string, int) {
+			if f := strings.Fields(command); strings.HasPrefix(command, "ip route get ") && !strings.Contains(command, "mark") {
+				to := netip.MustParseAddr(f[3])
+				if f[3] == leaks && strings.HasSuffix(command, past) {
+					return f[3] + past + " dev out0 \n", "", 0
+				}
+				for iface, r := range behind {
+					if netip.MustParsePrefix(r).Contains(to) {
+						return f[3] + " dev " + iface + " table 171 \n", "", 0
+					}
+				}
+			}
+			out, stderr, code := k.say(command)
+			switch command {
+			case "ip -4 -batch -":
+				out += listed
+			case "ip -o -4 addr show":
+				out += "8: eth8    inet 203.0.113.254/24 brd 203.0.113.255 scope global eth8\n9: eth9    inet 198.51.100.254/25 brd 198.51.100.255 scope global eth9\n"
+			case "ip -o -d link show":
+				for _, iface := range []string{"eth8", "eth9"} {
+					out += "8: " + iface + "@if9: <UP> mtu 1500 \\    macvlan mode bridge bcqueuelen 1000\n"
+				}
+			}
+			return out, stderr, code
+		}
+	}
+	for name, plan := range map[string][]LAN{"the stand-in last": append(slices.Clone(lans), in), "the stand-in first": append([]LAN{in}, lans...)} {
+		k := &exitKernel{}
+		sb := &ipSandbox{say: says(k, "")}
+		if err := Guard(ctx, sb, node, plan); err != nil {
+			t.Errorf("%s: Guard: %v", name, err)
+		}
+		for _, want := range []string{
+			"route add 198.51.100.0/28 dev eth7 src 198.51.100.14 table 171\n",
+			"route add 203.0.113.0/24 dev eth8 src 203.0.113.254 table 171\n",
+			"route add 198.51.100.128/25 dev eth9 src 198.51.100.254 table 171\n",
+		} {
+			if !strings.Contains(sb.guard, want) {
+				t.Errorf("%s: exit-1 isn't given %q:\n%s", name, want, sb.guard)
+			}
+		}
+		if err := CheckGuard(ctx, sb, node, plan); err != nil {
+			t.Errorf("%s: CheckGuard of a whole guard: %v", name, err)
+		}
+		// It still asks right past the stand-in and the LAN beside it, and the markers' range.
+		for _, leaks := range []string{"198.51.100.16", "198.51.100.127", "192.0.2.77"} {
+			sb := &ipSandbox{say: says(&exitKernel{narrow: true}, leaks)}
+			if err := CheckGuard(ctx, sb, node, plan); err == nil || !strings.Contains(err.Error(), "for "+leaks+" to out0") {
+				t.Errorf("%s: exit-1 passes on what's for %s, and CheckGuard says %v", name, leaks, err)
+			}
+		}
+	}
+}
+
+func TestPastStandIn(t *testing.T) {
+	lan := func(router, r string) LAN { return LAN{LAN: aLAN("internet", router, r)} }
+	for name, tc := range map[string]struct {
+		lans []LAN
+		lab  []nodeAddr
+		want string
+	}{
+		"no LANs":                      {nil, onLab, "198.51.100.16 198.51.100.254 203.0.113.1 203.0.113.254"},
+		"a LAN elsewhere":              {[]LAN{lan("exit-1", "10.20.0.0/24")}, onLab, "198.51.100.16 198.51.100.254 203.0.113.1 203.0.113.254"},
+		"a range is its LAN":           {[]LAN{lan("exit-1", "203.0.113.0/24")}, onLab, "198.51.100.16 198.51.100.254"},
+		"a range is in its LAN":        {[]LAN{lan("exit-1", "203.0.112.0/20")}, onLab, "198.51.100.16 198.51.100.254"},
+		"another device's LAN":         {[]LAN{lan("r", "203.0.113.0/24")}, onLab, "198.51.100.16 198.51.100.254 203.0.113.1 203.0.113.254"},
+		"LANs at both ends":            {[]LAN{lan("exit-1", "203.0.113.0/25"), lan("exit-1", "203.0.113.192/26")}, onLab, "198.51.100.16 198.51.100.254 203.0.113.128 203.0.113.191"},
+		"all but one address":          {[]LAN{lan("exit-1", "203.0.113.0/25"), lan("exit-1", "203.0.113.129/32"), lan("exit-1", "203.0.113.130/31"), lan("exit-1", "203.0.113.132/30"), lan("exit-1", "203.0.113.136/29"), lan("exit-1", "203.0.113.144/28"), lan("exit-1", "203.0.113.160/27"), lan("exit-1", "203.0.113.192/26")}, onLab, "198.51.100.16 198.51.100.254 203.0.113.128"},
+		"LANs beside the stand-in":     {[]LAN{lan("exit-1", "198.51.100.16/28"), lan("exit-1", "198.51.100.128/25")}, onLab, "198.51.100.32 198.51.100.127 203.0.113.1 203.0.113.254"},
+		"the lab's own network is one": {nil, []nodeAddr{{"eth0", netip.MustParsePrefix("203.0.113.1/25")}}, "198.51.100.16 198.51.100.254 203.0.113.128 203.0.113.254"},
+	} {
+		var got []string
+		for _, a := range pastStandIn(append(tc.lans, standIn(t)), "exit-1", tc.lab) {
+			got = append(got, a.String())
+		}
+		if strings.Join(got, " ") != tc.want {
+			t.Errorf("%s: %v, want %s", name, got, tc.want)
+		}
+	}
+	if got := pastStandIn([]LAN{standIn(t)}, "laptop", onLab); got != nil {
+		t.Errorf("laptop, no exit node: %v", got)
+	}
+}
+
+// An IPv6 address may end in "::", which ip prints with a space after it. Such a route
+// isn't a rule, and a rule about such an address is still one.
+func TestGoesBeforeIPv6(t *testing.T) {
+	for line, want := range map[string]bool{
+		"fd00:1:: dev tailscale0 table 52 metric 1024 pref medium":      false,
+		"unreachable fd00:1:: dev lo table 52 metric 1024 pref medium":  false,
+		"fd00:1::/48 dev tailscale0 table 52 metric 1024 pref medium":   false,
+		"5270: from all lookup 52":                                      false,
+		"0: from all lookup local":                                      false,
+		"fd00:1:: dev out0 table 171 metric 1024 pref medium":           true,
+		"unreachable fd00:1:: dev lo table 171 metric 1024 pref medium": true,
+		"50: from all to fd00:1:: lookup main":                          true,
+		"50: from fd00:1:: iif tailscale0 lookup main":                  true,
+		"100: from all to fd00:1:: iif tailscale0 lookup main":          true,
+		"0: from all to fd00:1:: lookup main":                           true,
+	} {
+		if got := goesBeforeIPv6(line); got != want {
+			t.Errorf("%q: %v, want %v", line, got, want)
 		}
 	}
 }

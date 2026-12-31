@@ -245,9 +245,10 @@ func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWa
 	}
 }
 
-// exitNodeOf is the stand-in for the internet that a device is the exit node of.
+// exitNodeOf is the stand-in for the internet that a device is the exit node of. A LAN
+// may be called internet too, so it goes by the machine, whose name nothing else has.
 func (s *lanSandbox) exitNodeOf(n sandbox.Node) (engine.LAN, bool) {
-	i := slices.IndexFunc(s.plan, func(l engine.LAN) bool { return l.Name == model.Internet && l.Router == n.Name })
+	i := slices.IndexFunc(s.plan, func(l engine.LAN) bool { return l.Router == n.Name && l.Machines[0].Name == model.Internet })
 	if i < 0 {
 		return engine.LAN{}, false
 	}

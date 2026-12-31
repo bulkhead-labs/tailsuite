@@ -118,19 +118,42 @@ var (
 	anyIPv6 = netip.MustParseAddr("2001:db8::1")
 )
 
-// pastStandIn are public addresses that an exit node must not pass anything on to:
-// beside the stand-in's block, and in each of the ranges that it could be in.
-func pastStandIn(plan []LAN, device string) []netip.Addr {
-	in, ok := standInOf(plan, device)
-	if !ok {
+// pastStandIn are public addresses that an exit node must not pass anything on to: in
+// each of the ranges that the stand-in could be in, the first and the last one that's
+// on none of the device's own networks. Its own LANs may be in those ranges too, and
+// it does pass traffic on to them. lab is where it's on the lab's own network, which
+// checkForwarding asks about itself. Where a range has no such address,
+// pastEveryLAN is still one.
+func pastStandIn(plan []LAN, device string, lab []nodeAddr) []netip.Addr {
+	if _, ok := standInOf(plan, device); !ok {
 		return nil
+	}
+	var own []netip.Prefix
+	for _, l := range plan {
+		if l.Router == device {
+			own = append(own, l.Range)
+		}
+	}
+	for _, at := range lab {
+		own = append(own, at.own.Masked())
+	}
+	past := func(a netip.Addr) bool {
+		return !slices.ContainsFunc(own, func(r netip.Prefix) bool { return r.Contains(a) })
 	}
 	var out []netip.Addr
 	for _, r := range standInRanges {
-		for _, a := range []netip.Addr{r.Addr().Next(), lastIPv4(r).Prev()} {
-			if !in.Range.Contains(a) {
-				out = append(out, a)
-			}
+		first, last := r.Addr().Next(), lastIPv4(r).Prev()
+		for first.Less(last) && !past(first) {
+			first = first.Next()
+		}
+		for first.Less(last) && !past(last) {
+			last = last.Prev()
+		}
+		if past(first) {
+			out = append(out, first)
+		}
+		if first != last {
+			out = append(out, last)
 		}
 	}
 	return out

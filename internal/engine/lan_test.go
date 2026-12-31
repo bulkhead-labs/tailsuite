@@ -196,7 +196,7 @@ rule add pref 102 to 172.18.0.0/16 lookup main
 	want := `route add 10.20.0.0/24 dev eth7 src 10.20.0.254 table 171
 rule add pref 101 to 10.20.0.0/24 lookup 171
 ` + every + throws
-	if got := given(guardRules("office-router", plan, map[string]string{"office": "eth7"}, onLab)); got != want {
+	if got := given(guardRules("office-router", plan, map[string]string{"lan-office": "eth7"}, onLab)); got != want {
 		t.Errorf("office-router:\n%s", got)
 	}
 	// Without a LAN too: a device may advertise a route all the same.
@@ -333,7 +333,7 @@ func TestGuard(t *testing.T) {
 		}
 		ifaces := map[string]string{}
 		if node == "office-router" {
-			ifaces["office"] = "eth7"
+			ifaces["lan-office"] = "eth7"
 		}
 		var want string
 		for _, r := range guardRules(node, plan, ifaces, onLab) {
@@ -362,7 +362,7 @@ func TestGuard(t *testing.T) {
 // route, a packet for another network goes nowhere either way.
 func TestCheckGuardMissesEachRule(t *testing.T) {
 	ctx, plan := context.Background(), twoLANs(t)
-	for node, ifaces := range map[string]map[string]string{"laptop": {}, "office-router": {"office": "eth7"}} {
+	for node, ifaces := range map[string]map[string]string{"laptop": {}, "office-router": {"lan-office": "eth7"}} {
 		inPlace := guarded(node)
 		for _, r := range guardRules(node, plan, ifaces, onLab) {
 			taken := false

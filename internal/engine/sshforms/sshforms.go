@@ -2,10 +2,10 @@
 // that Tailscale's API is known to save or to reject, and some that nobody has
 // asked it about. Only tests use it.
 //
-// The answers are its API's own, from April and May 2026, as headscale 0.29.6
-// keeps them in hscontrol/policy/v2/testdata/ssh_results. Four of its answers
-// are about a policy's groups or tagOwners, not its ssh rule, so they aren't
-// here. Decision 0065 has what the others were used for.
+// The answers are its API's own. But for six of them, below, they're from April and May
+// 2026, as headscale 0.29.6 keeps them in hscontrol/policy/v2/testdata/ssh_results. Four
+// of its answers are about a policy's groups or tagOwners, not its ssh rule, so they
+// aren't here. Decision 0065 has what the others were used for.
 package sshforms
 
 import (
@@ -137,10 +137,6 @@ func Forms() []Form {
 		saved("a variable's name in acceptEnv", rule("acceptEnv", `["TERM"]`), "", ""),
 		saved("a * anywhere in acceptEnv", rule("acceptEnv", `["*X", "X*", "X*Y", "*X*"]`), "", ""),
 		saved("a null acceptEnv", rule("acceptEnv", `null`), "", ""),
-		saved("no src", rule("src", ""), "", ""),
-		saved("an empty src", rule("src", `[]`), "", ""),
-		saved("no dst", rule("dst", ""), "", ""),
-		saved("an empty dst", rule("dst", `[]`), "", ""),
 		saved("a check", rule("action", `"check"`), "", sshCheck),
 		saved("a check with a period", rule("action", `"check"`, "checkPeriod", `"1h"`), "", sshCheck),
 		saved("a check every time", rule("action", `"check"`, "checkPeriod", `"always"`), "", sshCheck),
@@ -221,8 +217,6 @@ func Forms() []Form {
 		unknown("a name with a prefix nobody knows", rule("src", `["svc:web"]`), unclear, unclear),
 		unknown("an empty name", rule("src", `[""]`), unclear, unclear),
 		unknown("a null name", rule("src", `[null]`), unclear, unclear),
-		unknown("a null src", rule("src", `null`), unclear, unclear),
-		unknown("a null dst", rule("dst", `null`), unclear, unclear),
 		unknown("a group nothing defines", rule("src", `["group:undefined"]`), unclear, unclear),
 		unknown("a group in an identity provider", rule("src", `["group:security@example.com"]`), unclear, unclear),
 		unknown("a group with a space", rule("src", `["group:eng "]`), unclear, unclear),
@@ -230,7 +224,6 @@ func Forms() []Form {
 		unknown("a tag no policy could define", rule("dst", `["tag:1 a"]`), unclear, unclear),
 		unknown("a tag that's a number", rule("dst", `["tag:22"]`), unclear, unclear),
 		unknown("a user in another case", rule("dst", `["Alice@example.com"]`), unclear, ""),
-		unknown("a user, and nobody as a source", rule("src", `[]`, "dst", `["alice@example.com"]`), unclear, ""),
 		unknown("every user's device", rule("dst", `["autogroup:member"]`), "", member),
 		unknown("every tagged device as a destination", rule("dst", `["autogroup:tagged"]`), "", tagged),
 		unknown("a tag to a user's own devices", rule("src", `["tag:prod"]`, "dst", `["autogroup:self"]`), member, member),
@@ -247,7 +240,14 @@ func Forms() []Form {
 		rejected("a login tied to a domain in capitals", rule("users", `["localpart:*@EXAMPLE.COM"]`), "", localpart),
 		rejected("another domain's users", rule("src", `["user:*@example.org"]`), unclear, ""),
 
-		// What its API rejects.
+		// What its API rejects. The first six are as it answered tailsuite on 2026-12-31
+		// (0065), and headscale's authors have the first four saved.
+		refusedByAPI("no src", rule("src", ""), "/", "has no src"),
+		refusedByAPI("an empty src", rule("src", `[]`), "/src", "has an empty src list"),
+		refusedByAPI("no dst", rule("dst", ""), "/", "has no dst"),
+		refusedByAPI("an empty dst", rule("dst", `[]`), "/dst", "has an empty dst list"),
+		refusedByAPI("a user, and nobody as a source", rule("src", `[]`, "dst", `["alice@example.com"]`), "/src", "has an empty src list"),
+		refusedByAPI("a check from a tag", rule("action", `"check"`, "src", `["tag:prod"]`, "dst", `["tag:db"]`), "/src/0", `src has "tag:prod", and Tailscale takes no tag as the source of a check`),
 		refusedByAPI("no action", rule("action", ""), "/", "has no action"),
 		refusedByAPI("an empty action", rule("action", `""`), "/action", `action is ""`),
 		refusedByAPI("a deny", rule("action", `"deny"`), "/action", `action is "deny"`),
@@ -268,10 +268,13 @@ func Forms() []Form {
 		refused("a login tied to any domain's, with a space", rule("users", `[" localpart:*@*"]`), "/users/0", "only the tailnet's own domains"),
 		refused("a login tied to every domain under one", rule("users", `["localpart:*@*.example.com"]`), "/users/0", "only the tailnet's own domains"),
 		refused("any domain's users", rule("src", `["alice@example.com", "user:*@*"]`), "/src/1", `src has "user:*@*", and Tailscale takes only the tailnet's own domains`),
+		refused("a check from a user and a tag", rule("action", `"check"`, "src", `["alice@example.com", " tag:prod"]`), "/src/1", "takes no tag as the source of a check"),
 		// The same, but for a null, which Go reads as an empty value.
 		refused("a null rule", `null`, "/", "is null, and Tailscale needs an action and users in one"),
 		refused("an empty rule", `{}`, "/", "has no action"),
 		refused("a null action", rule("action", `null`), "/action", "action is null"),
+		refused("a null src", rule("src", `null`), "/src", "has null for its src"),
+		refused("a null dst", rule("dst", `null`), "/dst", "has null for its dst"),
 		refused("a null account", rule("users", `[null]`), "/users/0", "users has null"),
 		refused("a null in acceptEnv", rule("acceptEnv", `[null]`), "/acceptEnv/0", "acceptEnv has null"),
 		refused("an account that's a space", rule("users", `[" "]`), "/users/0", `users has " "`),

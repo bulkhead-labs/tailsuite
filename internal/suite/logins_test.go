@@ -144,7 +144,7 @@ func TestLocalpartRulesReachTheSourcesOwnDevices(t *testing.T) {
 		"one device":  {`"bob@example.com"`, `"tag:spare"`, `"localpart:*@example.com"`, ""},
 		"tagged ones": {`"tag:prod"`, `"tag:spare"`, `"localpart:*@example.com", "root"`, ""},
 		// The controls: without such a login, or with nobody as its dst, a rule is
-		// only about its dst.
+		// only about its dst. The run is refused for the second (0065).
 		"no such login":          {`"alice@example.com"`, `"tag:spare"`, `"root", "autogroup:nonroot"`, ""},
 		"nobody's to get in":     {`"alice@example.com"`, ``, `"localpart:*@example.com", "root"`, ""},
 		"no such login, its dst": {`"alice@example.com"`, `"tag:prod"`, `"root"`, ""},
@@ -174,7 +174,7 @@ func TestLocalpartRulesReachTheSourcesOwnDevices(t *testing.T) {
 				lower, caps = tailscale.Lower, tailscale.New(tailscale.Config{}).Capabilities()
 			}
 			low, err := lower(p.Tailnet)
-			if err != nil || low.Refused() {
+			if err != nil || low.Refused() != (c.dst == "") {
 				t.Fatal(name, e, err, low.Err())
 			}
 			engines := map[string]engine.Capabilities{e: withSSH(caps)}

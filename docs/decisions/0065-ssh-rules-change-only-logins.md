@@ -65,6 +65,8 @@ too. Those run, and what's known of them is below the table, with the reasons.
 
 | Form | Why |
 |---|---|
+| No `src` or no `dst`, or an empty list for either | Its API: "src must be specified", "dst must be specified" ([2026-12-31](#what-the-api-says-now)) |
+| A tag in the `src` of a check | Its API: `"check" action does not support tags in src` ([2026-12-31](#what-the-api-says-now)) |
 | No `action`, or any but `accept` and `check`. `Accept` is one | Its API: "action must be specified", `"deny" is not a valid action` |
 | No `users`, or an empty name or `*` among them | Its API: "users must be specified", `user "*" is not valid` |
 | `""` in `acceptEnv` | Its API: "acceptEnv values cannot be empty" |
@@ -76,11 +78,13 @@ too. Those run, and what's known of them is below the table, with the reasons.
 | `""`, or a name of any other kind, such as a bare one, in `dst` | No page allows one. Its API's answer isn't known |
 | A name in `users` that starts with `tailsuite-marker-` (**added by 0067**) | Tailscale has nothing against it. tailsuite marks each policy it applies with such a name, to tell when an SSH server holds it, and a rule with one could pass for the mark |
 
-headscale 0.29.6 rejects each of these too, but for the domain with a `*` and
-tailsuite's own names.
+headscale 0.29.6 rejects most of these too. It takes a rule with no `src` or `dst`, a
+check from a tag, a domain with a `*`, and tailsuite's own names.
 
 - **A `null` where one of these belongs counts as an empty value.** Its API has
   said so of `"users": null`, and not been asked about the others.
+- **A rule that names nobody in `src` or `dst` is easy to put right.** In headscale's
+  recordings of one it lets nobody in, so taking it out changes nothing.
 - **A `checkPeriod` was only asked about in a rule with a check.** One with
   `accept` is held to the same limits, which are the docs' too.
 
@@ -90,13 +94,14 @@ own domain, and not the same one in capitals. Nothing in a project says which
 domains are the tailnet's, so such a policy runs. Only its logins could be wrong,
 and they're REFUSED.
 
-**No form its API is known to save refuses the run**, however odd: a space around an
-action, an account or a name; no `src` or `dst`; a `checkPeriod` of 30 seconds,
-though the docs' shortest is a minute; `tag:foo` as an account.
+**No other form its API is known to save refuses the run**, however odd: a space
+around an action, an account or a name; a `checkPeriod` of 30 seconds, though the
+docs' shortest is a minute; `tag:foo` as an account. One does all the same, and it's
+[to be looked at](#headscales-newer-recordings): some users in `dst`.
 
 **An autogroup or a group as a destination, with no port, doesn't either**, because
-Tailscale's docs disagree with themselves. Its API was asked only about
-`autogroup:self`, which it saves (pages read 2026-12-30):
+Tailscale's docs disagree with themselves (pages read 2026-12-30). The recordings that
+this rests on have only `autogroup:self`, which its API saves:
 
 | Page | What it allows in `dst` |
 |---|---|
@@ -123,7 +128,7 @@ too. Why these sources don't refuse the run:
 - **There's more behind some of the destinations.** The [policy file][1] page:
   "Tailscale prevents using users, IP addresses, or hostnames in the `dst` field".
   Its API bears that out for a host. No page says so of a source, and none of the 108
-  policies below has one of these.
+  policies below has one of these. [Newer recordings](#headscales-newer-recordings) do.
 - **The docs' no isn't always its API's.** They give a minute as the shortest
   `checkPeriod`, and it saves 30 seconds.
 - **A wrong guess costs less this way.** If its API does save such a rule, refusing
@@ -133,26 +138,24 @@ too. Why these sources don't refuse the run:
 That's a choice, not proof. For `*`, an IP set or a Service, there's no more behind
 a destination than behind a source.
 
-**Nor do these five, which the docs rule out and nobody has asked its API about.**
-Where an engine may not take one, its copy leaves the rule out:
+**Nor do these three, which the docs rule out.** Where an engine may not take one, its
+copy leaves the rule out:
 
-- a check from a tag: such a rule "cannot be in check mode" ([Tailscale SSH][2]);
 - a tag to `autogroup:self`, allowed only "if the source contains only users or
   groups" ([policy file][1]);
 - a `checkPeriod` within the limits beside `accept`: it's "only for check actions"
   (both pages);
-- a user in `dst` with no source at all, and `user:*@example.com` as both source and
-  destination. A user is allowed there only "if the source contains only the same
-  named user" ([policy file][1]).
+- `user:*@example.com` as both source and destination. A user is allowed there only "if
+  the source contains only the same named user" ([policy file][1]).
 
 ### Rules an engine's copy leaves out
 
 Both control planes reject a whole policy over one `ssh` rule they don't take.
 That would end a run over a rule that could change no network result. So **a copy
 leaves out each kind of `ssh` rule that its engine isn't known to take**, whole. The
-patch and its changes say so, and its logins are REFUSED. The Tailscale engine's copy
-still holds some accounts, and a few other things, that nobody is known to have asked
-its API about ([0067](0067-ssh-logins.md#on-the-tailscale-engine)).
+patch and its changes say so, and its logins are REFUSED. Its API has saved for
+tailsuite each kind of rule that the Tailscale engine's copy is known to hold, but for
+one ([0067](0067-ssh-logins.md#on-the-tailscale-engine)).
 
 | In an `ssh` rule | headscale's copy | The Tailscale engine's copy |
 |---|---|---|
@@ -180,6 +183,56 @@ about, kept or left out.
 doesn't know or one written twice (0014), a section that is itself `null`, and,
 on the Tailscale engine, a group the policy defines with nobody in it or with
 another group in it (0043).
+
+### What the API says now
+
+**tailsuite asked Tailscale's API itself on 2026-12-31**, in a
+[branch run](https://github.com/bulkhead-labs/tailsuite/actions/runs/52787178037) and
+on a tailnet with no users. Until then, what this record says of it came only from
+headscale's authors, who had asked it in April and May 2026.
+
+- **It refuses a rule with no `src` or `dst`, or with an empty list for one.** Their
+  recordings have all four saved, those of May and those of 2026-10-22 too. So it has
+  changed since, or it depends on the tailnet. Either way it's known to reject them.
+- **It refuses a check from a tag.** Nobody was known to have asked.
+- **It saved every other kind of rule in the Tailscale engine's copy** that it answered
+  about: 57 copies. One kind got no answer, an action with a space before it.
+
+**So the older recordings can be wrong about more.** This is what still rests on them
+alone, and what would follow if the API has changed its mind:
+
+| What | If the API now says the opposite |
+|---|---|
+| A space before an action is saved. It's the only such form in the Tailscale engine's copy | **The run ends**, with exit 3 and the API's reason. Nothing is proven |
+| The forms in the table of refusals that have the API's word, but for the first two rows | **The run ends** before a lab starts, and tells a user to change a line that Tailscale takes |
+| A check from a user, its `checkPeriod`, a `localpart:` login, `autogroup:member` or `tagged` as a source, and a tag with a space after it are saved | **The run goes on, and its logins stay REFUSED**: the Tailscale engine's copy has none of these rules. The other results are for a policy that Tailscale wouldn't save until that rule is fixed |
+| A domain that isn't the tailnet's is rejected | Nothing: such a policy runs already |
+
+**None of them can turn a result into a wrong one.** An `ssh` rule counts only for
+logins, and a login that one of these rules could be about is REFUSED whatever the API
+says. `TestSSHForms` asks about each in the next branch run, but for three that name a
+domain that its tailnet doesn't have.
+
+### headscale's newer recordings
+
+**Nothing here uses these yet** (read 2026-12-31). headscale's `main` has 147
+[recordings](https://github.com/juanfont/headscale/tree/fe073de1c621ce3f729145a1271c8c2d70d42fb4/hscontrol/policy/v2/testdata/ssh_results):
+the 108 below, asked again on 2026-10-22 with the same verdicts, and 39 new ones of
+that day and of 2026-11-04. By this record's own rule they would change what refuses a
+run:
+
+- **The API rejects 18 policies that run here.** In `src` they have `*`, an address, a
+  host, `autogroup:danger-all`, `internet` or `self`, or a group or tag that's
+  undefined. In `dst` they have a group, `autogroup:danger-all`, `internet` or
+  `member`, an undefined tag, or `autogroup:self` with a tag as a source. One has a
+  `checkPeriod` beside `accept`.
+- **It saves three policies that are refused here**, each with a user in `dst`. The
+  source of one is a group with only that user in it. The other two have
+  `autogroup:tagged` beside the user.
+
+**Until then, no result is wrong.** The Tailscale engine's copy has none of those 18
+rules, and their logins are REFUSED on both engines. The three end a run that could have
+gone on, and say why.
 
 ### The policy's own tests
 
@@ -209,22 +262,27 @@ suite** for being `null`, empty or given twice.
 
 ## Evidence
 
-- **What Tailscale's API answers** is from 108 policies that headscale's authors
-  sent it in April and May 2026, kept with their answers in
+- **What Tailscale's API answers** is from two places. One is 108 policies that
+  headscale's authors sent it in April and May 2026, kept with their answers in
   [ssh_results](https://github.com/juanfont/headscale/tree/v0.29.6/hscontrol/policy/v2/testdata/ssh_results)
-  (read 2026-12-30). tailsuite hasn't asked it itself. `internal/engine/sshforms`
-  lists 163 rules, and says which its API is known to save or to reject.
-- **All 108 were put through both engines' lowerings** (2026-12-30). Each of the
+  (read 2026-12-30). The other is tailsuite's own
+  [run](https://github.com/bulkhead-labs/tailsuite/actions/runs/52787178037) of
+  2026-12-31, and where the two differ, that one counts. `internal/engine/sshforms`
+  lists 165 rules. It says which its API is known to save or to reject, and which of
+  those tailsuite asked about itself.
+- **All 108 were put through both engines' lowerings** (2026-12-31). Each of the
   24 it rejects over a form in the `ssh` section refuses the run, but for four that
-  name a domain that isn't the tailnet's. No `ssh` rule it saves does. It rejects
-  four more over the policy's other sections: a group inside a group (three), and a
-  tag in Cyrillic in `tagOwners`.
-- **headscale 0.29.6 was asked about each of them** (2026-12-30), with nothing else
-  changed in the policy. It takes its copy of every rule that doesn't refuse the
-  run. As they're written, it rejects 37 of the 41 that do, and takes the four with
-  a `*` for a domain. Of those its copy leaves out it takes eight, which have a
-  `null` or a name nobody can read. An integration test asks about the copies, and
-  about each rule left out as one headscale doesn't take, on every pull request.
+  name a domain that isn't the tailnet's. Of the 80 it saves, the `ssh` rules of only
+  four do: those with no `src` or `dst`, or an empty one. It rejects four more over the
+  policy's other sections: a group inside a group (three), and a tag in Cyrillic in
+  `tagOwners`.
+- **headscale 0.29.6 was asked about each of the 165** (2026-12-30 and 31), with nothing
+  else changed in the policy. It takes its copy of every rule that doesn't refuse the
+  run. As they're written, it rejects 38 of the 50 that do. It takes six with no names
+  in `src` or `dst`, two checks from a tag, and the four with a `*` for a domain. Of
+  those its copy leaves out it takes six, each with a name nobody can read. An
+  integration test asks about the copies, and about each rule left out as one headscale
+  doesn't take, on every pull request.
 - **The same rules go through both engines' lowerings** and everything planned from
   them, in unit tests: the matrix, the baseline, the policy's own tests and the
   needs of every pair are what they are without the rule.

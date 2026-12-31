@@ -5,7 +5,7 @@ Status: **accepted** (2026-12-31). Settles #251. Amends
 [0046](0046-journey-suite-and-ci-triggers.md) and
 [0058](0058-check-a-branch-run-first.md): the maintainer is no longer the only
 one who approves a `branch-run`. Amends [0028](0028-review-tiers.md): a commit
-to be run that no round has reviewed also earns one.
+to be run also earns a review round when the approval still needs one.
 
 ## Context
 
@@ -27,6 +27,10 @@ The maintainer's, on 2026-12-31. An agent may approve a `branch-run` of
 Nothing else changes. Agents still never approve `release`, a fork's workflow run
 or a pull request, and never change environments, secrets, rulesets or Actions
 settings. The maintainer can still approve or reject any run.
+
+Some cases that these terms don't name stay the maintainer's: a fork's commits on
+a branch here, a commit whose run they rejected or that contains such a commit,
+and a pull request on which their review asks for changes.
 
 These are written rules. GitHub doesn't enforce them.
 
@@ -53,7 +57,6 @@ and is the place to change that.
   doesn't. GitHub answers `current_user_can_approve: true` for a waiting run, but
   what that says about the token isn't documented. The first run that meets the
   terms will show it.
-
 - **A run that's started again waits for a new approval:** the second attempt of
   release run
   [51842885530](https://github.com/bulkhead-labs/tailsuite/actions/runs/51842885530)

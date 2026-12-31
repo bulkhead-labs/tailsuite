@@ -310,26 +310,33 @@ commit** (`headSha`, not the branch's tip):
    - It's a round of the `pr-review` skill, posted on the pull request by the
      agent's account. It names that commit as the one it reviewed, and has no
      blocking finding.
-   - Any commit pushed after it needs a round of its own, a fix or a merge of
-     `main` included. That round may read only what's new.
-   - Together, the rounds cover everything the commit changes against `main`.
-     For a stacked pull request, that includes the ones below it. A change that
-     a round lists as not checked isn't covered until another round checks it.
-   - A blocking finding from any round, on the ones below too, rules the approval
-     out, even beside a clean round, until a later round names it and says that
-     it's fixed or was wrong. The author's answer isn't enough.
+   - After any push, a fix or a merge of `main` included, the new commit needs a
+     round too. That round may read only what's new.
+   - Together, the rounds cover everything the commit changes against `main`, the
+     pull requests below it included. Only rounds on this commit, or on one that
+     it contains, count. What a round lists as not checked isn't covered until
+     another of them checks it.
+   - A blocking finding from any round, on this pull request or on one in its
+     stack that hasn't merged, rules the approval out, even beside a clean round,
+     until a round **on the run's own commit** names it and says that this commit
+     doesn't have the problem. A fix in another commit isn't enough, and neither
+     is the author's answer.
 2. **`ci` and `journey` passed on it.**
    - Each has a run on that commit that succeeded, with every one of its jobs.
      For a draft, that's a `journey.yml` run started by hand.
    - A run for a pull request tests the commit merged into the base. It counts
-     only if the base is `main` and the commit contains `main`. Otherwise the run
-     has to be one started by hand.
+     only if the base has always been `main` and the commit contains `main`.
+     Otherwise the run has to be one started by hand.
    - A skipped or cancelled run or job proves nothing.
-   - Any other run that isn't a success, an unfinished one included, rules the
-     approval out, even beside a newer success.
+   - A `ci` or `journey` run or job on that commit that's unfinished, or that
+     ended in anything but success, skipped or cancelled, rules the approval out,
+     even beside a newer success.
 3. **The agent has read its diff against `main`, workflows first.**
-   - The agent that approves reads all of it itself. A review or another agent's
-     summary doesn't count.
+   - The agent that approves reads all of it itself, as it is at that commit. A
+     review or another agent's summary doesn't count.
+   - The diff leaves out commits that are already in `main`. If this pull request
+     or one below it has merged, the commit has to contain that merge. Otherwise
+     the run may have code that the diff doesn't show.
    - It looks for anything that could send the credentials anywhere but
      Tailscale, weaken `ci`, `journey` or the review, or bring in code that the
      diff doesn't show. If it finds any, the maintainer decides.
@@ -343,7 +350,9 @@ approval, and all three are checked again. The account that asked for a run may
 approve it.
 
 **The maintainer also decides** when the commit brings in a fork's commits that
-`main` doesn't have, even from a branch here, or when they rejected a run of it.
+`main` doesn't have, even from a branch here, when they rejected a run of it or
+of a commit it contains, or when their review of the pull request asks for
+changes.
 
 **Agents still never** approve `release`, a fork's workflow run or a pull
 request, and never change environments, secrets, rulesets or Actions settings.
@@ -361,19 +370,30 @@ To check a run, then approve it:
 repo=repos/bulkhead-labs/tailsuite run=<run ID> pr=<pull request>
 
 # .github/workflows/tailscale.yml, workflow_dispatch, waiting, bulkhead-labs/tailsuite
-gh api $repo/actions/runs/$run --jq '.path, .event, .status, .head_repository.full_name, .head_sha'
-sha=<head_sha>
+gh api $repo/actions/runs/$run --jq '.path, .event, .status, .head_repository.full_name'
+sha=$(gh api $repo/actions/runs/$run --jq .head_sha); echo $sha
+git fetch -q origin
 
-# 1. Read every round, by agent-ar-00. For a stacked pull request, those of the ones below too.
-gh api --paginate "$repo/issues/$pr/comments?per_page=100" --jq '.[] | [.user.login, .created_at, .html_url, (.body | split("\n")[0])] | @tsv'
+# 1. Read every round, by agent-ar-00: each names its commit. Do the same for the rest of a stack.
+gh api --paginate "$repo/issues/$pr/comments?per_page=100" --jq '.[] | [.user.login, .created_at, .html_url, (.body | split("\n") | .[0], (map(select(startswith("Round ")))[0]))] | @tsv'
+git merge-base --is-ancestor <a round's commit> $sha && echo "contains it"
 
-# 2. A success of each on the commit, then "success" for every job of both.
+# 2. A success of each on the commit. Then the jobs of every run listed: all "success" in those two.
 for w in ci journey; do gh api --paginate "$repo/actions/workflows/$w.yml/runs?head_sha=$sha&per_page=100" --jq '.workflow_runs[] | [.path, .id, .event, .status, .conclusion] | @tsv'; done
-gh api --paginate "$repo/actions/runs/<ci or journey run ID>/jobs?per_page=100" --jq '.jobs[] | [.conclusion, .name] | @tsv'
-git fetch -q origin && git merge-base --is-ancestor refs/remotes/origin/main $sha && echo "contains main"
+gh api --paginate "$repo/actions/runs/<ci or journey run ID>/jobs?per_page=100" --jq '.jobs[] | [.conclusion // .status, .name] | @tsv'
+# For a pull request's run: "contains main", and no change of base listed.
+git merge-base --is-ancestor refs/remotes/origin/main $sha && echo "contains main"
+gh api --paginate "$repo/issues/$pr/timeline?per_page=100" --jq '.[] | select(.event | test("base")) | [.event, .created_at] | @tsv'
 
-# 3. --text shows files that .gitattributes would hide.
+# 3. Prints the commit the diff starts from, if main was ever at it. --text shows files that .gitattributes would hide.
+git rev-list --first-parent refs/remotes/origin/main | grep -x "$(git merge-base refs/remotes/origin/main $sha)" || echo "the diff may leave code out"
 git diff --text refs/remotes/origin/main...$sha -- :/.github   # then without "-- :/.github"
+
+# The maintainer decides: a fork's commits (by their authors), a rejected run, a review that asks for changes.
+git log --format='%h %an: %s' refs/remotes/origin/main..$sha
+for c in $(git rev-list refs/remotes/origin/main..$sha); do gh api --paginate "$repo/actions/workflows/tailscale.yml/runs?head_sha=$c&per_page=100" --jq '.workflow_runs[].id'; done |
+  while read -r id; do gh api $repo/actions/runs/$id/approvals --jq ".[] | [$id, .state, .user.login, .comment] | @tsv"; done
+gh api --paginate "$repo/pulls/$pr/reviews?per_page=100" --jq '.[] | [.user.login, .state, .html_url] | @tsv'
 
 env=$(gh api $repo/actions/runs/$run/pending_deployments --jq '.[].environment | select(.name == "branch-run") | .id')
 gh api -X POST $repo/actions/runs/$run/pending_deployments -F "environment_ids[]=${env:?not waiting for branch-run}" -f state=approved \

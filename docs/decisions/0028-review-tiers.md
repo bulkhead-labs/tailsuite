@@ -28,8 +28,9 @@ critical paths, never `max`.
   commits. Should-fix findings are fixed and checked by the author.
 
   **Amended by [0073](0073-agents-approve-branch-runs.md):** so does a commit
-  that no round has reviewed, when an agent is to approve a `branch-run` of it.
-  A later round reads whatever no round has checked, fix commits or not.
+  that an agent is to approve a `branch-run` of, when that approval still needs
+  a round on it. A later round reads whatever no round has checked, fix commits
+  or not.
 - **Findings that widen the PR become issues.**
 - **The reviewer doesn't read** lock files, `go.sum`, `vendor/`,
   generated code, fuzz corpora, binaries or minified assets; it checks

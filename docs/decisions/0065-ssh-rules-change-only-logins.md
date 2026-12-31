@@ -192,7 +192,7 @@ headscale's authors, who had asked it in April and May 2026.
 - **It refuses a rule with no `src` or `dst`, or with an empty list for one.** Their
   recordings have all four saved, those of May and those of 2026-10-22 too. So it has
   changed since, or it depends on the tailnet. Either way it's known to reject them.
-- **It refuses a check from a tag.** Nobody was known to have asked.
+- **It refuses a check from a tag**, as it does in headscale's newer recordings, below.
 - **It saved every other kind of rule in the Tailscale engine's copy** that it answered
   about: 57 copies. One kind got no answer, an action with a space before it.
 
@@ -201,15 +201,18 @@ alone, and what would follow if the API has changed its mind:
 
 | What | If the API now says the opposite |
 |---|---|
-| A space before an action is saved. It's the only such form in the Tailscale engine's copy | **The run ends**, with exit 3 and the API's reason. Nothing is proven |
+| A space before an action is saved. It's the only such form whose logins are tried | **On the Tailscale engine the run ends**, with exit 3 and the API's reason. headscale takes the space, so a run there goes on |
 | The forms in the table of refusals that have the API's word, but for the first two rows | **The run ends** before a lab starts, and tells a user to change a line that Tailscale takes |
-| A check from a user, its `checkPeriod`, a `localpart:` login, `autogroup:member` or `tagged` as a source, and a tag with a space after it are saved | **The run goes on, and its logins stay REFUSED**: the Tailscale engine's copy has none of these rules. The other results are for a policy that Tailscale wouldn't save until that rule is fixed |
+| A check from a user, its `checkPeriod`, a `localpart:` login, `autogroup:member` or `tagged` as a source, and a tag with a space after it are saved | **The run goes on, and its logins stay REFUSED**: the Tailscale engine's copy has none of these rules |
 | A domain that isn't the tailnet's is rejected | Nothing: such a policy runs already |
 
-**None of them can turn a result into a wrong one.** An `ssh` rule counts only for
-logins, and a login that one of these rules could be about is REFUSED whatever the API
-says. `TestSSHForms` asks about each in the next branch run, but for three that name a
-domain that its tailnet doesn't have.
+**None of them can make a result say something else than the policy does.** When a run
+goes on, its results are right for the policy, but Tailscale wouldn't save it until that
+line is fixed. Fixing it changes no network rule. For the space it changes no login
+either: without it, the rule says the same.
+
+`TestSSHForms` asks about each in the next branch run, but for three that name a domain
+that its tailnet doesn't have.
 
 ### headscale's newer recordings
 

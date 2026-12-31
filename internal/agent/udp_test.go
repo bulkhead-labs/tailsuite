@@ -60,20 +60,25 @@ func TestUDPProbeOutcomes(t *testing.T) {
 	good := func(b []byte) [][]byte { return [][]byte{answer("server", valueOf(b))} }
 	other := func() []byte { return answer("server", newValue()) }
 	for name, c := range map[string]struct {
-		reply  func(n int, b []byte) [][]byte // nil: nothing listens
-		want   Outcome
-		peer   string
-		sent   int
-		detail string
+		reply   func(n int, b []byte) [][]byte // nil: nothing listens
+		want    Outcome
+		peer    string
+		sent    int
+		detail  string
+		timeout time.Duration // default 300ms
 	}{
-		"answered":             {func(_ int, b []byte) [][]byte { return good(b) }, Success, "server", 1, ""},
-		"the first two lost":   {func(n int, b []byte) [][]byte { return good(b)[:n/3] }, Success, "server", 3, ""},
-		"silent":               {func(int, []byte) [][]byte { return nil }, Timeout, "", 3, "no reply to 3 datagrams in 300ms: a timeout, not a refusal"},
-		"nothing listens":      {nil, Refused, "", 1, "port unreachable"},
-		"another probe's":      {func(int, []byte) [][]byte { return [][]byte{other()} }, Success, "", 3, ""},
-		"another's, then ours": {func(_ int, b []byte) [][]byte { return append([][]byte{other()}, good(b)...) }, Success, "server", 1, ""},
-		"a plain echo":         {func(_ int, b []byte) [][]byte { return [][]byte{b} }, Success, "", 3, ""},
-		"no name":              {func(_ int, b []byte) [][]byte { return [][]byte{answer("", valueOf(b))} }, Success, "", 3, ""},
+		// A case that needs an answer before the next send, or with only
+		// one datagram's wait left, gets 2s: the answer window is then
+		// 667ms instead of 100ms, so a stalled machine doesn't turn it
+		// into a timeout or change how many it sent.
+		"answered":             {reply: func(_ int, b []byte) [][]byte { return good(b) }, want: Success, peer: "server", sent: 1, timeout: 2 * time.Second},
+		"the first two lost":   {reply: func(n int, b []byte) [][]byte { return good(b)[:n/3] }, want: Success, peer: "server", sent: 3, timeout: 2 * time.Second},
+		"silent":               {reply: func(int, []byte) [][]byte { return nil }, want: Timeout, sent: 3, detail: "no reply to 3 datagrams in 300ms: a timeout, not a refusal"},
+		"nothing listens":      {want: Refused, sent: 1, detail: "port unreachable"},
+		"another probe's":      {reply: func(int, []byte) [][]byte { return [][]byte{other()} }, want: Success, sent: 3},
+		"another's, then ours": {reply: func(_ int, b []byte) [][]byte { return append([][]byte{other()}, good(b)...) }, want: Success, peer: "server", sent: 1, timeout: 2 * time.Second},
+		"a plain echo":         {reply: func(_ int, b []byte) [][]byte { return [][]byte{b} }, want: Success, sent: 3},
+		"no name":              {reply: func(_ int, b []byte) [][]byte { return [][]byte{answer("", valueOf(b))} }, want: Success, sent: 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -83,8 +88,12 @@ func TestUDPProbeOutcomes(t *testing.T) {
 			} else {
 				to = freeUDPPort(t)
 			}
+			timeout := c.timeout
+			if timeout == 0 {
+				timeout = 300 * time.Millisecond
+			}
 			spec := probeLocal(ProtoUDP, to)
-			spec.Timeout = Duration(300 * time.Millisecond)
+			spec.Timeout = Duration(timeout)
 			res := newAgent(t, "prober").Probe(context.Background(), spec)
 			if res.Outcome != c.want || res.Peer != c.peer || res.Sent != c.sent || res.Connected || !strings.Contains(res.Detail, c.detail) || (c.detail == "") != (res.Detail == "") {
 				t.Errorf("probe = %+v; want %s, peer %q, %d sent, saying %q", res, c.want, c.peer, c.sent, c.detail)
@@ -93,20 +102,11 @@ func TestUDPProbeOutcomes(t *testing.T) {
 	}
 }
 
-// freeUDPPort returns a UDP port nothing listens on. It's below the range
-// probes send from, so no probe can take it.
+// freeUDPPort returns a UDP port nothing listens on, from the test pool.
+// It's below the range probes send from, so no probe can take it.
 func freeUDPPort(t *testing.T) int {
 	t.Helper()
-	first, _ := ephemeralPorts()
-	for port := first - 1; port > 1024; port-- {
-		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
-		if err == nil {
-			_ = conn.Close()
-			return port
-		}
-	}
-	t.Fatal("no free UDP port")
-	return 0
+	return testPorts.get(t)
 }
 
 // An answer from any other port isn't the probed one's.

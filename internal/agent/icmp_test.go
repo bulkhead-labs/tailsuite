@@ -76,19 +76,23 @@ func TestPingOutcomes(t *testing.T) {
 	}
 	loopback := netip.MustParseAddr("127.0.0.1")
 	for name, c := range map[string]struct {
-		reply  func(n int, b []byte) [][]byte // nil: a port unreachable
-		to     netip.Addr
-		want   Outcome
-		sent   int
-		detail string
+		reply   func(n int, b []byte) [][]byte // nil: a port unreachable
+		to      netip.Addr
+		want    Outcome
+		sent    int
+		detail  string
+		timeout time.Duration // default 300ms
 	}{
-		"answered":             {func(_ int, b []byte) [][]byte { return [][]byte{reply(b)} }, loopback, Success, 1, ""},
-		"the first two lost":   {func(n int, b []byte) [][]byte { return [][]byte{reply(b)}[:n/3] }, loopback, Success, 3, ""},
-		"silent":               {func(int, []byte) [][]byte { return nil }, loopback, Timeout, 3, "no reply to 3 pings in 300ms"},
-		"another value":        {func(_ int, b []byte) [][]byte { return [][]byte{wrong(b)} }, loopback, Error, 3, "without this probe's value"},
-		"another's, then ours": {func(_ int, b []byte) [][]byte { return [][]byte{wrong(b), reply(b)} }, loopback, Success, 1, ""},
-		"another source":       {func(_ int, b []byte) [][]byte { return [][]byte{reply(b)} }, netip.MustParseAddr("127.0.0.9"), Error, 3, "a reply came from 127.0.0.1"},
-		"turned away":          {nil, loopback, Error, 1, "connection refused"},
+		// A case that needs an answer before the next ping, or with only
+		// one ping's wait left, gets 2s: the answer window is then 667ms
+		// instead of 100ms, so a stalled machine doesn't change the result.
+		"answered":             {reply: func(_ int, b []byte) [][]byte { return [][]byte{reply(b)} }, to: loopback, want: Success, sent: 1, timeout: 2 * time.Second},
+		"the first two lost":   {reply: func(n int, b []byte) [][]byte { return [][]byte{reply(b)}[:n/3] }, to: loopback, want: Success, sent: 3, timeout: 2 * time.Second},
+		"silent":               {reply: func(int, []byte) [][]byte { return nil }, to: loopback, want: Timeout, sent: 3, detail: "no reply to 3 pings in 300ms"},
+		"another value":        {reply: func(_ int, b []byte) [][]byte { return [][]byte{wrong(b)} }, to: loopback, want: Error, sent: 3, detail: "without this probe's value"},
+		"another's, then ours": {reply: func(_ int, b []byte) [][]byte { return [][]byte{wrong(b), reply(b)} }, to: loopback, want: Success, sent: 1, timeout: 2 * time.Second},
+		"another source":       {reply: func(_ int, b []byte) [][]byte { return [][]byte{reply(b)} }, to: netip.MustParseAddr("127.0.0.9"), want: Error, sent: 3, detail: "a reply came from 127.0.0.1"},
+		"turned away":          {to: loopback, want: Error, sent: 1, detail: "connection refused"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -103,7 +107,10 @@ func TestPingOutcomes(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = conn.Close() }()
-			budget := 300 * time.Millisecond
+			budget := c.timeout
+			if budget == 0 {
+				budget = 300 * time.Millisecond
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), budget)
 			defer cancel()
 			res := ping(ctx, conn, c.to, Duration(budget))

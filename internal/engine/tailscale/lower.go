@@ -445,10 +445,10 @@ func (l *lowerer) groupReason(name string) string {
 
 // checkGroups refuses nested or unresolvable groups and user references
 // inside application payloads, which the rewrite can't see into. An ssh rule
-// that names an undefined group is left out instead.
+// that names an undefined group is left out instead, and so is a route approver.
 func (l *lowerer) checkGroups() {
 	for _, r := range l.f.References() {
-		if r.Role == "defines" || r.Role == "member" || r.Role == "test-src" || l.underTests(r.Pointer) || l.underSSH(r.Pointer) {
+		if r.Role == "defines" || r.Role == "member" || r.Role == "approver" || r.Role == "test-src" || l.underTests(r.Pointer) || l.underSSH(r.Pointer) {
 			continue
 		}
 		switch r.Kind {
@@ -704,43 +704,47 @@ func (l *lowerer) policyUsers() []string {
 	return out
 }
 
-// autoApprovers lowers users and groups among route approvers to tags.
-// Services are refused until a later milestone.
+// autoApprovers lowers users and groups among route approvers to tags. One that
+// no tag can stand for is left out: which routes are on goes by tofu/ (0066), so
+// that touches no path. Services are refused until a later milestone.
 func (l *lowerer) autoApprovers() {
 	lower := func(canonical string, values []string) {
 		var out []string
 		changed := false
-		for i, v := range values {
-			ptr := canonical + "/" + strconv.Itoa(i)
-			if p, ok := l.f.FilePointer(ptr); ok {
-				ptr = p
+		rewrite := func(i int, tags []string, reason string) {
+			now := strings.Join(tags, ", ")
+			if len(tags) == 0 {
+				now = "(removed)"
 			}
+			l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: l.ptr(canonical + "/" + strconv.Itoa(i)), Was: values[i], Now: now, Reason: reason})
+			out, changed = append(out, tags...), true
+		}
+		for i, v := range values {
 			switch policy.KindOf(v, l.p.Hosts) {
 			case policy.User:
-				tag := TagForUser(v)
-				out = append(out, tag)
-				changed = true
-				l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: v, Now: tag, Reason: l.userReason(v)})
+				rewrite(i, []string{TagForUser(v)}, l.userReason(v))
 			case policy.Group:
-				tags, ok := l.expandGroup(v)
-				if !ok {
-					return
+				if _, defined := l.p.Groups[v]; !defined {
+					rewrite(i, nil, "the group "+v+" isn't defined in groups, so nobody can say whom it names; the lab's routes go by tofu/, not by who may approve them")
+				} else if tags, ok := l.expandGroup(v); ok {
+					rewrite(i, tags, l.groupReason(v))
 				}
-				out = append(out, tags...)
-				changed = true
-				l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: ptr, Was: v, Now: strings.Join(tags, ", "), Reason: l.groupReason(v)})
 			case policy.Autogroup:
 				if roleAutogroups[v] != "" || v == "autogroup:member" || v == "autogroup:self" || v == "autogroup:tagged" {
-					l.refuse(engine.RoleAutogroups, ptr, "route approvers name "+v+", which needs human users in an API-only tailnet")
-					return
+					rewrite(i, nil, "an API-only tailnet has no human users for "+v+" to name; the lab's routes go by tofu/, not by who may approve them")
+					continue
 				}
 				out = append(out, v)
 			default:
 				out = append(out, v)
 			}
 		}
-		if changed {
-			l.replaceList(canonical, out, "users become tags and groups become the tags of their member users (#6)")
+		switch {
+		case !changed:
+		case len(out) == 0:
+			l.remove(canonical, "no approver is left that an API-only tailnet can name")
+		default:
+			l.replaceList(canonical, out, "users become tags, groups become the tags of their member users (#6), and an approver that no tag can stand for is left out")
 		}
 	}
 	for _, route := range sortedKeys(l.p.AutoApprovers.Routes) {

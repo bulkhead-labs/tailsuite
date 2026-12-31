@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent/control"
 	"github.com/bulkhead-labs/tailsuite/internal/model"
@@ -132,7 +133,7 @@ const (
 	// goes by it alone.
 	guardTable = "171"
 	// guardLastRule is the last of the guard's rules, by its number.
-	guardLastRule = 101
+	guardLastRule = 102
 	// bypassMark is on every packet that tailscaled itself sends, so that it
 	// goes by the main routing table and not into the tunnel (tailscale
 	// v1.102.5, LinuxBypassMark).
@@ -151,39 +152,40 @@ var (
 	pastEveryLAN = netip.MustParsePrefix(MarkerSource).Addr()
 )
 
-// Guard keeps a device's traffic inside the lab, in a lab with LANs (0068).
-// Run it on every device before it joins, and CheckGuard once it has:
+// Guard keeps a device's traffic inside the lab (0068). A lab with LANs has it,
+// and one whose devices have internet (0070). Run it on every device before it
+// joins, and CheckGuard once it has:
 //
-//   - What a router gets from the tailnet goes to one of its own LANs, or is
-//     rejected, also where its route is wider than they are.
+//   - What a device gets from the tailnet goes to a LAN that it's the router of,
+//     or is rejected, whatever routes it advertises.
 //   - What any device sends to a LAN goes through the tunnel or to the router's
 //     own LAN, and what it sends to the tailnet goes through the tunnel.
 //     Otherwise it's rejected.
+//   - What it sends to the lab's own network goes there, also when a route it
+//     takes has that range in it: the lab's name lookups go that way.
 //
-// Without it, both would go out of the default route that nodes with internet
-// have, to whatever real network has these addresses. It's routing rules in
-// the device's own network namespace, set with the NET_ADMIN it already has.
+// Without it, the first two would go out of the default route that nodes with
+// internet have, to whatever real network has these addresses. It's routing rules
+// in the device's own network namespace, set with the NET_ADMIN it already has.
 func Guard(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LAN) error {
-	if len(plan) == 0 {
-		return nil
-	}
 	addrs, err := addrsOf(ctx, sb, node)
 	if err != nil {
 		return err
 	}
-	ifaces, _, err := lanIfaces(ctx, sb, node, plan, addrs)
+	ifaces, lab, err := lanIfaces(ctx, sb, node, plan, addrs)
 	if err != nil {
 		return err
 	}
+	rules := guardRules(node.Name, plan, ifaces, lab)
 	var batch strings.Builder
-	for _, r := range guardRules(node.Name, plan, ifaces) {
+	for _, r := range rules {
 		batch.WriteString(r.set + "\n")
 	}
 	// ip stops at the first line that the kernel doesn't take.
 	if _, err := ip(ctx, sb, node, batch.String(), "-batch", "-"); err != nil {
-		return fmt.Errorf("node %s: setting the guard around its LANs: %w", node.Name, err)
+		return fmt.Errorf("node %s: setting the guard around the lab: %w", node.Name, err)
 	}
-	if err := checkRules(ctx, sb, node, plan, ifaces, addrs); err != nil {
+	if err := checkRules(ctx, sb, node, rules, addrs); err != nil {
 		return err
 	}
 	return checkOwnTraffic(ctx, sb, node, plan, ifaces)
@@ -194,8 +196,9 @@ func Guard(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LA
 type guardRule struct{ set, listed string }
 
 // guardRules are the guard's lines for one device. ifaces are its interfaces on
-// the LANs that it's the router of, by the LAN's name.
-func guardRules(device string, plan []LAN, ifaces map[string]string) []guardRule {
+// the LANs that it's the router of, by the LAN's name, and lab its addresses on
+// the lab's own network.
+func guardRules(device string, plan []LAN, ifaces map[string]string, lab []nodeAddr) []guardRule {
 	var rules []guardRule
 	for _, l := range plan {
 		if l.Router == device {
@@ -205,18 +208,24 @@ func guardRules(device string, plan []LAN, ifaces map[string]string) []guardRule
 			}, guardRule{
 				// Before the tunnel's routes, for a router that also takes another
 				// one's wider route.
-				fmt.Sprintf("rule add pref %d to %s lookup %s", guardLastRule, l.Range, guardTable),
-				fmt.Sprintf("%d: from all to %s lookup %s", guardLastRule, l.Range, guardTable),
+				fmt.Sprintf("rule add pref 101 to %s lookup %s", l.Range, guardTable),
+				fmt.Sprintf("101: from all to %s lookup %s", l.Range, guardTable),
 			})
 		}
 	}
-	if len(ifaces) > 0 {
-		rules = append(rules,
-			guardRule{"route add unreachable default table " + guardTable, "unreachable default table " + guardTable},
-			guardRule{
-				fmt.Sprintf("rule add pref 100 iif %s lookup %s", TailnetInterface, guardTable),
-				fmt.Sprintf("100: from all iif %s lookup %s", TailnetInterface, guardTable),
-			})
+	// On every device, since any may advertise a route, and the computer's setting
+	// for passing packets on is a container's too.
+	rules = append(rules,
+		guardRule{"route add unreachable default table " + guardTable, "unreachable default table " + guardTable},
+		guardRule{
+			fmt.Sprintf("rule add pref 100 iif %s lookup %s", TailnetInterface, guardTable),
+			fmt.Sprintf("100: from all iif %s lookup %s", TailnetInterface, guardTable),
+		})
+	for _, at := range lab {
+		rules = append(rules, guardRule{
+			fmt.Sprintf("rule add pref %d to %s lookup main", guardLastRule, at.own.Masked()),
+			fmt.Sprintf("%d: from all to %s lookup main", guardLastRule, at.own.Masked()),
+		})
 	}
 	// throw ends the search in the main table. Its metric leaves a router's own
 	// route to its LAN in place, and first.
@@ -232,7 +241,7 @@ func guardRules(device string, plan []LAN, ifaces map[string]string) []guardRule
 
 // CheckGuard asks a device's kernel whether the whole guard is in place, and
 // whether a router forwards to each of its LANs. It sends nothing. The device
-// has to have joined.
+// has to have joined, and to have had Guard.
 //
 // It asks in three ways, since none is enough alone:
 //
@@ -248,9 +257,6 @@ func guardRules(device string, plan []LAN, ifaces map[string]string) []guardRule
 //     shows whether a router forwards, and finds a route that goes before a
 //     device's throw.
 func CheckGuard(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LAN) error {
-	if len(plan) == 0 {
-		return nil
-	}
 	addrs, err := addrsOf(ctx, sb, node)
 	if err != nil {
 		return err
@@ -259,25 +265,34 @@ func CheckGuard(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan
 	if err != nil {
 		return err
 	}
-	if err := checkRules(ctx, sb, node, plan, ifaces, addrs); err != nil {
+	if err := checkRules(ctx, sb, node, guardRules(node.Name, plan, ifaces, lab), addrs); err != nil {
 		return err
 	}
-	if len(ifaces) > 0 {
-		if err := checkForwarding(ctx, sb, node, plan, ifaces, lab); err != nil {
-			return err
-		}
+	if err := checkForwarding(ctx, sb, node, plan, ifaces, lab); err != nil {
+		return err
 	}
 	return checkOwnTraffic(ctx, sb, node, plan, ifaces)
 }
 
+// CheckGuards is CheckGuard for each device of a lab, all at once.
+func CheckGuards(ctx context.Context, sb sandbox.Sandbox, nodes []Node, plan []LAN) error {
+	errs := make([]error, len(nodes))
+	var wg sync.WaitGroup
+	for i, n := range nodes {
+		wg.Go(func() { errs[i] = CheckGuard(ctx, sb, n.Sandbox, plan) })
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
 // checkRules asks a device's kernel for its rules and routes, and says which of
 // the guard's aren't among them, or what goes before them. addrs are the device's
-// addresses. A line that ip words
-// in another way counts as missing, so it can't pass for one that's there.
-func checkRules(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LAN, ifaces map[string]string, addrs []nodeAddr) error {
+// addresses. A line that ip words in another way counts as missing, so it can't
+// pass for one that's there.
+func checkRules(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, rules []guardRule, addrs []nodeAddr) error {
 	out, err := ip(ctx, sb, node, "rule show\nroute show table all\n", "-4", "-batch", "-")
 	if err != nil {
-		return fmt.Errorf("node %s: asking its kernel for the guard around its LANs: %w", node.Name, err)
+		return fmt.Errorf("node %s: asking its kernel for the guard around the lab: %w", node.Name, err)
 	}
 	has := map[string]bool{}
 	for line := range strings.Lines(out) {
@@ -285,14 +300,14 @@ func checkRules(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan
 		has[strings.Join(strings.Fields(strings.Replace(line, "[detached]", "", 1)), " ")] = true
 	}
 	var missing, before []string
-	for _, r := range guardRules(node.Name, plan, ifaces) {
+	for _, r := range rules {
 		if !has[r.listed] {
 			missing = append(missing, fmt.Sprintf("%q", r.listed))
 		}
 		delete(has, r.listed)
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("node %s: the guard around its LANs isn't whole: its kernel doesn't have %s", node.Name, strings.Join(missing, ", "))
+		return fmt.Errorf("node %s: the guard around the lab isn't whole: its kernel doesn't have %s", node.Name, strings.Join(missing, ", "))
 	}
 	for line := range has {
 		if goesBefore(line, addrs) {
@@ -301,7 +316,7 @@ func checkRules(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan
 	}
 	if len(before) > 0 {
 		slices.Sort(before)
-		return fmt.Errorf("node %s: its kernel has %s, which goes before the guard around its LANs", node.Name, strings.Join(before, ", "))
+		return fmt.Errorf("node %s: its kernel has %s, which goes before the guard around the lab", node.Name, strings.Join(before, ", "))
 	}
 	return nil
 }
@@ -343,16 +358,14 @@ func ownRoute(kind, to string, addrs []nodeAddr) bool {
 	})
 }
 
-// checkForwarding asks a router's kernel where packets from the tailnet would
-// go: for each of its LANs there, and by the guard's table. For anything else
-// nowhere, not even to the lab's own network, which every router has a route to.
+// checkForwarding asks a device's kernel where packets from the tailnet would go:
+// for each LAN that it's the router of there, and by the guard's table. For
+// anything else nowhere, not even to the lab's own network, which every device has
+// a route to.
 func checkForwarding(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LAN, ifaces map[string]string, lab []nodeAddr) error {
 	past := []netip.Addr{pastEveryLAN}
 	for _, at := range lab {
 		past = append(past, neighbour(at.own))
-	}
-	if len(lab) == 0 {
-		return fmt.Errorf("node %s has no address on the lab's own network, so nothing shows whether it passes traffic from the tailnet on to there", node.Name)
 	}
 	fromTunnel := []string{"from", fromTailnet.String(), "iif", TailnetInterface}
 	for _, l := range plan {
@@ -455,6 +468,9 @@ func lanIfaces(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan 
 			}
 		}
 		lab = append(lab, at)
+	}
+	if len(lab) == 0 {
+		return nil, nil, fmt.Errorf("node %s has no address on the lab's own network, so nothing shows whether it passes traffic from the tailnet on to there", node.Name)
 	}
 	return ifaces, lab, nil
 }

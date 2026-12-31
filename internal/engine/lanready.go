@@ -58,6 +58,15 @@ func IPv4Routes(routes []netip.Prefix) []netip.Prefix {
 	return slices.DeleteFunc(slices.Clone(routes), func(p netip.Prefix) bool { return !p.Addr().Is4() })
 }
 
+// JoinRoutes writes routes as Tailscale's client and headscale take them.
+func JoinRoutes(routes []netip.Prefix) string {
+	var out []string
+	for _, r := range routes {
+		out = append(out, r.String())
+	}
+	return strings.Join(out, ",")
+}
+
 // LANNodes finds the running machines of the plan's LANs among a lab's nodes. A
 // machine that isn't there, or one that the plan doesn't have, is an error.
 func LANNodes(plan []LAN, nodes []sandbox.Node) ([]LANNode, error) {
@@ -119,30 +128,30 @@ func (f Filter) HasMachineMarker(port uint16, addr netip.Addr) bool {
 // WaitRoutes is WaitReady for a lab with LANs. In the same bound it also waits
 // until:
 //
-//   - each router's filter holds the marker, on machinePort, of each machine that
-//     it serves;
+//   - each router shows that it serves each of its machines: lacks says what the
+//     router's network map doesn't show yet, as "its filter doesn't …", or nothing;
 //   - each device that this filter lets in to a machine has the router's route to
 //     it in its network map, and its kernel sends the machine's address through
 //     the tunnel. A network map alone isn't proof of a route.
 //
 // unsent says which of the addresses a node's kernel wouldn't send through the
 // tunnel, or that there's none: see Unsent.
-func WaitRoutes(ctx context.Context, nodes []Node, read func(ctx context.Context, i int) (Netmap, error), port, machinePort uint16, w Wait, served []Served,
+func WaitRoutes(ctx context.Context, nodes []Node, read func(ctx context.Context, i int) (Netmap, error), port uint16, lacks func(router Netmap, s Served) string, w Wait, served []Served,
 	unsent func(ctx context.Context, n Node, to []netip.Addr) (netip.Addr, error)) error {
 	return waitReady(ctx, nodes, read, port, w, func(ctx context.Context, nm []Netmap) (string, string, error) {
-		return missingRoute(ctx, nodes, nm, machinePort, served, unsent)
+		return missingRoute(ctx, nodes, nm, lacks, served, unsent)
 	})
 }
 
-func missingRoute(ctx context.Context, nodes []Node, nm []Netmap, port uint16, served []Served, unsent func(context.Context, Node, []netip.Addr) (netip.Addr, error)) (node, lacks string, err error) {
+func missingRoute(ctx context.Context, nodes []Node, nm []Netmap, serves func(Netmap, Served) string, served []Served, unsent func(context.Context, Node, []netip.Addr) (netip.Addr, error)) (node, lacks string, err error) {
 	routers := make([]int, len(served))
 	for k, s := range served {
 		routers[k] = slices.IndexFunc(nodes, func(n Node) bool { return n.Name == s.Router })
 		if routers[k] < 0 {
 			return s.Router, "it isn't in the lab", nil
 		}
-		if !nm[routers[k]].Filter.HasMachineMarker(port, s.IPv4) {
-			return s.Router, fmt.Sprintf("its filter doesn't show that it serves %s (%s) yet", s.Name, s.IPv4), nil
+		if why := serves(nm[routers[k]], s); why != "" {
+			return s.Router, why + " yet", nil
 		}
 	}
 	for i, n := range nodes {

@@ -333,9 +333,12 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, agentBinary []byte
 		if err != nil {
 			return fmt.Errorf("headscale: starting node %s: %w", d.Name, err)
 		}
-		// Before any device joins, so that nothing ever goes past a LAN.
-		if err := engine.Guard(ctx, l.sb, n, lans); err != nil {
-			return fmt.Errorf("headscale: %w", err)
+		// Before any device joins, so that nothing ever goes past a LAN. A lab
+		// without one has no way out, and is left as it is.
+		if len(lans) > 0 {
+			if err := engine.Guard(ctx, l.sb, n, lans); err != nil {
+				return fmt.Errorf("headscale: %w", err)
+			}
 		}
 		l.nodes[i] = engine.Node{Name: d.Name, Sandbox: n, SSH: d.SSH}
 	}
@@ -380,7 +383,7 @@ func joinArgs(d engine.PlanDevice, routes bool) []string {
 		"--timeout=" + joinTimeout.String(),
 	}
 	if own := engine.IPv4Routes(d.Routes.Advertised); len(own) > 0 {
-		args = append(args, "--advertise-routes="+joinRoutes(own))
+		args = append(args, "--advertise-routes="+engine.JoinRoutes(own))
 	}
 	if d.SSH {
 		args = append(args, "--ssh")
@@ -746,7 +749,13 @@ func (l *Lab) WaitReady(ctx context.Context, port uint16) error {
 	l.mu.Lock()
 	machine := l.machine
 	l.mu.Unlock()
-	return engine.WaitRoutes(ctx, l.nodes, read, port, machine, l.wait, l.served, func(ctx context.Context, n engine.Node, to []netip.Addr) (netip.Addr, error) {
+	lacks := func(router engine.Netmap, s engine.Served) string {
+		if !router.Filter.HasMachineMarker(machine, s.IPv4) {
+			return fmt.Sprintf("its filter doesn't show that it serves %s (%s)", s.Name, s.IPv4)
+		}
+		return ""
+	}
+	return engine.WaitRoutes(ctx, l.nodes, read, port, lacks, l.wait, l.served, func(ctx context.Context, n engine.Node, to []netip.Addr) (netip.Addr, error) {
 		return engine.Unsent(ctx, l.sb, n.Sandbox, to)
 	})
 }

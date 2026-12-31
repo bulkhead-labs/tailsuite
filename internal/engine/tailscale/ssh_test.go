@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,7 +36,7 @@ func TestSSHServerFlags(t *testing.T) {
 		{true, up + " --ssh", daemon + " --statedir=/var/lib/tailscale"},
 	} {
 		d := engine.PlanDevice{Name: "db", Tags: []string{"tag:db"}, SSH: c.ssh}
-		if got := strings.Join(joinArgs(d), " "); got != c.up {
+		if got := strings.Join(joinArgs(d, false), " "); got != c.up {
 			t.Errorf("SSH %t: joins with\n%s\nwant\n%s", c.ssh, got, c.up)
 		}
 		if got := strings.Join(tailscaledEntrypoint(d), " "); got != c.daemon {
@@ -56,6 +57,7 @@ var sshDevices = []engine.PlanDevice{
 // never evidence of what Tailscale does (0001).
 type markedLab struct {
 	fakeSandbox
+	kernels
 	file string
 
 	mu    sync.Mutex
@@ -65,23 +67,34 @@ type markedLab struct {
 	late int
 	// instead is the SSH policy that a node shows instead, by the node's name.
 	instead map[string]string
+	// unguards is a node that loses a line of its guard as it joins.
+	unguards string
 }
 
 func newMarkedLab(t *testing.T) *markedLab {
 	m := &markedLab{file: filepath.Join(t.TempDir(), "applied.hujson"), ups: map[string]string{}, reads: map[string]int{}}
-	m.runID, m.exec = "0123abcd", m.answer
+	m.runID, m.exec = "0123abcd", m.answers
 	return m
 }
 
-func (m *markedLab) answer(ctx context.Context, n sandbox.Node, spec sandbox.ExecSpec) (int, error) {
+func (m *markedLab) answers(ctx context.Context, n sandbox.Node, spec sandbox.ExecSpec) (int, error) {
 	if spec.Cmd[0] == control.AgentPath {
 		return 0, agent.New(n.Name).Serve(ctx, spec.Stdin, spec.Stdout)
+	}
+	if spec.Cmd[0] == "ip" {
+		return m.answer(n, spec)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch cmd := strings.Join(spec.Cmd, " "); {
 	case strings.HasPrefix(cmd, "tailscale up "):
+		if got := m.guarded(); got != len(sshDevices) {
+			return -1, fmt.Errorf("%s joins, and %d of the %d devices have the guard", n.Name, got, len(sshDevices))
+		}
 		m.ups[n.Name] = cmd
+		if n.Name == m.unguards {
+			m.lose(n.Name)
+		}
 	case strings.HasPrefix(cmd, "cat /sys/class/net/"):
 	case cmd == "tailscale debug prefs":
 		_, _ = fmt.Fprintf(spec.Stdout, `{"RunSSH": %t}`, n.Name != "laptop")
@@ -133,21 +146,19 @@ func (m *markedLab) attach(t *testing.T, marker uint16) *Lab {
 	t.Helper()
 	var nodes []sandbox.Node
 	for _, d := range sshDevices {
-		nodes = append(nodes, sandbox.Node{Name: d.Name, Role: sandbox.RoleTailnetNode})
+		nodes = append(nodes, sandbox.Node{Name: d.Name, Role: sandbox.RoleTailnetNode, Addrs: map[string]netip.Addr{labNetwork: netip.MustParseAddr("172.18.0.4")}})
 	}
-	l, err := New(Config{Sandbox: m, Wait: engine.Wait{Bound: 50 * time.Millisecond, Poll: 5 * time.Millisecond}}).Attach(t.Context(), nodes, sshDevices, marker)
+	guard(t, m, nodes, nil)
+	l, err := New(Config{Sandbox: m, Wait: engine.Wait{Bound: 50 * time.Millisecond, Poll: 5 * time.Millisecond}}).Attach(t.Context(), nodes, engine.LabPlan{Devices: sshDevices}, marker, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return l
 }
 
-// Start as a run does it, but for the API, the nodes and OpenTofu. The policy
-// OpenTofu is given has both markers, and the lab isn't up before each server shows
-// both.
-func TestStartMarksItsSSHServers(t *testing.T) {
-	m := newMarkedLab(t)
-	m.late = 3
+// start starts a lab as a run does, but for the API, the nodes and OpenTofu.
+func (m *markedLab) start(t *testing.T, src string) (*Lab, error) {
+	t.Helper()
 	api, url := newStartAPI(t)
 	for i, d := range sshDevices {
 		api.devices = append(api.devices, Device{NodeID: "n-" + d.Name, Addresses: []string{fmt.Sprintf("100.64.0.%d", i+1)}, Tags: tagsFor(d)})
@@ -156,25 +167,35 @@ func TestStartMarksItsSSHServers(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\ncp ../policy.hujson '"+m.file+"'\n"), 0o700); err != nil { //nolint:gosec // G306: it has to run
 		t.Fatal(err)
 	}
+	e := New(Config{Sandbox: m, Agent: []byte("agent"), Org: OAuthClient{ID: "org-id", Secret: "org-secret"}, BaseURL: url, Tofu: script,
+		ProjectDir: writeProjectWith(t, "devices = {}\n", src), Wait: engine.Wait{Bound: 10 * time.Second, Poll: time.Millisecond}})
+	l, err := e.Start(t.Context(), engine.LabPlan{Devices: sshDevices}, lower(t, src))
+	if err != nil {
+		return nil, err
+	}
+	return l.(*Lab), nil
+}
+
+// The policy OpenTofu is given has both markers, and the lab isn't up before each
+// server shows both.
+func TestStartMarksItsSSHServers(t *testing.T) {
+	m := newMarkedLab(t)
+	m.late = 3
 	const src = `{
 		"tagOwners": {"tag:prod": [], "tag:web": []},
 		"grants": [{"src": ["alice@example.com"], "dst": ["tag:prod"], "ip": ["tcp:22"]}],
 		"ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"]}],
 	}`
-	low := lower(t, src)
-	e := New(Config{Sandbox: m, Agent: []byte("agent"), Org: OAuthClient{ID: "org-id", Secret: "org-secret"}, BaseURL: url, Tofu: script,
-		ProjectDir: writeProjectWith(t, "devices = {}\n", src), Wait: engine.Wait{Bound: 10 * time.Second, Poll: time.Millisecond}})
-	started, err := e.Start(t.Context(), engine.LabPlan{Devices: sshDevices}, low)
+	l, err := m.start(t, src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := started.(*Lab)
 
 	applied, err := os.ReadFile(m.file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := withMarkers(low.Policy, l.Marker(), sshDevices)
+	want, err := withMarkers(lower(t, src).Policy, l.Marker(), sshDevices, 0, nil)
 	if err != nil || !bytes.Equal(applied, want) {
 		t.Errorf("%v; OpenTofu applied\n%s\nwant\n%s", err, applied, want)
 	}
@@ -201,10 +222,10 @@ func TestStartMarksItsSSHServers(t *testing.T) {
 		if n := l.Nodes()[i]; n.SSH != d.SSH || n.Name != d.Name {
 			t.Errorf("node %d is %+v, want %+v", i, n, d)
 		}
-		if got, want := m.ups[d.Name], strings.Join(joinArgs(d), " "); got != want {
+		if got, want := m.ups[d.Name], strings.Join(joinArgs(d, false), " "); got != want {
 			t.Errorf("%s joined with %q, want %q", d.Name, got, want)
 		}
-		if got, want := m.nodeSpecs[i].Entrypoint, tailscaledEntrypoint(d); !slices.Equal(got, want) {
+		if got, want := m.nodeSpecs[i+1].Entrypoint, tailscaledEntrypoint(d); !slices.Equal(got, want) {
 			t.Errorf("%s runs %q, want %q", d.Name, got, want)
 		}
 		// It's read again until it shows its marker.
@@ -223,7 +244,7 @@ func TestStartMarksItsSSHServers(t *testing.T) {
 // A policy for a lab with no SSH server gets the filter's marker alone.
 func TestNoServerNoSSHMarker(t *testing.T) {
 	const pol = `{"tagOwners": {"tag:prod": []}, "grants": []}`
-	got, err := withMarkers([]byte(pol), 41000, sshDevices[:1])
+	got, err := withMarkers([]byte(pol), 41000, sshDevices[:1], 0, nil)
 	want, _, werr := engine.WithMarker([]byte(pol), 41000)
 	if err := errors.Join(err, werr); err != nil || !bytes.Equal(got, want) {
 		t.Errorf("%v: %s, want %s", err, got, want)

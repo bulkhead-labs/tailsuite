@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,6 +17,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/agentbin"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
+	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/runner"
@@ -652,6 +654,51 @@ func TestUpsLabTailscalePolicyHashRefusal(t *testing.T) {
 		_, err := onUpsLab(context.Background(), dir, st, plan, low, nil, cfg)
 		if err == nil || !strings.Contains(err.Error(), "started with another policy") || !strings.Contains(err.Error(), "tailsuite down, then tailsuite up") {
 			t.Errorf("%s: %v, want the Tailscale policy-hash refusal", name, err)
+		}
+	}
+}
+
+// A lab on Tailscale can't be told which routes are on once it's up, so a tofu/ that
+// lists others needs a new one. On headscale, the next test turns them on and off.
+func TestUpsLabWithOtherRoutesOn(t *testing.T) {
+	prefixes := func(ss ...string) (out []netip.Prefix) {
+		for _, s := range ss {
+			out = append(out, netip.MustParsePrefix(s))
+		}
+		return out
+	}
+	advertised := prefixes("10.20.0.0/24", "10.20.0.0/25", "fd00:20::/64")
+	device := func(on ...string) []engine.PlanDevice {
+		return []engine.PlanDevice{{Name: "laptop"}, {Name: "office-router", Routes: model.Routes{Advertised: advertised, Enabled: prefixes(on...)}}}
+	}
+	up := device("10.20.0.0/24", "10.20.0.0/25")
+	low := engine.Lowering{Policy: []byte("{}")}
+	for name, c := range map[string]struct {
+		now  []engine.PlanDevice
+		same bool
+	}{
+		"the same":                       {up, true},
+		"in another order":               {device("10.20.0.0/25", "10.20.0.0/24"), true},
+		"and an IPv6 one":                {device("10.20.0.0/24", "10.20.0.0/25", "fd00:20::/64"), true},
+		"and one that nobody advertises": {device("10.20.0.0/24", "10.20.0.0/25", "10.9.0.0/24"), true},
+		"one fewer":                      {device("10.20.0.0/24"), false},
+		"none":                           {device(), false},
+	} {
+		if got := sameRoutesOn(c.now, up); got != c.same {
+			t.Errorf("%s: the same routes are on: %v", name, got)
+		}
+		if c.same {
+			continue
+		}
+		dir := t.TempDir()
+		abs, err := projectDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := labState{Run: "0123abcd", Dir: abs, Engine: "tailscale", Devices: up, Marker: 41000, Policy: policyHash(low.Policy)}
+		_, err = onUpsLab(t.Context(), dir, st, engine.LabPlan{Devices: c.now}, low, nil, runner.Config{Engine: "tailscale", Options: suite.Options{Engine: "tailscale"}})
+		if err == nil || !strings.Contains(err.Error(), "started with other routes on; its credentials aren't on disk") || !strings.Contains(err.Error(), "tailsuite down, then tailsuite up") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

@@ -192,9 +192,11 @@ since ([0030](decisions/0030-the-cli.md),
   recorded; the 0021 validate gate; tagged ephemeral keys on stdin, kernel-TUN
   nodes under the node agent with `--no-logs-no-support`, `CheckKernelTUN` on
   every node, pinned IPv4 by API, tags verified per node; policy applied
-  through OpenTofu from tailsuite's run directory; 60 s readiness wait;
-  `tailscale`-tagged integration tests skip without the test organization's
-  credentials.
+  through OpenTofu from tailsuite's run directory; 60 s readiness wait; every
+  device under a guard that lets nothing from the tailnet past the lab's LANs, and
+  a name server of the lab's own in a container beside them
+  ([0070](decisions/0070-subnet-routers-on-tailscale.md)); `tailscale`-tagged
+  integration tests skip without the test organization's credentials.
 
 - Later: NetBird.
 
@@ -1118,34 +1120,39 @@ In the JSON, the test has `ssh`, its login. A half that the server refused:
 
 ### Subnet routers
 
-A subnet router leads to a LAN whose machines run no Tailscale. On headscale the lab
-builds the LAN with its real IPv4 range and the machines in `lab.yaml`, and a test
-proves who reaches them
+A subnet router leads to a LAN whose machines run no Tailscale. The lab builds the LAN
+with its real IPv4 range and the machines in `lab.yaml`, and a test proves who reaches
+them
 ([0066](decisions/0066-tofus-list-says-which-routes-are-on.md),
 [0068](decisions/0068-a-lan-in-the-lab.md),
-[0069](decisions/0069-what-proves-a-path-behind-a-router.md)). **Every such path is
-REFUSED on the Tailscale engine** until
-[#234](https://github.com/bulkhead-labs/tailsuite/issues/234), and its lab leaves the
-LANs out. On both engines, so are paths to an IPv6 LAN and to a machine that two devices
-route to.
+[0069](decisions/0069-what-proves-a-path-behind-a-router.md)). **On the Tailscale engine
+no run has done so yet**
+([what's left to show](decisions/0070-subnet-routers-on-tailscale.md#not-yet-shown-on-real-tailscale)).
+On both engines, paths to an IPv6 LAN and to a machine that two devices route to are
+REFUSED.
 
 - **A route is on when `lab.yaml` advertises it and `tofu/` lists exactly that range.**
   Each apply turns on those and no others, then sets the policy. A path over a route
   that isn't on is UNKNOWN (`route-not-enabled`), never a deny.
-- **`autoApprovers.routes` turns nothing on in the lab**, and headscale's copy leaves it
-  out. A route there that isn't a range, or an approver that the policy doesn't settle,
-  such as a tag that isn't in `tagOwners`, is a warning on both engines
+- **`autoApprovers.routes` decides no result.** headscale's copy leaves it out. The
+  Tailscale engine's keeps it, so Tailscale may turn on a route that `tofu/` doesn't
+  list, and a path over that is still UNKNOWN
+  ([0070](decisions/0070-subnet-routers-on-tailscale.md#what-tofu-and-the-policy-say)).
+  A route there that isn't a range, or an approver that the policy doesn't settle, such
+  as a tag that isn't in `tagOwners`, is a warning on both engines
   ([0069](decisions/0069-what-proves-a-path-behind-a-router.md#consequences)).
 - **No probe starts before the routes are there.** Each machine has a marker of its own,
   which its router's filter holds only while it serves that machine. The lab waits for
-  those, and until each device that may reach one has the route in its kernel.
+  those, and until each device that may reach one has the route in its kernel. On the
+  Tailscale engine the router's own network map has to list the route too
+  ([0070](decisions/0070-subnet-routers-on-tailscale.md)).
 - **A deny needs all of these, asked after the blocked probe**, and each "no" is UNKNOWN
   with its own cause:
 
   | Needed | Else |
   |---|---|
   | The router's filter can be read | `filter-unreadable` |
-  | It holds the machine's marker | `route-down` |
+  | It holds the machine's marker, and on the Tailscale engine the router has the route | `route-down` |
   | The router's kernel would forward to its LANs, and nowhere else | `route-down` |
   | The machine answers another device through the router, over the same protocol. When the policy lets no other in, it answers the router from its own side of the LAN (`"onLAN": true`), which is weaker | `control-dead` |
   | Nothing in the filter might let the source in to this address and port | `filter-may-admit` |
@@ -1153,6 +1160,9 @@ route to.
 - **Nothing goes past the LANs.** Before a device joins, `engine.Guard` gives its kernel
   the rules for that. `CheckGuard` asks every device for them at the start and whenever a
   command attaches to the lab, and a machine's router after each blocked probe to it.
+  On the Tailscale engine, whose devices have a way out to the internet, that's every
+  lab, with a LAN or without
+  ([0070](decisions/0070-subnet-routers-on-tailscale.md)).
 - **`up`, `test` and `diff` stop before they create anything when another Docker network
   has the range**, with exit 3. They name the range, the network and the fix. A computer
   that's on that very network is no clash. One lab at a time can have a range.
@@ -1255,8 +1265,8 @@ default, `TS_CLEANUP_MIN_AGE` overrides) and never the explicitly
 protected original tailnet (0043). Age is not a lab-lifetime bound: `up`
 can run indefinitely, so a long-lived lab's tailnet can be deleted unless
 protected or the age is raised. A `test` attaching to a running Tailscale
-lab is read-only and refuses a policy that changed since `up` with exit 3
-and down/up instructions.
+lab is read-only and refuses a policy, or routes in `tofu/`, that changed since
+`up`, with exit 3 and down/up instructions.
 
 ### `tailsuite init`
 

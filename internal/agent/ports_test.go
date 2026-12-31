@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	mathrand "math/rand/v2"
 	"net"
 	"strconv"
@@ -35,7 +36,8 @@ func (p *portPool) init() {
 // free reports whether nothing holds the port for TCP or UDP on loopback.
 func (p *portPool) free(port int) bool {
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	ln, err := net.Listen("tcp4", addr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp4", addr)
 	if err != nil {
 		return false
 	}

@@ -26,9 +26,10 @@ func readProject(dir string) (*project.Project, error) {
 }
 
 // projectWarnings are what's right in each of a project's files and doesn't fit
-// together, and what a run on this engine leaves out for its LANs (0066).
+// together, and what a run on this engine leaves out for its LANs (0066) and its
+// exit nodes (0071).
 func projectWarnings(p *project.Project, e engine.Engine) []string {
-	return slices.Concat(p.Warnings, runner.LANWarnings(p.Lab, e.Capabilities()))
+	return slices.Concat(p.Warnings, runner.LANWarnings(p.Lab, e.Capabilities()), runner.ExitNodeWarnings(p.Lab, e.Capabilities()))
 }
 
 // withoutRoutes takes the routes and the LANs out of a plan, for an engine that

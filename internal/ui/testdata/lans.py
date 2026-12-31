@@ -20,12 +20,13 @@ def check(cond, what):
 
 # Each group of unproven rows: its title, and words its text has to have.
 GROUPS = {
-    "headscale doesn't support two routers with a route to the same machine":
-        "This lab runs on headscale. It doesn't support two routers with a route to the same machine, which this needs.",
+    "headscale doesn't support two routers with a route to the same place":
+        "This lab runs on headscale. It doesn't support two routers with a route to the same place, which this needs.",
     "Nothing shows that office-router was carrying traffic to its LAN": "the router of nas didn't serve the route, or the check that it forwards to its LANs and nowhere else failed",
     "office-router's filter couldn't be read": "but office-router's compiled filter couldn't be read",
     "The route to scale isn't on": "depot-router advertises 10.30.0.0/16, and tofu/ doesn't turn it on, so nobody reaches scale through it.",
     "The source is the router of that LAN": "office-router is the router of the LAN office",
+    "The source is an exit node": "office-router is an exit node, so what it sends to the internet never goes through the tailnet.",
     "The lab sends nothing from printer": "printer is behind a subnet router, and the lab sends nothing from there.",
     "nas is both a machine on a LAN and a host": "In the policy's own tests, nas is the policy's host, and nothing in the lab has that host's address. The machine that lab.yaml calls nas is another one.",
 }
@@ -49,6 +50,12 @@ WORDS = [
     ("unresolved", "prove", {"identity": "no-host", "side": "to", "test": {"to": "10.20.0.0/29"}}, "Add a host there to its LAN in lab.yaml"),
     ("unresolved", "text", {"identity": "unclear", "side": "to", "test": {"to": "x"}}, "x names nothing in the lab for sure"),
     ("unresolved", "prove", {"identity": "unclear", "side": "to", "test": {"to": "x"}}, "such as by a name lab.yaml has"),
+    ("own-exit", "text", {}, "never goes through the tailnet"),
+    ("own-exit", "prove", {}, "Test from a device that isn't an exit node."),
+    ("unresolved", "text", {"identity": "unbuildable", "side": "to", "test": {"to": "autogroup:internet"}}, "autogroup:internet is behind an exit node, and lab.yaml has none."),
+    ("unresolved", "prove", {"identity": "unbuildable", "side": "to", "test": {"to": "autogroup:internet"}}, "Write exit_node: true in lab.yaml"),
+    ("unresolved", "text", {"identity": "unbuildable", "side": "from", "test": {"from": "autogroup:internet"}}, "is only ever a destination"),
+    ("unresolved", "text", {"identity": "unbuildable", "side": "to", "test": {"to": "ipset:x"}}, "ipset:x isn't something the lab builds"),
     ("route-not-enabled", "text", {"to": "printer"}, "nobody reaches it through its router"),
     ("no-listener", "prove", {"to": "printer"}, "Add the listener to the target in lab.yaml."),
     ("no-listener", "prove", {"to": "printer", "port": 9100, "half": {"protocol": "udp"}, "pair": {"through": {"lan": "office"}}, "test": {"source": "tests", "protocols": ["tcp", "udp"]}},
@@ -98,6 +105,10 @@ with sync_playwright() as p:
     for cause, part, row, words in WORDS:
         said = page.evaluate("async ([cause, part, row]) => (await import('/words.mjs')).CAUSE[cause][part](row)", [cause, part, row])
         check(words in said, "%s's %s doesn't say %r: %s" % (cause, part, words, said))
+
+    for view, words in (({"internet": True}, "every path between devices"), ({}, "checks every path at the end")):
+        said = page.evaluate("async (view) => (await import('/matrix.mjs')).matrixOf(view, null).text", view)
+        check(words in said, "with %s, the matrix says %r" % (view, said))
 
     shutil.copy("/out/run.json", "/out/results.json.tmp")
     os.replace("/out/results.json.tmp", "/out/results.json")

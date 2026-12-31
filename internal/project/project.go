@@ -149,6 +149,7 @@ func build(pol *policy.File, lab Lab, tfvars TFVars) model.Tailnet {
 			IPv4:          d.IP,
 			SSH:           d.SSH,
 			Routes:        model.Routes{Advertised: ranges(d.Routes), Enabled: ranges(tfvars.Devices[name].Routes)},
+			ExitNode:      d.ExitNode,
 			Origin:        model.Declared,
 		})
 	}

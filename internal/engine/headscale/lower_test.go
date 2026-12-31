@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -682,5 +683,215 @@ func TestLowerSSHUserWhoIsNoSource(t *testing.T) {
 	l := lower(t, string(sshforms.Policy(`{"action": "accept", "src": ["Alice@example.com"], "dst": ["alice@example.com"], "users": ["root"]}`)), sshforms.Users()...)
 	if got := changes(l)["/ssh/0"]; !strings.Contains(got.Reason, `"alice@example.com" isn't written among its sources`) {
 		t.Errorf("%+v", got)
+	}
+}
+
+// notPeople are sources that may not be beside autogroup:self, with what the refusal
+// says of each. An ACL may have *, and a grant may not (0072).
+var notPeople = map[string]string{
+	"tag:prod": "a tag", "autogroup:tagged": "every tagged device", "192.0.2.1": "an address", "192.0.2.0/24": "an address",
+	"100.64.0.0/10": "an address", "web": "a host", "autogroup:danger-all": "everybody, outsiders too", "*": "every device, the tagged ones too",
+	"autogroup:shared": "people outside the tailnet", "ipset:office": "an IP set", " tag:prod": "a tag",
+	// What isn't on the docs' list is refused, whatever it is.
+	"laptop": "no user, group or role", "svc:web": "no user, group or role", "Group:eng": "no user, group or role", "": "no user, group or role",
+}
+
+// misplacedNames are autogroups in a place where headscale takes none, or that it
+// doesn't know, with what the refusal says, by the rule's list.
+var misplacedNames = map[string]map[string]string{
+	"src": {
+		"autogroup:self": "only as a destination", "autogroup:internet": "only as a destination", " autogroup:self": "only as a destination",
+		"autogroup:members": "Write autogroup:member", "autogroup:nonroot": "Check its spelling", "autogroup:Member": "Check its spelling",
+		"autogroup:": "Check its spelling", " autogroup:admin": "Take out the spaces",
+	},
+	"dst": {
+		"autogroup:danger-all": "only as a source", "autogroup:members": "Write autogroup:member", "autogroup:nonroot": "Check its spelling",
+		"autogroup:Self": "Check its spelling", " autogroup:admin": "Take out the spaces",
+	},
+	"via": {"autogroup:tagged": "only tags", "autogroup:member": "only tags", "autogroup:admin": "only tags"},
+}
+
+// misplacedRule is a policy whose first rule has these names in one of its lists,
+// or "" where that kind of rule has no such list.
+func misplacedRule(section, field string, names ...string) string {
+	lists := map[string][]string{"src": {"alice@example.com"}, "dst": {"tag:prod"}}
+	lists[field] = names
+	const head = `{"tagOwners": {"tag:prod": []}, `
+	const kept = `{"src": ["alice@example.com"], "dst": ["tag:prod`
+	quoted := func(names []string, port string) string { return `["` + strings.Join(names, port+`", "`) + port + `"]` }
+	if section == "grants" {
+		via := ""
+		if field == "via" {
+			via = `, "via": ` + quoted(names, "")
+		}
+		return head + `"grants": [{"src": ` + quoted(lists["src"], "") + `, "dst": ` + quoted(lists["dst"], "") + via + `, "ip": ["tcp:80"]}, ` + kept + `"], "ip": ["tcp:80"]}]}`
+	}
+	if field == "via" {
+		return ""
+	}
+	src, dst := "src", "dst"
+	if section == "users" {
+		src, dst = "users", "ports"
+	}
+	return head + `"acls": [{"action": "accept", "` + src + `": ` + quoted(lists["src"], "") + `, "` + dst + `": ` + quoted(lists["dst"], ":80") + `}, ` +
+		strings.Replace(kept, `{`, `{"action": "accept", `, 1) + `:80"]}]}`
+}
+
+// An autogroup where headscale takes none refuses the run with its place, whatever
+// the rest of the rule says. headscale would say so only once the lab is up (0072).
+func TestLowerMisplacedAutogroups(t *testing.T) {
+	for _, section := range []string{"grants", "acls", "users"} {
+		for field, names := range misplacedNames {
+			beside := map[string]string{"src": "alice@example.com", "dst": "tag:prod", "via": "tag:prod"}[field]
+			at := map[string]string{"grants": "/grants/0/" + field, "acls": "/acls/0/" + field, "users": map[string]string{"src": "/acls/0/users", "dst": "/acls/0/ports"}[field]}[section]
+			for name, says := range names {
+				for i, list := range [][]string{{name}, {beside, name}} {
+					src := misplacedRule(section, field, list...)
+					if src == "" {
+						continue
+					}
+					l := lower(t, src)
+					if len(l.Refusals) != 1 {
+						t.Errorf("%s, %s %q, beside %d others: refusals %v", section, field, name, i, l.Refusals)
+						continue
+					}
+					if r := l.Refusals[0]; r.Capability != engine.UnclearName || r.Pointer != at+"/"+strconv.Itoa(i) || !strings.Contains(r.Reason, says) {
+						t.Errorf("%s, %s %q: %+v, want %q", section, field, name, r, says)
+					}
+				}
+			}
+		}
+		// The controls: each autogroup in a place headscale takes it.
+		for field, names := range map[string][]string{
+			"src": {"autogroup:member", "autogroup:tagged", "autogroup:danger-all"},
+			"dst": {"autogroup:member", "autogroup:tagged", "autogroup:self", "autogroup:internet"},
+		} {
+			for _, name := range names {
+				if l := lower(t, misplacedRule(section, field, name)); l.Refused() || len(l.Changes) != 0 || !strings.Contains(string(l.Policy), name) {
+					t.Errorf("%s, %s %s: %v %+v", section, field, name, l.Err(), l.Changes)
+				}
+			}
+		}
+	}
+	// Beside autogroup:self too it's refused once, for the place it's in.
+	if l := lower(t, selfRule("grants", "autogroup:self")); len(l.Refusals) != 1 || l.Refusals[0].Capability != engine.UnclearName {
+		t.Errorf("autogroup:self to autogroup:self: %v", l.Refusals)
+	}
+}
+
+// admins are the lab's users, with every one's roles.
+var admins = []model.User{{Login: "alice@example.com", Roles: []string{"admin"}}, {Login: "bob@example.com", Roles: []string{"member"}}}
+
+// A role may be the source of autogroup:self, as the docs say, and becomes the users
+// who hold it. Nobody else's devices come with it (0072).
+func TestLowerRoleToSelf(t *testing.T) {
+	for _, section := range []string{"grants", "acls", "users"} {
+		at := map[string]string{"grants": "/grants/0", "acls": "/acls/0", "users": "/acls/0"}[section]
+		list := map[string]string{"grants": "/src/0", "acls": "/src/0", "users": "/users/0"}[section]
+		l := lower(t, selfRule(section, "autogroup:admin"), admins...)
+		if l.Refused() || len(l.Changes) != 0 || !strings.Contains(string(l.Policy), "autogroup:self") || strings.Contains(string(l.Policy), "autogroup:admin") ||
+			!slices.ContainsFunc(l.Rewrites, func(r engine.Rewrite) bool {
+				return r.Pointer == at+list && r.Was == "autogroup:admin" && r.Now == "alice@example.com"
+			}) {
+			t.Errorf("%s: %v %+v\n%s", section, l.Err(), l.Rewrites, l.Policy)
+		}
+		// With a source that isn't people beside it, the run is refused.
+		if l := lower(t, selfRule(section, "autogroup:admin", "tag:prod"), admins...); len(l.Refusals) != 1 || l.Refusals[0].Pointer != at+strings.TrimSuffix(list, "0")+"1" {
+			t.Errorf("%s, beside a tag: %v", section, l.Refusals)
+		}
+		// Nobody holds the role: the rule goes, which is exact.
+		if l := lower(t, selfRule(section, "autogroup:auditor"), admins...); l.Refused() || len(l.Changes) != 0 || strings.Contains(string(l.Policy), "autogroup:self") {
+			t.Errorf("%s, a role nobody holds: %v\n%s", section, l.Err(), l.Policy)
+		}
+		// Nobody knows who holds it: the rule is left out, and its tests are REFUSED.
+		if l := lower(t, selfRule(section, "autogroup:admin"), model.User{Login: "alice@example.com"}); l.Refused() || changes(l)[at].Capability != engine.UnclearName {
+			t.Errorf("%s, a role nobody is known to hold: %v %+v", section, l.Err(), l.Changes)
+		}
+	}
+}
+
+// selfRule is a policy with one rule to autogroup:self, from these sources.
+func selfRule(section string, src ...string) string {
+	list := `["` + strings.Join(src, `", "`) + `"]`
+	rule := map[string]string{
+		"grants": `"grants": [{"src": ` + list + `, "dst": ["autogroup:self"], "ip": ["tcp:80"]}, `,
+		"acls":   `"acls": [{"action": "accept", "src": ` + list + `, "dst": ["tag:prod:80", "autogroup:self:80"]}, `,
+		"users":  `"acls": [{"action": "accept", "users": ` + list + `, "ports": ["autogroup:self:*"]}, `,
+	}[section]
+	other := `{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod:80"]}`
+	if section == "grants" {
+		other = `{"src": ["alice@example.com"], "dst": ["tag:prod"], "ip": ["tcp:80"]}`
+	}
+	return `{"groups": {"group:eng": ["alice@example.com"]}, "tagOwners": {"tag:prod": []}, "hosts": {"web": "192.0.2.10"}, ` + rule + other + `]}`
+}
+
+// A rule from something other than people to autogroup:self refuses the run, and
+// says which source: headscale would reject the whole policy, and so does
+// Tailscale's API (0072).
+func TestLowerSelfSources(t *testing.T) {
+	for _, section := range []string{"grants", "acls", "users"} {
+		at := map[string]string{"grants": "/grants/0/src/", "acls": "/acls/0/src/", "users": "/acls/0/users/"}[section]
+		for src, what := range notPeople {
+			if src == "*" && section != "grants" {
+				continue
+			}
+			for i, l := range []engine.Lowering{lower(t, selfRule(section, src)), lower(t, selfRule(section, "alice@example.com", src))} {
+				if len(l.Refusals) != 1 {
+					t.Errorf("%s, %s, beside %d others: refusals %v", section, src, i, l.Refusals)
+					continue
+				}
+				if r := l.Refusals[0]; r.Capability != engine.AutogroupMember || r.Pointer != at+string(rune('0'+i)) || !strings.Contains(r.Reason, " is "+what+". ") || !strings.Contains(r.Reason, "Write autogroup:member") {
+					t.Errorf("%s, %s: %+v", section, src, r)
+				}
+			}
+		}
+		// The controls: people, and * in an ACL, stay as they're written.
+		for _, src := range []string{"alice@example.com", "group:eng", "autogroup:member", "*"} {
+			if src == "*" && section == "grants" {
+				continue
+			}
+			l := lower(t, selfRule(section, src))
+			if l.Refused() || len(l.Changes) != 0 || !strings.Contains(string(l.Policy), `"`+src+`"`) {
+				t.Errorf("%s, %s: %v %+v", section, src, l.Err(), l.Changes)
+			}
+		}
+		// The same source elsewhere is no matter.
+		if l := lower(t, strings.ReplaceAll(selfRule(section, "tag:prod"), "autogroup:self", "tag:prod")); l.Refused() {
+			t.Errorf("%s, a tag to a tag: %v", section, l.Err())
+		}
+	}
+	// Two places, each named.
+	if l := lower(t, selfRule("grants", "tag:prod", "alice@example.com", "*")); len(l.Refusals) != 2 {
+		t.Errorf("two such sources: %v", l.Refusals)
+	}
+}
+
+// ownedByMembers is a policy where every member owns a tag.
+const ownedByMembers = `{
+	"tagOwners": {"tag:prod": ["alice@example.com", "autogroup:member", "autogroup:admin", "autogroup:tagged"], "tag:db": ["alice@example.com"]},
+	"grants": [{"src": ["autogroup:member"], "dst": ["autogroup:self", "tag:prod"], "ip": ["tcp:80"]}],
+}`
+
+// headscale takes no autogroup as a tag's owner, so the lab's admin owns the
+// tag there. Nothing else in the copy changes.
+func TestLowerMemberOwnsATag(t *testing.T) {
+	l := lower(t, ownedByMembers)
+	if l.Refused() || len(l.Changes) != 0 || len(l.Patch) != 1 || len(l.Rewrites) != 1 {
+		t.Fatalf("%v: %+v", l.Err(), l)
+	}
+	if r := l.Rewrites[0]; r.Pointer != "/tagOwners/tag:prod" || r.Was != "alice@example.com, autogroup:member, autogroup:admin, autogroup:tagged" || r.Now != "alice@example.com, "+LabAdmin || !strings.Contains(r.Reason, "autogroup:member") {
+		t.Errorf("rewrite %+v", r)
+	}
+	want := typed(t, []byte(ownedByMembers))
+	want.TagOwners["tag:prod"] = []string{"alice@example.com", LabAdmin}
+	if got := typed(t, l.Policy); !reflect.DeepEqual(got, want) {
+		t.Errorf("the copy is %+v, want %+v", got, want)
+	}
+	// An autogroup the docs let own no tag refuses the run, with its place.
+	for _, owner := range []string{"autogroup:self", "autogroup:internet", "autogroup:shared", "autogroup:danger-all", "autogroup:members"} {
+		l := lower(t, `{"tagOwners": {"tag:prod": ["alice@example.com", "`+owner+`"]}, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`)
+		if len(l.Refusals) != 1 || l.Refusals[0].Pointer != "/tagOwners/tag:prod/1" || !strings.Contains(l.Refusals[0].Reason, owner) {
+			t.Errorf("%s owns a tag: %v", owner, l.Refusals)
+		}
 	}
 }

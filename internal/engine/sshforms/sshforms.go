@@ -242,7 +242,7 @@ func Forms() []Form {
 		unknown("a tag nothing defines", rule("dst", `["tag:undefined"]`), unclear, unclear),
 		unknown("a tag no policy could define", rule("dst", `["tag:1 a"]`), unclear, unclear),
 		unknown("a tag that's a number", rule("dst", `["tag:22"]`), unclear, unclear),
-		unknown("every user's device", rule("dst", `["autogroup:member"]`), "", member),
+		unknown("every user's device", rule("dst", `["autogroup:member"]`), member, member),
 		unknown("every tagged device as a destination", rule("dst", `["autogroup:tagged"]`), "", tagged),
 		unknown("a tag to a user's own devices", rule("src", `["tag:prod"]`, "dst", `["autogroup:self"]`), member, member),
 		unknown("a tag to every user's", rule("src", `["autogroup:tagged"]`, "dst", `["autogroup:member"]`), member, tagged),

@@ -66,10 +66,10 @@ func TestNeedsOpenProvable(t *testing.T) {
 		// headscale leaves the first rule out, keeps the second, and records no
 		// change for it: Refusals name only the first rule, so they can't say.
 		"a refused autogroup in a left-out rule and in one that stays": {
-			sets + `"grants": [{"src": ["autogroup:member"], "dst": ["ipset:office"], "ip": ["*"]}, {"src": ["autogroup:member"], "dst": ["tag:prod"], "ip": ["tcp:80"]}]`, other, runGone,
+			sets + `"grants": [{"src": ["alice@example.com"], "dst": ["ipset:office", "autogroup:tagged"], "ip": ["*"]}, {"src": ["alice@example.com"], "dst": ["autogroup:tagged"], "ip": ["tcp:80"]}]`, other, runGone,
 		},
 		"a refused autogroup only in a left-out rule": {
-			sets + `"grants": [` + allowAll + `, {"src": ["autogroup:member"], "dst": ["ipset:office"], "ip": ["*"]}]`, leftOut, runGone,
+			sets + `"grants": [` + allowAll + `, {"src": ["alice@example.com"], "dst": ["ipset:office", "autogroup:tagged"], "ip": ["*"]}]`, leftOut, leftOut,
 		},
 		"a tailnet IPv4 address": {
 			`"grants": [{"src": ["alice@example.com"], "dst": ["100.64.0.9"], "ip": ["tcp:80"]}]`, other, other, // server has no ip:, so it could be it
@@ -320,6 +320,7 @@ func TestAnUnreadRuleIsRefusedWhereItCouldMatch(t *testing.T) {
 		policy string
 		pair   Pair
 		why    string // "" is a pair that isn't refused
+		noRun  bool   // headscale rejects the policy, so its lowering refuses the run (0072)
 	}{
 		"a tag in another case":              {policy: `"grants": [{"src": ["tag:db"], "dst": ["tag:Prod"], "ip": ["*"]}]`, pair: Pair{From: "db", To: "server"}, why: "it differs only in case from tag:prod"},
 		"the same, for another device":       {policy: `"grants": [{"src": ["tag:db"], "dst": ["tag:Prod"], "ip": ["*"]}]`, pair: Pair{From: "db", To: "laptop"}},
@@ -335,10 +336,10 @@ func TestAnUnreadRuleIsRefusedWhereItCouldMatch(t *testing.T) {
 		"a grant from nobody":                {policy: `"grants": [{"src": [], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer},
 		"a null in a list":                   {policy: `"grants": [{"src": [null], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: `names "" as a source`},
 		"a plain name beside an odd one":     {policy: `"grants": [{"src": ["user:*@example.com", "alice@example.com"], "dst": ["tag:prod"], "ip": ["*"]}]`, pair: toServer},
-		"the internet as a source":           {policy: `"grants": [{"src": ["autogroup:internet"], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: "names autogroup:internet as a source"},
+		"the internet as a source":           {policy: `"grants": [{"src": ["autogroup:internet"], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: "names autogroup:internet as a source", noRun: true},
 		"a name nothing defines":             {policy: `"grants": [{"src": ["alice@example.com"], "dst": ["svc:web"], "ip": ["*"]}]`, pair: toServer, why: "names svc:web as a destination"},
 		"the same, beside a star":            {policy: `"grants": [{"src": ["alice@example.com"], "dst": ["*", "svc:web"], "ip": ["*"]}]`, pair: toServer, why: "names svc:web as a destination"},
-		"autogroup:self as a source":         {policy: `"grants": [{"src": ["autogroup:Self"], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: "names autogroup:Self as a source"},
+		"autogroup:self as a source":         {policy: `"grants": [{"src": ["autogroup:Self"], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: "names autogroup:Self as a source", noRun: true},
 		"both sides":                         {policy: `"grants": [{"src": ["*@example.com"], "dst": ["user:*@example.com"], "ip": ["*"]}]`, pair: toBob, why: "names user:*@example.com as a destination"},
 		"a node attribute on an odd login":   {policy: `"grants": [` + kept + `], "nodeAttrs": [{"target": ["user:*@example.com"], "attr": ["x"]}]`, pair: toServer, why: "leaves out /nodeAttrs/0"},
 		"a node attribute with no target":    {policy: `"grants": [` + kept + `], "nodeAttrs": [{"attr": ["x"]}]`, pair: toServer, why: "leaves out /nodeAttrs/0"},
@@ -349,8 +350,10 @@ func TestAnUnreadRuleIsRefusedWhereItCouldMatch(t *testing.T) {
 		for _, e := range bothEngines {
 			t.Run(name+" on "+e, func(t *testing.T) {
 				n, refused := onEngine(t, e, nameLab(), `{"tagOwners": {"tag:prod": [], "tag:db": []}, `+c.policy+"}", c.pair)
-				if refused {
-					t.Fatal("the run is refused")
+				if want := c.noRun && e == headscale.Name; refused != want {
+					t.Fatalf("the run is refused: %v, want %v", refused, want)
+				} else if want {
+					return
 				}
 				for _, r := range n.Refusals {
 					// Nothing here is a name only an engine could take.
@@ -477,6 +480,102 @@ func TestALoginInLabYAMLIsThatUsers(t *testing.T) {
 				all := strings.Join(n.Refused, "; ")
 				if run || (all == "") != (c.refused == "") || !strings.Contains(all, c.refused) || n.OpenProvable != (c.refused == "") || strings.Contains(all, "isn't a login") {
 					t.Errorf("%q in %s, %s on %s: run refused %v, %q, want %q", c.name, how, c.pair.From, e, run, all, c.refused)
+				}
+			}
+		}
+	}
+}
+
+// autogroup:self is the source's own devices, in every kind of rule: not another
+// user's, and not a tagged one, whoever added it. Read as any user's, a proven
+// deny between two people would be UNKNOWN; and two logins that differ only in
+// case may be one person's, so nothing between them is proven (0072).
+func TestSelfIsTheSourcesOwnDevices(t *testing.T) {
+	lab := model.Tailnet{
+		Users: []model.User{
+			{Login: "alice@example.com", Roles: []string{"admin"}}, {Login: "Alice@example.com", Roles: []string{"member"}},
+			{Login: "bob@example.com", Roles: []string{"it-admin"}},
+		},
+		Devices: []model.Device{
+			{Name: "desk", User: "alice@example.com", SSH: true},
+			{Name: "kiosk", User: "alice@example.com", Tags: []string{"tag:kiosk"}, SSH: true}, // she added it
+			{Name: "laptop", User: "alice@example.com", SSH: true},
+			{Name: "phone", User: "bob@example.com", SSH: true},
+			{Name: "server", Tags: []string{"tag:prod"}, SSH: true},
+			{Name: "studio", User: "bob@example.com", SSH: true},
+			{Name: "tablet", User: "Alice@example.com", SSH: true},
+		},
+	}
+	const (
+		alices = "desk>laptop laptop>desk"
+		bobs   = " phone>studio studio>phone"
+		case1  = "desk>tablet laptop>tablet"
+		case2  = " tablet>desk tablet>laptop"
+		server = " desk>server laptop>server phone>server studio>server tablet>server"
+	)
+	kinds := map[string]string{
+		"a grant":     `"grants": [{"src": [%s], "dst": [%s], "ip": ["*"]}]`,
+		"an ACL":      `"acls": [{"action": "accept", "src": [%s], "dst": [%s]}]`,
+		"an ssh rule": `"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}], "ssh": [{"action": "accept", "src": [%s], "dst": [%s], "users": ["root"]}]`,
+	}
+	for name, c := range map[string]struct {
+		src, dst string
+		// named are the pairs the rule is about, and unclear those nobody can tell.
+		named, unclear string
+		only           string // the one kind of rule that may have it, or "" for all
+	}{
+		"every member":             {`"autogroup:member"`, `"autogroup:self"`, alices + bobs, case1 + case2, ""},
+		"everybody":                {`"*"`, `"autogroup:self"`, alices + bobs, case1 + case2, "an ACL"},
+		"alice":                    {`"alice@example.com"`, `"autogroup:self"`, alices, case1 + case2, ""},
+		"bob":                      {`"bob@example.com"`, `"autogroup:self"`, bobs, "", ""},
+		"a group of both":          {`"group:both"`, `"autogroup:self"`, alices + bobs, case1 + case2, ""},
+		"a role":                   {`"autogroup:admin"`, `"autogroup:self"`, alices, case1, ""}, // lab.yaml says Alice@ is no admin
+		"another role":             {`"autogroup:it-admin"`, `"autogroup:self"`, bobs, "", ""},
+		"another entry counts too": {`"autogroup:member"`, `"autogroup:self", "tag:prod"`, alices + bobs + server, case1 + case2, ""},
+		"in the other order":       {`"autogroup:member"`, `"tag:prod", "autogroup:self"`, alices + bobs + server, case1 + case2, ""},
+	} {
+		for kind, form := range kinds {
+			if c.only != "" && c.only != kind {
+				continue
+			}
+			dst, tst := c.dst, Test{Port: 80}
+			switch kind {
+			case "an ACL":
+				dst = strings.ReplaceAll(dst, `"autogroup:self"`, `"autogroup:self:*"`)
+				dst = strings.ReplaceAll(dst, `"tag:prod"`, `"tag:prod:*"`)
+			case "an ssh rule":
+				tst = Test{Port: 22, SSH: "root"}
+			}
+			f, err := policy.Parse([]byte(`{"groups": {"group:both": ["alice@example.com", "bob@example.com"]}, "tagOwners": {"tag:kiosk": [], "tag:prod": []}, ` + fmt.Sprintf(form, c.src, dst) + `}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			lab.Policy = f
+			low, err := headscale.Lower(lab)
+			if err != nil || low.Refused() || len(low.Changes) != 0 {
+				t.Fatalf("%s, %s: %v %v %+v", name, kind, err, low.Err(), low.Changes)
+			}
+			pl := NewPlanner(lab, headscale.New(headscale.Config{}).Capabilities(), low)
+			for _, from := range lab.Devices {
+				for _, to := range lab.Devices {
+					if from.Name == to.Name {
+						continue
+					}
+					at := from.Name + ">" + to.Name
+					named, unclear := slices.Contains(strings.Fields(c.named), at), slices.Contains(strings.Fields(c.unclear), at)
+					n := pl.Needs(tst, Pair{From: from.Name, To: to.Name})
+					if got := slices.Contains(n.All, engine.AutogroupMember); got != (named || unclear) {
+						t.Errorf("%s, %s: %s is named: %v, want %v", name, kind, at, got, named || unclear)
+					}
+					if got := len(n.SSHRules) > 0; got != (kind == "an ssh rule" && (named || unclear)) {
+						t.Errorf("%s, %s: the rules that let %s in are %q", name, kind, at, n.SSHRules)
+					}
+					if len(n.Refused) > 0 != unclear || n.OpenProvable == unclear {
+						t.Errorf("%s, %s: %s is refused for %q, want it unclear: %v", name, kind, at, n.Refused, unclear)
+					}
+					if unclear && (n.Cause() != CauseUnclearName || !strings.Contains(n.Refused[0], "differs only in case from")) {
+						t.Errorf("%s, %s: %s: %q", name, kind, at, n.Refused)
+					}
 				}
 			}
 		}

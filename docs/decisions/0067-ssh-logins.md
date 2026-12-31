@@ -128,8 +128,8 @@ was read (`compileSSHPolicy`, `hscontrol/policy/v2/filter.go`):
 | A `localpart:` login, and a `dst` other than `autogroup:self` | **More than the text.** Those of a user's devices that `src` names may also log in to each other, as every login in the rule. A tagged source gets only itself, which no login reaches | Nothing about it | REFUSED |
 | `localpart:*@example.com` as a login | What's before the `@` in the source's own, `root` too, if the domain is the same but for case. A tagged source has none | The same, but nothing about case | REFUSED, whichever login it is |
 | Another `localpart:`, such as `localpart:alice` | An account with that whole name | No such form | REFUSED |
-| `autogroup:self` as a destination | The source's own devices, none of them tagged | The same | REFUSED until #169 |
-| `autogroup:member`, `autogroup:tagged` | Every device without a tag, or with one | The same | REFUSED until #169, and M4 |
+| `autogroup:self` as a destination | The source's own devices, none of them tagged | The same | Tried on headscale (**amended by 0072**), and REFUSED on the Tailscale engine |
+| `autogroup:member`, `autogroup:tagged` | Every device without a tag, or with one | The same | Tried on headscale for `autogroup:member` as a source, and REFUSED as a destination (**amended by 0072**). REFUSED on the Tailscale engine. `autogroup:tagged` is REFUSED until M4 |
 | A check | Comes before every accept rule, wherever it's written | The same | REFUSED until #170 |
 | `root`, `autogroup:nonroot` and plain names | `root` only when it's named, `autogroup:nonroot` for every other account, a name for itself | The same | Tried |
 | A user or a group with several devices | Each device counts | The same | Tried |
@@ -218,7 +218,7 @@ have to hold:
 | The login is | A rule could be about it when |
 |---|---|
 | From a device | `src` names the device, or may |
-| Into a device | `dst` names the device, or may. **Until #169, `autogroup:self` names every user's devices here**, not only the source's own. **With any `localpart:` login, also when** the two devices are one user's and `src` names both, or may |
+| Into a device | `dst` names the device, or may. `autogroup:self` names only the source's own, but for a rule that the engine's copy leaves out or changes, where it's every user's (**amended by 0072**). **With any `localpart:` login, also when** the two devices are one user's and `src` names both, or may |
 | As an account | `users` names it, or has `autogroup:nonroot` and it isn't `root`. **A `localpart:` login, or a name that nobody can read, could be any account** |
 
 A rule that an engine can't show refuses the logins it could be about, and no others.
@@ -426,8 +426,8 @@ test failed**, for two reasons that are fixed since:
   headscale's. Where they disagree about a login, it's UNKNOWN, `ssh-rules-differ`.
 - **If Tailscale stops naming sources by address**, tailsuite can't tell whom a rule
   lets in. A refusal there is then UNKNOWN wherever a rule names the login for anybody.
-- **#169** has to read `autogroup:self` as the source's own devices for an `ssh` rule.
-  Until it does, a proven refusal between two users' devices would be
+- **#169 reads `autogroup:self` as the source's own devices for an `ssh` rule** (0072).
+  Read as any user's, a proven refusal between two users' devices would be
   `ssh-rules-differ`.
 - **An upgrade of the pinned client can change the server's words.** `TestSSH` then
   fails, and until it's fixed a login refused at the SSH rule is UNKNOWN.

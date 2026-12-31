@@ -24,8 +24,11 @@ type View struct {
 	Devices    []Device `json:"devices"`
 	// Machines are the hosts of lab.yaml's LANs, each behind a subnet router.
 	Machines []Machine `json:"machines,omitempty"`
-	Rules    []Rule    `json:"rules,omitempty"`
-	Paths    []Path    `json:"paths"`
+	// Internet says that lab.yaml has an exit node, so there are paths to the
+	// internet, which the matrix leaves out (0071).
+	Internet bool   `json:"internet,omitempty"`
+	Rules    []Rule `json:"rules,omitempty"`
+	Paths    []Path `json:"paths"`
 	// Reads are what each rule opens, device to device. The page takes every
 	// "this rule allows it" from here, and reads no port or protocol itself.
 	Reads []Read `json:"reads,omitempty"`
@@ -161,7 +164,7 @@ func (v *View) WithSuite(planned []suite.Planned, err error) *View {
 
 // NewView draws the map from a project.
 func NewView(p *project.Project) View {
-	v := View{Project: filepath.Base(p.Dir), PolicyFile: project.PolicyFile}
+	v := View{Project: filepath.Base(p.Dir), PolicyFile: project.PolicyFile, Internet: len(p.Lab.ExitNodes()) > 0}
 	for _, d := range p.Tailnet.Devices {
 		v.Devices = append(v.Devices, Device{Name: d.Name, User: d.User, Tags: d.Tags, OS: d.OS})
 	}

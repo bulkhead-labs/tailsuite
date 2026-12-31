@@ -92,20 +92,26 @@ func (s *lanSandbox) exec(ctx context.Context, n sandbox.Node, script string) (s
 	return out.String(), err
 }
 
-// counted is what each device's sink got for each of sinkCounts, in packets.
+// got is what a device's sink got for each of sinkCounts, in packets.
+func (s *lanSandbox) got(t *testing.T, n sandbox.Node) []string {
+	t.Helper()
+	out, err := s.exec(context.Background(), n, "iptables -t mangle -L PREROUTING -v -x -n | awk '/DROP/ && /out1/ {print $1}'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := strings.Fields(out)
+	if len(counts) != len(sinkCounts)+1 {
+		t.Fatalf("%s's sink: %q", n.Name, out)
+	}
+	return counts[:len(sinkCounts)]
+}
+
+// counted is that for each device.
 func (s *lanSandbox) counted(t *testing.T) string {
 	t.Helper()
 	var all []string
 	for _, n := range s.devices {
-		out, err := s.exec(context.Background(), n, "iptables -t mangle -L PREROUTING -v -x -n | awk '/DROP/ && /out1/ {print $1}'")
-		if err != nil {
-			t.Fatal(err)
-		}
-		counts := strings.Fields(out)
-		if len(counts) != len(sinkCounts)+1 {
-			t.Fatalf("%s's sink: %q", n.Name, out)
-		}
-		all = append(all, n.Name+" "+strings.Join(counts[:len(sinkCounts)], "/"))
+		all = append(all, n.Name+" "+strings.Join(s.got(t, n), "/"))
 	}
 	return strings.Join(all, ", ")
 }
@@ -500,19 +506,23 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Only what's for the tailnet counts. laptop's own client may look for a direct path
+	// to office-router at any moment, by its addresses on the LANs. A lab without a LAN
+	// has no such address, and its guard no line for one.
+	toTailnet := func() string { return sb.got(t, laptop)[slices.Index(sinkCounts, "100.64.0.0/10")] }
 	reguard(nil)
 	eventually(t, "laptop has no route to phone", func() bool { return leavesBy(laptop, addr) != engine.TailnetInterface })
 	if out, err := sb.exec(ctx, laptop, "ping -c 1 -W 1 "+addr); err == nil {
 		t.Errorf("laptop reached phone, which has left: %s", out)
 	}
-	if got := sb.counted(t); got != onlyOurs {
-		t.Errorf("with the guard of a lab without a LAN, the sinks counted %s (for %v)", got, sinkCounts)
+	if got := toTailnet(); got != "0" {
+		t.Errorf("with the guard of a lab without a LAN, laptop's sink counted %s for the tailnet, want none", got)
 	}
 	if _, err := sb.exec(ctx, laptop, "ip route del throw 100.64.0.0/10 metric 4096; ! ping -c 1 -W 1 "+addr); err != nil {
 		t.Error(err)
 	}
-	if got, want := sb.counted(t), "laptop 0/0/0/0/1/1"; !strings.HasPrefix(got, want) {
-		t.Errorf("without that guard, the sinks counted %s (for %v), want %s", got, sinkCounts, want)
+	if got := toTailnet(); got != "1" {
+		t.Errorf("without that guard, laptop's sink counted %s for the tailnet, want the ping", got)
 	}
 	reguard(plan)
 

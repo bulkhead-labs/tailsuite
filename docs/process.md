@@ -330,7 +330,7 @@ commit** (`headSha`, not the branch's tip):
    - A skipped or cancelled run or job proves nothing.
    - A `ci` or `journey` run or job on that commit that's unfinished, or that
      ended in anything but success, skipped or cancelled, rules the approval out,
-     even beside a newer success.
+     even beside a newer success. That includes a job of an earlier attempt.
 3. **The agent has read its diff against `main`, workflows first.**
    - The agent that approves reads all of it itself, as it is at that commit. A
      review or another agent's summary doesn't count.
@@ -350,9 +350,9 @@ approval, and all three are checked again. The account that asked for a run may
 approve it.
 
 **The maintainer also decides** when the commit brings in a fork's commits that
-`main` doesn't have, even from a branch here, when they rejected a run of it or
-of a commit it contains, or when their review of the pull request asks for
-changes.
+`main` doesn't have, even from a branch here, when they rejected a run of it, of
+a commit it contains, or from the branch of this pull request or one below it, or
+when their review of this pull request or one below it asks for changes.
 
 **Agents still never** approve `release`, a fork's workflow run or a pull
 request, and never change environments, secrets, rulesets or Actions settings.
@@ -378,9 +378,10 @@ git fetch -q origin
 gh api --paginate "$repo/issues/$pr/comments?per_page=100" --jq '.[] | [.user.login, .created_at, .html_url, (.body | split("\n") | .[0], (map(select(startswith("Round ")))[0]))] | @tsv'
 git merge-base --is-ancestor <a round's commit> $sha && echo "contains it"
 
-# 2. A success of each on the commit. Then the jobs of every run listed: all "success" in those two.
+# 2. A success of each on the commit. Then the jobs of every run listed, by attempt:
+#    the last attempt all "success" in those two, and only success, skipped or cancelled in any attempt.
 for w in ci journey; do gh api --paginate "$repo/actions/workflows/$w.yml/runs?head_sha=$sha&per_page=100" --jq '.workflow_runs[] | [.path, .id, .event, .status, .conclusion] | @tsv'; done
-gh api --paginate "$repo/actions/runs/<ci or journey run ID>/jobs?per_page=100" --jq '.jobs[] | [.conclusion // .status, .name] | @tsv'
+gh api --paginate "$repo/actions/runs/<ci or journey run ID>/jobs?filter=all&per_page=100" --jq '.jobs[] | [.run_attempt, .conclusion // .status, .name] | @tsv'
 # For a pull request's run: "contains main", and no change of base listed.
 git merge-base --is-ancestor refs/remotes/origin/main $sha && echo "contains main"
 gh api --paginate "$repo/issues/$pr/timeline?per_page=100" --jq '.[] | select(.event | test("base")) | [.event, .created_at] | @tsv'
@@ -390,10 +391,11 @@ git rev-list --first-parent refs/remotes/origin/main | grep -x "$(git merge-base
 git diff --text refs/remotes/origin/main...$sha -- :/.github   # then without "-- :/.github"
 
 # The maintainer decides: a fork's commits (by their authors), a rejected run, a review that asks for changes.
+# Name the branch and the number of every pull request below this one too.
 git log --format='%h %an: %s' refs/remotes/origin/main..$sha
-for c in $(git rev-list refs/remotes/origin/main..$sha); do gh api --paginate "$repo/actions/workflows/tailscale.yml/runs?head_sha=$c&per_page=100" --jq '.workflow_runs[].id'; done |
+for q in branch=<branch> branch=<branch below> $(git log --format=head_sha=%H refs/remotes/origin/main..$sha); do gh api --paginate "$repo/actions/workflows/tailscale.yml/runs?$q&per_page=100" --jq '.workflow_runs[].id'; done | sort -u |
   while read -r id; do gh api $repo/actions/runs/$id/approvals --jq ".[] | [$id, .state, .user.login, .comment] | @tsv"; done
-gh api --paginate "$repo/pulls/$pr/reviews?per_page=100" --jq '.[] | [.user.login, .state, .html_url] | @tsv'
+for p in $pr <number below>; do gh api --paginate "$repo/pulls/$p/reviews?per_page=100" --jq '.[] | [.user.login, .state, .html_url] | @tsv'; done
 
 env=$(gh api $repo/actions/runs/$run/pending_deployments --jq '.[].environment | select(.name == "branch-run") | .id')
 gh api -X POST $repo/actions/runs/$run/pending_deployments -F "environment_ids[]=${env:?not waiting for branch-run}" -f state=approved \

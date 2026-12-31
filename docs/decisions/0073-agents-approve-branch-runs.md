@@ -30,7 +30,8 @@ settings. The maintainer can still approve or reject any run.
 
 Some cases that these terms don't name stay the maintainer's: a fork's commits on
 a branch here, a commit whose run they rejected or that contains such a commit,
-and a pull request on which their review asks for changes.
+and a pull request when they rejected a run from its branch, or their review asks
+for changes on it. A rejected run or such a review of one below it counts too.
 
 These are written rules. GitHub doesn't enforce them.
 

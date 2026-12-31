@@ -127,6 +127,12 @@ func answering(t *testing.T, answers ...string) (*TailnetAPI, *int) {
 // their policy, as answering writes one.
 func deciding(t *testing.T, decide func(pol []byte) string) *TailnetAPI {
 	t.Helper()
+	return serving(t, func(_ string, pol []byte) string { return decide(pol) })
+}
+
+// serving is one whose answers depend on the request's path too.
+func serving(t *testing.T, decide func(path string, pol []byte) string) *TailnetAPI {
+	t.Helper()
 	reply := func(status int, body string) (*http.Response, error) {
 		return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
 	}
@@ -138,7 +144,7 @@ func deciding(t *testing.T, decide func(pol []byte) string) *TailnetAPI {
 		if err != nil {
 			return nil, err
 		}
-		a := decide(pol)
+		a := decide(r.URL.Path, pol)
 		switch a {
 		case "drop":
 			return nil, errors.New("connection reset")

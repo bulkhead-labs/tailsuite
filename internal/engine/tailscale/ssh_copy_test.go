@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,10 +43,8 @@ const copyPort = 41000
 type namedCopy struct {
 	name   string
 	policy []byte
-	// unmarked is it without the SSH markers, and bare without any ssh rule.
-	unmarked, bare []byte
-	// rules are its own ssh rules.
-	rules string
+	// rules are its own ssh rules, without the markers'.
+	rules [][]byte
 }
 
 // sshCopies are its copies of policies that each have one ssh rule it keeps, and of
@@ -58,21 +57,10 @@ func sshCopies(t *testing.T) []namedCopy {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		c := namedCopy{name: name}
+		c := namedCopy{name: name, rules: sshRules(t, low.Policy)}
 		c.policy, err = withMarkers(low.Policy, copyPort, sshlogins.Plan().Devices)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
-		}
-		c.unmarked, err = withMarkers(low.Policy, copyPort, nil)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		c.bare = c.unmarked
-		if rules := sshRules(t, low.Policy); rules != nil {
-			if c.bare, err = engine.ApplyPatch(c.unmarked, []engine.PatchOp{{Op: "remove", Path: "/ssh"}}); err != nil {
-				t.Fatalf("%s: %v", name, err)
-			}
-			c.rules = string(bytes.Join(rules, []byte(", ")))
 		}
 		out = append(out, c)
 	}
@@ -88,36 +76,17 @@ func sshCopies(t *testing.T) []namedCopy {
 	return out
 }
 
-// alone are, for a copy with one ssh rule of its own, copies in which the rule has only
-// one of the names that it lists. They have no SSH marker.
-func (c namedCopy) alone(t *testing.T) (out []namedCopy) {
+// savedRules are the ssh rules in the engine's copies that Tailscale's API has saved
+// for tailsuite, as testdata/ssh_saved.hujson has them.
+func savedRules(t *testing.T) map[string]bool {
 	t.Helper()
-	rules := sshRules(t, c.unmarked)
-	if len(rules) != 1 {
-		return nil
+	pol, err := os.ReadFile("testdata/ssh_saved.hujson")
+	if err != nil {
+		t.Fatal(err)
 	}
-	var r policy.SSHRule
-	if err := json.Unmarshal(rules[0], &r); err != nil {
-		t.Fatalf("%s: %v", c.name, err)
-	}
-	for _, f := range []struct {
-		name string
-		list []string
-	}{{"src", r.Src}, {"dst", r.Dst}, {"users", r.Users}, {"acceptEnv", r.AcceptEnv}} {
-		if len(f.list) < 2 {
-			continue
-		}
-		for _, v := range f.list {
-			one, err := json.Marshal([]string{v})
-			if err != nil {
-				t.Fatal(err)
-			}
-			pol, err := engine.ApplyPatch(c.unmarked, []engine.PatchOp{{Op: "replace", Path: "/ssh/0/" + f.name, Value: one}})
-			if err != nil {
-				t.Fatalf("%s: %v", c.name, err)
-			}
-			out = append(out, namedCopy{name: fmt.Sprintf("only %q in %s", v, f.name), policy: pol})
-		}
+	out := map[string]bool{}
+	for _, r := range sshRules(t, pol) {
+		out[string(r)] = true
 	}
 	return out
 }
@@ -147,7 +116,7 @@ func sshRules(t *testing.T, pol []byte) [][]byte {
 
 // sshParts are the kinds of thing an ssh rule says. Tailscale's API is taken to judge a
 // rule by them, and not by which tag or account it names: that's a guess, which its
-// known answers bear out. So a kind is only as sure as the names that were tried.
+// answers bear out. So a kind is only as sure as the names that were tried.
 func sshParts(t *testing.T, rule []byte) []string {
 	t.Helper()
 	var r policy.SSHRule
@@ -298,80 +267,37 @@ func envParts(pattern string) (parts []string) {
 	return parts
 }
 
-// unseen are the parts that a copy can hold and that nobody has seen Tailscale's API
-// save. If it refuses one, a run under such a policy ends with nothing proven.
-// TestSSHForms asks about each.
-//
-// The first is in every copy for a lab with an SSH server. A marker's rule is from a tag
-// to itself, and so is a user's to their own device once users are tags. Tailscale's
-// docs allow a rule "From a tagged device to another tagged device, for any tags" (its
-// Tailscale SSH page, checked 2026-12-30).
-//
-// But for one, the others are there only when the user's own rule has them. A group and
-// a user in it become the same tag twice.
-var unseen = []string{
-	"tag to the same tag",
-	"a name twice in src",
-	"a name twice in dst",
-	"a name twice in users",
-	"a name twice in acceptEnv",
-	"a space after the action",
-	"a null checkPeriod in a rule to accept",
-	"an empty acceptEnv",
-	"acceptEnv with a * alone",
-	"acceptEnv with a ? alone",
-	"acceptEnv with a ? before a name",
-	"acceptEnv with a ? between names",
-	"acceptEnv with a ? among wildcards in a row",
-	"acceptEnv with a small letter",
-	"acceptEnv with a digit",
-	"an account with white space after it",
-	"an account with a capital",
-	"an account with a control character",
-	"an account longer than 32",
-	"an account that's a number",
-	"an account that starts with a digit",
-	"an account that starts with a dash",
-	"an account that's a role",
-	"an account that's an autogroup nobody knows",
-	"an account with another prefix",
-	`an account "autogroup:shared"`,
-	`an account "autogroup:danger-all"`,
+// unseen are the parts that a copy can hold and that tailsuite hasn't seen Tailscale's
+// API save, each with what's known of it. If the API refuses one, a run under such a
+// policy ends with nothing proven. TestSSHForms asks about each until it's answered.
+var unseen = map[string]string{
+	"a space before the action": "headscale's recordings have it saved, and the run of 2026-12-31 got no answer",
 }
 
-// knownParts are those of the rules that Tailscale's API is known to save, and unseen
-// with every punctuation mark that an account can have in it.
-func knownParts(t *testing.T) (saved, asked map[string]bool) {
+// savedParts are those of the rules that the API has saved for tailsuite.
+func savedParts(t *testing.T) map[string]bool {
 	t.Helper()
-	saved, asked = map[string]bool{}, map[string]bool{}
-	for _, f := range sshforms.Forms() {
-		if f.Saved {
-			for _, part := range sshParts(t, sshRules(t, sshforms.Policy(f.Rule))[0]) {
-				saved[part] = true
-			}
+	saved := map[string]bool{}
+	for r := range savedRules(t) {
+		for _, part := range sshParts(t, []byte(r)) {
+			saved[part] = true
 		}
 	}
-	for _, part := range unseen {
-		asked[part] = true
-	}
-	for _, c := range " !\"#$%&'()*+,./;<=>?[\\]^_`{|}~" {
-		asked[fmt.Sprintf("an account with a %q in it", c)] = true
-	}
-	return saved, asked
+	return saved
 }
 
 // Each ssh rule in these copies, a marker's too, is made of parts that Tailscale's API
-// is known to save (0065), or that TestSSHForms asks it about. A part that it refuses
-// would cost a run its policy.
+// has saved for tailsuite, or that TestSSHForms asks it about. A part that it refuses
+// would cost a run its policy, as a rule with no source did (0065).
 //
 // The copies are of the forms' policies and of those that the logins and the suite are
 // tried under. TestACopysNames has other names, and nothing tries every rule that a user
 // can write.
 func TestTailscaleSSHCopy(t *testing.T) {
-	saved, asked := knownParts(t)
-	for part := range asked {
+	saved := savedParts(t)
+	for part := range unseen {
 		if saved[part] {
-			t.Errorf("the API is known to save %s: it's no exception any more", part)
+			t.Errorf("the API has saved %s: it's no exception any more", part)
 		}
 	}
 	held := map[string]bool{}
@@ -383,23 +309,56 @@ func TestTailscaleSSHCopy(t *testing.T) {
 		for _, r := range rules {
 			for _, part := range sshParts(t, r) {
 				held[part] = true
-				if !saved[part] && !asked[part] {
-					t.Errorf("%s: %s has %s, which the API isn't known to save and isn't asked about", c.name, r, part)
+				if !saved[part] && unseen[part] == "" {
+					t.Errorf("%s: %s has %s, which nobody here has seen the API save: leave such a rule out, or list the part in unseen with what's known of it", c.name, r, part)
 				}
 			}
 		}
 	}
-	for part := range asked {
+	for part := range unseen {
 		if !held[part] {
 			t.Errorf("no copy has %s, so TestSSHForms doesn't ask about it", part)
 		}
 	}
 }
 
+// What the run of 2026-12-31 answered is in sshforms and in testdata/ssh_saved.hujson,
+// and they agree: a form counts as saved by it only if its copy's rule is there, and no
+// rule that it refused is.
+func TestTheRecordHasTheForms(t *testing.T) {
+	saved := savedRules(t)
+	for _, f := range sshforms.Forms() {
+		if !f.Asked {
+			continue
+		}
+		if f.Refused() {
+			if !f.Rejected || saved[string(sshRules(t, asTags(f.Rule))[0])] {
+				t.Errorf("%s: the run saved it, or didn't refuse it: %+v", f.Name, f)
+			}
+			continue
+		}
+		low, err := sshCopy(string(sshforms.Policy(f.Rule)))
+		if err != nil {
+			t.Fatalf("%s: %v", f.Name, err)
+		}
+		for _, r := range sshRules(t, low.Policy) {
+			if !f.Saved || !saved[string(r)] {
+				t.Errorf("%s: its copy has %s, which the API didn't save on 2026-12-31, so the form isn't Asked any more: %+v", f.Name, r, f)
+			}
+		}
+	}
+}
+
+// asTags is a policy with one rule, as the engine's copy would have it if it kept every
+// rule.
+func asTags(rule string) []byte {
+	return []byte(`{"ssh": [` + asTag(rule, "alice@example.com") + `]}`)
+}
+
 // Whatever a rule's users and acceptEnv name, a copy that holds the rule has no part
 // but those that TestTailscaleSSHCopy accounts for.
 func TestACopysNames(t *testing.T) {
-	saved, asked := knownParts(t)
+	saved := savedParts(t)
 	try := func(field, name string) (kept bool) {
 		quoted, err := json.Marshal([]string{name})
 		if err != nil {
@@ -418,8 +377,8 @@ func TestACopysNames(t *testing.T) {
 		rules := sshRules(t, low.Policy)
 		for _, r := range rules {
 			for _, part := range sshParts(t, r) {
-				if !saved[part] && !asked[part] {
-					t.Errorf("%s: %q has %s, which the API isn't known to save and isn't asked about", field, name, part)
+				if !saved[part] && unseen[part] == "" {
+					t.Errorf("%s: %q has %s, which nobody here has seen the API save", field, name, part)
 				}
 			}
 		}

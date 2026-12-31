@@ -15,25 +15,34 @@ import (
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/sshforms"
-	"github.com/bulkhead-labs/tailsuite/internal/engine/sshlogins"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 )
 
 // What TestSSHForms asks Tailscale's API, and how, without the tailscale tag so that
-// every pull request tests it. It's asked once, after an approval, so one refusal must
-// never hide another answer.
+// every pull request tests it. It's asked in a run that takes an approval, so one
+// answer must never hide another.
+//
+// The API holds saves back: it answers five at once, and then one every 5 s, whether it
+// saves or refuses. In the run of 2026-12-31 those answers came 5.000 s apart for five
+// minutes, while the test waited 0.25 s at most between two. It holds no checks back
+// (/acl/validate): the same run made 77 in 3 s. So the rules that no copy holds are only
+// checked, and the engine's copies, which a run has to save, are saved together.
 
 const (
 	formsBound = 5 * time.Minute // the most that TestSSHForms may take
-	// savesApart is the least time between two saves. Tailscale gives no limit for its
-	// API's requests (its API's reference, read 2026-12-30). About 70 checks of a
-	// policy in 2 s have gone well (the branch run of 2026-12-29).
-	savesApart = 250 * time.Millisecond
+	// checksBound is what the checks may take of it. There are some 220 at the most, when
+	// every question needs its control, and those take a minute. The rest is enough for 45
+	// saves.
+	checksBound = 90 * time.Second
+	// asksApart is the least time between two requests. Tailscale gives no limit for
+	// its API's (its API's reference, read 2026-12-30).
+	asksApart = 250 * time.Millisecond
 )
 
 // answer is what the API made of a policy.
 type answer struct {
-	saved bool
+	// took says how it took it, when it did.
+	took string
 	// refused is its reason for a refusal.
 	refused string
 	// none is why there's no answer, when there isn't one.
@@ -42,57 +51,75 @@ type answer struct {
 
 func (a answer) String() string {
 	switch {
-	case a.saved:
-		return "saved"
+	case a.took != "":
+		return a.took
 	case a.none != "":
 		return "no answer: " + a.none
 	}
 	return "refused: " + a.refused
 }
 
+// kind is the answer without its reason.
 func (a answer) kind() string {
 	kind, _, _ := strings.Cut(a.String(), ":")
 	return kind
 }
 
-// asker saves policies one after another, each at most once if it's answered.
+// asker asks about policies one after another, each once if it's answered.
 type asker struct {
-	save    func(ctx context.Context, pol []byte) error
+	// request is nil when the API takes the policy, and an APIError when it refuses it.
+	request func(ctx context.Context, pol []byte) error
+	took    string
 	answers map[string]answer
-	saves   int
+	asked   int
 	last    time.Time
-	// missed says that a policy got no answer, until somebody resets it.
-	missed bool
 }
 
-func newAsker(client *TailnetAPI) *asker {
-	return &asker{save: client.SetPolicy, answers: map[string]answer{}}
+// newSaver asks by saving a policy, which is what a run does.
+func newSaver(client *TailnetAPI) *asker {
+	return &asker{request: client.SetPolicy, took: "saved", answers: map[string]answer{}}
 }
 
-// ask saves a policy. It tries again only when the API says that it's asked too often.
-// A policy that gets no answer for another reason can be asked about after the others,
-// so that it doesn't use up their time.
-func (a *asker) ask(ctx context.Context, pol []byte) (got answer) {
+// newChecker asks by /acl/validate, which saves nothing. headscale's authors took the
+// words of Tailscale's refusals of ssh rules from there (its commit e93046aa,
+// 2026-11-05). judges holds it to that.
+func newChecker(client *TailnetAPI) *asker {
+	check := func(ctx context.Context, pol []byte) error {
+		v, err := client.ValidatePolicy(ctx, pol)
+		switch {
+		case err != nil || v.Valid:
+			return err
+		case strings.HasPrefix(v.Message, "unrecognized response"):
+			return errors.New("a response that can't be read")
+		}
+		return &APIError{Status: v.Status, Message: v.Message}
+	}
+	return &asker{request: check, took: "taken by /acl/validate", answers: map[string]answer{}}
+}
+
+// ask asks about a policy. It tries again only when the API says that it's asked too
+// often. A policy that gets no answer for another reason can be asked about after the
+// others, so that it doesn't use up their time.
+func (a *asker) ask(ctx context.Context, pol []byte) answer {
 	if got, ok := a.answers[string(pol)]; ok {
 		return got
 	}
-	defer func() { a.missed = a.missed || got.none != "" }()
 	for wait := 5 * time.Second; ; wait *= 2 {
-		if !sleep(ctx, time.Until(a.last.Add(savesApart))) {
+		if !sleep(ctx, time.Until(a.last.Add(asksApart))) {
 			return answer{none: "no time was left to ask"}
 		}
 		a.last = time.Now()
-		a.saves++
+		a.asked++
 		actx, cancel := context.WithTimeout(ctx, attemptBound)
-		err := a.save(actx, pol)
+		err := a.request(actx, pol)
 		cancel()
 		var ae *APIError
 		switch {
 		case err == nil:
-			a.answers[string(pol)] = answer{saved: true}
+			a.answers[string(pol)] = answer{took: a.took}
 		case errors.As(err, &ae) && ae.Status == http.StatusTooManyRequests && wait <= 40*time.Second && sleep(ctx, wait):
 			continue
-		case ae != nil && (ae.Status == http.StatusBadRequest || ae.Status == http.StatusUnprocessableEntity):
+		case ae != nil && slices.Contains([]int{http.StatusOK, http.StatusBadRequest, http.StatusUnprocessableEntity}, ae.Status):
 			a.answers[string(pol)] = answer{refused: said(ae)}
 		default: // nothing about the policy
 			return answer{none: said(err)}
@@ -111,86 +138,246 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// askSSHForms asks about every copy and every question, and logs each answer. What got
-// no answer is asked about once more, after the rest. It returns what's wrong: each
-// copy that the API doesn't take.
-func askSSHForms(ctx context.Context, t *testing.T, client *TailnetAPI, logf func(format string, args ...any)) (problems []string) {
+// askSSHForms asks about each question, and about each of the engine's copies that has a
+// rule the API hasn't saved for tailsuite yet, and logs every answer. What got no answer
+// is asked about once more, after the rest. It returns what's wrong: each copy that the
+// API refuses or says nothing about. A question is about a rule that no copy holds, so
+// whatever its answer, nothing is wrong.
+func askSSHForms(ctx context.Context, t *testing.T, client *TailnetAPI, saved map[string]bool, logf func(format string, args ...any)) (problems []string) {
 	t.Helper()
-	a, base := newAsker(client), plainCopy(t)
+	base := plainCopy(t)
 	count := map[string]int{}
+	saver, checker := newSaver(client), newChecker(client)
+
+	cctx, cancel := context.WithTimeout(ctx, checksBound)
+	defer cancel()
+	qs := questions()
+	if why := checker.judges(cctx, t, base); why != "" {
+		logf("/acl/validate can't be asked about ssh rules: %s. So %d questions have no answer", why, len(qs))
+		count["questions no answer"], qs = len(qs), nil
+	} else {
+		logf("/acl/validate judges ssh rules as the API did when it was asked to save them")
+	}
 	somebody := standIns[0]
-	about := func(q question) func() (string, bool) {
-		return func() (string, bool) {
-			got, line := a.about(ctx, t, base, q, somebody)
-			count["questions "+got.kind()]++
-			return line, true
-		}
+	if len(qs) > 0 {
+		var line string
+		somebody, line = checker.somebody(cctx, t, base)
+		logf("%s", line)
 	}
-	var asks []func() (line string, ok bool)
-	for _, q := range nextShapes() {
-		asks = append(asks, about(q))
-	}
-	for _, c := range sshCopies(t) {
-		asks = append(asks, func() (string, bool) {
-			got, line := a.copy(ctx, t, c)
-			count["copies "+got.kind()]++
-			return line, got.saved
-		})
-	}
-	asks = append(asks, func() (line string, ok bool) {
-		somebody, line = a.somebody(ctx, t, base)
-		return line, true
-	})
-	for _, q := range questions(t) {
-		asks = append(asks, about(q))
-	}
-	for last := false; len(asks) > 0; last = true {
-		var again []func() (string, bool)
-		for _, ask := range asks {
-			a.missed = false
-			before := maps.Clone(count)
-			line, ok := ask()
-			if a.missed && !last {
-				again, count = append(again, ask), before
+	for _, last := range []bool{false, true} {
+		var again []question
+		for _, q := range qs {
+			got, line := checker.about(cctx, t, base, q, somebody)
+			if got.none != "" && !last {
+				again = append(again, q)
 				continue
 			}
+			count["questions "+got.kind()]++
 			logf("%s", line)
-			if !ok {
-				problems = append(problems, line)
-			}
 		}
-		asks = again
+		qs = again
 	}
 	for _, name := range slices.Sorted(maps.Keys(notAsked)) {
 		logf("%s: not asked, since %s", name, notAsked[name])
 	}
-	logf("%d saves gave these answers: %v", a.saves, count)
+
+	// The API can change its mind, as it did of what headscale's authors had recorded. So
+	// it checks the rules that it has saved before, all at once.
+	open, before := copies(t, saved)
+	if got := checker.ask(ctx, together(t, base, before)); got.refused != "" {
+		logf("the API has saved every rule in %d copies before, and now /acl/validate says %s. So it's asked to save them again", len(before), got)
+		open = append(open, before...)
+	} else {
+		logf("%d copies aren't asked about, since the API has saved every rule in them before. Now all of these rules are %s", len(before), got)
+	}
+	for _, last := range []bool{false, true} {
+		var again []copied
+		saver.settle(ctx, t, base, open, last, func(c copied, got answer, line string) {
+			line += "; its rules: " + strings.Join(c.rules, ", ")
+			switch {
+			case got.none != "" && !last:
+				logf("%s: %s. It's asked about once more, after the rest", c.name, line)
+				again = append(again, c)
+				return
+			case got.none != "":
+				problems = append(problems, "no answer about "+c.name+": "+line)
+			case got.refused != "":
+				problems = append(problems, "the API refuses "+c.name+": "+line)
+			}
+			count["copies "+got.kind()]++
+			logf("%s: %s", c.name, line)
+		})
+		open = again
+	}
+	logf("%d saves and %d checks gave these answers: %v", saver.asked, checker.asked, count)
 	return problems
 }
 
-// copy asks about one of the engine's copies. If the API refuses it, that may be for
-// the SSH markers, which every copy has, so it's asked without them. If that's refused
-// too, it's asked without any ssh rule, and with each name that its rule lists alone.
-func (a *asker) copy(ctx context.Context, t *testing.T, c namedCopy) (answer, string) {
+// copied is what a copy asks of the API: its own ssh rules, and the tags that they name.
+type copied struct {
+	name  string
+	rules []string
+	tags  []string
+}
+
+// copies are the engine's copies with a rule that the API isn't known to have saved, a
+// marker's included, and those with none. The markers are the same in every copy, so they
+// stand by themselves.
+func copies(t *testing.T, saved map[string]bool) (open, before []copied) {
 	t.Helper()
-	got := a.ask(ctx, c.policy)
-	line := fmt.Sprintf("the copy for %s: %s", c.name, got)
-	if got.refused != "" {
-		without := a.ask(ctx, c.unmarked)
-		line += "; without the SSH markers: " + without.String()
-		if without.refused != "" {
-			line += "; with no ssh rule: " + a.ask(ctx, c.bare).String()
+	add := func(name string, pol []byte, rules [][]byte) {
+		f, err := policy.Parse(pol)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		c, isNew := copied{name: name, tags: slices.Sorted(maps.Keys(f.Policy.TagOwners))}, false
+		for _, r := range rules {
+			c.rules, isNew = append(c.rules, string(r)), isNew || !saved[string(r)]
+		}
+		if isNew {
+			open = append(open, c)
+		} else {
+			before = append(before, c)
+		}
+	}
+	all := sshCopies(t)
+	// A copy's markers come after its own rules.
+	add("the SSH markers", all[0].policy, sshRules(t, all[0].policy)[len(all[0].rules):])
+	for _, c := range all {
+		add("the copy for "+c.name, c.policy, c.rules)
+	}
+	return open, before
+}
+
+// settle asks about all of these copies' rules in one policy, since the API holds saves
+// back. If it refuses that policy, each half is asked about by itself, down to the copies
+// it refuses, so that a refusal never stands for the others. When this is the last time
+// that they're asked about, no answer is taken apart like that too.
+func (a *asker) settle(ctx context.Context, t *testing.T, base []byte, group []copied, last bool, report func(c copied, got answer, line string)) {
+	t.Helper()
+	if len(group) == 0 {
+		return
+	}
+	got := a.ask(ctx, together(t, base, group))
+	if len(group) > 1 && (got.refused != "" || got.none != "" && last) {
+		half := (len(group) + 1) / 2
+		a.settle(ctx, t, base, group[:half], last, report)
+		a.settle(ctx, t, base, group[half:], last, report)
+		return
+	}
+	for _, c := range group {
+		line := got.String()
+		if others := len(group) - 1; got.took != "" && others > 0 {
+			line += fmt.Sprintf(" in one policy with the rules of %d others", others)
+		}
+		if got.refused != "" {
+			// With each name that its rule lists alone too, to say which one it's about.
+			line += "; with no ssh rule: " + a.ask(ctx, base).String()
 			for _, one := range c.alone(t) {
-				line += "; with " + one.name + ": " + a.ask(ctx, one.policy).String()
+				line += "; with " + one.name + ": " + a.ask(ctx, together(t, base, []copied{one})).String()
+			}
+		}
+		report(c, got, line)
+	}
+}
+
+// together is the base with the ssh rules of some copies, and with their tags.
+func together(t *testing.T, base []byte, group []copied) []byte {
+	t.Helper()
+	f, err := policy.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ops []engine.PatchOp
+	var rules []string
+	made := map[string]bool{}
+	for _, c := range group {
+		for _, r := range c.rules {
+			if !slices.Contains(rules, r) {
+				rules = append(rules, r)
+			}
+		}
+		for _, tag := range c.tags {
+			if _, has := f.Policy.TagOwners[tag]; !has && !made[tag] {
+				ops = append(ops, engine.PatchOp{Op: "add", Path: "/tagOwners/" + tag, Value: json.RawMessage("[]")})
+				made[tag] = true
 			}
 		}
 	}
-	return got, line + "; its rules: " + c.rules
+	pol, err := engine.ApplyPatch(base, append(ops, engine.PatchOp{Op: "add", Path: "/ssh", Value: json.RawMessage("[" + strings.Join(rules, ", ") + "]")}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pol
 }
 
-// question is one or more ssh rules that no copy holds, for the API to judge as
-// they're written here. SOMEBODY is a source that stands for a user.
-type question struct{ name, rules string }
+// alone are, for a copy with one ssh rule of its own, copies in which the rule has only
+// one of the names that it lists.
+func (c copied) alone(t *testing.T) (out []copied) {
+	t.Helper()
+	if len(c.rules) != 1 {
+		return nil
+	}
+	var r policy.SSHRule
+	if err := json.Unmarshal([]byte(c.rules[0]), &r); err != nil {
+		t.Fatalf("%s: %v", c.name, err)
+	}
+	for _, f := range []struct {
+		name string
+		list []string
+	}{{"src", r.Src}, {"dst", r.Dst}, {"users", r.Users}, {"acceptEnv", r.AcceptEnv}} {
+		if len(f.list) < 2 {
+			continue
+		}
+		for _, v := range f.list {
+			one, err := json.Marshal([]string{v})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rule, err := engine.ApplyPatch([]byte(c.rules[0]), []engine.PatchOp{{Op: "replace", Path: "/" + f.name, Value: one}})
+			if err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			out = append(out, copied{name: fmt.Sprintf("only %q in %s", v, f.name), rules: []string{string(rule)}, tags: c.tags})
+		}
+	}
+	return out
+}
+
+// judges says why /acl/validate's answers tell nothing of ssh rules, or "": it has to
+// take a plain rule, and to refuse each rule that the API refused to save when tailsuite
+// asked it. Otherwise it may take a rule without looking at it.
+func (a *asker) judges(ctx context.Context, t *testing.T, base []byte) string {
+	t.Helper()
+	plain := asTag(nearest("SOMEBODY"), "SOMEBODY")
+	if got := a.ask(ctx, withRules(t, base, plain, plain)); got.took == "" {
+		return "of " + plain + ", which the API saves, it says " + got.String()
+	}
+	for _, f := range sshforms.Forms() {
+		if !f.Rejected || !f.Asked {
+			continue
+		}
+		rule := asTag(f.Rule, "alice@example.com")
+		if got := a.ask(ctx, withRules(t, base, rule, rule)); got.refused == "" {
+			return "of " + rule + ", which the API refuses to save, it says " + got.String()
+		}
+	}
+	return ""
+}
+
+// asTag is a rule with the tag that stands for alice in place of a name, as in the
+// engine's copy.
+func asTag(rule, name string) string {
+	return strings.ReplaceAll(rule, name, TagForUser("alice@example.com"))
+}
+
+// question is an ssh rule that no copy holds, for the API to judge as it's written
+// here. SOMEBODY is a source that stands for a user.
+type question struct {
+	name, rules string
+	// recorded is what headscale's recordings say of it, or "".
+	recorded string
+}
 
 // about asks a question. A refusal is about its rules only if the API takes the
 // nearest rule that it's known to save, in the same policy.
@@ -203,7 +390,7 @@ func (a *asker) about(ctx context.Context, t *testing.T, base []byte, q question
 	if got.refused != "" {
 		plain := as(nearest(q.rules))
 		switch control := a.ask(ctx, withRules(t, base, rules, plain)); {
-		case control.saved:
+		case control.took != "":
 			if why := unlessFor[q.name]; why != "" {
 				line += ". Or that's because " + why
 			}
@@ -213,6 +400,9 @@ func (a *asker) about(ctx context.Context, t *testing.T, base []byte, q question
 			line = "no answer: the API refuses it (" + got.refused + "), and in the same policy " + plain + " too: " + control.refused
 			got = answer{none: "its control is refused"}
 		}
+	}
+	if q.recorded != "" {
+		line += "; headscale's recordings have it " + q.recorded
 	}
 	return got, q.name + ": " + line + "; asked: " + rules
 }
@@ -246,35 +436,21 @@ func (a *asker) somebody(ctx context.Context, t *testing.T, base []byte) (who, l
 		rule := strings.ReplaceAll(nearest("SOMEBODY"), "SOMEBODY", who)
 		got := a.ask(ctx, withRules(t, base, rule, rule))
 		line += " " + who + " is " + got.String() + "."
-		if got.saved {
+		if got.took != "" {
 			return who, line
 		}
 	}
 	return standIns[0], line
 }
 
-// nextShapes are asked before anything else. The first is a marker for the SSH policy
-// that isn't from a tag to that same tag, in case the API refuses the engine's. In
-// headscale's recordings of the API, autogroup:tagged is saved as a source, and the
-// server is among the compiled ones (0067). The second is whether a copy could keep a check.
-func nextShapes() []question {
-	var marker []string
-	for _, d := range sshlogins.Plan().Devices {
-		if d.SSH {
-			marker = append(marker, fmt.Sprintf(`{"action": "accept", "src": ["autogroup:tagged"], "dst": [%q], "users": [%q]}`, tagsFor(d)[0], engine.SSHMarkerLogin(copyPort)))
-		}
-	}
-	return []question{
-		{"an SSH marker from autogroup:tagged to each server's tag", strings.Join(marker, ", ")},
-		{"a check from a tag", `{"action": "check", "src": ["tag:prod"], "dst": ["tag:db"], "users": ["root"]}`},
-	}
-}
-
-// notAsked are the forms that nobody has asked the API about, and that a tailnet
-// without users can't answer.
+// notAsked are the forms without an answer of tailsuite's own that a tailnet without
+// users, and so without a domain, can't answer.
 var notAsked = map[string]string{
-	"another user as a destination":     "the tailnet has no users, and two tags would be another question",
-	"one of two users as a destination": "the tailnet has no users, and two tags would be another question",
+	"another user as a destination":        "the tailnet has no users, and two tags would be another question",
+	"one of two users as a destination":    "the tailnet has no users, and two tags would be another question",
+	"a login tied to the source's":         "the tailnet doesn't have the domain that it names",
+	"a localpart of one user":              "the tailnet doesn't have the domain that it names",
+	"a login tied to a domain in capitals": "the tailnet doesn't have the domain that it names",
 }
 
 // unlessFor is what else a refusal could be for.
@@ -284,40 +460,26 @@ var unlessFor = map[string]string{
 	"a Service as a destination":        "the tailnet has no Service with that name",
 }
 
-// questions are the forms that nobody is known to have asked the API about, and that
-// no copy holds as they're written.
-func questions(t *testing.T) []question {
-	t.Helper()
+// questions are the forms that tailsuite has no answer of its own about, as they're
+// written: those that nobody is known to have asked, and those in headscale's
+// recordings. A copy can hold one without what makes it that form, such as its posture,
+// and a form that it holds as it's written is no question.
+func questions() []question {
 	var out []question
 	for _, f := range sshforms.Forms() {
-		if f.Saved || f.Rejected || notAsked[f.Name] != "" || aCopyAsks(t, f) {
+		if f.Asked || notAsked[f.Name] != "" || f.Saved && !f.Refused() && f.Tailscale == "" {
 			continue
 		}
-		out = append(out, question{f.Name, strings.ReplaceAll(f.Rule, "alice@example.com", "SOMEBODY")})
+		q := question{name: f.Name, rules: strings.ReplaceAll(f.Rule, "alice@example.com", "SOMEBODY")}
+		switch {
+		case f.Saved:
+			q.recorded = "saved"
+		case f.Rejected:
+			q.recorded = "refused"
+		}
+		out = append(out, q)
 	}
 	return out
-}
-
-// aCopyAsks says whether the engine's copy holds a form's rule with every field that
-// it has, so that asking about the copy is asking about it. A copy leaves out a posture
-// and a recorder.
-func aCopyAsks(t *testing.T, f sshforms.Form) bool {
-	t.Helper()
-	if f.Refused() || f.Tailscale != "" {
-		return false
-	}
-	low, err := sshCopy(string(sshforms.Policy(f.Rule)))
-	if err != nil {
-		t.Fatalf("%s: %v", f.Name, err)
-	}
-	fields := func(rule []byte) []string {
-		var r map[string]json.RawMessage
-		if err := json.Unmarshal(rule, &r); err != nil {
-			t.Fatalf("%s: %v", f.Name, err)
-		}
-		return slices.Sorted(maps.Keys(r))
-	}
-	return slices.Equal(fields(sshRules(t, low.Policy)[0]), fields([]byte(f.Rule)))
 }
 
 // plainCopy is the engine's copy of the forms' policy, with no ssh rule.
@@ -373,157 +535,287 @@ func withRules(t *testing.T, base []byte, names, rules string) []byte {
 // asked is a run of askSSHForms against a scripted API.
 type asked struct {
 	lines, problems []string
-	saves           int
+	saves, checks   int
 	took            time.Duration
 }
 
-// line is the one that starts so.
-func (a asked) line(t *testing.T, start string) string {
+// line is what the log says of a copy or a question.
+func (a asked) line(t *testing.T, name string) string {
 	t.Helper()
-	i := slices.IndexFunc(a.lines, func(l string) bool { return strings.HasPrefix(l, start+": ") })
-	if i < 0 {
-		t.Fatalf("no line for %s", start)
+	for _, l := range a.lines {
+		if line, ok := strings.CutPrefix(l, name+": "); ok && !strings.Contains(l, "once more") {
+			return line
+		}
 	}
-	return a.lines[i]
+	t.Fatalf("no line for %s", name)
+	return ""
 }
 
-// asking runs askSSHForms with an API that answers as decide says.
-func asking(t *testing.T, decide func(pol policy.Policy, raw string) string) (out asked) {
+// asking runs askSSHForms with an API that answers as decide says, at the pace that
+// Tailscale's kept on 2026-12-31: five saves at once and then one every 5 s, and each
+// check at once.
+func asking(t *testing.T, saved map[string]bool, decide func(save bool, p policy.Policy, raw string) string) (out asked) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), formsBound)
 		defer cancel()
-		client := deciding(t, func(raw []byte) string {
-			out.saves++
+		var turn time.Time // the last save's
+		client := serving(t, func(path string, raw []byte) string {
+			save := !strings.HasSuffix(path, "/validate")
+			if save {
+				out.saves++
+				if idle := time.Now().Add(-25 * time.Second); turn.Before(idle) {
+					turn = idle
+				}
+				turn = turn.Add(5 * time.Second)
+				time.Sleep(time.Until(turn))
+			} else {
+				out.checks++
+			}
+			time.Sleep(50 * time.Millisecond)
 			f, err := policy.Parse(raw)
 			if err != nil {
 				t.Errorf("a policy that can't be read: %v", err)
 				return "500 "
 			}
-			return decide(f.Policy, string(raw))
+			return decide(save, f.Policy, string(raw))
 		})
 		began := time.Now()
-		out.problems = askSSHForms(ctx, t, client, func(format string, args ...any) {
+		out.problems = askSSHForms(ctx, t, client, saved, func(format string, args ...any) {
 			out.lines = append(out.lines, fmt.Sprintf(format, args...))
 		})
 		out.took = time.Since(began)
 	})
+	if out.took > formsBound+5*time.Second { // this API doesn't notice that nobody waits any more
+		t.Errorf("it took %s, more than its %s", out.took, formsBound)
+	}
 	return out
 }
 
-func savesAll(policy.Policy, string) string { return "200 {}" }
-
-// toItself says whether one of the rules is from a tag to the same tag.
-func toItself(rules []policy.SSHRule) bool {
-	return slices.ContainsFunc(rules, func(r policy.SSHRule) bool {
-		return slices.ContainsFunc(r.Src, func(src string) bool {
-			return strings.HasPrefix(src, "tag:") && slices.Contains(r.Dst, src)
-		})
-	})
-}
-
-func noTagToItself(p policy.Policy, _ string) string {
-	if toItself(p.SSH) {
-		return `400 {"message": "a tag may not log in to itself"}`
+// today answers as Tailscale's API did on 2026-12-31.
+func today(_ bool, p policy.Policy, _ string) string {
+	for _, r := range p.SSH {
+		switch {
+		case len(r.Src) == 0:
+			return `400 {"message": "src must be specified"}`
+		case len(r.Dst) == 0:
+			return `400 {"message": "dst must be specified"}`
+		case r.Action == "check" && slices.ContainsFunc(r.Src, func(src string) bool { return strings.HasPrefix(src, "tag:") }):
+			return `400 {"message": "[ssh] \"check\" action does not support tags in src"}`
+		}
 	}
 	return "200 {}"
 }
 
-// Every copy has the SSH markers, each from a tag to that same tag. If Tailscale's API
-// refuses such a rule, the run still answers all that it asks about the others.
-func TestATagToItselfHidesNothing(t *testing.T) {
-	all, got := asking(t, savesAll), asking(t, noTagToItself)
-	if len(all.problems) != 0 {
-		t.Fatalf("problems though the API takes everything: %q", all.problems)
-	}
-	copies := sshCopies(t)
-	if len(got.problems) != len(copies) {
-		t.Errorf("%d problems, want one for each of %d copies", len(got.problems), len(copies))
-	}
-	answered := 0
-	for _, c := range copies {
-		f, err := policy.Parse(c.unmarked)
-		if err != nil {
-			t.Fatal(err)
+// refusing answers as today, but refuses each policy that has one of these in it.
+func refusing(texts ...string) func(bool, policy.Policy, string) string {
+	return func(save bool, p policy.Policy, raw string) string {
+		if slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(raw, text) }) {
+			return `400 {"message": "no"}`
 		}
-		want := "refused: status 400: a tag may not log in to itself; without the SSH markers: "
-		if toItself(f.Policy.SSH) { // the user's own rule is one, so it's the answer
-			want += "refused: status 400: a tag may not log in to itself; with no ssh rule: saved; its rules: "
-		} else {
-			want += "saved; its rules: "
-			answered++
-		}
-		if line := got.line(t, "the copy for "+c.name); !strings.Contains(line, want) {
-			t.Errorf("%s\nwant %s", line, want)
-		}
-	}
-	if answered < 50 {
-		t.Errorf("only %d copies got an answer of their own", answered)
-	}
-	next, marker := nextShapes(), engine.SSHMarkerLogin(copyPort)
-	for _, q := range append(next, questions(t)...) {
-		if a, b := got.line(t, q.name), all.line(t, q.name); a != b {
-			t.Errorf("%s\nwithout the refusal: %s", a, b)
-		}
-	}
-	if line := got.line(t, next[0].name); !strings.HasPrefix(line, next[0].name+": saved") ||
-		!strings.Contains(line, `"src": ["autogroup:tagged"], "dst": ["tag:prod"], "users": ["`+marker+`"]`) {
-		t.Errorf("the marker's next shape: %s", line)
+		return today(save, p, raw)
 	}
 }
 
-// No other answer hides the rest either: each changes only the lines that are about it.
-func TestOneAnswerHidesNoOther(t *testing.T) {
-	all := asking(t, savesAll)
-	const refusal = `400 {"message": "no"}`
+// What the API has answered isn't asked again, but for one check of all the rules it has
+// saved. The test that asks is short then.
+func TestOnlyWhatIsOpenIsAsked(t *testing.T) {
+	got := asking(t, savedRules(t), today)
+	t.Logf("%d saves and %d checks in %s", got.saves, got.checks, got.took)
+	if len(got.problems) > 0 || got.took > time.Minute || got.saves > 5 {
+		t.Errorf("%d saves in %s, and these problems: %q", got.saves, got.took, got.problems)
+	}
+	open, before := copies(t, savedRules(t))
+	for _, c := range open {
+		if line := got.line(t, c.name); !strings.HasPrefix(line, "saved") {
+			t.Errorf("%s: %s", c.name, line)
+		}
+	}
+	if len(open) > len(unseen) || len(before) < 50 {
+		t.Errorf("%d copies are open, and %d aren't", len(open), len(before))
+	}
+	for _, q := range questions() {
+		if line := got.line(t, q.name); strings.HasPrefix(line, "no answer") {
+			t.Errorf("%s: %s", q.name, line)
+		}
+	}
+	// A rule that no copy had before is asked about.
+	fewer := savedRules(t)
+	maps.DeleteFunc(fewer, func(r string, _ bool) bool { return strings.Contains(r, "db_admin") })
+	if line := asking(t, fewer, today).line(t, "the copy for an account with an underscore"); !strings.HasPrefix(line, "saved") {
+		t.Errorf("a new rule: %s", line)
+	}
+}
+
+// Whatever the API refuses, every other copy still gets its own answer, at the API's
+// pace, even when all the copies have changed.
+func TestARefusalHidesNoOtherCopy(t *testing.T) {
+	marker := engine.SSHMarkerLogin(copyPort)
+	for name, c := range map[string]struct {
+		texts []string
+		wants map[string]string // what the log says of some copies
+	}{
+		"nothing": {},
+		"one": {[]string{"db_admin"}, map[string]string{
+			"the copy for an account with an underscore": "refused: status 400: no; with no ssh rule: saved"}},
+		"five, far apart": {[]string{"db_admin", "ubuntu", "CUSTOM_VAR_?", "autogroup:admin", "X?Y"}, nil},
+		"the markers":     {[]string{marker}, map[string]string{"the SSH markers": "refused: status 400: no"}},
+		"one name of several": {[]string{`"a;"`}, map[string]string{
+			"the copy for accounts with all other punctuation": `; with only "a;" in users: refused: status 400: no`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := asking(t, nil, refusing(c.texts...))
+			t.Logf("%d saves and %d checks in %s", got.saves, got.checks, got.took)
+			open, _ := copies(t, nil)
+			refused := 0
+			for _, one := range open {
+				want := "saved"
+				if refusing(c.texts...)(true, policy.Policy{}, strings.Join(one.rules, ",")) != "200 {}" {
+					refused++
+					want = "refused: status 400: no; "
+				}
+				if line := got.line(t, one.name); !strings.HasPrefix(line, want) {
+					t.Errorf("%s: %s\nwant %s", one.name, line, want)
+				}
+			}
+			if len(got.problems) != refused || refused < len(c.texts) {
+				t.Errorf("%d copies are refused, and these are the problems: %q", refused, got.problems)
+			}
+			for name, want := range c.wants {
+				if line := got.line(t, name); !strings.Contains(line, want) {
+					t.Errorf("%s: %s\nwant %s", name, line, want)
+				}
+			}
+		})
+	}
+}
+
+// No answer is neither saved nor refused. It's asked for again, and a copy that never
+// gets one is a problem that says so.
+func TestNoAnswerIsNoRefusal(t *testing.T) {
+	const copyName, question = "the copy for an account with an underscore", "a posture"
+	for _, bad := range []string{"500 ", "drop", "hang", "403 ", "404 "} {
+		t.Run(bad, func(t *testing.T) {
+			about := func(raw string) bool {
+				return strings.Contains(raw, "db_admin") || strings.Contains(raw, "posture:mac")
+			}
+			first := map[string]bool{}
+			once := asking(t, nil, func(save bool, p policy.Policy, raw string) string {
+				if about(raw) && !first[raw] {
+					first[raw] = true
+					return bad
+				}
+				return today(save, p, raw)
+			})
+			if len(once.problems) > 0 || !strings.HasPrefix(once.line(t, copyName), "saved") || !strings.HasPrefix(once.line(t, question), "taken") {
+				t.Errorf("after one such answer: %s\n%s\n%q", once.line(t, copyName), once.line(t, question), once.problems)
+			}
+			always := asking(t, nil, func(save bool, p policy.Policy, raw string) string {
+				if about(raw) {
+					return bad
+				}
+				return today(save, p, raw)
+			})
+			if len(always.problems) != 1 || !strings.HasPrefix(always.problems[0], "no answer about "+copyName) {
+				t.Errorf("the problems: %q", always.problems)
+			}
+			for _, name := range []string{copyName, question} {
+				if line := always.line(t, name); !strings.HasPrefix(line, "no answer: ") {
+					t.Errorf("%s: %s", name, line)
+				}
+			}
+		})
+	}
+}
+
+// The questions are about rules that no copy holds. So when /acl/validate can't answer
+// them the log says why, nothing is wrong, and the copies are asked about all the same.
+func TestQuestionsWithoutAnAnswer(t *testing.T) {
+	for name, c := range map[string]struct{ check, why string }{
+		"it takes everything":   {"200 {}", "which the API refuses to save, it says taken"},
+		"it refuses everything": {`200 {"message": "no"}`, "which the API saves, it says refused: status 200: no"},
+		"it can't be read":      {"200 <html>", "it says no answer: a response that can't be read"},
+		"it isn't there":        {"404 ", "it says no answer: "},
+		"it hangs":              {"hang", "it says no answer: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := asking(t, savedRules(t), func(save bool, p policy.Policy, raw string) string {
+				if !save {
+					return c.check
+				}
+				return today(save, p, raw)
+			})
+			if len(got.problems) > 0 || !strings.HasPrefix(got.line(t, "the copy for an action with a space"), "saved") {
+				t.Errorf("the problems: %q", got.problems)
+			}
+			log := strings.Join(got.lines, "\n")
+			if want := fmt.Sprintf("So %d questions have no answer", len(questions())); !strings.Contains(log, want) || !strings.Contains(got.lines[0], c.why) {
+				t.Errorf("the log lacks %q, or %q: %s", want, c.why, got.lines[0])
+			}
+		})
+	}
+}
+
+// Checks that hang leave the copies the time that they need.
+func TestChecksLeaveTimeForTheCopies(t *testing.T) {
+	n := 0
+	got := asking(t, nil, func(save bool, p policy.Policy, raw string) string {
+		if !save {
+			if n++; n > 20 {
+				return "hang"
+			}
+		}
+		return refusing("db_admin")(save, p, raw)
+	})
+	if len(got.problems) != 1 || !strings.HasPrefix(got.problems[0], "the API refuses the copy for an account with an underscore") {
+		t.Errorf("the problems after %s: %q", got.took, got.problems)
+	}
+}
+
+// The API may come to refuse what it has saved before.
+func TestTheRecordCanGetOld(t *testing.T) {
+	const name = "the copy for an account with an underscore"
+	got := asking(t, savedRules(t), refusing("db_admin"))
+	if len(got.problems) != 1 || !strings.HasPrefix(got.problems[0], "the API refuses "+name) {
+		t.Errorf("the problems: %q", got.problems)
+	}
+	// Only a save says so.
+	got = asking(t, savedRules(t), func(save bool, p policy.Policy, raw string) string {
+		if save {
+			return today(save, p, raw)
+		}
+		return refusing("db_admin")(save, p, raw)
+	})
+	if len(got.problems) > 0 || !strings.HasPrefix(got.line(t, name), "saved") {
+		t.Errorf("the problems: %q", got.problems)
+	}
+}
+
+// An answer changes only the lines that are about it. A refusal is a question's answer
+// only if the API takes the rule that's its control in the same policy.
+func TestAnAnswerIsAboutItsQuestion(t *testing.T) {
+	all := asking(t, savedRules(t), today)
 	uses := func(names ...string) func(string) bool {
 		return func(line string) bool {
 			return slices.ContainsFunc(names, func(n string) bool { return strings.Contains(line, n) })
 		}
 	}
-	has := func(section string) func(policy.Policy, string) bool {
-		return func(_ policy.Policy, raw string) bool { return strings.Contains(raw, `"`+section+`"`) }
-	}
-	from := func(who string) func(policy.Policy, string) bool {
-		return func(p policy.Policy, _ string) bool {
-			return slices.ContainsFunc(p.SSH, func(r policy.SSHRule) bool { return slices.Contains(r.Src, who) })
-		}
-	}
-	oneForm := func(p policy.Policy, _ string) bool {
-		return slices.ContainsFunc(p.SSH, func(r policy.SSHRule) bool { return slices.Contains(r.Users, "db_admin") })
-	}
 	for name, c := range map[string]struct {
-		answer string
-		to     func(p policy.Policy, raw string) bool
-		// changes says which lines may differ from those of an API that saves all.
+		texts []string // what a policy that's refused has in it
+		// changes says which lines may differ from those of an API as it is today.
 		changes func(line string) bool
-		// wants are in the log then.
-		wants []string
-		// slower is the most time it may add.
-		slower time.Duration
+		wants   []string
 	}{
-		"no posture may be defined": {refusal, has("postures"), uses("posture:mac"), []string{"no answer: the API refuses it"}, 5 * time.Second},
-		"no IP set may be defined":  {refusal, has("ipsets"), uses("ipset:"), []string{"no answer: the API refuses it"}, 5 * time.Second},
-		"no group may be defined":   {refusal, has("groups"), uses("group:eng", "group:22"), []string{"no answer: the API refuses it"}, 5 * time.Second},
-		"autogroup:member is no source": {refusal, from("autogroup:member"), uses("group:eng", "autogroup:member"),
-			[]string{"stands for a user: autogroup:member is refused: status 400: no. group:eng is saved."}, 5 * time.Second},
-		"nor is an empty group": {refusal, func(p policy.Policy, raw string) bool {
-			return from("autogroup:member")(p, raw) || from("group:eng")(p, raw)
-		}, uses("group:eng", "autogroup:member", standIns[2]), []string{"group:eng is refused: status 400: no. " + standIns[2] + " is saved."}, 10 * time.Second},
-		"one form is refused": {refusal, oneForm, uses("db_admin"), []string{"refused: status 400: no; without the SSH markers: refused: status 400: no; with no ssh rule: saved"}, 5 * time.Second},
-		"one name of several": {refusal, func(p policy.Policy, _ string) bool {
-			return slices.ContainsFunc(p.SSH, func(r policy.SSHRule) bool { return slices.Contains(r.Users, "a;") })
-		}, uses(`"a;"`), []string{`; with only "a;" in users: refused: status 400: no`, `; with only "a," in users: saved`}, 15 * time.Second},
-		"one form gets an error":  {"500 ", oneForm, uses("db_admin"), []string{"no answer: tailscale: setting the policy: status 500, with no message"}, 5 * time.Second},
-		"one form gets no answer": {"hang", oneForm, uses("db_admin"), []string{"no answer: "}, 2*attemptBound + 5*time.Second},
+		"no posture may be defined":     {[]string{`"postures"`}, uses("posture:mac"), []string{"a posture: no answer: the API refuses it"}},
+		"no IP set may be defined":      {[]string{`"ipsets"`}, uses("ipset:"), []string{"an IP set: no answer: the API refuses it"}},
+		"no group may be defined":       {[]string{`"groups"`}, uses("group:eng", "group:22"), []string{"a group as a destination: no answer: the API refuses it"}},
+		"autogroup:member is no source": {[]string{`"src":["autogroup:member"]`}, uses("group:eng", "autogroup:member"), []string{"stands for a user: autogroup:member is refused: status 400: no. group:eng is taken by /acl/validate."}},
+		"nor is an empty group":         {[]string{`"src":["autogroup:member"]`, `"src":["group:eng"]`}, uses("group:eng", "autogroup:member", standIns[2]), []string{"group:eng is refused: status 400: no. " + standIns[2] + " is taken by /acl/validate."}},
+		"one rule is refused":           {[]string{`"svc:web"`}, uses("svc:web"), []string{"a Service as a destination: refused: status 400: no. Or that's because the tailnet has no Service with that name; asked: "}},
+		"a recorded one is":             {[]string{`"168h"`}, uses(`"168h"`), []string{"the longest checkPeriod: refused: status 400: no; headscale's recordings have it saved; asked: "}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := asking(t, func(p policy.Policy, raw string) string {
-				if c.to(p, raw) {
-					return c.answer
-				}
-				return "200 {}"
-			})
+			got := asking(t, savedRules(t), refusing(c.texts...))
 			log := strings.Join(got.lines, "\n")
 			for _, want := range c.wants {
 				if !strings.Contains(log, want) {
@@ -535,57 +827,30 @@ func TestOneAnswerHidesNoOther(t *testing.T) {
 					t.Errorf("lost: %s", line)
 				}
 			}
-			if len(got.lines) != len(all.lines) {
-				t.Errorf("%d lines, want %d", len(got.lines), len(all.lines))
-			}
-			if got.took > all.took+c.slower {
-				t.Errorf("it took %s, and %s without that", got.took, all.took)
+			if len(got.lines) != len(all.lines) || len(got.problems) > 0 {
+				t.Errorf("%d lines, want %d; problems: %q", len(got.lines), len(all.lines), got.problems)
 			}
 		})
-	}
-}
-
-// What got no answer is asked about once more, after the rest.
-func TestNoAnswerIsAskedAgain(t *testing.T) {
-	all := asking(t, savesAll)
-	first := map[string]bool{}
-	got := asking(t, func(_ policy.Policy, raw string) string {
-		if (strings.Contains(raw, "db_admin") || strings.Contains(raw, "posture:mac")) && !first[raw] {
-			first[raw] = true
-			return "drop"
-		}
-		return "200 {}"
-	})
-	if len(got.problems) != 0 || len(got.lines) != len(all.lines) {
-		t.Errorf("%d lines, want %d; problems: %q", len(got.lines), len(all.lines), got.problems)
-	}
-	for _, line := range all.lines[:len(all.lines)-1] { // but for the count of saves
-		if !slices.Contains(got.lines, line) {
-			t.Errorf("lost: %s", line)
-		}
 	}
 }
 
 // When the API says that it's asked too often, the run waits, and the answers are the
 // same. When it says nothing else, the run ends in time and says what it lacks.
 func TestAskedTooOften(t *testing.T) {
-	all := asking(t, savesAll)
+	all := asking(t, savedRules(t), today)
 	n := 0
-	got := asking(t, func(policy.Policy, string) string {
-		if n++; n%50 < 3 {
+	got := asking(t, savedRules(t), func(save bool, p policy.Policy, raw string) string {
+		if n++; n%50 < 2 {
 			return "429 "
 		}
-		return "200 {}"
+		return today(save, p, raw)
 	})
 	if last := len(all.lines) - 1; !slices.Equal(got.lines[:last], all.lines[:last]) || len(got.problems) != 0 {
 		t.Errorf("the answers changed; problems: %q", got.problems)
 	}
-	never := asking(t, func(policy.Policy, string) string { return "429 " })
-	if len(never.lines) != len(all.lines) || never.took > formsBound {
-		t.Errorf("%d lines in %s, want %d", len(never.lines), never.took, len(all.lines))
-	}
-	if want := len(sshCopies(t)); len(never.problems) != want || !strings.Contains(never.problems[want-1], "no answer: no time was left to ask") {
-		t.Errorf("%d problems, want %d, the last with no time left: %q", len(never.problems), want, never.problems)
+	never := asking(t, savedRules(t), func(bool, policy.Policy, string) string { return "429 " })
+	if open, _ := copies(t, savedRules(t)); len(never.problems) != len(open) || !strings.HasPrefix(never.problems[0], "no answer about "+open[0].name) {
+		t.Errorf("the problems: %q", never.problems)
 	}
 }
 
@@ -593,7 +858,7 @@ func TestAskedTooOften(t *testing.T) {
 // somebody into it, is cut from them.
 func TestTheFormsLogIsClean(t *testing.T) {
 	const message = "T1234CNTRL's 100.64.0.7 and laptop.tail1234.ts.net: use tskey-auth-SECRET at https://login.example.com/a/SECRET"
-	got := asking(t, func(p policy.Policy, _ string) string {
+	got := asking(t, nil, func(_ bool, p policy.Policy, _ string) string {
 		if len(p.SSH) > 0 {
 			return `400 {"message": "` + message + `", "more": "SECRET"}`
 		}
@@ -605,34 +870,10 @@ func TestTheFormsLogIsClean(t *testing.T) {
 			t.Errorf("the log has %s", secret)
 		}
 	}
-	if want := "refused: status 400: (hidden)'s (a tailnet address) and laptop.(hidden).ts.net: use tskey-[REDACTED] at https://login.example.com/(hidden)"; !strings.Contains(log, want) {
-		t.Errorf("the log lacks %q", want)
-	}
-}
-
-// All that's asked fits its time, with savesApart between two saves, when each takes
-// the API a second, four times what a save has mostly taken (0.26 to 0.29 s).
-func TestTheFormsFitTheirTime(t *testing.T) {
-	for name, decide := range map[string]func(policy.Policy, string) string{
-		"all saved":        savesAll,
-		"no tag to itself": noTagToItself,
-		"no ssh rule at all": func(p policy.Policy, _ string) string {
-			return map[bool]string{true: "200 {}", false: "400 "}[len(p.SSH) == 0]
-		},
-		"nothing, whatsoever": func(policy.Policy, string) string { return "400 " },
-	} {
-		for _, each := range []time.Duration{0, 300 * time.Millisecond, time.Second} {
-			got := asking(t, func(p policy.Policy, raw string) string {
-				time.Sleep(each)
-				return decide(p, raw)
-			})
-			t.Logf("%s, at %s each: %d saves in %s", name, each, got.saves, got.took)
-			if got.took > formsBound-30*time.Second {
-				t.Errorf("%s, at %s each: %s of %s", name, each, got.took, formsBound)
-			}
-			if got.took < time.Duration(got.saves-1)*time.Second/4 {
-				t.Errorf("%s, at %s each: %d saves in %s, more than 4 a second", name, each, got.saves, got.took)
-			}
+	want := "refused: status 400: (hidden)'s (a tailnet address) and laptop.(hidden).ts.net: use tskey-[REDACTED] at https://login.example.com/(hidden)"
+	for _, line := range []string{got.lines[0], got.problems[0]} { // a check's and a save's
+		if !strings.Contains(line, want) {
+			t.Errorf("%s\nlacks %q", line, want)
 		}
 	}
 }
@@ -653,7 +894,7 @@ func TestAQuestionsPolicyDefinesItsNames(t *testing.T) {
 		"group:security@example.com": "an identity provider defines it, so the log says what else a refusal could mean",
 	}
 	base := plainCopy(t)
-	for _, q := range append(nextShapes(), questions(t)...) {
+	for _, q := range questions() {
 		rules := strings.ReplaceAll(q.rules, "SOMEBODY", standIns[0])
 		for _, pol := range [][]byte{withRules(t, base, rules, rules), withRules(t, base, rules, strings.ReplaceAll(nearest(q.rules), "SOMEBODY", standIns[0]))} {
 			f, err := policy.Parse(pol)

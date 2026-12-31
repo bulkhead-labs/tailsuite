@@ -58,6 +58,7 @@ type fixture struct {
 	sb      *docker.Sandbox
 	lab     engine.Lab
 	project *project.Project
+	plan    engine.LabPlan // what the lab was started with
 	planned func() []suite.Planned
 	matrix  func() *suite.Matrix
 }
@@ -98,7 +99,25 @@ func startLabFor(t *testing.T, p *project.Project, extra ...suite.Test) *fixture
 		_ = sb.Close()
 	})
 	e := headscale.New(headscale.Config{Sandbox: sb, Agent: agentBinary})
-	lab, err := e.Start(ctx, engine.PlanEveryDevice(p.Tailnet), low)
+	plan := engine.PlanEveryDevice(p.Tailnet)
+	// No command builds an exit node yet, so a test asks for it itself.
+	if exits := p.Lab.ExitNodes(); len(exits) > 0 {
+		cli, err := docker.Connect(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		taken, err := docker.Ranges(ctx, cli)
+		_ = cli.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, err := engine.PlanStandIn(exits[0], plan, taken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan.Internet = &in
+	}
+	lab, err := e.Start(ctx, plan, low)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +134,7 @@ func startLabFor(t *testing.T, p *project.Project, extra ...suite.Test) *fixture
 		return pl
 	}
 	matrix := func() *suite.Matrix { return suite.BuildMatrix(p, e.Capabilities(), low, suite.Options{}) }
-	return &fixture{sb: sb, lab: lab, project: p, planned: planned, matrix: matrix}
+	return &fixture{sb: sb, lab: lab, project: p, plan: plan, planned: planned, matrix: matrix}
 }
 
 func (f *fixture) config() Config {

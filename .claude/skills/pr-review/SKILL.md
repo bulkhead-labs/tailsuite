@@ -29,8 +29,11 @@ and the PR body ([0028](../../../docs/decisions/0028-review-tiers.md)).
   ([process](../../../docs/process.md#approving-a-branch-run)). Both stay
   within the tier's limit. A should-fix is fixed and checked here, by the
   author, not by another round.
-- **A later round reviews only the fix commits** (`git show <sha>`), not
-  the whole PR again.
+- **A later round reviews only what no round has checked**: the commits
+  since (`git show <sha>`, with `--remerge-diff` for a merge) and any part
+  an earlier round listed as not checked. Not the whole PR again.
+- **It also says what became of each earlier blocking finding**: fixed,
+  was wrong, or still open.
 - **Don't widen the PR in review.** A finding that needs new scope
   becomes an issue, linked in the PR.
 - **At the limit, stop**: list in the PR what's left, and why it's safe
@@ -50,9 +53,9 @@ and the PR body ([0028](../../../docs/decisions/0028-review-tiers.md)).
     `origin/<branch below>..<head>`;
   - the worktree, read-only (for a fork, the ref instead; below);
   - how to load the token;
-  - for a second or later round, the earlier rounds' comment links, and
-    the commits that claim to fix them, so it checks each fix and looks
-    for what the fixes broke.
+  - for a second or later round, the earlier rounds' comment links, what
+    no round has checked, and the commits that claim to fix a finding, so
+    it checks each fix and looks for what the fixes broke.
 
   It doesn't get your opinion of the PR. **Keep the prompt to those
   facts**, about 15 lines: no diff, no issue text, no summary of the
@@ -96,8 +99,8 @@ and the PR body ([0028](../../../docs/decisions/0028-review-tiers.md)).
 Run another round only when a round found something blocking, or when an
 agent is to approve a `branch-run` of a commit that no round has reviewed
 ([process](../../../docs/process.md#approving-a-branch-run)), and the tier
-allows another. Scope it to the commits that no round has read. Otherwise
-stop, and say in the PR which it was.
+allows another. Its scope is in step 0. Otherwise stop, and say in the PR
+which it was.
 
 ## 4. Record it
 

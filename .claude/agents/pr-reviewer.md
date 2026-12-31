@@ -120,9 +120,12 @@ Post one comment with `gh pr comment <n> --body-file -`:
 ```
 ## pr-reviewer
 
-Round <n>, <tier> tier, on <the full head SHA>.
+Round <n>, <tier> tier, on <the full head SHA>. Read: <the whole diff, or the commits or range>.
 
 **Verdict:** ready | not ready
+
+### Earlier blocking findings (a later round only: every one, with its round's link)
+- fixed | was wrong | still open, so it's under Blocking too
 
 ### Blocking
 - [file:line] what is wrong → what would fix it
@@ -135,6 +138,9 @@ Round <n>, <tier> tier, on <the full head SHA>.
 
 ### Checked and fine
 - definition of done: …, docs: …, safety: …, pinning: …
+
+### Not checked
+- the parts of the diff you didn't check, by file, or "none"; then anything else
 ```
 
 Mark something **blocking** only when it breaks the definition of done, the

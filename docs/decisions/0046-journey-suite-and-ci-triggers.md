@@ -150,8 +150,8 @@ checks that run even if the one before them failed.
     package's lab appear and disappear;
 
     **Amended by [0064](0064-integration-tests-in-six-jobs.md):** six jobs of
-    15 minutes, each on its own runner, run these tests between them. Each still
-    has `-p 1`.
+    15 minutes (seven since 2026-12-31), each on its own runner, run these tests
+    between them. Each still has `-p 1`.
 
   - User journey (35 min): `nix develop .#default --command sh
     scripts/journey.sh`, uploading only `.tmp/journey` structured results

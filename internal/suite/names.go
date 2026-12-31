@@ -155,7 +155,7 @@ func (r *Resolver) names(id string, side Side, d model.Device) reading {
 			return surely(true)
 		}
 		if i := slices.IndexFunc(d.Tags, func(t string) bool { return strings.EqualFold(t, id) }); i >= 0 {
-			return onlyCase(d.Tags[i])
+			return tagCase(d.Tags[i])
 		}
 		return surely(false)
 	case policy.User:
@@ -219,8 +219,15 @@ func capFirst(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// onlyCase is a name that differs only in case from one lab.yaml or tofu/
-// has.
+// tagCase is a tag that differs only in case from one lab.yaml or tofu/ has.
+// Tailscale's docs say it "ignores tag name case"
+// (https://tailscale.com/docs/features/tags, read 2026-12-31), and headscale isn't
+// Tailscale.
+func tagCase(have string) reading {
+	return cantTell("it differs only in case from %s. Tailscale's docs say that Tailscale ignores the case of a tag, and no lab has shown that headscale does. Spell both the same way", have)
+}
+
+// onlyCase is a login that differs only in case from one lab.yaml has.
 func onlyCase(have string) reading {
 	return cantTell("it differs only in case from %s, and Tailscale's docs don't say whether Tailscale tells them apart. Spell both the same way", have)
 }

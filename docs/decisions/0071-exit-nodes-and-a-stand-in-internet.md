@@ -8,7 +8,8 @@ Tailscale's half is [#249](https://github.com/bulkhead-labs/tailsuite/issues/249
 [0036](0036-intents-first-verdict-and-map.md): one cause code;
 [0053](0053-the-baseline-pack.md): one more rule that isn't clean;
 [0056](0056-names-in-rules.md) and [0063](0063-unreadable-is-never-nobody.md): the one
-reader also reads the internet, and an exit node's approvers; and
+reader also reads the internet, and an exit node's approvers, and 0056's reason for a tag
+in another case; and
 [0066](0066-tofus-list-says-which-routes-are-on.md): how a project says that a device is
 an exit node.
 
@@ -23,7 +24,7 @@ may is the policy's to say, with `autogroup:internet`. A project couldn't descri
 node counts as on, and which rules name the internet. Until the later parts of #172, every
 path to the internet is REFUSED on both engines, and names the issue that builds it. The
 lab that `up` starts is the one it would be without the exit node: that device is there as
-an ordinary one.
+an ordinary one, and `up` and `test` warn of that.
 
 ## Decision
 
@@ -97,18 +98,36 @@ behind a router have:
 |---|---|---|
 | `autogroup:internet`, `*` | Yes | Each opened the path on headscale (Evidence) |
 | A tag, a login, a group, a role, `autogroup:self`, `member` or `tagged` | No | They name devices |
-| A range that's private, shared (`100.64.0.0/10`), link-local or loopback | No | The internet has no such address |
-| Any other address or range, such as `198.51.100.0/24` or `::/0` | Can't tell | The lab will have one address in place of the whole internet. Whether a range has that one in it says nothing about the policy |
-| `0.0.0.0/0` | Can't tell | headscale rejects a policy with it, and Tailscale's docs don't say whether it opens an exit node |
+| A range that's private, shared (`100.64.0.0/10`), link-local or `::1` | No | [Tailscale's definition][1] of `autogroup:internet` leaves them out |
+| Any other address or range, such as `198.51.100.0/24`, `127.0.0.0/8` or `::/0` | Can't tell | [Tailscale's docs][1] say that a rule for any address in the definition "makes exit nodes available to the source devices", and [reaches only those addresses][2]. The lab will have one address in place of the whole internet, and whether a range has that one in it says nothing about the policy |
+| `0.0.0.0/0` | Can't tell | By the same page it makes exit nodes available. headscale rejects a policy with it, so its lab can't show what it opens |
 | Any other form | Can't tell | As in 0056 |
 
 **Can't tell is REFUSED** (`unclear-name`). `autogroup:internet` stays an error as a source.
 
-### What isn't covered yet
+**`*` is a yes by headscale's word alone.** Tailscale's docs disagree about it: the
+[policy file][3] page has "any destination (no restrictions)", and the [selectors][1] page
+has "all Tailscale IP addresses and all IP addresses from approved subnet routes", with no
+word of exit nodes. #249 has to try it on real Tailscale before a path there rests on it.
 
-The matrix and the baseline checks are about devices alone, as for a LAN
-([#173](https://github.com/bulkhead-labs/tailsuite/issues/173),
-[#146](https://github.com/bulkhead-labs/tailsuite/issues/146)). A `*` rule that leads to the
+[1]: https://tailscale.com/docs/reference/targets-and-selectors
+[2]: https://tailscale.com/docs/features/exit-nodes/configure
+[3]: https://tailscale.com/docs/reference/syntax/policy-file
+
+### What isn't covered yet, and what a run says of it
+
+The matrix, the headline, the baseline checks and the diff are about devices alone, as for a
+LAN ([#173](https://github.com/bulkhead-labs/tailsuite/issues/173),
+[#146](https://github.com/bulkhead-labs/tailsuite/issues/146)). So in a project with an
+exit node, and only in one:
+
+- **`up` and `test` warn** that the engine's lab has the device as an ordinary one, with the
+  issue that builds it there, and that the matrix and the baseline don't have the internet.
+  Without that, writing `exit_node: true` would silence the only word that the lab has none.
+- **`diff` warns** that it doesn't compare the paths to the internet.
+- **Their sentences say "between devices"**, as they do for a LAN.
+
+A `*` rule that leads to the
 internet alone is UNKNOWN in the wildcard check, since nothing tried it there. The
 page lists a test of the internet, and its map draws no line for one.
 
@@ -117,7 +136,7 @@ page lists a test of the internet, and its map draws no line for one.
 - **Leaving `*` as it was, without the internet.** A test that nothing gets out would pass
   without a word of the one destination that matters most.
 - **Reading `198.51.100.0/24` as "no".** A deny would then be proven for a policy that
-  opens a part of the internet.
+  opens a part of the internet. Tailscale's docs say that such a rule does.
 - **A setting for the stand-in's address.** Nobody has a use for it, and a real address
   there would be a mistake with consequences.
 
@@ -137,6 +156,16 @@ in this repo repeats it yet. The later parts have to:
 **Read by the planner the same day**, in the sources of those versions: a device can't both
 offer an exit node and use one, and headscale's `autogroup:internet` has the ranges in it
 that are reserved for documentation.
+
+**Tailscale's docs**, read 2026-12-31:
+
+- The [selectors][1] page defines `autogroup:internet` as `0.0.0.0/0` and `2000::/3`, less
+  the private, CGNAT and link-local ranges. "Any address outside the ranges listed above is
+  part of" it, those reserved for documentation included. It leaves out neither loopback nor
+  multicast.
+- The page on [configuring exit nodes][2] says that with a rule for some public addresses a
+  device "can select an exit node, but it can reach only those addresses through it". That
+  holds "even if the access rule is meant for a subnet route".
 
 **By this part's tests:** every form in the table, and the odd spellings of each in
 `internal/spellings`, against an engine table that has exit nodes, so that a refusal there

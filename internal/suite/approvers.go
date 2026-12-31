@@ -42,6 +42,9 @@ func (r *Resolver) ApproverWarnings() []string {
 			}
 		}
 	}
+	if r.t.Policy.IsNull("/autoApprovers/exitNode") {
+		warn("/autoApprovers/exitNode", "null, where its approvers belong. Name them, or write [] for nobody")
+	}
 	for i, id := range r.t.Policy.Policy.AutoApprovers.ExitNode {
 		if why := r.unsettled(id); why != "" {
 			warn(fmt.Sprintf("/autoApprovers/exitNode/%d", i), "%s, and %s", quoteOdd(id), why)
@@ -79,7 +82,7 @@ func (r *Resolver) unsettled(id string) string {
 		other, alike := findLookalikes(pol.TagOwners).of(id)
 		switch {
 		case alike:
-			in = onlyCase(other)
+			in = tagCase(other)
 		case r.misread("tagOwners"):
 			in = cantTell("the policy's tagOwners section has a key written twice, or one tailsuite doesn't know")
 		default:

@@ -31,7 +31,12 @@ func (r *Resolver) exitNodes() []model.Device {
 // isInternet says whether the end of a path is the internet. No device or machine has
 // its name in a project with an exit node.
 func (r *Resolver) isInternet(to string) bool {
-	return to == model.Internet && len(r.exitNodes()) > 0
+	return to == model.Internet && r.hasExitNode()
+}
+
+// hasExitNode is asked for every rule that's read, so it copies nothing.
+func (r *Resolver) hasExitNode() bool {
+	return slices.ContainsFunc(r.t.Devices, func(d model.Device) bool { return d.ExitNode })
 }
 
 // exitNodesOn are the ones that are on.
@@ -50,13 +55,17 @@ func (r *Resolver) namesInternet(id string, side Side) reading {
 	return r.namesBehind(id, side, surely(true), addressOnInternet)
 }
 
-// notInternet are the ranges that hold no address of the internet. Any other
-// range has some, or nobody has said that it hasn't.
+// notInternet are the ranges that hold no address of the internet, as Tailscale
+// defines autogroup:internet: 0.0.0.0/0 and 2000::/3, less the private ranges, its
+// own and the link-local one
+// (https://tailscale.com/docs/reference/targets-and-selectors, read 2026-12-31).
+// It leaves out no other IPv4 range, so loopback and what's reserved for
+// documentation aren't here: a rule for one makes exit nodes available. An IPv6
+// range outside 2000::/3 that isn't here can't be told.
 var notInternet = []netip.Prefix{
 	netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16"),
 	tailnetV4, netip.MustParsePrefix("fc00::/7"),
-	netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128"),
-	netip.MustParsePrefix("169.254.0.0/16"), netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("169.254.0.0/16"), netip.MustParsePrefix("fe80::/10"), netip.MustParsePrefix("::1/128"),
 }
 
 // addressOnInternet reads an address, a prefix or a range of a rule against the
@@ -77,7 +86,7 @@ func addressOnInternet(a string) reading {
 	case slices.ContainsFunc(notInternet, func(n netip.Prefix) bool { return n.Contains(first) && n.Contains(last) }):
 		return surely(false)
 	case first.Is4() && first.IsUnspecified() && last == lastAddr(model.ExitRoute):
-		return cantTell("headscale takes no rule for every address, and Tailscale's docs don't say whether one opens an exit node. " + instead)
+		return cantTell("headscale rejects a policy with a rule for every address, so the lab can't show what one opens. Tailscale's docs say that it lets its sources use an exit node. " + instead)
 	}
 	return cantTell("it has only some of the internet's addresses, and the lab has one address in place of them all. " + instead)
 }
@@ -99,7 +108,7 @@ func (m Match) onlyInternet() bool {
 // or may. An address on one of the lab's LANs is the LAN's, also when it's a public
 // one.
 func (r *Resolver) resolveInternet(m *Match, id string, side Side) {
-	if side == AsSource || len(r.exitNodes()) == 0 {
+	if side == AsSource || !r.hasExitNode() {
 		return
 	}
 	if p, ok := asPrefix(r.addressOf(id)); ok && slices.ContainsFunc(r.t.LANs, func(l model.LAN) bool {
@@ -119,7 +128,7 @@ func (r *Resolver) resolveInternet(m *Match, id string, side Side) {
 // know that name, so the policy's own tests never get here with it. Where nothing
 // leads to the internet, a host that the policy calls that is still the host.
 func (r *Resolver) theInternet(id string, side Side) (Match, error) {
-	exits := len(r.exitNodes()) > 0
+	exits := r.hasExitNode()
 	if r.t.Policy != nil && id == model.Internet {
 		switch a, isHost := r.t.Policy.Policy.Hosts[id]; {
 		case isHost && !exits:

@@ -49,7 +49,7 @@ func TestApproverWarnings(t *testing.T) {
 		approver(`"autogroup:amdin"`):        {"autogroup:amdin for " + noFit},
 		approver(`"autogroup:self"`):         {"autogroup:self for " + noFit},
 		approver(`"autogroup:danger-all"`):   {"autogroup:danger-all for " + noFit},
-		approver(`"tag:Router"`):             {"tag:Router for " + cant + "it differs only in case from tag:router, and Tailscale's docs don't say whether Tailscale tells them apart. Spell both the same way"},
+		approver(`"tag:Router"`):             {"tag:Router for " + cant + "it differs only in case from tag:router. Tailscale's docs say that Tailscale ignores the case of a tag, and no lab has shown that headscale does. Spell both the same way"},
 		approver(`"group:unset"`):            {"group:unset for " + cant + "the policy doesn't define it, so tailsuite can't tell who is in it. Define it in groups, or name the people"},
 		approver(`"group://partner/eng"`):    {"group://partner/eng for " + cant + "it's a group in another tailnet, and lab.yaml describes only this one. Name people or devices of this tailnet"},
 		approver(`null`):                     {`"" for ` + cant + "the entry is empty or null, and Tailscale's docs give that no meaning. Name the devices, or remove it"},
@@ -164,6 +164,16 @@ func TestExitApproverWarnings(t *testing.T) {
 		}
 		if got := NewResolver(model.Tailnet{Policy: f}).ApproverWarnings(); !slices.EqualFunc(got, want, strings.HasPrefix) {
 			t.Errorf("%s:\n%s\nwant\n%s", list, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+	// The whole list as null: ApprovesExit can't tell whom it names, so it's said here.
+	for list, want := range map[string][]string{"null": {"policy.hujson, line 1: autoApprovers.exitNode has null, where its approvers belong. Name them, or write [] for nobody"}, "[]": nil} {
+		f, err := policy.Parse([]byte(`{"autoApprovers": {"exitNode": ` + list + `}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := NewResolver(model.Tailnet{Policy: f}).ApproverWarnings(); !slices.Equal(got, want) {
+			t.Errorf("exitNode as %s: %q, want %q", list, got, want)
 		}
 	}
 }

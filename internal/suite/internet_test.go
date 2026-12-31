@@ -65,8 +65,8 @@ func TestNamesOfTheInternet(t *testing.T) {
 		NamesNot: {"tag:exit", "tag:none", "alice@example.com", "carol@example.com", "user:*@example.com", "group:eng", "group:synced@example.com",
 			"autogroup:member", "autogroup:tagged", "autogroup:self", "autogroup:admin", "autogroup:owner",
 			"10.0.0.0/8", "10.20.0.0/24", "10.20.0.5/24", "10.20.0.15", "172.16.0.0/12", "192.168.7.0/24", "100.64.0.0/10", "100.64.0.10", "fd7a:115c:a1e0::/48", "fd00:20::/64", "fc00::/7",
-			"127.0.0.1", "::1", "169.254.1.1", "fe80::/64", "10.20.0.1-10.20.0.9", "range", "internet"},
-		MayName: {"", "0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1", "198.51.100.0/24", "198.51.100.7", "198.51.100.7/32", "203.0.113.2", "192.0.2.77", "8.8.8.8", "2001:db8::/32", "2000::/3", "2001:db8::1", "224.0.0.1", "0.0.0.0",
+			"::1", "169.254.1.1", "fe80::/64", "10.20.0.1-10.20.0.9", "range", "internet"},
+		MayName: {"", "0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1", "198.51.100.0/24", "198.51.100.7", "198.51.100.7/32", "203.0.113.2", "192.0.2.77", "127.0.0.1", "127.0.0.0/8", "2001:db8::/32", "2000::/3", "2001:db8::1", "224.0.0.1", "0.0.0.0",
 			"100.0.0.0/8", "192.0.0.0/8", "172.16.0.0/11", "10.0.0.0/7", "fc00::/6", // some of each
 			"198.51.100.1-198.51.100.9", "10.255.255.255-11.0.0.0", "10.0.0.1-192.168.0.1", "10.0.0.9-10.0.0.1", "::ffff:10.0.0.1", "::ffff:203.0.113.2", "fe80::1%eth0",
 			"site", "all", "bad", "none", "tag:host", "office", "Office", // the last two look alike
@@ -136,7 +136,7 @@ func TestWhichRulesOpenTheInternet(t *testing.T) {
 	for dst, want := range map[string]string{
 		`"autogroup:internet"`: "open", `"*"`: "open", `"tag:prod", "autogroup:internet"`: "open",
 		`"tag:prod"`: "closed", `"alice@example.com"`: "closed", `"10.20.0.0/24"`: "closed",
-		`"198.51.100.0/24"`: "unclear", `"198.51.100.7"`: "unclear", `"0.0.0.0/0"`: "unclear", `"::/0"`: "unclear", `"2001:db8::/32"`: "unclear", `"autogroup:Internet"`: "unclear",
+		`"127.0.0.0/8"`: "unclear", `"198.51.100.0/24"`: "unclear", `"198.51.100.7"`: "unclear", `"0.0.0.0/0"`: "unclear", `"::/0"`: "unclear", `"2001:db8::/32"`: "unclear", `"autogroup:Internet"`: "unclear",
 		`"autogroup:internet", "198.51.100.0/24"`: "open",
 	} {
 		p := asExit(withPolicy(t, office(t), `{"tagOwners": {"tag:prod": []}, "grants": [{"src": ["alice@example.com"], "dst": [`+dst+`], "ip": ["*"]}, `+beside+`]}`), "server", true)

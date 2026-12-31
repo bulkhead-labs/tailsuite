@@ -54,7 +54,7 @@ var notAPerson = model.Device{Tags: []string{"tag:"}}
 func (r *Resolver) namesMachine(id string, side Side, m model.Machine) reading {
 	internet := surely(false)
 	if !m.IP.IsPrivate() {
-		internet = cantTell("its address is a public one, and Tailscale's docs don't say whether autogroup:internet has the public addresses that a subnet route leads to. Name the LAN's range")
+		internet = cantTell("its address isn't a private one. Tailscale's docs say that autogroup:internet has every public address, and no lab has shown whether a rule for it opens a subnet route to one. Name the LAN's range")
 	}
 	return r.namesBehind(id, side, internet, func(a string) reading { return addressHolds(a, m.IP) })
 }
@@ -72,7 +72,10 @@ func (r *Resolver) namesBehind(id string, side Side, internet reading, address f
 	}
 	switch policy.KindOf(id, pol.Hosts) {
 	case policy.Wildcard:
-		return surely(true) // on both engines, any destination at all
+		// Any destination, as the policy file page has it. The page on selectors
+		// has only the tailnet's addresses and the subnet routes, and doesn't
+		// mention exit nodes: #249 has to try that (0071).
+		return surely(true)
 	case policy.Host:
 		return r.namesHost(id, address)
 	case policy.Address:

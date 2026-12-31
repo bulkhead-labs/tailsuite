@@ -12,7 +12,7 @@ const (
 
 // someAddresses name some of the internet's addresses, or all those of one family.
 // The lab has one address in place of them all, so nobody can tell.
-var someAddresses = []string{"0.0.0.0/0", "::/0", "198.51.100.0/24", "203.0.113.2", "8.8.8.8", "2001:db8::/32", "0.0.0.0/1", "198.51.100.1-198.51.100.9", "internet", "ipset:x", "svc:web"}
+var someAddresses = []string{"0.0.0.0/0", "::/0", "198.51.100.0/24", "203.0.113.2", "127.0.0.0/8", "2001:db8::/32", "0.0.0.0/1", "198.51.100.1-198.51.100.9", "internet", "ipset:x", "svc:web"}
 
 // toInternet are the two forms that open a path to the internet.
 var toInternet = []value{

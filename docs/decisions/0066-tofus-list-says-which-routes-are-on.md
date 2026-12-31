@@ -133,7 +133,7 @@ name it. So `internal/suite/machines.go` has a closed list of its own, for a rul
 | `*`, `10.20.0.15`, `10.20.0.0/24`, `10.0.0.0/8`, or a host for one | Yes | Each opened the path on headscale. Tailscale's docs call `*` "any destination" |
 | `10.20.0.0/29` | No | The probe timed out |
 | A tag, a login, a group, a role, `autogroup:self`, `member` or `tagged` | No | They name devices. A router's tag covers only its own addresses |
-| `autogroup:internet` | No. Can't tell for a public address | It opened nothing in a private range |
+| `autogroup:internet` | No. Can't tell for a public address | It opened nothing in a private range. Tailscale's docs say it has every public address, and no lab has shown whether a rule for it opens a subnet route to one (**amended by 0071**) |
 | An IPv6 range | No. Beside an IPv4 one it changes nothing | It holds no IPv4 address |
 | `10.20.0.5/24`: a range with a host's address in it | Can't tell | headscale reads the whole /24, and Tailscale's docs don't say |
 | `10.20.0.10-10.20.0.20`, `::ffff:10.20.0.15` | Can't tell | headscale rejects the first, and the second opened nothing |

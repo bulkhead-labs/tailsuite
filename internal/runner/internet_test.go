@@ -4,13 +4,17 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/model"
+	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
@@ -356,6 +360,156 @@ func TestInternetAtTheEnd(t *testing.T) {
 	execute(t, s.config(), lan)
 	if n := s.count("exit route") + s.count("forwards"); n != 0 {
 		t.Errorf("asked %d times for no test", n)
+	}
+}
+
+// offersInternet is a lab that says it has a stand-in, for a project with no exit node.
+type offersInternet struct{ *scripted }
+
+func (offersInternet) Internet() (engine.LANNode, bool) { return exitLab().Internet() }
+
+// With no exit node in the project, a machine on a LAN and a device may be called
+// internet. Every result there is the one that any other name gets, word for word, and
+// nobody is asked about an exit node.
+func TestInternetIsOnlyANameWithoutAnExitNode(t *testing.T) {
+	lab := func(name string) *scripted {
+		s := officeLab()
+		s.machines[0].Name, s.machines[0].Sandbox.Name = name, name
+		s.open = []string{"laptop>" + name + ":9100", "laptop>" + name + ":9100/udp"}
+		return s
+	}
+	device := func(name string) *scripted {
+		return &scripted{nodes: []string{"laptop", "guest", name}, open: []string{"laptop>" + name + ":9100", "laptop>" + name + ":9100/udp"}}
+	}
+	timesOut := func(who string) func(string, string, agent.ProbeSpec) *agent.ProbeResult {
+		return func(from, _ string, _ agent.ProbeSpec) *agent.ProbeResult {
+			if from == who {
+				return &agent.ProbeResult{Outcome: agent.Timeout}
+			}
+			return nil
+		}
+	}
+	for what, c := range map[string]struct {
+		lab    func(name string) *scripted
+		broken func(*scripted)
+		want   Result // of a deny
+	}{
+		"a machine":               {lab, func(*scripted) {}, Pass},
+		"with nobody let in":      {lab, func(s *scripted) { s.open = nil }, Pass},
+		"no marker":               {lab, func(s *scripted) { s.filter = func(string) (*engine.Filter, error) { return &engine.Filter{}, nil } }, Unknown},
+		"an unreadable filter":    {lab, func(s *scripted) { s.filter = func(string) (*engine.Filter, error) { return nil, errors.New("gone") } }, Unknown},
+		"no guard":                {lab, func(s *scripted) { s.forwards = func(string) error { return errors.New("a rule is missing") } }, Unknown},
+		"no answer":               {lab, func(s *scripted) { s.reply = timesOut("laptop") }, Unknown},
+		"no interface on it":      {lab, func(s *scripted) { s.open, s.machines[0].RouterIP = nil, netip.MustParseAddr("10.20.0.253") }, Unknown},
+		"in the internet's range": {lab, func(s *scripted) { s.machines[0].IPv4 = netip.MustParseAddr("203.0.113.2") }, Pass},
+		"nothing listening": {lab, func(s *scripted) {
+			s.reply = func(string, string, agent.ProbeSpec) *agent.ProbeResult {
+				return &agent.ProbeResult{Outcome: agent.Refused}
+			}
+		}, Unknown},
+		"no route": {lab, func(s *scripted) {
+			s.reply = func(from, _ string, _ agent.ProbeSpec) *agent.ProbeResult {
+				if from == "guest" {
+					return &agent.ProbeResult{Outcome: agent.Error, NoRoute: true}
+				}
+				return nil
+			}
+		}, Pass},
+		"a device":                 {device, func(*scripted) {}, Pass},
+		"a device with no control": {device, func(s *scripted) { s.reply = timesOut("laptop"); s.open = s.open[:0] }, Pass},
+	} {
+		results := func(name string, offers bool) string {
+			s := c.lab(name)
+			c.broken(s)
+			asked := func(string) error { t.Errorf("%s called %s: asked about an exit node", what, name); return nil }
+			s.exitRoute, s.usesExit = func() error { return asked("") }, asked
+			cfg := s.config()
+			if offers {
+				cfg.Lab = offersInternet{s}
+			}
+			var tests []suite.Planned
+			for _, proto := range []string{"tcp", "udp", "icmp"} {
+				for _, expect := range []string{suite.Deny, suite.Allow} {
+					tests = append(tests, policyTest("guest>"+name+":9100", expect, []string{proto}))
+				}
+			}
+			run := execute(t, cfg, tests...)
+			if got := run.Tests[0].Result; got != c.want {
+				t.Errorf("%s called %s: a deny is %s (%s), want %s", what, name, got, run.Tests[0].Reason, c.want)
+			}
+			b, err := json.Marshal(run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return strings.ReplaceAll(string(b), name, "NAME")
+		}
+		want := results("zebra", false)
+		for _, offers := range []bool{false, true} {
+			if got := results(model.Internet, offers); got != want {
+				t.Errorf("%s (the lab offers a stand-in: %v)\ngot  %s\nwant %s", what, offers, got, want)
+			}
+		}
+	}
+}
+
+// The same from the project's own files: testdata/office, with its printer called
+// internet, as headscale's capabilities plan it.
+func TestInternetIsAHostInTheOffice(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("../suite/testdata/office")); err != nil {
+		t.Fatal(err)
+	}
+	// Its own tests name printer, and this one brings its own.
+	if err := os.RemoveAll(filepath.Join(dir, "tests")); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "lab.yaml")
+	b, err := os.ReadFile(file) //nolint:gosec // G304: the test's own copy
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(strings.Replace(string(b), "printer:", "internet:", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := project.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := headscale.New(headscale.Config{})
+	low, err := e.Lower(p.Tailnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test := func(from, expect string) suite.Test {
+		return suite.Test{Name: from, From: from, To: "internet", Port: 9100, Expect: expect, Source: suite.SourceTests}
+	}
+	planned, err := suite.Build(p, []suite.Test{test("guest", suite.Deny), test("laptop", suite.Allow)}, e.Capabilities(), low)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := officeLab()
+	s.machines[0].Name, s.machines[0].Sandbox.Name, s.open = "internet", "internet", []string{"laptop>internet:9100"}
+	cfg := s.config()
+	cfg.Project = p
+	run := execute(t, cfg, planned...)
+	for _, tr := range run.Tests {
+		if tr.Result != Pass || tr.Pairs[0].Through == nil || tr.Pairs[0].Through.LAN != "office" {
+			t.Errorf("%s: %+v", tr.Name, tr)
+		}
+	}
+	if got := s.sets["internet"]; len(got) != 1 || !slices.Contains(got[0], agent.Listener{Proto: "tcp", Port: 9100}) || !slices.Contains(got[0], agent.Listener{Proto: "tcp", Port: 22}) {
+		t.Errorf("it listens on %+v, want what lab.yaml says", got)
+	}
+}
+
+// What isn't there on UDP isn't lab.yaml's to declare.
+func TestInternetRefused(t *testing.T) {
+	s := exitLab()
+	s.reply = func(string, string, agent.ProbeSpec) *agent.ProbeResult {
+		return &agent.ProbeResult{Outcome: agent.Refused}
+	}
+	if h := onlyPair(t, execute(t, s.config(), out("laptop", suite.Allow, "udp"))).Halves[0]; h.Cause != "target-refused" || strings.Contains(h.Reason, "lab.yaml") {
+		t.Errorf("%+v", h)
 	}
 }
 

@@ -186,5 +186,8 @@ tests named here also run in CI, on every pull request that's ready.
   measured), so a machine's marker would show there without its route.
   [#172](https://github.com/bulkhead-labs/tailsuite/issues/172) has to settle that.
 
-  **Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** it's also asked for
-  `0.0.0.0/0` in its own network map.
+  **Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** for a path to the
+  internet, it's also asked for `0.0.0.0/0` in its own network map. **Still open for a
+  machine on a LAN whose router is an exit node too:** with the exit node on and the LAN's
+  route off, the machine's marker is there, and so is `0.0.0.0/0`. The engine part of #172
+  has to settle that before a lab turns on an exit node that's also a router.

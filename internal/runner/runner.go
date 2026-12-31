@@ -22,7 +22,6 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/agent/control"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
-	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
@@ -595,8 +594,8 @@ func (p *PairResult) notProven(cause, reason string) {
 	}
 }
 
-// declare makes every node's and machine's listeners exactly lab.yaml's, on one
-// session per node that lasts the run, and records each set's generation.
+// declare makes every node's and machine's listeners exactly what declared has for
+// it, on one session per node that lasts the run, and records each set's generation.
 func (r *runner) declare(ctx context.Context) error {
 	for _, name := range slices.Concat(r.names(), slices.Sorted(maps.Keys(r.machines))) {
 		in := r.nodes[name].Sandbox
@@ -623,10 +622,11 @@ func (r *runner) declare(ctx context.Context) error {
 	return nil
 }
 
-// declared are the listeners that lab.yaml has a node's agent open. Its SSH
-// server isn't one: Tailscale's own client runs that.
+// declared are the listeners that lab.yaml has a node's agent open, or for the lab's
+// stand-in for the internet, the ones that the tests ask for. A node's SSH server isn't
+// one: Tailscale's own client runs that.
 func (r *runner) declared(name string) []agent.Listener {
-	if name == model.Internet && r.exits != nil {
+	if r.isStandIn(name) {
 		return append([]agent.Listener{}, r.standIn...)
 	}
 	want := []agent.Listener{}
@@ -846,7 +846,11 @@ func (r *runner) send(ctx context.Context, from, to string, spec agent.ProbeSpec
 				return agent.ProbeResult{}, err
 			}
 			if via = interfaceWith(addrs, m.RouterIP); via == "" {
-				return agent.ProbeResult{}, fmt.Errorf("%s has no interface on %s, the network of %s", from, m.Range, to)
+				network := "the LAN " + m.LAN
+				if r.isStandIn(to) {
+					network = fmt.Sprintf("%s, the network of %s", m.Range, theStandIn)
+				}
+				return agent.ProbeResult{}, fmt.Errorf("%s has no interface on %s", from, network)
 			}
 		}
 	}
@@ -876,6 +880,9 @@ func (r *runner) send(ctx context.Context, from, to string, spec agent.ProbeSpec
 // only if the target holds that address, which its own agent says (0049).
 func (r *runner) saw(ctx context.Context, probe string, res agent.ProbeResult, to string) (saw, reason, cause string) {
 	saw, reason, cause = read(probe, res, to)
+	if cause == "target-refused" && probe == "udp" && r.isStandIn(to) { // lab.yaml has no line for it
+		reason = "port unreachable came back: nothing listened, though this run had " + theStandIn + " open a UDP listener there"
+	}
 	answered := map[string]string{"icmp": "the ping was answered", agent.ProtoSSH: "an SSH server answered"}[probe]
 	if answered == "" || saw != sawReached {
 		return saw, reason, cause

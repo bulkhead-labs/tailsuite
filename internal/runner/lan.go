@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
-	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
@@ -27,11 +26,11 @@ const causeRouteDown = "route-down"
 // answer is from before a router broke.
 func (r *runner) blockOnLAN(ctx context.Context, pp suite.PlannedPair, m engine.LANNode, port int, h *HalfResult) {
 	what := m.Name
-	if m.Name == model.Internet {
+	if r.isStandIn(m.Name) {
 		what = theStandIn
 	}
 	switch {
-	case h.Outcome.NoRoute && m.Name == model.Internet:
+	case h.Outcome.NoRoute && r.isStandIn(m.Name):
 		h.Reason = fmt.Sprintf("no route: %s holds no route through the exit node %s", pp.From, m.Router)
 	case h.Outcome.NoRoute:
 		h.Reason = fmt.Sprintf("no route: %s holds no route to the LAN %s", pp.From, m.LAN)
@@ -62,7 +61,7 @@ func (r *runner) blockOnLAN(ctx context.Context, pp suite.PlannedPair, m engine.
 // exit node: see exitDown.
 func (r *runner) routeDown(ctx context.Context, m engine.LANNode, f engine.Filter, from string) string {
 	to := "its LANs"
-	if m.Name == model.Internet {
+	if r.isStandIn(m.Name) {
 		if why := r.exitDown(ctx, m, f, from); why != "" {
 			return why
 		}
@@ -108,7 +107,7 @@ func (r *runner) controlOnLAN(ctx context.Context, pp suite.PlannedPair, m engin
 	}
 	addrs := map[string]netip.Addr{}
 	for name, n := range r.nodes {
-		if name != m.Router && (m.Name != model.Internet || !r.cfg.Project.Lab.Devices[name].ExitNode) {
+		if name != m.Router && (!r.isStandIn(m.Name) || !r.cfg.Project.Lab.Devices[name].ExitNode) {
 			addrs[name] = n.IPv4
 		}
 	}

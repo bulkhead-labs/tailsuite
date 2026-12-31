@@ -13,7 +13,8 @@ reader also reads the internet, and an exit node's approvers, and 0056's reason 
 in another case; and
 [0066](0066-tofus-list-says-which-routes-are-on.md): how a project says that a device is
 an exit node, and what `autogroup:internet` says of a machine with a public address; and
-[0069](0069-what-proves-a-path-behind-a-router.md): the signs that an exit node is on.
+[0069](0069-what-proves-a-path-behind-a-router.md): the signs that an exit node is on,
+for a path to the internet.
 
 ## Context
 
@@ -148,6 +149,12 @@ blocked probe. The first "no" decides:
 
 - **It takes both signs.** headscale lists `0.0.0.0/0` in an exit node's own map exactly
   while the route is on, and the marker ties the answer to the policy just applied.
+- **Not settled: a machine on a LAN whose router is an exit node too.** Its marker stays in
+  the filter when only the LAN's route is off (0069), and neither sign above says so. The
+  plan is a marker the other way round, from the machine's address to the router. The part
+  of #172 that builds exit nodes on headscale has to prove that one, or refuse such a device.
+- **With no exit node in the project there's no stand-in.** A device or a LAN's host may be
+  called `internet` there, and its paths are proven like any other's.
 - **The control is never an exit node**, on or off, since one can't use another. Only when
   the filter lets no other device in is it this exit node, from its own side
   (`"onLAN": true`), which is weaker.

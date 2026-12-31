@@ -57,7 +57,8 @@ type scripted struct {
 	// says when it's asked.
 	machines []engine.LANNode
 	forwards func(router string) error
-	// A machine called internet is the lab's stand-in, and its router the exit node.
+	// A machine called internet and on no LAN is the lab's stand-in, and its router the
+	// exit node. On a LAN it's a machine like any other.
 	// exitRoute and usesExit, if set, are what the exit node's own network map and a
 	// device's settings say.
 	exitRoute func() error
@@ -111,12 +112,15 @@ func (s *scripted) Teardown(context.Context) error { return nil }
 const scriptedMarker = 41001
 
 func (s *scripted) Machines() []engine.LANNode {
-	return slices.DeleteFunc(slices.Clone(s.machines), func(m engine.LANNode) bool { return m.Name == model.Internet })
+	return slices.DeleteFunc(slices.Clone(s.machines), isScriptedInternet)
 }
 func (s *scripted) Internet() (engine.LANNode, bool) {
-	i, m := s.machine(model.Internet)
-	return m, i >= 0
+	if i := slices.IndexFunc(s.machines, isScriptedInternet); i >= 0 {
+		return s.machines[i], true
+	}
+	return engine.LANNode{}, false
 }
+func isScriptedInternet(m engine.LANNode) bool { return m.Name == model.Internet && m.LAN == "" }
 func (s *scripted) ExitRouteOn(ctx context.Context) error {
 	s.note("exit route")
 	if s.exitRoute == nil {
@@ -518,9 +522,11 @@ func (s *scripted) muteListeners(node string) {
 
 func (s *scripted) config(cells ...suite.Cell) Config {
 	lab := project.Lab{Devices: map[string]project.LabDevice{}}
-	in, _ := s.Internet()
 	for _, n := range s.nodes {
-		lab.Devices[n] = project.LabDevice{SSH: slices.Contains(s.ssh, n), ExitNode: n == in.Router}
+		lab.Devices[n] = project.LabDevice{SSH: slices.Contains(s.ssh, n)}
+	}
+	if in, ok := s.Internet(); ok { // the project has it, also when the lab lacks that node
+		lab.Devices[in.Router] = project.LabDevice{SSH: slices.Contains(s.ssh, in.Router), ExitNode: true}
 	}
 	return Config{Sandbox: s, Lab: s, Engine: "scripted", Version: "scripted 0", Project: &project.Project{Lab: lab},
 		Options: suite.Options{Profile: "default"}, Matrix: &suite.Matrix{Cells: cells}}

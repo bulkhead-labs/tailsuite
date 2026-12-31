@@ -19,6 +19,11 @@ import (
 // theStandIn is what a reason calls it.
 const theStandIn = "the lab's stand-in for the internet"
 
+// isStandIn says whether a name is the lab's stand-in in this run. The name alone
+// doesn't: with no exit node in the project, a device or a machine on a LAN may be
+// called internet, and is like any other.
+func (r *runner) isStandIn(name string) bool { return r.exits != nil && name == model.Internet }
+
 // probesInternet says whether the run will send a probe to the internet for a pair.
 func probesInternet(pt suite.Planned, pp suite.PlannedPair) bool {
 	return pp.Through != nil && pp.Through.Internet && pt.Skipped == "" && pt.Unknown == "" && pt.SSH == "" && pt.Expect != suite.Check &&
@@ -27,11 +32,12 @@ func probesInternet(pt suite.Planned, pp suite.PlannedPair) bool {
 
 // addInternet takes the lab's stand-in into the run, before anything is sent. The
 // runner sends to no other address for the internet, so one that isn't reserved for
-// documentation is an error, and so is a test whose way there isn't the lab's.
+// documentation is an error, and so is a test whose way there isn't the lab's. A
+// project with no exit node has no stand-in, whatever its lab says.
 func (r *runner) addInternet(planned []suite.Planned) error {
 	var in engine.LANNode
 	lab, has := r.cfg.Lab.(engine.InternetLab)
-	if has {
+	if has = has && len(r.cfg.Project.Lab.ExitNodes()) > 0; has {
 		in, has = lab.Internet()
 	}
 	if has {
@@ -123,9 +129,9 @@ func (r *runner) checkInternet(ctx context.Context) error {
 }
 
 // exitDown says what shows that the exit node isn't one now or, unless from is "",
-// that this device doesn't use it, or "". f is the exit node's filter. Its marker
-// alone isn't enough: headscale gives an exit node every rule. Nor is the route,
-// which doesn't say under which policy.
+// that this device doesn't use it, or "". f is the exit node's filter. It takes both
+// signs: the stand-in's marker there ties the answer to this policy, and says less of
+// the route than the exit node's own map does.
 func (r *runner) exitDown(ctx context.Context, in engine.LANNode, f engine.Filter, from string) string {
 	if !r.cfg.Lab.Serves(f, in) {
 		return in.Router + "'s filter doesn't show that it serves the internet in the lab"

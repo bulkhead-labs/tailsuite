@@ -1190,11 +1190,13 @@ until [#249](https://github.com/bulkhead-labs/tailsuite/issues/249)
   which of them a device uses.
 - **`autoApprovers.exitNode` turns nothing on**, and a mistyped approver there is a warning,
   as a route's is.
-- **What proves such a path is settled, and waits for a lab to use it.** The runner sends only
+- **What proves a path to the internet is settled, and waits for a lab to use it.** The runner sends only
   to a stand-in at an address reserved for documentation, and asks about the exit node after
   each blocked probe and at the end of the tests
   ([the questions](decisions/0071-exit-nodes-and-a-stand-in-internet.md#what-proves-a-path-to-the-internet)).
-  An engine that builds one implements `engine.InternetLab`.
+  An engine that builds one implements `engine.InternetLab`. What proves a path to a LAN
+  whose router is an exit node too
+  [isn't settled](decisions/0069-what-proves-a-path-behind-a-router.md#consequences).
 - **The matrix, the headline, the baseline checks, the diff and the page's map don't have
   the internet.** `up`, `test` and `diff` warn of it, and their sentences say "between
   devices", as for a LAN.

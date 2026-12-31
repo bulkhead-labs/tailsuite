@@ -205,7 +205,7 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 | IPv6 subnet routes (**added by 0066**) | refused: the lab's probes are IPv4 | the same |
 | A machine two devices route to (**added by 0066**) | refused: which router carries the traffic can change, and with it whose filter decides | the same |
 | `via` (**amended by 0059:** M4, not M3) | native from M4 (#178) | native from M4 (#178) |
-| Exit nodes, `autogroup:internet` (**amended by 0059**) | native from M3 (#172) | native from M3 (#172), only if a test shows that the exit node reaches nothing but the lab's stand-in internet; otherwise refused |
+| Exit nodes, `autogroup:internet` (**amended by 0059 and 0071**) | native from M3 (#172) | native from M3 (#249), only if a test shows that the exit node reaches nothing but the lab's stand-in internet; otherwise refused |
 | SSH session recording (**amended by 0059**) | refused, not planned | refused, not planned: Tailscale has deprecated it (checked 2026-12-29) |
 | SSH accept and deny (**amended by 0067**) | native since 2026-12-30 (#221), but for the rules 0065 leaves out of the copy | refused until M3 builds it (#222), and so is port 22 of a device with `ssh: true` |
 | SSH logins tied to the source's login (`localpart:*@<domain>`) | refused: headscale 0.29.6 lets these rules in to the source's own devices too, and nobody has shown whether Tailscale does (**0067**) | refused: a tagged device has no login (#21) |

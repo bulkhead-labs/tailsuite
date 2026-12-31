@@ -27,7 +27,7 @@ type Planned struct {
 	// such as a policy test naming no lab device.
 	Unknown string `json:"unknown,omitempty"`
 	// Cause is why a test can't be run, as a code for the page: two-spellings,
-	// incomplete, unresolved, no-port, same-device, own-lan, no-listener,
+	// incomplete, unresolved, no-port, same-device, own-lan, own-exit, no-listener,
 	// no-ssh-server, or unclear-name for a login that can't be told. Identity is a
 	// ResolveError's kind for an unresolved side, named by Side ("from" or "to").
 	Cause    string        `json:"cause,omitempty"`
@@ -43,13 +43,13 @@ type Skip struct {
 }
 
 // PlannedPair is one device pair of a test, or a device and a machine behind
-// another.
+// another, or a device and the internet.
 type PlannedPair struct {
 	Pair
-	// Through is how the path gets to a machine behind a subnet router, or nil
-	// when To is a device.
+	// Through is how the path gets to a machine behind a subnet router, or to the
+	// internet, or nil when To is a device.
 	Through *Through `json:"through,omitempty"`
-	// NoRoute is why nobody could reach that machine, whatever the policy says:
+	// NoRoute is why nobody could get there, whatever the policy says:
 	// the route to it isn't on. The pair is then UNKNOWN on any engine.
 	NoRoute string `json:"-"`
 	// Probe is the protocol to probe with: the test's, or what listens
@@ -100,7 +100,8 @@ func (e *LoadError) Error() string {
 //
 // A LAN changes nothing of a test that isn't about it (0066). A machine that
 // "*" or a range takes in has pairs of its own, and no say in the test's
-// protocol, its labels or whether the suite loads.
+// protocol, its labels or whether the suite loads. Nor does an exit node, or the
+// internet behind it (0071).
 func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engine.Lowering) ([]Planned, error) {
 	r := NewResolver(p.Tailnet)
 	pl := NewPlanner(p.Tailnet, caps, low)
@@ -143,13 +144,17 @@ func Build(p *project.Project, tests []Test, caps engine.Capabilities, low engin
 			fail(fmt.Errorf("its port can't be probed: a test needs one port"))
 		default:
 			machines, ownLAN := r.MachinePairs(from, to)
+			internet, ownExit := r.InternetPairs(from, to)
 			devices := r.Pairs(from, to)
-			pairs := slices.Concat(devices, machines)
-			byItself := r.oneMachine(to)
+			pairs := slices.Concat(devices, machines, internet)
+			byItself := r.oneMachine(to) || to.onlyInternet()
 			switch {
 			case len(pairs) == 0 && ownLAN != "":
 				pt.Cause = CauseOwnLAN
 				fail(errors.New(ownLAN))
+			case len(pairs) == 0 && ownExit != "":
+				pt.Cause = CauseOwnExit
+				fail(errors.New(ownExit))
 			case len(pairs) == 0:
 				pt.Cause = "same-device"
 				fail(errors.New("its source and destination are the same device, whose traffic to itself never meets a filter"))
@@ -235,6 +240,9 @@ const CauseNoSSHServer = "no-ssh-server"
 // NoServerBehind is why there's no login to test on a machine behind a router.
 // No line in lab.yaml can give it one.
 func NoServerBehind(machine string, by Through) string {
+	if by.Internet {
+		return fmt.Sprintf("the internet is behind %s, and no Tailscale SSH server is there to log in to", by.Router)
+	}
 	return fmt.Sprintf("%s is behind %s and runs no Tailscale, so it has no Tailscale SSH server to log in to", machine, by.Router)
 }
 
@@ -299,7 +307,8 @@ func settle(lab project.Lab, port int, pairs []Joined) (string, error) {
 // A login needs the device's SSH server, and never any other listener. Without
 // a login, port 22 of such a device is probed as ssh too: only that server can
 // answer there, and it says who it is before anyone logs in. A machine behind a
-// router, which through is for, has no such server and no probe for a login.
+// router, which through is for, has no such server and no probe for a login, and nor
+// has the internet, where something listens on whatever the tests ask for.
 func probeFor(lab project.Lab, t Test, device string, through *Through) (probe string, noListener []string, err error) {
 	found := listenersOn(lab, device, t.Port)
 	if t.SSH != "" {
@@ -310,6 +319,9 @@ func probeFor(lab project.Lab, t Test, device string, through *Through) (probe s
 			return "ssh", nil, fmt.Errorf("%s runs no Tailscale SSH server in the lab, so nobody can log in there; add `ssh: true` under devices.%s in lab.yaml", device, device)
 		}
 		return "ssh", nil, nil
+	}
+	if through != nil && through.Internet {
+		return internetProbe(t), nil, nil
 	}
 	for _, proto := range t.Protocols {
 		use := ""

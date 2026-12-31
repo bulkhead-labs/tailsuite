@@ -61,8 +61,8 @@ type Matrix struct {
 	// nothing open.
 	Summary *MatrixSummary `json:"summary,omitempty"`
 
-	// lans says the project has paths that aren't in it: see between.
-	lans bool
+	// beyond says the project has paths that aren't in it: see between.
+	beyond bool
 }
 
 // MatrixSummary counts the cells by state.
@@ -110,7 +110,7 @@ func newCell(c suite.Cell) CellResult {
 
 // newMatrix is a planned matrix's result, before anything is probed.
 func newMatrix(planned *suite.Matrix) *Matrix {
-	m := &Matrix{Cells: make([]CellResult, len(planned.Cells)), Skipped: planned.Skipped, SkippedBy: planned.SkippedBy, lans: planned.LANs}
+	m := &Matrix{Cells: make([]CellResult, len(planned.Cells)), Skipped: planned.Skipped, SkippedBy: planned.SkippedBy, beyond: planned.Beyond}
 	for i, c := range planned.Cells {
 		m.Cells[i] = newCell(c)
 	}

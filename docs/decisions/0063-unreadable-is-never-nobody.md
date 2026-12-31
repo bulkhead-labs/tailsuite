@@ -154,6 +154,10 @@ SSH (#59), routes (#171) and exit nodes (#172) each change their own.
 **Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** `autoApprovers.routes` is
 one of the parts now, and who approves a route is one of the readers.
 
+**Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** so are `autoApprovers.exitNode`
+and the rules that name the internet. Until an engine has exit nodes, those are tried
+against its table as if it had, since every path there is REFUSED otherwise.
+
 ## Evidence
 
 - **Tailscale's docs**, checked 2026-12-29: the [policy file][1] page (last

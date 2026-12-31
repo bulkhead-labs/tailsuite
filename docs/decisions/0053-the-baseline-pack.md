@@ -133,6 +133,9 @@ form Tailscale's docs give (cause `form`).
 leads only to machines behind subnet routers, since these checks try devices alone
 (cause `no-device`).
 
+**Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** or to the internet, in a
+project with an exit node.
+
 - **The sentences claim no more than was read.** A rule "has `*` or
   `autogroup:danger-all` as a source"; none is said to be open to every device
   on the file's word, because a posture can narrow it. A clean result adds that

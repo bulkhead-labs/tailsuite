@@ -37,6 +37,19 @@ func lab(f *policy.File, unpinned bool) *project.Project {
 	return &project.Project{Dir: "spellings", Tailnet: tailnet, Lab: l}
 }
 
+// internet is behind db, an exit node that's on.
+const internet = model.Internet
+
+// withExit is the same lab with that exit node.
+func withExit(p *project.Project) *project.Project {
+	p.Tailnet.Devices[0].ExitNode = true
+	p.Tailnet.Devices[0].Routes = model.Routes{Enabled: []netip.Prefix{model.ExitRoute}}
+	db := p.Lab.Devices["db"]
+	db.ExitNode = true
+	p.Lab.Devices["db"] = db
+	return p
+}
+
 // machine is on a LAN, behind db, whose route to it is on.
 const machine = "printer"
 

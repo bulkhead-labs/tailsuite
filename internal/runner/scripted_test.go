@@ -15,6 +15,7 @@ import (
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
@@ -56,6 +57,11 @@ type scripted struct {
 	// says when it's asked.
 	machines []engine.LANNode
 	forwards func(router string) error
+	// A machine called internet is the lab's stand-in, and its router the exit node.
+	// exitRoute and usesExit, if set, are what the exit node's own network map and a
+	// device's settings say.
+	exitRoute func() error
+	usesExit  func(from string) error
 	// hang are paths whose probe never answers.
 	hang []string
 	// unopened are the listeners a node can't open: "db:6379".
@@ -104,7 +110,27 @@ func (s *scripted) Teardown(context.Context) error { return nil }
 // machine it serves.
 const scriptedMarker = 41001
 
-func (s *scripted) Machines() []engine.LANNode { return s.machines }
+func (s *scripted) Machines() []engine.LANNode {
+	return slices.DeleteFunc(slices.Clone(s.machines), func(m engine.LANNode) bool { return m.Name == model.Internet })
+}
+func (s *scripted) Internet() (engine.LANNode, bool) {
+	i, m := s.machine(model.Internet)
+	return m, i >= 0
+}
+func (s *scripted) ExitRouteOn(ctx context.Context) error {
+	s.note("exit route")
+	if s.exitRoute == nil {
+		return ctx.Err()
+	}
+	return s.exitRoute()
+}
+func (s *scripted) UsesExit(ctx context.Context, n engine.Node) error {
+	s.note("uses exit %s", n.Name)
+	if s.usesExit == nil {
+		return ctx.Err()
+	}
+	return s.usesExit(n.Name)
+}
 func (s *scripted) Serves(f engine.Filter, m engine.LANNode) bool {
 	return f.HasMachineMarker(scriptedMarker, m.IPv4)
 }
@@ -492,8 +518,9 @@ func (s *scripted) muteListeners(node string) {
 
 func (s *scripted) config(cells ...suite.Cell) Config {
 	lab := project.Lab{Devices: map[string]project.LabDevice{}}
+	in, _ := s.Internet()
 	for _, n := range s.nodes {
-		lab.Devices[n] = project.LabDevice{SSH: slices.Contains(s.ssh, n)}
+		lab.Devices[n] = project.LabDevice{SSH: slices.Contains(s.ssh, n), ExitNode: n == in.Router}
 	}
 	return Config{Sandbox: s, Lab: s, Engine: "scripted", Version: "scripted 0", Project: &project.Project{Lab: lab},
 		Options: suite.Options{Profile: "default"}, Matrix: &suite.Matrix{Cells: cells}}

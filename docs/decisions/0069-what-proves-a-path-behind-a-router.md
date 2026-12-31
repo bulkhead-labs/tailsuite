@@ -185,3 +185,6 @@ tests named here also run in CI, on every pull request that's ready.
 - **An exit node will need another sign.** headscale gives one every rule (read, not
   measured), so a machine's marker would show there without its route.
   [#172](https://github.com/bulkhead-labs/tailsuite/issues/172) has to settle that.
+
+  **Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** it's also asked for
+  `0.0.0.0/0` in its own network map.

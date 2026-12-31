@@ -108,7 +108,7 @@ this list, and the `pr-ready` skill checks it before review
 | Integration | Every push to a ready PR, and on demand (`workflow_dispatch`) | The lab on headscale/Docker/OpenTofu: every package's tests with `-tags integration`, in six jobs ([0064](decisions/0064-integration-tests-in-six-jobs.md)). Each job runs its packages one at a time, so they don't see each other's Docker labs. 0021's headscale bare-grants test is one of them |
 | **User journey** | When a PR is marked ready, on every push to a ready PR, on demand for any branch (`journey.yml`, no secrets) | Installs the binary **from the GoReleaser snapshot archive**, whose checksums, snapshot version and both embedded node agents are verified, and uses it as a user would, on headscale. The steps, in order, are `RequiredSteps` in [`internal/journey/journey.go`](../internal/journey/journey.go). Steps for what isn't built yet (import, `tofu plan`, deploy, re-import) are `PendingSteps` there: SKIPPED and unproven, and the journey fails if such a command appears before its step is promoted. The same workflow runs the Playwright UI smoke test ([0046](decisions/0046-journey-suite-and-ci-triggers.md)) |
 | GitHub Action | When a PR is marked ready, on every push to a ready PR, on demand for any branch (`journey.yml`, no secrets); on a release, in the `published` job | The steps of `action/action.yml` themselves, on synthetic pull requests with a real merge commit and real labs: one that widens the policy, one whose tests agree with the change, and a hostile one. The snapshot binary stands in for the release it would install, and apart from that its real install step installs v0.1.0. On a release nothing stands in. Its scripts' refusals run with the unit tests ([0052](decisions/0052-the-github-action.md)) |
-| Real Tailscale | Nightly on `main`, and on demand on a branch through `branch-run` with the maintainer's approval each run (`tailscale.yml`) | The same journey on throwaway Tailscale tailnets, which also re-records the sanitized API fixture (compared, never auto-committed), and the checks that [`tailscale.yml`](../.github/workflows/tailscale.yml) names, each even if the one before it failed. A branch run adds the whole `tailscale`-tagged engine suite. What each proved, when and in which run, is in the record that added it ([0043](decisions/0043-tailscale-engine-and-cleanup.md), [0046](decisions/0046-journey-suite-and-ci-triggers.md), [0049](decisions/0049-udp-and-icmp-probes.md), [0055](decisions/0055-port-and-protocol-forms.md), [0067](decisions/0067-ssh-logins.md#on-real-tailscale)) |
+| Real Tailscale | Nightly on `main`, and on demand on a branch through `branch-run`, with [an approval](process.md#approving-a-branch-run) each run (`tailscale.yml`) | The same journey on throwaway Tailscale tailnets, which also re-records the sanitized API fixture (compared, never auto-committed), and the checks that [`tailscale.yml`](../.github/workflows/tailscale.yml) names, each even if the one before it failed. A branch run adds the whole `tailscale`-tagged engine suite. What each proved, when and in which run, is in the record that added it ([0043](decisions/0043-tailscale-engine-and-cleanup.md), [0046](decisions/0046-journey-suite-and-ci-triggers.md), [0049](decisions/0049-udp-and-icmp-probes.md), [0055](decisions/0055-port-and-protocol-forms.md), [0067](decisions/0067-ssh-logins.md#on-real-tailscale)) |
 | Cleanup | Nightly on `main`, and by hand | Deletes leaked `tailsuite-<runID>` tailnets older than 6 h by default (`TS_CLEANUP_MIN_AGE` can raise it), never the explicitly protected original tailnet (`TS_CLEANUP_PROTECTED_TAILNET_ID/NAME` required), with the nightly-only all-scope OAuth client (0043). Then proves real cleanup deletion with `TestCleanupDeletesCreatedTailnet` (passed 2026-12-25 in run 51834479298, #110 closed); a credential guard fails the job if any OAuth variable is missing. Age isn't a lab-lifetime bound: `up` can run longer; protect long-lived labs or raise the age. |
 | Upstream canary | Nightly | Latest headscale and Tailscale client images |
 | Release | On a tag | `release.yml` in the approved `release` environment builds, signs and publishes the release artifacts (binaries, install script, container image, SBOMs, provenance) and pushes the Homebrew formula; its secret-free `verify` job checks the published artifacts, container digest and image, install script and formula; its secret-free `published` matrix job installs from `install.sh` on Linux and macOS, runs `init` and `export tofu`, runs the headscale journey, the GitHub Action (from v0.2.1 on) and the container digest on Linux, and checks the Homebrew install on macOS when Homebrew is present. Exercised on **v0.1.0** (2026-12-26) and **v0.2.1** (2026-12-29, run 52551391099): release, verify and published (Linux + macOS) all passed (0045, 0046) |
@@ -141,7 +141,7 @@ organization's `TAILSCALE_OAUTH_CLIENT_ID/SECRET` in `branch-run` and
 `nightly` (the `nightly` copy was set by the maintainer 2026-12-25; the
 nightly Tailscale workflows passed on 2026-12-26 and 2026-12-27, runs
 51939874627 and 52101504914; each job now fails before running
-if either credential is missing, #126); it needs a maintainer's
+if either credential is missing, #126); it needs a
 `branch-run` approval for a recording diff (a nightly journey fails and
 uploads a sanitized candidate for a PR) and for the
 `TestBareGrantsCompiledFilter` proof; the first sanitized fixture is now
@@ -174,8 +174,8 @@ only. Marking a PR ready starts the heavy tiers; a draft needs them early
 by dispatching `journey.yml` on the branch. Any branch can run the PR
 tiers by hand (`workflow_dispatch`, no inputs) before it's ready
 ([0008](decisions/0008-tests-and-pr-flow.md)); real Tailscale on a branch
-goes through `tailscale.yml`'s `branch-run` environment, approved each
-run by the maintainer.
+goes through `tailscale.yml`'s `branch-run` environment, with
+[an approval](process.md#approving-a-branch-run) each run.
 
 **Stability rules:**
 
@@ -300,7 +300,7 @@ run by the maintainer.
    tier ([0046](decisions/0046-journey-suite-and-ci-triggers.md)). The
    full engine integration suite passed in branch-run 51834494559 and real
    cleanup deletion in cleanup run 51834479298 (2026-12-25), completing
-   #110; manual `branch-run` runs still need the maintainer's approval.
+   #110; manual `branch-run` runs still need an approval.
 5. **#2, release pipeline:** merged in #115 (GoReleaser snapshot and
    release build, release helper, install script, Homebrew formula,
    container image, keyless signatures/attestations and the verify job;

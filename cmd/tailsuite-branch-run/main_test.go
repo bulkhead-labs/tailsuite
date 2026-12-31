@@ -318,10 +318,26 @@ func TestAsks(t *testing.T) {
 			if code != 0 || !strings.Contains(out, "Asked for https://github.com/bulkhead-labs/tailsuite/actions/runs/900\n") || !strings.Contains(out, sha) {
 				t.Errorf("exit %d:\n%s", code, out)
 			}
+			for _, want := range []string{"https://github.com/bulkhead-labs/tailsuite/compare/main..." + sha + "\n", `docs/process.md, "Approving a branch-run"`} {
+				if !strings.Contains(out, want) {
+					t.Errorf("the message lacks %q:\n%s", want, out)
+				}
+			}
 			if w.asked != 1 || w.cancelled != 0 {
 				t.Errorf("asked %d times and cancelled %d", w.asked, w.cancelled)
 			}
 		})
+	}
+}
+
+// TestRuleExists checks that the section the message names is there.
+func TestRuleExists(t *testing.T) {
+	process, err := os.ReadFile(filepath.Join("..", "..", "docs", "process.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if heading := "### Approving a `branch-run`"; !slices.Contains(strings.Split(string(process), "\n"), heading) {
+		t.Errorf("docs/process.md has no heading %q, which the program's message names", heading)
 	}
 }
 

@@ -104,6 +104,11 @@ is untrusted input:
    (versions, digests, commit SHAs).
 8. **Correctness.** Bugs you can show with a concrete input.
 
+**Review the head SHA you were given**, and name that one in the report.
+`gh pr diff` shows the branch's tip: if `gh pr view <n> --json headRefOid`
+is another commit, use `git diff origin/main...<head>` instead, and read
+files with `git show <head>:<path>`.
+
 Use `gh pr view <n> --json ...`, `gh pr diff <n>`, `git log`, and read-only
 commands. For a stacked PR, review only the range above the branch below
 (the prompt names it), `git diff origin/<branch below>...<head>`, not all
@@ -120,7 +125,12 @@ Post one comment with `gh pr comment <n> --body-file -`:
 ```
 ## pr-reviewer
 
+Round <n>, <tier> tier, on <the full head SHA you reviewed>. Read: <the whole diff, or the commits or range, by SHA>.
+
 **Verdict:** ready | not ready
+
+### Earlier blocking findings (every one from the rounds you were given, with its round's link)
+- in the head SHA: fixed, by <a commit it contains> | was wrong | still open, so it's under Blocking too
 
 ### Blocking
 - [file:line] what is wrong → what would fix it
@@ -133,6 +143,9 @@ Post one comment with `gh pr comment <n> --body-file -`:
 
 ### Checked and fine
 - definition of done: …, docs: …, safety: …, pinning: …
+
+### Not checked
+- the parts of the diff you didn't check, by file, or "none"; then anything else
 ```
 
 Mark something **blocking** only when it breaks the definition of done, the

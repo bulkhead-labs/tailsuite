@@ -358,9 +358,9 @@ The tiers are in [the plan](docs/plan.md#test-and-release-tiers) and
   (`scripts/journey.sh --engine tailscale --record-fixtures`), and tests of the
   engine. They need the test organization's
   `TAILSCALE_OAUTH_CLIENT_ID/SECRET`. On a branch they run in `branch-run`, with
-  the maintainer's approval each run, which adds the full `tailscale`-tagged
-  engine suite (`go test -count=1 -tags tailscale ./internal/engine/tailscale -v
-  -timeout 20m`, #110). Each job fails before
+  [an approval](docs/process.md#approving-a-branch-run) each run, which adds the
+  full `tailscale`-tagged engine suite (`go test -count=1 -tags tailscale
+  ./internal/engine/tailscale -v -timeout 20m`, #110). Each job fails before
   running if either credential is missing, rather than letting the test skip
   green (#126). `cleanup.yml` runs nightly on `main` and also runs
   `TestCleanupDeletesCreatedTailnet` to prove real cleanup deletion (#110).

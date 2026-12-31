@@ -26,8 +26,8 @@ import (
 
 // SSH logins under the Tailscale engine's own copy of a policy, with its own
 // markers. The same steps run twice: on headscale, on every pull request
-// (TestTailscaleCopyOnHeadscale), and on a real tailnet, in a run that the
-// maintainer approves (TestSSHLogins). So a mistake in the steps, or in what the
+// (TestTailscaleCopyOnHeadscale), and on a real tailnet, in a run that takes
+// an approval (TestSSHLogins). So a mistake in the steps, or in what the
 // copy means once users are tags, shows without credentials.
 
 // sshLab is a running lab that takes a policy as it's given.

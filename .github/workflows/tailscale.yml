@@ -1,7 +1,7 @@
 # Real Tailscale tiers (issue #13, decision 0046): nightly on main in the
-# `nightly` environment, and on-demand branch runs in `branch-run`, which
-# the maintainer approves each time after reading the run's headSha diff
-# (0013). No workflow_dispatch inputs, no event text in run:, no vars.
+# `nightly` environment, and on-demand branch runs in `branch-run`, where
+# each run needs an approval (0073; docs/process.md, "Approving a
+# branch-run"). No workflow_dispatch inputs, no event text in run:, no vars.
 # Only the test organization's OAuth client secrets are passed, to the
 # steps that need them; cleanup secrets stay in cleanup.yml. Each job's
 # first step fails if either credential is missing, so the journey,

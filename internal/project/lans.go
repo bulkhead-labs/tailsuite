@@ -132,7 +132,7 @@ func checkRoutes(bad func(string, ...any), device string, routes []string) {
 		p, problem := readRange(r)
 		switch {
 		case p.IsValid() && p.Bits() == 0:
-			bad("device %s: route %s makes it an exit node, which the lab doesn't build yet (#172); leave it out of lab.yaml", device, p)
+			bad("device %s: route %s makes it an exit node; write `exit_node: true` in its place", device, p)
 		case noRouteThere(p) != "":
 			bad("device %s: route %s. The lab can't build a route there; leave it out of lab.yaml", device, noRouteThere(p))
 		case problem != "":
@@ -142,6 +142,25 @@ func checkRoutes(bad func(string, ...any), device string, routes []string) {
 			bad("device %s: route %s twice; keep one", device, p)
 		}
 		seen[p] = true
+	}
+}
+
+// checkExitNodes keeps the name that a test gives the internet for the internet,
+// in a project where something leads there (0071).
+func (lab Lab) checkExitNodes(bad func(string, ...any)) {
+	for _, name := range sortedKeys(lab.Devices) {
+		if !lab.Devices[name].ExitNode {
+			continue
+		}
+		what := "a device"
+		lan, _, isHost := lab.host(model.Internet)
+		if isHost {
+			what = "a host on the LAN " + lan
+		}
+		if _, isDevice := lab.Devices[model.Internet]; isDevice || isHost {
+			bad("%s is %s, and with the exit node %s it's what a test calls the internet; rename it", model.Internet, what, name)
+		}
+		return // once, whatever the number of exit nodes
 	}
 }
 
@@ -293,8 +312,11 @@ func onlyEnabled(devices []model.Device) []string {
 		for _, p := range d.Routes.Enabled {
 			switch {
 			case slices.Contains(d.Routes.Advertised, p):
+			case p.Bits() == 0 && !d.ExitNode:
+				out = append(out, fmt.Sprintf("%s turns on %s for %s, which makes it an exit node, and lab.yaml doesn't say that it is one: if %s does advertise it, write `exit_node: true` under devices.%s", TFVarsFile, p, d.Name, d.Name, d.Name))
+			case p.Bits() == 0 && !d.ExitNodeOn():
+				out = append(out, fmt.Sprintf("%s turns on %s for %s and not %s, so in the lab it isn't an exit node: list both", TFVarsFile, p, d.Name, model.ExitRoute))
 			case p.Bits() == 0:
-				out = append(out, fmt.Sprintf("%s turns on %s for %s, which makes it an exit node: the lab doesn't build those yet (#172)", TFVarsFile, p, d.Name))
 			case noRouteThere(p) != "":
 				out = append(out, fmt.Sprintf("%s turns on %s for %s, and the lab can't build a route there, so nothing here tests it: %s", TFVarsFile, p, d.Name, noRouteThere(p)))
 			default:

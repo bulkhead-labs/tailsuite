@@ -140,6 +140,7 @@ Plain data ([0014](decisions/0014-tailnet-model-and-project-layout.md),
 
 - A device has the routes it advertises and the ones that are enabled. A LAN has
   its range, its router, and its machines with their addresses ([0066](decisions/0066-tofus-list-says-which-routes-are-on.md)).
+  Being an exit node is a fact of its own, and not a route ([0071](decisions/0071-exit-nodes-and-a-stand-in-internet.md)).
 
 - Each record says whether it was observed, declared or inferred.
 
@@ -889,8 +890,8 @@ Couldn't be compared (never counted as unchanged):
   `summary`.
 - **`warnings`** also go to stderr, once each: the base has commits this branch lacks,
   its `tailnet.auto.tfvars` isn't committed, a lab wasn't fully removed, or either
-  version has a LAN, whose machines aren't compared, or an SSH server, whose logins
-  aren't.
+  version has a LAN, whose machines aren't compared, an exit node, whose paths to the
+  internet aren't, or an SSH server, whose logins aren't.
 
 ### The GitHub Action
 
@@ -1172,7 +1173,26 @@ route to.
 
 ### Exit nodes
 
-Not built yet ([#172](https://github.com/bulkhead-labs/tailsuite/issues/172), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
+No lab builds one yet, so **every path to the internet is REFUSED**: on headscale until
+[#172](https://github.com/bulkhead-labs/tailsuite/issues/172), and on the Tailscale engine
+until [#249](https://github.com/bulkhead-labs/tailsuite/issues/249)
+([M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)). A project can describe one
+([0071](decisions/0071-exit-nodes-and-a-stand-in-internet.md)):
+
+- **`exit_node: true`** on a device in `lab.yaml` says that it's one, and it's on when
+  `tofu/` lists `0.0.0.0/0` for it. The lab has that device as an ordinary one, and `up`
+  and `test` warn of it.
+- **A test says `to: internet`**, or `autogroup:internet`. `*` takes it in too. It's only
+  ever a destination, and an exit node is never a source for it (`own-exit`).
+- **`autogroup:internet` and `*` in a rule name it.** A rule for only some public addresses,
+  or for `0.0.0.0/0`, can't be told, and refuses the path on any engine.
+- **Two exit nodes that are on** are REFUSED (`overlapping-routes`), since nothing says
+  which of them a device uses.
+- **`autoApprovers.exitNode` turns nothing on**, and a mistyped approver there is a warning,
+  as a route's is.
+- **The matrix, the headline, the baseline checks, the diff and the page's map don't have
+  the internet.** `up`, `test` and `diff` warn of it, and their sentences say "between
+  devices", as for a LAN.
 
 ### The filter comparison
 

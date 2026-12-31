@@ -38,6 +38,8 @@ func TestLANsOnThePage(t *testing.T) {
 			Pairs: []suite.PlannedPair{{Pair: suite.Pair{From: "laptop", To: "scale"}, Through: &suite.Through{Router: "depot-router", LAN: "depot"}, Probe: "udp"}}},
 		suite.Planned{Test: suite.Test{Name: "the router prints", From: "office-router", To: "printer", Port: 9100, Expect: suite.Deny, Protocols: []string{"tcp"}},
 			Cause: suite.CauseOwnLAN, Unknown: "office-router is the router of the LAN office, so what it sends to printer never goes through the tailnet"},
+		suite.Planned{Test: suite.Test{Name: "the router gets out", From: "office-router", To: "autogroup:internet", Port: 443, Expect: suite.Deny, Protocols: []string{"tcp"}},
+			Cause: suite.CauseOwnExit, Unknown: "office-router is an exit node, so what it sends to the internet never goes through the tailnet"},
 		suite.Planned{Test: suite.Test{Name: "the printer calls home", From: "printer", To: "server", Port: 443, Expect: suite.Deny, Protocols: []string{"tcp"}},
 			Cause: "unresolved", Identity: suite.ResolveLANSource, Side: "from", Unknown: "from printer: is behind office-router, and the lab sends nothing from there"},
 		suite.Planned{Test: suite.Test{Name: "the shared drive", From: "laptop", To: "nas", Port: 445, Expect: suite.Allow, Protocols: []string{"tcp"}},

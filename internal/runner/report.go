@@ -135,7 +135,7 @@ func writeMatrix(b *strings.Builder, m *Matrix) {
 		return
 	}
 	what := "What reaches what"
-	if m.lans {
+	if m.beyond {
 		what = "Which device reaches which"
 	}
 	fmt.Fprintf(b, "\n"+what+": %d open, %d closed, %d unknown, %d refused\n", m.Summary.Open, m.Summary.Closed, m.Summary.Unknown, m.Summary.Refused)

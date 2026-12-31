@@ -702,7 +702,7 @@ var misplacedNames = map[string]map[string]string{
 	},
 	"dst": {
 		"autogroup:danger-all": "only as a source", "autogroup:members": "Write autogroup:member", "autogroup:nonroot": "Check its spelling",
-		"autogroup:Self": "Check its spelling", " autogroup:admin": "Take out the spaces",
+		"autogroup:Self": "Check its spelling", "autogroup:Internet": "Check its spelling", " autogroup:admin": "Take out the spaces",
 	},
 	"via": {"autogroup:tagged": "only tags", "autogroup:member": "only tags", "autogroup:admin": "only tags"},
 }

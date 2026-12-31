@@ -63,6 +63,9 @@ type LabDevice struct {
 	SSH bool `yaml:"ssh"`
 	// Routes are the address ranges it advertises, as a subnet router.
 	Routes []string `yaml:"routes"`
+	// ExitNode says it offers the other devices a way to the internet, as
+	// `tailscale up --advertise-exit-node` has it do (0071).
+	ExitNode bool `yaml:"exit_node"`
 }
 
 // sshServer is the listener that Tailscale's SSH server is.
@@ -193,6 +196,7 @@ func (lab Lab) check() error {
 		checkRoutes(bad, name, d.Routes)
 	}
 	lab.checkLANs(bad)
+	lab.checkExitNodes(bad)
 	for _, name := range sortedKeys(lab.Users) {
 		if !policy.LoginShaped(name) {
 			bad("user %q isn't a login, such as alice@example.com", name)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"net/netip"
@@ -208,6 +209,54 @@ func TestCommandsWarnOfApprovers(t *testing.T) {
 				t.Errorf("%s hasn't %q once:\n%s", what, w, said)
 			}
 		}
+	}
+}
+
+// A lab has an exit node as an ordinary device, and only the warnings say so: no
+// test of this project names the internet. So test, up and diff each say it, and on
+// both engines with the issue that builds it there.
+func TestCommandsWarnOfExitNodes(t *testing.T) {
+	const (
+		asOrdinary = "This engine's lab has office-router as an ordinary device, and not as an exit node. Every path to the internet is REFUSED until the engine can build one (%s). The internet, behind an exit node, isn't in the matrix or the baseline yet (#173)."
+		unseen     = "Paths to the internet, behind an exit node, aren't compared yet (#173), so a change that opens or closes one isn't seen here."
+	)
+	withExit := func(dir string) {
+		rewrite(t, filepath.Join(dir, project.LabFile), "routes: [10.20.0.0/24]", "exit_node: true, routes: [10.20.0.0/24]")
+		rewrite(t, filepath.Join(dir, "tofu", tofu.ValuesFile), `routes = ["10.20.0.0/24"]`, `routes = ["10.20.0.0/24", "0.0.0.0/0", "::/0"]`)
+	}
+	plain, dir := officeProject(t, nil), officeProject(t, nil)
+	withExit(dir)
+	for name, issue := range map[string]string{headscale.Name: "#172", tailscale.Name: "#249"} {
+		for at, want := range map[string]int{plain: 0, dir: 1} {
+			sr, err := runSuite(t.Context(), at, suite.Options{Engine: name}, func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned, *suite.Baseline) (*runner.Run, error) {
+				return &runner.Run{}, nil
+			})
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			said := strings.Join(sr.Run.Warnings, "\n")
+			if strings.Count(said, fmt.Sprintf(asOrdinary, issue)) != want || strings.Count(said, "exit node") != 2*want {
+				t.Errorf("%s: test warns, want it %d times:\n%s", name, want, said)
+			}
+		}
+	}
+
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
+	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
+	if _, _, errOut := runCmd(t, "up", "--dir", dir, "--engine", tailscale.Name); strings.Count(errOut, "tailsuite: warning: "+fmt.Sprintf(asOrdinary, "#249")+"\n") != 1 {
+		t.Errorf("up says:\n%s", errOut)
+	}
+	base := committedIn(t, func(dir string) {
+		if err := os.CopyFS(dir, os.DirFS(plain)); err != nil {
+			t.Fatal(err)
+		}
+	}, nil)
+	withExit(base)
+	f := &fakeLabs{t: t}
+	code, out, errOut := f.diff(t.Context(), base, "--base", "HEAD", "--json")
+	var d runner.Diff
+	if err := json.Unmarshal([]byte(out), &d); err != nil || code != 0 || !slices.Contains(d.Warnings, unseen) || strings.Count(errOut, "tailsuite: warning: "+unseen+"\n") != 1 {
+		t.Errorf("diff: exit %d, %v, warns %q\n%s", code, err, d.Warnings, errOut)
 	}
 }
 

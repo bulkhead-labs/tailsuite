@@ -16,7 +16,7 @@ var capabilities = engine.Capabilities{
 	{Capability: engine.Posture, Support: engine.Refused, Target: engine.Native, Milestone: "M4", Note: "native; #57 checks attrConfig in API-only tailnets (research 0006)"},
 	{Capability: engine.IPSets, Support: engine.Refused, Target: engine.Native, Milestone: "M4", Note: "#144"},
 	{Capability: engine.SubnetRoutes, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "#234"},
-	{Capability: engine.ExitNodes, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "#172, if a test shows that they reach only the lab's stand-in internet (decision 0059)"},
+	{Capability: engine.ExitNodes, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "#249, if a test shows that they reach only the lab's stand-in internet (decision 0059)"},
 	{Capability: engine.Via, Support: engine.Refused, Target: engine.Native, Milestone: "M4", Note: "#178"},
 	{Capability: engine.IPv6Routes, Support: engine.Refused, Note: "the lab's probes are IPv4"},
 	{Capability: engine.OverlappingRoutes, Support: engine.Refused, Note: "which router carries the traffic can change, and with it whose filter decides (decision 0066)"},

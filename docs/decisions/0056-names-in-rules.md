@@ -99,7 +99,8 @@ its capability.
 | A group or host whose name has a space or another odd character in it | headscale trims a name's spaces, and says Tailscale does |
 | A group or host beside another that differs only in case or in the spaces around it | The docs don't say whether they're two |
 | Another login that isn't written in full, such as `alice@` or `localpart:*@example.com` | The docs give it no meaning in a rule. `localpart:` is "only valid as an SSH source" ([selectors][2]) |
-| A login or tag that differs from the device's only in case | The docs don't say whether Tailscale tells them apart |
+| A login that differs from the device's only in case | The docs don't say whether Tailscale tells them apart |
+| A tag that differs from the device's only in case (**amended by 0071**) | Tailscale "ignores tag name case" ([tags][4], read 2026-12-31). No lab has shown that headscale does |
 | A group that isn't defined, or with a member that can't be told | |
 | A group synced from an identity provider, `group:eng@example.com`, or another tailnet's, `group://partner/eng` | The docs give both forms, and nothing in the project says who is in them ([0063](0063-unreadable-is-never-nobody.md)) |
 | `autogroup:admin`, for an owner who isn't also listed as admin | The docs say "with the Admin role", and nothing about the owner |
@@ -114,6 +115,7 @@ its capability.
 
 [1]: https://tailscale.com/docs/reference/syntax/policy-file
 [2]: https://tailscale.com/docs/reference/targets-and-selectors
+[4]: https://tailscale.com/docs/features/tags
 
 ### Where it applies
 
@@ -145,6 +147,9 @@ its capability.
   since [0069](0069-what-proves-a-path-behind-a-router.md) headscale's copy has none. So are
   machines behind subnet routers, by a closed list of their own, since they have
   no tags and no user.
+
+  **Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** the internet is read by
+  that list too, and an exit node's approvers as a route's are.
 
 ## Evidence
 

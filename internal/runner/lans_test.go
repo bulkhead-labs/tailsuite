@@ -88,7 +88,7 @@ func TestSentencesWithALAN(t *testing.T) {
 	}
 	open, closed, unknown := CellOpen, CellClosed, CellUnknown
 	say := func(lans bool, cells ...CellResult) string {
-		h := NewHeadline(&Matrix{Cells: cells, lans: lans}, policy.AllowAll{State: policy.AllowAllNotFound}, false)
+		h := NewHeadline(&Matrix{Cells: cells, beyond: lans}, policy.AllowAll{State: policy.AllowAllNotFound}, false)
 		return h.Title + " " + h.Detail
 	}
 	for _, c := range []struct {
@@ -122,7 +122,7 @@ func TestSentencesWithALAN(t *testing.T) {
 	}
 	// And of the tables under it, in the terminal and on a CI job's page.
 	for lans, want := range map[bool][2]string{true: {"Which device reaches which: 1 open", "Paths between devices: 1 open"}, false: {"What reaches what: 1 open", "Paths: 1 open"}} {
-		m := &Matrix{Cells: []CellResult{cell("server", 443, open)}, lans: lans}
+		m := &Matrix{Cells: []CellResult{cell("server", 443, open)}, beyond: lans}
 		m.count()
 		var page bytes.Buffer
 		if err := WriteMarkdown(&page, &Run{Matrix: m}); err != nil || !strings.Contains(page.String(), "\n"+want[0]) || !strings.Contains(page.String(), "\n"+want[1]) {
@@ -138,6 +138,38 @@ func TestSentencesWithALAN(t *testing.T) {
 			t.Errorf("with a LAN: %q, want %q", w, says)
 		}
 	}
+}
+
+// The same of an exit node, which the lab has as an ordinary device until the
+// engine can build one: nothing else says so before a test names the internet.
+func TestWarnsOfWhatExitNodesLeaveOut(t *testing.T) {
+	refuses := func(note string) engine.Capabilities {
+		return engine.Capabilities{{Capability: engine.ExitNodes, Support: engine.Refused, Note: note}}
+	}
+	const left = "The internet, behind an exit node, isn't in the matrix or the baseline yet (#173)."
+	for _, c := range []struct {
+		exits []string
+		caps  engine.Capabilities
+		want  string
+	}{
+		{nil, refuses("#172"), ""},
+		{[]string{"exit-1"}, refuses("#172"), "This engine's lab has exit-1 as an ordinary device, and not as an exit node. Every path to the internet is REFUSED until the engine can build one (#172). " + left},
+		{[]string{"exit-1", "exit-2"}, refuses("#249, if a test shows it"), "This engine's lab has exit-1 and exit-2 as ordinary devices, and not as exit nodes. Every path to the internet is REFUSED until the engine can build one (#249). " + left},
+		{[]string{"exit-1"}, nil, "This engine's lab has exit-1 as an ordinary device, and not as an exit node. Every path to the internet is REFUSED until the engine can build one. " + left},
+		{[]string{"exit-1"}, engine.Capabilities{{Capability: engine.ExitNodes, Support: engine.Native}}, left + " Only your tests check the paths to it."},
+	} {
+		if got := strings.Join(ExitNodeWarnings(withExits(project.Lab{}, c.exits...), c.caps), "\n"); got != c.want {
+			t.Errorf("%q: %q, want %q", c.exits, got, c.want)
+		}
+	}
+}
+
+func withExits(lab project.Lab, names ...string) project.Lab {
+	lab.Devices = map[string]project.LabDevice{"laptop": {}}
+	for _, name := range names {
+		lab.Devices[name] = project.LabDevice{ExitNode: true}
+	}
+	return lab
 }
 
 func withLAN(lab project.Lab) project.Lab {
@@ -182,6 +214,22 @@ func TestDiffSaysLANsArentCompared(t *testing.T) {
 		}
 		if got := strings.HasPrefix(text.String(), "The only path checked between devices is unchanged"); got != c.warns {
 			t.Errorf("%s: %s", name, text.String())
+		}
+	}
+	// The same of the internet behind an exit node, in either version or both.
+	exit, plain := withExits(none, "exit-1"), withExits(none)
+	for name, c := range map[string][2]project.Lab{"in both": {exit, exit}, "a new one": {plain, exit}, "one that's gone": {exit, plain}} {
+		d, err := NewDiff(DiffSide{Lab: c[0], Run: run()}, DiffSide{Lab: c[1], Run: run()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var page bytes.Buffer
+		if err := WriteDiffMarkdown(&page, d); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(d.Warnings, []string{exitsNotCompared}) || !strings.HasPrefix(d.Title, "The only path checked between devices is unchanged") ||
+			strings.Count(page.String(), exitsNotCompared) != 1 || !strings.Contains(page.String(), "and the `listen:` ports on them, are checked") {
+			t.Errorf("an exit node, %s: %q, warns %q\n%s", name, d.Title, d.Warnings, page.String())
 		}
 	}
 	// With an SSH server too, it says both, and the page names what is checked.

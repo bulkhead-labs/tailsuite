@@ -12,18 +12,20 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 )
 
-// ApproverWarnings says which route approvers the policy leaves open, and which of
-// their ranges aren't ranges, each with its place in the file and the fix.
-// Tailscale may reject the policy for one, and no lab shows that: headscale's copy
-// has none of them (0069). A form that Tailscale's docs give is never warned of,
-// even where lab.yaml doesn't say whom it names.
+// ApproverWarnings says which approvers of routes and exit nodes the policy leaves
+// open, and which of the routes aren't ranges, each with its place in the file and
+// the fix. Tailscale may reject the policy for one, and no test shows that: only
+// tofu/ turns on a route (0069) or an exit node (0071) in the lab. A form that
+// Tailscale's docs give is never warned of, even where lab.yaml doesn't say whom it
+// names.
 func (r *Resolver) ApproverWarnings() []string {
 	if r.t.Policy == nil {
 		return nil
 	}
 	var out []string
 	warn := func(at, format string, args ...any) {
-		out = append(out, inPolicy(r.t.Policy, at)+": autoApprovers.routes has "+fmt.Sprintf(format, args...))
+		section := strings.Split(at, "/")[2]
+		out = append(out, inPolicy(r.t.Policy, at)+": autoApprovers."+section+" has "+fmt.Sprintf(format, args...))
 	}
 	routes := r.t.Policy.Policy.AutoApprovers.Routes
 	for _, route := range slices.Sorted(maps.Keys(routes)) {
@@ -38,6 +40,11 @@ func (r *Resolver) ApproverWarnings() []string {
 			if why := r.unsettled(id); why != "" {
 				warn(fmt.Sprintf("%s/%d", at, i), "%s for %s, and %s", quoteOdd(id), quoteOdd(route), why)
 			}
+		}
+	}
+	for i, id := range r.t.Policy.Policy.AutoApprovers.ExitNode {
+		if why := r.unsettled(id); why != "" {
+			warn(fmt.Sprintf("/autoApprovers/exitNode/%d", i), "%s, and %s", quoteOdd(id), why)
 		}
 	}
 	return out

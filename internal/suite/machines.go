@@ -32,12 +32,16 @@ const (
 	ResolveLANConflict = "lan-conflict"
 )
 
-// Through is how a path gets to a machine behind a subnet router.
+// Through is how a path gets to a machine behind a subnet router, or to the
+// internet.
 type Through struct {
+	// Router is the subnet router, or the exit node when Internet is set.
 	Router string `json:"router"`
-	LAN    string `json:"lan"`
+	LAN    string `json:"lan,omitempty"`
+	// Internet says that the path leads to the internet, by an exit node (0071).
+	Internet bool `json:"internet,omitempty"`
 	// Route is the router's narrowest route that's on and holds the machine's
-	// address, or "" when none is.
+	// address, or "" when none is. An exit node's is 0.0.0.0/0.
 	Route string `json:"route,omitempty"`
 }
 
@@ -48,6 +52,17 @@ var notAPerson = model.Device{Tags: []string{"tag:"}}
 // list. A machine can't be read as a device: it has no tags and no user, so
 // autogroup:member would seem to name it.
 func (r *Resolver) namesMachine(id string, side Side, m model.Machine) reading {
+	internet := surely(false)
+	if !m.IP.IsPrivate() {
+		internet = cantTell("its address is a public one, and Tailscale's docs don't say whether autogroup:internet has the public addresses that a subnet route leads to. Name the LAN's range")
+	}
+	return r.namesBehind(id, side, internet, func(a string) reading { return addressHolds(a, m.IP) })
+}
+
+// namesBehind reads a name against what's behind a device: a machine, or the
+// internet. internet is what autogroup:internet says of it, and address reads an
+// address, a prefix or a range.
+func (r *Resolver) namesBehind(id string, side Side, internet reading, address func(string) reading) reading {
 	var pol policy.Policy
 	if r.t.Policy != nil {
 		pol = r.t.Policy.Policy
@@ -59,9 +74,9 @@ func (r *Resolver) namesMachine(id string, side Side, m model.Machine) reading {
 	case policy.Wildcard:
 		return surely(true) // on both engines, any destination at all
 	case policy.Host:
-		return r.namesHost(id, func(a string) reading { return addressHolds(a, m.IP) })
+		return r.namesHost(id, address)
 	case policy.Address:
-		return addressHolds(id, m.IP)
+		return address(id)
 	case policy.Tag:
 		if policy.PlainTag(id) {
 			return surely(false) // a router's tag covers its own addresses alone
@@ -80,11 +95,8 @@ func (r *Resolver) namesMachine(id string, side Side, m model.Machine) reading {
 		switch {
 		case id == "autogroup:member", id == "autogroup:tagged", roleOf[id] != "", id == "autogroup:self" && side == AsDestination:
 			return surely(false)
-		case id == "autogroup:internet" && side == AsDestination:
-			if m.IP.IsPrivate() {
-				return surely(false)
-			}
-			return cantTell("its address is a public one, and Tailscale's docs don't say whether autogroup:internet has the public addresses that a subnet route leads to. Name the LAN's range")
+		case id == autogroupInternet && side == AsDestination:
+			return internet
 		}
 	}
 	if id == "" {
@@ -197,8 +209,15 @@ func (r *Resolver) resolveFor(t Test, id string, side Side) (Match, error) {
 // resolveAsWritten is Resolve for a name the policy file has, in a rule or in a
 // test of its own. There a host is the policy's host, whatever a LAN calls its
 // machines, so describing a LAN never takes a device out of a rule or a test. A
-// host that's nothing in the lab is still said to share a machine's name.
+// host that's nothing in the lab is still said to share a machine's name. And
+// "internet" is whatever the policy makes of it: only a suite's test calls the
+// internet that.
 func (r *Resolver) resolveAsWritten(id string, side Side) (Match, error) {
+	if _, isDevice := r.t.Device(id); id == model.Internet && !isDevice {
+		if _, _, isMachine := r.t.Machine(id); !isMachine {
+			return r.matching(id, side)
+		}
+	}
 	if _, _, ok := r.t.Machine(id); ok && r.t.Policy != nil {
 		if _, isHost := r.t.Policy.Policy.Hosts[id]; isHost {
 			m, err := r.matching(id, side)
@@ -318,6 +337,9 @@ func (r *Resolver) MachinePairs(from, to Match) (out []Joined, ownLAN string) {
 // nothing about the policy, so no test of the path is proven, whatever it
 // expects.
 func (r *Resolver) through(to string) (by *Through, noRoute string) {
+	if r.isInternet(to) {
+		return r.throughExit()
+	}
 	m, lan, ok := r.t.Machine(to)
 	if !ok {
 		return nil, ""
@@ -345,16 +367,26 @@ func (r *Resolver) through(to string) (by *Through, noRoute string) {
 	if other := r.t.RoutesTo(m.IP, false); len(other) > 0 { // all of them other devices'
 		noRoute += fmt.Sprintf(". In production %s may still lead there, by its route %s, which is on", other[0].Device, other[0].Route)
 	}
-	switch who, why := r.Approves(router, route); {
-	case who == MayName:
-		noRoute += fmt.Sprintf(". tailsuite can't tell whether the policy's autoApprovers name %s: %s", router.Name, why)
-	case who == Names && len(router.Routes.Enabled) > 0:
-		noRoute += ". The policy's autoApprovers may have turned it on in production; OpenTofu turns it off again unless it's listed"
-	case who == Names: // the module leaves a device with no list alone
-		noRoute += ". The policy's autoApprovers may have turned it on in production, and the lab goes by tofu/ alone"
-	}
-	return by, noRoute
+	who, why := r.Approves(router, route)
+	return by, noRoute + approversSay(router, who, why)
 }
+
+// approversSay ends the reason that a route isn't on, with what the policy's
+// autoApprovers may have done about it in production.
+func approversSay(d model.Device, who Naming, why string) string {
+	switch {
+	case who == MayName:
+		return fmt.Sprintf(". tailsuite can't tell whether the policy's autoApprovers name %s: %s", d.Name, why)
+	case who == Names && len(d.Routes.Enabled) > 0:
+		return ". The policy's autoApprovers may have turned it on in production; OpenTofu turns it off again unless it's listed"
+	case who == Names: // the module leaves a device with no list alone
+		return ". The policy's autoApprovers may have turned it on in production, and the lab goes by tofu/ alone"
+	}
+	return ""
+}
+
+// unreadApprovers is why nobody can say whom the policy's autoApprovers name.
+const unreadApprovers = "the section has a key written twice, or one tailsuite doesn't know"
 
 // Approves says whether the policy's autoApprovers can turn a route on for a
 // device by themselves: whether one names the device, for that range or a wider
@@ -364,7 +396,7 @@ func (r *Resolver) Approves(d model.Device, route netip.Prefix) (who Naming, why
 		return NamesNot, ""
 	}
 	if r.misread("autoApprovers") {
-		return MayName, "the section has a key written twice, or one tailsuite doesn't know"
+		return MayName, unreadApprovers
 	}
 	out := surely(false)
 	unclear := func(because reading) {
@@ -440,7 +472,7 @@ func (r *Resolver) approver(id string, d model.Device) reading {
 }
 
 // reader is how a rule's entries are read against one of the lab's devices, or
-// a machine behind one. ok is false for a name that's neither.
+// a machine behind one, or the internet. ok is false for any other name.
 func (r *Resolver) reader(name string) (read func(id string, side Side) reading, ok bool) {
 	if d, ok := r.t.Device(name); ok {
 		return func(id string, side Side) reading { return r.names(id, side, d) }, true
@@ -448,13 +480,19 @@ func (r *Resolver) reader(name string) (read func(id string, side Side) reading,
 	if m, _, ok := r.t.Machine(name); ok {
 		return func(id string, side Side) reading { return r.namesMachine(id, side, m) }, true
 	}
+	if r.isInternet(name) {
+		return r.namesInternet, true
+	}
 	return nil, false
 }
 
 // machineNeeds is what a path to a destination needs for being behind a subnet
-// router, whatever the rules say: an engine that can't build that would block
-// every path to it, and prove a deny that the policy never made.
+// router or an exit node, whatever the rules say: an engine that can't build that
+// would block every path to it, and prove a deny that the policy never made.
 func (pl *Planner) machineNeeds(to string) map[engine.Capability]string {
+	if pl.r.isInternet(to) {
+		return pl.internetNeeds()
+	}
 	m, lan, ok := pl.t.Machine(to)
 	if !ok {
 		return nil

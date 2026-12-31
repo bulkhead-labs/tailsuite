@@ -141,3 +141,29 @@ func TestApprovesABareAddress(t *testing.T) {
 		t.Errorf("its neighbour: %v, %q", who, why)
 	}
 }
+
+// An exit node's approvers are read as a route's are, one list for them all.
+func TestExitApproverWarnings(t *testing.T) {
+	for list, want := range map[string][]string{
+		`"tag:exit", "alice@example.com", "group:eng", "autogroup:admin", "autogroup:member"`: nil,
+		``: nil,
+		`"tag:exit",
+		"tag:typo"`: {"policy.hujson, line 4: autoApprovers.exitNode has tag:typo, and tagOwners doesn't define that tag"},
+		`"tag:Exit"`:     {"policy.hujson, line 3: autoApprovers.exitNode has tag:Exit, and tailsuite can't tell whom that names: it differs only in case from tag:exit"},
+		`"group:nobody"`: {"policy.hujson, line 3: autoApprovers.exitNode has group:nobody, and tailsuite can't tell whom that names: the policy doesn't define it"},
+		`"*"`:            {"policy.hujson, line 3: autoApprovers.exitNode has *, and tailsuite can't tell whom that names: Tailscale's docs give an approver as"},
+		`null`:           {`policy.hujson, line 3: autoApprovers.exitNode has "", and tailsuite can't tell whom that names: the entry is empty or null`},
+	} {
+		f, err := policy.Parse([]byte(`{
+	"tagOwners": {"tag:exit": []}, "groups": {"group:eng": ["erin@example.com"]}, "autoApprovers": {"exitNode": [
+		` + list + `
+	]}
+}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := NewResolver(model.Tailnet{Policy: f}).ApproverWarnings(); !slices.EqualFunc(got, want, strings.HasPrefix) {
+			t.Errorf("%s:\n%s\nwant\n%s", list, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+}

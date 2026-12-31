@@ -290,6 +290,7 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 	open := map[string][]policy.Opening{} // by device
 	other := map[string]policy.Opening{}  // by device: opened, but over neither TCP nor UDP
 	var behind []string                   // the machines behind routers it leads to, or may
+	internet := false                     // it leads to the internet, or may
 	for _, o := range r.Opens {
 		m, err := b.r.resolveAsWritten(o.Dst, AsDestination)
 		var unclear *ResolveError
@@ -307,6 +308,7 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 			problem("no-device", whether("it names "+quoteOdd(o.Dst)+" as a destination", m.Unclear[0].Device, m.Unclear[0].Why))
 		}
 		behind = slices.Concat(behind, m.Machines, devicesOf(m.UnclearMachines))
+		internet = internet || m.internet().Naming != NamesNot
 		for _, d := range m.Devices {
 			if o.Protocol == "" || o.Protocol == "tcp" || o.Protocol == "udp" {
 				open[d] = append(open[d], o)
@@ -344,6 +346,9 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 	}
 	if len(behind) > 0 { // last: what would have a device tried says more
 		problem("no-device", "it leads to "+behind[0]+", behind a subnet router, and these checks try devices alone (#173)")
+	}
+	if internet {
+		problem("no-device", "it leads to the internet, behind an exit node, and these checks try devices alone (#173)")
 	}
 	return out
 }

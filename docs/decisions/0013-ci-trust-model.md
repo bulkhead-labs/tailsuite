@@ -36,6 +36,10 @@ What has to be protected:
 **Agents may write workflows and code. The protection is that nothing
 reaches `main`, the secrets or users without the maintainer.**
 
+**Amended by [0073](0073-agents-approve-branch-runs.md):** the test
+organization's OAuth client in `branch-run` can be reached on an agent's
+approval.
+
 1. **Every pull request needs the maintainer's approving review.**
    - The `main` ruleset requires a PR with 1 approval.
    - It dismisses stale approvals when new commits are pushed, and requires
@@ -73,7 +77,7 @@ reaches `main`, the secrets or users without the maintainer.**
    |---|---|---|---|
    | `nightly` | `main` | none (scheduled) | the test organization's OAuth client |
    | `release` | `v*` tags only | the maintainer | the tap and container-registry credentials (the GitHub release uses the job's own token) |
-   | `branch-run` | no restriction | **the maintainer, every run** | the test organization's OAuth client |
+   | `branch-run` | no restriction | **the maintainer, every run** (**amended by 0073**) | the test organization's OAuth client |
 
    - The environments, with their protections, exist before any workflow
      names them. A workflow that names a missing environment creates it
@@ -85,6 +89,11 @@ reaches `main`, the secrets or users without the maintainer.**
      (`gh run view <id> --json headSha`). Not the branch's tip: the branch
      may have moved since the run was queued. "Prevent self-review" stays off,
      so the maintainer can approve a run they dispatched themselves.
+
+     **Amended by [0073](0073-agents-approve-branch-runs.md):**
+     an agent may approve a `branch-run` too, once that commit passed review
+     and CI and the agent has read its diff. So the maintainer is no longer a
+     required step before this environment's secret.
 4. **Branch workflows get no secrets. A release's integrity rests on the
    tags, immutability and the signer pin, not on token scopes.**
    - The repo default for `GITHUB_TOKEN` is read-only, but anyone with write
@@ -221,6 +230,9 @@ and branch workflows need explicit permission.
   The status page is informational, and nothing that verifies tailsuite is
   served there (item 9).
 - **Running real Tailscale on a branch needs a click each time.**
+
+  **Amended by [0073](0073-agents-approve-branch-runs.md):** the approval can
+  be an agent's.
 - **Agents may create repos in the organization** (the maintainer's
   choice, 2026-10-24).
   - GitHub makes a repo's creator its admin, and no setting changes that.

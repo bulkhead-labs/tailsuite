@@ -754,7 +754,16 @@ func TestEventsMidRunShowRunningResultsBeforeDoneAndResendView(t *testing.T) {
 		return &RunResult{View: &View{Project: "rebuilt", CanRun: true}, SavedVersion: version}, nil
 	}}
 	c := &clock{t: time.Now()}
-	s, err := Start(Options{View: View{Project: "synthetic"}, Results: results, Run: f.run, now: c.now})
+	// As `tailsuite up` does: the stream rebuilds the view for a results
+	// write before sending them, so the order doesn't rest on a tick
+	// landing between the save and the run returning.
+	s, err := Start(Options{
+		View:        View{Project: "synthetic"},
+		Results:     results,
+		Run:         f.run,
+		RefreshView: func() (View, error) { return View{Project: "rebuilt"}, nil },
+		now:         c.now,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

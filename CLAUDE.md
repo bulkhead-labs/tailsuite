@@ -79,7 +79,9 @@ a rule file, `main`'s version wins
    - Secrets live only in environments, never at the repo level:
      - `nightly` from `main`;
      - `release` from `v*` tags;
-     - `branch-run`, which the maintainer approves each time.
+     - `branch-run`, where each run needs an approval: the maintainer's, or
+       an agent's [on three conditions](docs/process.md#approving-a-branch-run)
+       ([0073](docs/decisions/0073-agents-approve-branch-runs.md)).
    - **Workflows:**
      - every workflow declares least-privilege `permissions:`;
      - never use `pull_request_target` or `workflow_run`;

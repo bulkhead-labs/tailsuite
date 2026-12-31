@@ -24,11 +24,21 @@ and the PR body ([0028](../../../docs/decisions/0028-review-tiers.md)).
 - **Never `max`.**
 - **The budget goes in the prompt.** The reviewer stops at it, posts what
   it found, and lists what it didn't get to.
-- **Only a blocking finding earns another round**, within the tier's
-  limit. A should-fix is fixed and checked here, by the author, not by
-  another round.
-- **A later round reviews only the fix commits** (`git show <sha>`), not
-  the whole PR again.
+- **Only a blocking finding earns another round**, or a commit that an
+  agent is to approve a `branch-run` of, when
+  [condition 1](../../../docs/process.md#approving-a-branch-run) still needs
+  one: no round has reviewed that commit, a round listed part of it as not
+  checked, or no round on it has settled an earlier blocking finding. Both
+  stay within the tier's limit. A should-fix is fixed and checked here, by
+  the author, not by another round.
+- **A later round reviews only what no round has checked**: the commits
+  since (`git show <sha>`, with `--remerge-diff` for a merge; a rewritten
+  commit is a new one) and any part an earlier round listed as not checked.
+  Not the whole PR again.
+- **A round says what became of each earlier blocking finding** in the
+  commit it reviews: fixed, was wrong, or still open. Before a `branch-run`
+  of a stacked PR that an agent is to approve, that includes the findings on
+  the others in its stack that haven't merged.
 - **Don't widen the PR in review.** A finding that needs new scope
   becomes an issue, linked in the PR.
 - **At the limit, stop**: list in the PR what's left, and why it's safe
@@ -48,9 +58,10 @@ and the PR body ([0028](../../../docs/decisions/0028-review-tiers.md)).
     `origin/<branch below>..<head>`;
   - the worktree, read-only (for a fork, the ref instead; below);
   - how to load the token;
-  - for a second or later round, the earlier rounds' comment links, and
-    the commits that claim to fix them, so it checks each fix and looks
-    for what the fixes broke.
+  - for a second or later round, the earlier rounds' comment links, what
+    no round has checked, and the commits that claim to fix a finding, so
+    it checks each fix and looks for what the fixes broke;
+  - the links of the stack's rounds, when step 0 asks for their findings.
 
   It doesn't get your opinion of the PR. **Keep the prompt to those
   facts**, about 15 lines: no diff, no issue text, no summary of the
@@ -91,9 +102,10 @@ and the PR body ([0028](../../../docs/decisions/0028-review-tiers.md)).
 
 ## 3. Decide whether to run another round
 
-Run another round only when a round found something blocking, and the
-tier allows another. Scope it to the fix commits. Otherwise stop, and say
-in the PR which it was.
+Run another round only when a round found something blocking, or when a
+`branch-run` that an agent is to approve still needs one, and the tier
+allows another. Step 0 has both, and the round's scope. Otherwise stop, and
+say in the PR which it was.
 
 ## 4. Record it
 

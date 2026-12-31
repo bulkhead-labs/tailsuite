@@ -42,9 +42,6 @@ func (l *lowerer) sshLeftOut(base string, r policy.SSHRule) (c engine.Capability
 		field string
 		names []string
 	}{{"src", r.Src}, {"dst", r.Dst}} {
-		if l.f.IsNull(base + "/" + side.field) {
-			return engine.UnclearName, "its " + side.field + " is null, which Tailscale's docs give no meaning"
-		}
 		for _, v := range side.names {
 			if c, why := l.sshName(v, side.field == "src"); why != "" {
 				return c, why

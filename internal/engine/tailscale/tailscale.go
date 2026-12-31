@@ -3,7 +3,7 @@
 // tailsuite-<runID>, configures it through the Tailscale API, joins real
 // tailscaled nodes with tagged ephemeral keys, applies the lowered policy
 // through OpenTofu from tailsuite's own run directory, waits for the
-// marker and every expected peer, and always deletes the tailnet on the
+// markers and every expected peer, and always deletes the tailnet on the
 // way out.
 //
 // API-only tailnets have no human users, so every model user becomes one
@@ -57,6 +57,9 @@ const (
 	joinTimeout = 90 * time.Second
 	pinTimeout  = 30 * time.Second
 )
+
+// stateDir is where an SSH server's node keeps its host keys.
+const stateDir = "/var/lib/tailscale"
 
 // Config configures the engine.
 type Config struct {
@@ -117,6 +120,25 @@ func (e *Engine) Capabilities() engine.Capabilities { return slices.Clone(capabi
 // Start brings up the lab and returns once it's ready. If it fails, it
 // tears down what it made, including the throwaway tailnet.
 func (e *Engine) Start(ctx context.Context, plan engine.LabPlan, l engine.Lowering) (_ engine.Lab, err error) {
+	lab, err := e.newLab(plan, l)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandbox.TeardownTimeout)
+			defer cancel()
+			err = errors.Join(err, lab.Teardown(tctx))
+		}
+	}()
+	if err := lab.start(ctx, plan, l.Policy, e.cfg.Agent); err != nil {
+		return nil, err
+	}
+	return lab, nil
+}
+
+// newLab checks what a lab needs before anything is started.
+func (e *Engine) newLab(plan engine.LabPlan, l engine.Lowering) (*Lab, error) {
 	if l.Engine != Name {
 		return nil, fmt.Errorf("tailscale: a lowering for %q", l.Engine)
 	}
@@ -139,25 +161,14 @@ func (e *Engine) Start(ctx context.Context, plan engine.LabPlan, l engine.Loweri
 	if err != nil {
 		return nil, err
 	}
-	lab := &Lab{
+	return &Lab{
 		sb:         e.cfg.Sandbox,
 		wait:       e.cfg.Wait,
 		org:        org,
 		tofuBin:    e.cfg.Tofu,
 		projectDir: e.cfg.ProjectDir,
 		deviceIDs:  map[string]string{},
-	}
-	defer func() {
-		if err != nil {
-			tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandbox.TeardownTimeout)
-			defer cancel()
-			err = errors.Join(err, lab.Teardown(tctx))
-		}
-	}()
-	if err := lab.start(ctx, plan, l.Policy, e.cfg.Agent); err != nil {
-		return nil, err
-	}
-	return lab, nil
+	}, nil
 }
 
 func checkPlan(plan engine.LabPlan) error {
@@ -206,7 +217,7 @@ type Lab struct {
 
 	nodes     []engine.Node
 	deviceIDs map[string]string
-	marker    uint16
+	marker    uint16 // the last apply's marker port
 
 	mu      sync.Mutex
 	applied []byte
@@ -287,13 +298,13 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, lowered, agentBina
 			Name:       d.Name,
 			Image:      TailscaleImage,
 			Networks:   []sandbox.Network{net},
-			Entrypoint: tailscaledEntrypoint(d.Name),
+			Entrypoint: tailscaledEntrypoint(d),
 			Files:      []sandbox.File{control.AgentFile(agentBinary)},
 		})
 		if err != nil {
 			return fmt.Errorf("tailscale: starting node %s: %w", d.Name, err)
 		}
-		l.nodes[i] = engine.Node{Name: d.Name, Sandbox: n}
+		l.nodes[i] = engine.Node{Name: d.Name, Sandbox: n, SSH: d.SSH}
 	}
 
 	// Join every node at once; research 0006 measured 5–14 s each.
@@ -310,7 +321,7 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, lowered, agentBina
 		return err
 	}
 
-	// Prepare the OpenTofu run directory with a fresh readiness marker,
+	// Prepare the OpenTofu run directory with fresh readiness markers,
 	// then apply the engine's copy through the provider.
 	current := make([]engine.Netmap, len(l.nodes))
 	for i, n := range l.nodes {
@@ -324,11 +335,11 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, lowered, agentBina
 	if err != nil {
 		return fmt.Errorf("tailscale: %w", err)
 	}
-	withMarker, _, err := engine.WithMarker(lowered, port)
+	marked, err := withMarkers(lowered, port, plan.Devices)
 	if err != nil {
 		return fmt.Errorf("tailscale: %w", err)
 	}
-	runDir, err := tofu.PrepareRun(l.projectDir, runID, withMarker, tofu.Lab{
+	runDir, err := tofu.PrepareRun(l.projectDir, runID, marked, tofu.Lab{
 		Tailnet: tailnet.ID,
 		BaseURL: l.org.BaseURL(),
 	})
@@ -338,7 +349,7 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, lowered, agentBina
 	l.runDir = runDir
 	l.marker = port
 	l.mu.Lock()
-	l.applied = slices.Clone(withMarker)
+	l.applied = marked
 	l.mu.Unlock()
 	applyEnv := runDir.Env(os.Environ(), tofu.Credentials{
 		ClientID:     tailnet.OAuthClient.ID,
@@ -356,24 +367,53 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, lowered, agentBina
 	return nil
 }
 
+// withMarkers adds the markers of the apply on port to the engine's copy: the
+// filter's, and one for the devices that run an SSH server.
+func withMarkers(lowered []byte, port uint16, devices []engine.PlanDevice) ([]byte, error) {
+	marked, _, err := engine.WithMarker(lowered, port)
+	if err != nil {
+		return nil, err
+	}
+	var servers []string
+	for _, d := range devices {
+		if d.SSH {
+			servers = append(servers, tagsFor(d)[0])
+		}
+	}
+	marked, _, err = engine.WithSSHMarker(marked, port, servers)
+	return marked, err
+}
+
 // tailscaledEntrypoint is a tailnet node's entrypoint (0020): the node
 // agent runs real tailscaled in kernel TUN mode with no log uploads
-// (research 0006). It's a function so its exact arguments are unit-tested.
-func tailscaledEntrypoint(name string) []string {
-	return control.Entrypoint(name, "tailscaled", "--state=mem:", "--tun="+engine.TailnetInterface, "--no-logs-no-support")
+// (research 0006). An SSH server also gets a directory for its host keys, as
+// on headscale: with none, it takes connections and never says a word. It's a
+// function so its exact arguments are unit-tested.
+func tailscaledEntrypoint(d engine.PlanDevice) []string {
+	args := []string{"tailscaled", "--state=mem:", "--tun=" + engine.TailnetInterface, "--no-logs-no-support"}
+	if d.SSH {
+		args = append(args, "--statedir="+stateDir)
+	}
+	return control.Entrypoint(d.Name, args...)
 }
 
 // joinArgs is the tailscale up command for one node. The auth key travels
-// only on stdin (--auth-key=file:/dev/stdin), never in args or env.
-func joinArgs(name string) []string {
-	return []string{
+// only on stdin (--auth-key=file:/dev/stdin), never in args or env. An SSH
+// server is one from here on: once a node has a network map, its client refuses
+// to become one unless the tailnet lets it.
+func joinArgs(d engine.PlanDevice) []string {
+	args := []string{
 		"tailscale", "up",
 		"--auth-key=file:/dev/stdin",
-		"--hostname=" + name,
+		"--hostname=" + d.Name,
 		"--accept-dns=false",
 		"--accept-routes=false",
 		"--timeout=" + joinTimeout.String(),
 	}
+	if d.SSH {
+		args = append(args, "--ssh")
+	}
+	return args
 }
 
 func (l *Lab) join(ctx context.Context, i int, d engine.PlanDevice) error {
@@ -385,7 +425,7 @@ func (l *Lab) join(ctx context.Context, i int, d engine.PlanDevice) error {
 	if err != nil {
 		return fmt.Errorf("tailscale: an auth key for %s: %w", d.Name, err)
 	}
-	if _, err := l.run(ctx, node.Sandbox, []byte(key), joinArgs(d.Name)...); err != nil {
+	if _, err := l.run(ctx, node.Sandbox, []byte(key), joinArgs(d)...); err != nil {
 		return fmt.Errorf("tailscale: joining %s: %s", d.Name, redact(err.Error(), key))
 	}
 	if err := sandbox.CheckKernelTUN(ctx, l.sb, node.Sandbox, engine.TailnetInterface); err != nil {
@@ -415,6 +455,7 @@ func (l *Lab) join(ctx context.Context, i int, d engine.PlanDevice) error {
 	return nil
 }
 
+// tagsFor are a device's tags in the lab, sorted: its own, or its owner's.
 func tagsFor(d engine.PlanDevice) []string {
 	if len(d.Tags) > 0 {
 		out := slices.Clone(d.Tags)
@@ -546,9 +587,11 @@ func (l *Lab) verifyTags(ctx context.Context, plan engine.LabPlan) error {
 }
 
 // Attach reopens a running lab another process started, such as one
-// `tailsuite up` holds. It is read-only: no tailnet credentials are on
-// disk, so it uses marker for StillHolds and can't apply a new policy.
-func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, devices []string, marker uint16) (*Lab, error) {
+// `tailsuite up` holds. nodes are the sandbox's nodes; devices are the ones
+// the lab was started with, in the plan's order. It is read-only: no tailnet
+// credentials are on disk, so it uses marker for StillHolds and can't apply a
+// new policy.
+func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, devices []engine.PlanDevice, marker uint16) (*Lab, error) {
 	if e.cfg.Sandbox == nil {
 		return nil, errors.New("tailscale: the engine needs a sandbox")
 	}
@@ -561,11 +604,11 @@ func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, devices []str
 	}
 	lab := &Lab{sb: e.cfg.Sandbox, wait: e.cfg.Wait, marker: marker}
 	for _, d := range devices {
-		n, ok := byName[d]
+		n, ok := byName[d.Name]
 		if !ok || n.Role != sandbox.RoleTailnetNode {
-			return nil, fmt.Errorf("tailscale: run %s has no node %s", e.cfg.Sandbox.RunID(), d)
+			return nil, fmt.Errorf("tailscale: run %s has no node %s", e.cfg.Sandbox.RunID(), d.Name)
 		}
-		node := engine.Node{Name: d, Sandbox: n}
+		node := engine.Node{Name: d.Name, Sandbox: n, SSH: d.SSH}
 		nm, err := lab.Netmap(ctx, node)
 		if err != nil {
 			return nil, err
@@ -579,12 +622,12 @@ func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, devices []str
 			}
 		}
 		if !node.IPv4.IsValid() {
-			return nil, fmt.Errorf("tailscale: node %s has no tailnet IPv4 address", d)
+			return nil, fmt.Errorf("tailscale: node %s has no tailnet IPv4 address", d.Name)
 		}
 		lab.nodes = append(lab.nodes, node)
 	}
 	for _, n := range nodes {
-		if n.Role == sandbox.RoleTailnetNode && !slices.Contains(devices, n.Name) {
+		if n.Role == sandbox.RoleTailnetNode && !slices.ContainsFunc(devices, func(d engine.PlanDevice) bool { return d.Name == n.Name }) {
 			return nil, fmt.Errorf("tailscale: run %s has a node %s the plan doesn't", e.cfg.Sandbox.RunID(), n.Name)
 		}
 	}
@@ -675,8 +718,7 @@ func (l *Lab) CompiledFilter(ctx context.Context, n engine.Node) (engine.Filter,
 	return nm.Filter, nil
 }
 
-// SSHServer is what the node's client says of its SSH server. This engine runs
-// none yet (#222).
+// SSHServer is what the node's client says of its SSH server.
 func (l *Lab) SSHServer(ctx context.Context, n engine.Node) (engine.SSHServer, error) {
 	prefs, err := l.run(ctx, n.Sandbox, nil, "tailscale", "debug", "prefs")
 	if err != nil {
@@ -702,18 +744,21 @@ func (l *Lab) WaitReady(ctx context.Context, port uint16) error {
 }
 
 // StillHolds checks that every node still holds the policy this lab's
-// apply set, by its readiness marker. On an attached lab no API call is
-// made: the marker is the only proof available without credentials.
+// apply set, by its readiness markers. On an attached lab no API call is
+// made: the markers are the only proof available without credentials.
 func (l *Lab) StillHolds(ctx context.Context) error {
 	if l.marker == 0 {
 		return errors.New("tailscale: nothing was applied through this lab")
 	}
 	for _, n := range l.nodes {
-		f, err := l.CompiledFilter(ctx, n)
+		nm, err := l.Netmap(ctx, n)
 		if err != nil {
 			return err
 		}
-		if !f.HasMarker(l.marker) {
+		if n.SSH && nm.SSH.Unreadable != nil {
+			return fmt.Errorf("tailscale: node %s: %w", n.Name, nm.SSH.Unreadable)
+		}
+		if nm.Lacks(n, l.marker) != "" {
 			return fmt.Errorf("node %s no longer holds this run's policy: another process applied one to the lab", n.Name)
 		}
 	}

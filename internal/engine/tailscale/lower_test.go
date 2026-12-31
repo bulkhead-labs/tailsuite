@@ -549,6 +549,13 @@ func TestLowerSSHForms(t *testing.T) {
 			if got.Capability != c.Tailscale || left && got.Kind != engine.Removed || (len(p.SSH) == 0) != (left || gone) {
 				t.Errorf("%s: change %+v, want %q; the copy has %+v", c.Rule, got, c.Tailscale, p.SSH)
 			}
+			// Tailscale's API refuses a rule with nobody on one side (0065), so a copy
+			// never becomes one either.
+			for _, r := range p.SSH {
+				if len(r.Src) == 0 || len(r.Dst) == 0 || len(r.Users) == 0 {
+					t.Errorf("%s: the copy has a rule that lacks a side: %+v", c.Rule, r)
+				}
+			}
 			// Nothing else in the copy depends on it.
 			p.SSH = nil
 			want := typed(t, plain.Policy)

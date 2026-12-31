@@ -192,7 +192,7 @@ not built yet. What isn't proven is said too.
   source, refuses the run too.
 
 - **SSH logins.**
-  On `main`, on headscale: `ssh: true` on a device in `lab.yaml` gives it Tailscale's
+  On `main`, on both engines: `ssh: true` on a device in `lab.yaml` gives it Tailscale's
   own SSH server, and `test` logs in to it. A login is let in, refused by the network
   rules or refused by the `ssh` rules, and the result says which
   ([0067](docs/decisions/0067-ssh-logins.md)). The policy's `sshTests` run the same
@@ -201,10 +201,10 @@ not built yet. What isn't proven is said too.
   Still REFUSED: a login that a rule the lab can't show could be about, such as one with
   a check ([#170](https://github.com/bulkhead-labs/tailsuite/issues/170)) or a
   `localpart:` login
-  ([which logins](docs/decisions/0067-ssh-logins.md#which-logins-are-refused)), and
-  every login on the Tailscale engine
-  ([#222](https://github.com/bulkhead-labs/tailsuite/issues/222)). None has been
-  tried on real Tailscale.
+  ([which logins](docs/decisions/0067-ssh-logins.md#which-logins-are-refused)).
+  On real Tailscale, only the engine's own tests have tried logins so far, not
+  `tailsuite test`
+  ([2026-12-31](docs/decisions/0067-ssh-logins.md#on-real-tailscale)).
   An `ssh` rule that doesn't refuse the run changes no other result
   ([0065](docs/decisions/0065-ssh-rules-change-only-logins.md)).
 

@@ -76,6 +76,7 @@ type startAPI struct {
 	deletes     []string
 	netDel      int
 	tokenReqs   []map[string][]string
+	devices     []Device
 }
 
 func newStartAPI(t *testing.T) (*startAPI, string) {
@@ -126,6 +127,10 @@ func newStartAPI(t *testing.T) (*startAPI, string) {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/acl"):
 			a.setPolicies = append(a.setPolicies, string(body))
 			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/keys"):
+			_, _ = w.Write([]byte(`{"key": "synthetic-key"}`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/devices"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"devices": a.devices})
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v2/tailnet/"):
 			a.deletes = append(a.deletes, r.URL.Path)
 			w.WriteHeader(http.StatusOK)
@@ -319,24 +324,6 @@ func TestValidateCopy(t *testing.T) {
 	var r *engine.Refusal
 	if !errors.As(err, &r) || !strings.Contains(r.Reason, CheckTag) {
 		t.Errorf("already-defined check tag = %v", err)
-	}
-}
-
-func TestNodeEntrypointAndJoinArgs(t *testing.T) {
-	ep := tailscaledEntrypoint("server")
-	want := control.Entrypoint("server", "tailscaled", "--state=mem:", "--tun=tailscale0", "--no-logs-no-support")
-	if strings.Join(ep, "\x00") != strings.Join(want, "\x00") {
-		t.Errorf("entrypoint = %q, want %q", ep, want)
-	}
-	args := joinArgs("server")
-	joined := strings.Join(args, " ")
-	for _, want := range []string{"tailscale up", "--auth-key=file:/dev/stdin", "--hostname=server", "--accept-dns=false", "--accept-routes=false", "--timeout=" + joinTimeout.String()} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("join args %q lack %q", joined, want)
-		}
-	}
-	if strings.Contains(joined, "tskey-") {
-		t.Errorf("join args carry a key: %q", joined)
 	}
 }
 
@@ -585,7 +572,7 @@ func TestAttachRefusesMissingMarkerAndUnknownNodes(t *testing.T) {
 		t.Errorf("Attach without a marker = %v", err)
 	}
 	nodes := []sandbox.Node{{Name: "a", Role: sandbox.RoleTailnetNode}}
-	if _, err := e.Attach(context.Background(), nodes, []string{"b"}, 41000); err == nil || !strings.Contains(err.Error(), "has no node b") {
+	if _, err := e.Attach(context.Background(), nodes, []engine.PlanDevice{{Name: "b"}}, 41000); err == nil || !strings.Contains(err.Error(), "has no node b") {
 		t.Errorf("Attach with unknown planned node = %v", err)
 	}
 	if _, err := e.Attach(context.Background(), nodes, nil, 41000); err == nil || !strings.Contains(err.Error(), "has a node a the plan doesn't") {
@@ -604,7 +591,7 @@ func TestAttachReadsAddressesAndStillHolds(t *testing.T) {
 	}}
 	e := New(Config{Sandbox: fs, Agent: []byte("agent")})
 	nodes := []sandbox.Node{{Name: "a", Role: sandbox.RoleTailnetNode}}
-	lab, err := e.Attach(context.Background(), nodes, []string{"a"}, marker)
+	lab, err := e.Attach(context.Background(), nodes, []engine.PlanDevice{{Name: "a"}}, marker)
 	if err != nil {
 		t.Fatal(err)
 	}

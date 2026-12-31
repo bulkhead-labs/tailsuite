@@ -189,15 +189,6 @@ func runAlive(ctx context.Context, runID string) (bool, error) {
 	return slices.Contains(runs, runID), err
 }
 
-// planNames are the devices the lab rebuilds, in the plan's order.
-func planNames(devices []engine.PlanDevice) []string {
-	names := make([]string, len(devices))
-	for i, d := range devices {
-		names[i] = d.Name
-	}
-	return names
-}
-
 // newSandbox connects to Docker for a new run, with the node agent for the
 // Docker host's architecture (decision 0027). Without the agent nothing
 // is started.

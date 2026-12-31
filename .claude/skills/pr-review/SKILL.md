@@ -24,9 +24,11 @@ and the PR body ([0028](../../../docs/decisions/0028-review-tiers.md)).
 - **Never `max`.**
 - **The budget goes in the prompt.** The reviewer stops at it, posts what
   it found, and lists what it didn't get to.
-- **Only a blocking finding earns another round**, within the tier's
-  limit. A should-fix is fixed and checked here, by the author, not by
-  another round.
+- **Only a blocking finding earns another round**, or a commit that no
+  round has reviewed, when an agent is to approve a `branch-run` of it
+  ([process](../../../docs/process.md#approving-a-branch-run)). Both stay
+  within the tier's limit. A should-fix is fixed and checked here, by the
+  author, not by another round.
 - **A later round reviews only the fix commits** (`git show <sha>`), not
   the whole PR again.
 - **Don't widen the PR in review.** A finding that needs new scope
@@ -91,9 +93,11 @@ and the PR body ([0028](../../../docs/decisions/0028-review-tiers.md)).
 
 ## 3. Decide whether to run another round
 
-Run another round only when a round found something blocking, and the
-tier allows another. Scope it to the fix commits. Otherwise stop, and say
-in the PR which it was.
+Run another round only when a round found something blocking, or when an
+agent is to approve a `branch-run` of a commit that no round has reviewed
+([process](../../../docs/process.md#approving-a-branch-run)), and the tier
+allows another. Scope it to the commits that no round has read. Otherwise
+stop, and say in the PR which it was.
 
 ## 4. Record it
 

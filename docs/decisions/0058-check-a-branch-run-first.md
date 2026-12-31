@@ -45,6 +45,9 @@ in a clean checkout of the branch's pushed commit.
 - **It never approves.** The maintainer still reads and approves each run
   ([0013](0013-ci-trust-model.md)). The workflow, its environment and its
   secrets are as they were.
+
+  **Amended by [0073](0073-agents-approve-branch-runs.md):** the program
+  still never approves, but an agent may, on that record's terms.
 - **It's Go and not `sh`**, because its input is GitHub's JSON. CI's shell has
   neither `gh` nor `jq`, so tests of a script would have to fake the parsing.
   Its tests use a GitHub in memory, and fail on any request they don't expect.

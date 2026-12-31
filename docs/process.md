@@ -113,9 +113,9 @@ built-artifact user journey, the Playwright UI smoke tier and the GitHub
 Action's own steps ([0052](decisions/0052-the-github-action.md)) with no
 secrets; `.github/workflows/tailscale.yml` runs the
 checks on real Tailscale nightly on
-`main`, and for a branch only in `branch-run` with the maintainer's
-approval each run (the branch job also runs the full `tailscale`-tagged
-engine integration suite, #110); `.github/workflows/cleanup.yml` deletes
+`main`, and for a branch only in `branch-run`, where
+[each run needs an approval](#approving-a-branch-run) (the branch job also
+runs the full `tailscale`-tagged engine integration suite, #110); `.github/workflows/cleanup.yml` deletes
 leaked tailnets nightly on `main` in `nightly` and then proves real
 cleanup deletion with `TestCleanupDeletesCreatedTailnet` (#110; passed 2026-12-25 in run
 51834479298, with the full engine suite in branch-run 51834494559). These
@@ -132,8 +132,8 @@ reviewer agent still check the run on the head commit
    runs in `branch-run`. Ask for it with
    `go run ./cmd/tailsuite-branch-run <branch>`, never with
    `gh workflow run`: it refuses, with the reason, a run that isn't worth
-   an approval ([0058](decisions/0058-check-a-branch-run-first.md)). The
-   maintainer still approves each run's `headSha`.
+   an approval ([0058](decisions/0058-check-a-branch-run-first.md)). Each run
+   then needs [an approval](#approving-a-branch-run).
 3. **Before marking it ready, run the `pr-ready` skill**
    (`.claude/skills/pr-ready`). It walks the
    [definition of done](plan.md#definition-of-done) and updates the docs,
@@ -220,8 +220,8 @@ follow the same checklist.
 
 ## CI and secrets
 
-Agents may write workflows and code. Nothing reaches a secret or ships
-without the maintainer; merges follow 0013 and its amendment
+Agents may write workflows and code. Nothing ships without the maintainer.
+What guards each secret is below, and merges follow 0013 and its amendment
 [0037](decisions/0037-standing-merge-approval.md):
 
 - **Every PR needs the `pr-ready` checklist, green CI and an independent
@@ -234,9 +234,8 @@ without the maintainer; merges follow 0013 and its amendment
 - **Secrets live only in GitHub environments:**
   - `nightly` runs from `main`;
   - `release` runs from `v*` tags and needs the maintainer's approval;
-  - `branch-run` serves any branch, and the maintainer approves every run,
-    after reading the run's own commit (`headSha`) against `main`,
-    workflows first.
+  - `branch-run` serves any branch, and
+    [each run needs an approval](#approving-a-branch-run).
 - **PR tiers run on headscale**, with no secrets: `.github/workflows/journey.yml`
   runs integration, the user journey from the GoReleaser snapshot
   artifact, the UI smoke test and the GitHub Action on ready PRs and dispatch
@@ -298,6 +297,62 @@ without the maintainer; merges follow 0013 and its amendment
   (maintainer confirmed 2026-12-27).
 
 See [decision 0013](decisions/0013-ci-trust-model.md).
+
+### Approving a `branch-run`
+
+The maintainer can approve or reject any run. An agent may approve one with the
+agent's account ([0073](decisions/0073-agents-approve-branch-runs.md)), but only
+a run of `tailscale.yml`, only for the `branch-run` environment, and only when
+all of these hold for **the run's own commit** (`headSha`, not the branch's tip):
+
+1. **An independent review of that exact commit found nothing blocking.**
+   - It's a round of the `pr-review` skill, posted on the pull request by the
+     agent's account. It names that commit as the one it reviewed, and has no
+     blocking finding.
+   - Any commit pushed after it needs a round of its own, a fix or a merge of
+     `main` included. That round may read only what's new.
+   - Together, the rounds cover everything the commit changes against `main`.
+     For a stacked pull request, that includes the ones below it.
+2. **`ci` and `journey` passed on it.**
+   - Each has a run on that commit that succeeded, with every one of its jobs.
+     For a draft, that's a `journey.yml` run started by hand.
+   - A skipped or cancelled run or job proves nothing.
+   - A failed or unfinished run rules the approval out, even beside a newer
+     success.
+   - Read them just before approving. They may have changed since the run was
+     asked for.
+3. **The agent has read its diff against `main`, workflows first.** The agent that
+   approves reads all of it itself. A review or another agent's summary doesn't
+   count.
+
+If one of them doesn't hold, or the agent can't tell, it doesn't approve, and the
+maintainer decides. A run that's started again needs a new approval, and all
+three are checked again. The account that asked for a run may approve it.
+
+**Agents still never** approve `release`, a fork's workflow run or a pull
+request, and never change environments, secrets, rulesets or Actions settings.
+
+**These are written rules, and GitHub doesn't enforce them.** It takes an
+approval from either account, whatever the state of the commit.
+
+**Not known yet: whether the agent's token may approve.** GitHub asks for the
+"Deployments: write" permission. If it refuses, tell the maintainer. Don't use
+another token or another way in without asking.
+
+To check a run, then approve it:
+
+```sh
+repo=repos/bulkhead-labs/tailsuite run=<run ID>
+gh api $repo/actions/runs/$run --jq '{path, event, status, head_sha}'
+sha=<head_sha>
+for w in ci journey; do gh api "$repo/actions/workflows/$w.yml/runs?head_sha=$sha&per_page=100" --jq '.workflow_runs[] | [.id, .event, .status, .conclusion] | @tsv'; done
+gh api "$repo/actions/runs/<ci or journey run ID>/jobs?per_page=100" --jq '.jobs[] | [.conclusion, .name] | @tsv'
+git fetch -q origin && git diff refs/remotes/origin/main...$sha -- .github   # then without "-- .github"
+
+env=$(gh api $repo/actions/runs/$run/pending_deployments --jq '.[].environment | select(.name == "branch-run") | .id')
+gh api -X POST $repo/actions/runs/$run/pending_deployments -F "environment_ids[]=$env" -f state=approved \
+  -f comment="<commit; links to the review, ci and journey; who read the diff>"
+```
 
 ## Decisions
 

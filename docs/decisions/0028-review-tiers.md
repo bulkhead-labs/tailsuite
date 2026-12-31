@@ -26,6 +26,9 @@ critical paths, never `max`.
   listing what it didn't check.
 - **Only a blocking finding earns another round**, scoped to the fix
   commits. Should-fix findings are fixed and checked by the author.
+
+  **Amended by [0073](0073-agents-approve-branch-runs.md):** so does a commit
+  that no round has reviewed, when an agent is to approve a `branch-run` of it.
 - **Findings that widen the PR become issues.**
 - **The reviewer doesn't read** lock files, `go.sum`, `vendor/`,
   generated code, fuzz corpora, binaries or minified assets; it checks

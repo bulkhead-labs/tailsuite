@@ -221,6 +221,9 @@ checks that run even if the one before them failed.
 for with `cmd/tailsuite-branch-run`, which refuses one that isn't worth an
 approval. What the bare-grants check waits for is tested on every pull request.
 
+**Amended by [0073](0073-agents-approve-branch-runs.md):** an agent may
+approve a branch run too, on that record's terms.
+
 ### Release tier: `.github/workflows/release.yml` `published` job
 
 - A secret-free job with `needs: release`, no environment,

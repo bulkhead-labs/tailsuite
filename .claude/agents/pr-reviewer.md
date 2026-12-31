@@ -120,6 +120,8 @@ Post one comment with `gh pr comment <n> --body-file -`:
 ```
 ## pr-reviewer
 
+Round <n>, <tier> tier, on <the full head SHA>.
+
 **Verdict:** ready | not ready
 
 ### Blocking

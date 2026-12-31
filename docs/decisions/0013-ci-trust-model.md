@@ -73,7 +73,7 @@ reaches `main`, the secrets or users without the maintainer.**
    |---|---|---|---|
    | `nightly` | `main` | none (scheduled) | the test organization's OAuth client |
    | `release` | `v*` tags only | the maintainer | the tap and container-registry credentials (the GitHub release uses the job's own token) |
-   | `branch-run` | no restriction | **the maintainer, every run** | the test organization's OAuth client |
+   | `branch-run` | no restriction | **the maintainer, every run** (**amended by 0073**) | the test organization's OAuth client |
 
    - The environments, with their protections, exist before any workflow
      names them. A workflow that names a missing environment creates it
@@ -85,6 +85,11 @@ reaches `main`, the secrets or users without the maintainer.**
      (`gh run view <id> --json headSha`). Not the branch's tip: the branch
      may have moved since the run was queued. "Prevent self-review" stays off,
      so the maintainer can approve a run they dispatched themselves.
+
+     **Amended by [0073](0073-agents-approve-branch-runs.md):**
+     an agent may approve a `branch-run` too, once that commit passed review
+     and CI and the agent has read its diff. So the maintainer is no longer a
+     required step before this environment's secret.
 4. **Branch workflows get no secrets. A release's integrity rests on the
    tags, immutability and the signer pin, not on token scopes.**
    - The repo default for `GITHUB_TOKEN` is read-only, but anyone with write

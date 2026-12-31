@@ -25,6 +25,9 @@ maintainer approved #95, #94, #96 and #97 directly.
   the repo's protections: rulesets, environments, secrets and variables,
   Actions settings, tags and releases, and branch-run approvals.
 
+  **Amended by [0073](0073-agents-approve-branch-runs.md):**
+  `branch-run` approvals are no longer the maintainer's alone.
+
 ## Decision
 
 - **The agent may merge its own reviewed PRs after the normal checks.**

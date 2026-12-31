@@ -54,6 +54,12 @@ and is the place to change that.
   what that says about the token isn't documented. The first run that meets the
   terms will show it.
 
+- **A run that's started again waits for a new approval:** the second attempt of
+  release run
+  [51842885530](https://github.com/bulkhead-labs/tailsuite/actions/runs/51842885530)
+  was created at 19:00:58 on 2026-12-26, and its `release` job started at
+  19:20:32.
+
 ## Given up
 
 - **The maintainer is no longer a required step before a branch's code gets the

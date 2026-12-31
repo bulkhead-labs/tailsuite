@@ -344,6 +344,9 @@ branch-run 51834494559 (`TestTailscaleEngineEndToEnd`,
 - **Real Tailscale on a branch needs the maintainer's click** each run
   (`branch-run`); a recording diff needs its sanitized candidate committed
   in a PR before nightly goes green.
+
+  **Amended by [0073](0073-agents-approve-branch-runs.md):** it still needs
+  an approval each run, which may be an agent's.
 - **No ruleset-required checks yet**; skipped jobs report success.
 - **Release tier passed on v0.1.0 (2026-12-26)**; the real import/deploy
   proof waits #36/#34; #110's engine and cleanup proofs passed on

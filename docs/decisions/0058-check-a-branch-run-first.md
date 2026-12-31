@@ -88,5 +88,8 @@ in a clean checkout of the branch's pushed commit.
   workflow.
 - **It doesn't notice a branch that weakened `ci.yml` or `journey.yml`.** The
   maintainer reads workflows first (0013).
+
+  **Amended by [0073](0073-agents-approve-branch-runs.md):** so does an agent
+  that approves a run.
 - **The check on tagged files reads code, not intent.** Polling hidden in a
   helper, or a wrong plain assertion, is left to review.

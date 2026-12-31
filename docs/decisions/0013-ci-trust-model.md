@@ -36,6 +36,10 @@ What has to be protected:
 **Agents may write workflows and code. The protection is that nothing
 reaches `main`, the secrets or users without the maintainer.**
 
+**Amended by [0073](0073-agents-approve-branch-runs.md):** the test
+organization's OAuth client in `branch-run` can be reached on an agent's
+approval.
+
 1. **Every pull request needs the maintainer's approving review.**
    - The `main` ruleset requires a PR with 1 approval.
    - It dismisses stale approvals when new commits are pushed, and requires
@@ -226,6 +230,9 @@ and branch workflows need explicit permission.
   The status page is informational, and nothing that verifies tailsuite is
   served there (item 9).
 - **Running real Tailscale on a branch needs a click each time.**
+
+  **Amended by [0073](0073-agents-approve-branch-runs.md):** the approval can
+  be an agent's.
 - **Agents may create repos in the organization** (the maintainer's
   choice, 2026-10-24).
   - GitHub makes a repo's creator its admin, and no setting changes that.

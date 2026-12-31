@@ -21,6 +21,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -161,7 +162,12 @@ func (e *Engine) newLab(plan engine.LabPlan, l engine.Lowering) (*Lab, error) {
 	if err != nil {
 		return nil, err
 	}
+	lans, err := engine.PlanLANs(plan.LANs)
+	if err != nil {
+		return nil, fmt.Errorf("tailscale: %w", err)
+	}
 	return &Lab{
+		lans:       lans,
 		sb:         e.cfg.Sandbox,
 		wait:       e.cfg.Wait,
 		org:        org,
@@ -180,6 +186,8 @@ func checkPlan(plan engine.LabPlan) error {
 	pins := map[string]string{}
 	for _, d := range plan.Devices {
 		switch {
+		case d.Name == ResolverName:
+			errs = append(errs, fmt.Errorf("tailscale: a device can't be named %s, which is the lab's name server", ResolverName))
 		case seen[d.Name]:
 			errs = append(errs, fmt.Errorf("tailscale: device %s twice", d.Name))
 		case d.User == "" && len(d.Tags) == 0:
@@ -199,13 +207,21 @@ func checkPlan(plan engine.LabPlan) error {
 		}
 		seen[d.Name] = true
 	}
+	for _, l := range plan.LANs {
+		if !seen[l.Router] {
+			errs = append(errs, fmt.Errorf("tailscale: the router of the LAN %s, %s, isn't in the plan", l.Name, l.Router))
+		}
+		for _, m := range l.Machines {
+			if m.Name == ResolverName {
+				errs = append(errs, fmt.Errorf("tailscale: a machine can't be named %s, which is the lab's name server", ResolverName))
+			}
+		}
+	}
 	return errors.Join(errs...)
 }
 
 // Lab is a running Tailscale lab.
 type Lab struct {
-	engine.NoLANs // until #234
-
 	sb         sandbox.Sandbox
 	wait       engine.Wait
 	org        *OrgAPI
@@ -219,6 +235,13 @@ type Lab struct {
 	deviceIDs map[string]string
 	marker    uint16 // the last apply's marker port
 
+	lans []engine.LAN
+	// machines are the LANs' machines, and served those with a route that's on.
+	machines []engine.LANNode
+	served   []engine.Served
+	// machineMarker is the port of the markers for machines, or zero.
+	machineMarker uint16
+
 	mu      sync.Mutex
 	applied []byte
 }
@@ -230,6 +253,9 @@ func (l *Lab) Nodes() []engine.Node { return slices.Clone(l.nodes) }
 
 // Marker is the readiness marker port of the policy this lab applied.
 func (l *Lab) Marker() uint16 { return l.marker }
+
+// MachineMarker is the port of its markers for machines behind routers, or zero.
+func (l *Lab) MachineMarker() uint16 { return l.machineMarker }
 
 // Teardown deletes the throwaway tailnet, removes the tofu run directory
 // and tears down the sandbox. It's idempotent: a 404 deleting the tailnet
@@ -288,34 +314,22 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, lowered, agentBina
 		return err
 	}
 
-	net, err := l.sb.CreateNetwork(ctx, sandbox.NetworkSpec{Name: "tailnet", Internet: true})
-	if err != nil {
+	if err := l.startNodes(ctx, plan, agentBinary); err != nil {
 		return fmt.Errorf("tailscale: %w", err)
-	}
-	l.nodes = make([]engine.Node, len(plan.Devices))
-	for i, d := range plan.Devices {
-		n, err := l.sb.StartNode(ctx, sandbox.NodeSpec{
-			Name:       d.Name,
-			Image:      TailscaleImage,
-			Networks:   []sandbox.Network{net},
-			Entrypoint: tailscaledEntrypoint(d),
-			Files:      []sandbox.File{control.AgentFile(agentBinary)},
-		})
-		if err != nil {
-			return fmt.Errorf("tailscale: starting node %s: %w", d.Name, err)
-		}
-		l.nodes[i] = engine.Node{Name: d.Name, Sandbox: n, SSH: d.SSH}
 	}
 
 	// Join every node at once; research 0006 measured 5–14 s each.
 	errs := make([]error, len(plan.Devices))
 	var wg sync.WaitGroup
 	for i, d := range plan.Devices {
-		wg.Go(func() { errs[i] = l.join(ctx, i, d) })
+		wg.Go(func() { errs[i] = l.join(ctx, i, d, plan.HasRoutes()) })
 	}
 	wg.Wait()
 	if err := errors.Join(errs...); err != nil {
 		return err
+	}
+	if err := engine.CheckGuards(ctx, l.sb, l.nodes, l.lans); err != nil {
+		return fmt.Errorf("tailscale: %w", err)
 	}
 	if err := l.pinAndIdentify(ctx, plan); err != nil {
 		return err
@@ -335,7 +349,13 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, lowered, agentBina
 	if err != nil {
 		return fmt.Errorf("tailscale: %w", err)
 	}
-	marked, err := withMarkers(lowered, port, plan.Devices)
+	var machinePort uint16
+	if len(l.served) > 0 {
+		if machinePort, err = engine.NewMarkerPort(current, port); err != nil {
+			return fmt.Errorf("tailscale: %w", err)
+		}
+	}
+	marked, err := withMarkers(lowered, port, plan.Devices, machinePort, l.served)
 	if err != nil {
 		return fmt.Errorf("tailscale: %w", err)
 	}
@@ -347,7 +367,7 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, lowered, agentBina
 		return fmt.Errorf("tailscale: preparing the tofu run directory: %w", err)
 	}
 	l.runDir = runDir
-	l.marker = port
+	l.marker, l.machineMarker = port, machinePort
 	l.mu.Lock()
 	l.applied = marked
 	l.mu.Unlock()
@@ -367,9 +387,10 @@ func (l *Lab) start(ctx context.Context, plan engine.LabPlan, lowered, agentBina
 	return nil
 }
 
-// withMarkers adds the markers of the apply on port to the engine's copy: the
-// filter's, and one for the devices that run an SSH server.
-func withMarkers(lowered []byte, port uint16, devices []engine.PlanDevice) ([]byte, error) {
+// withMarkers adds the markers of the apply to the engine's copy: on port the
+// filter's, and one for the devices that run an SSH server, and on machinePort one
+// for each machine behind a router whose route is on.
+func withMarkers(lowered []byte, port uint16, devices []engine.PlanDevice, machinePort uint16, served []engine.Served) ([]byte, error) {
 	marked, _, err := engine.WithMarker(lowered, port)
 	if err != nil {
 		return nil, err
@@ -380,7 +401,10 @@ func withMarkers(lowered []byte, port uint16, devices []engine.PlanDevice) ([]by
 			servers = append(servers, tagsFor(d)[0])
 		}
 	}
-	marked, _, err = engine.WithSSHMarker(marked, port, servers)
+	if marked, _, err = engine.WithSSHMarker(marked, port, servers); err != nil {
+		return nil, err
+	}
+	marked, _, err = engine.WithMachineMarkers(marked, machinePort, served)
 	return marked, err
 }
 
@@ -400,15 +424,19 @@ func tailscaledEntrypoint(d engine.PlanDevice) []string {
 // joinArgs is the tailscale up command for one node. The auth key travels
 // only on stdin (--auth-key=file:/dev/stdin), never in args or env. An SSH
 // server is one from here on: once a node has a network map, its client refuses
-// to become one unless the tailnet lets it.
-func joinArgs(d engine.PlanDevice) []string {
+// to become one unless the tailnet lets it. In a lab with routes, every device
+// takes the ones that the policy gives it.
+func joinArgs(d engine.PlanDevice, routes bool) []string {
 	args := []string{
 		"tailscale", "up",
 		"--auth-key=file:/dev/stdin",
 		"--hostname=" + d.Name,
 		"--accept-dns=false",
-		"--accept-routes=false",
+		"--accept-routes=" + strconv.FormatBool(routes),
 		"--timeout=" + joinTimeout.String(),
+	}
+	if own := engine.IPv4Routes(d.Routes.Advertised); len(own) > 0 {
+		args = append(args, "--advertise-routes="+engine.JoinRoutes(own))
 	}
 	if d.SSH {
 		args = append(args, "--ssh")
@@ -416,7 +444,7 @@ func joinArgs(d engine.PlanDevice) []string {
 	return args
 }
 
-func (l *Lab) join(ctx context.Context, i int, d engine.PlanDevice) error {
+func (l *Lab) join(ctx context.Context, i int, d engine.PlanDevice, routes bool) error {
 	node := l.nodes[i]
 	ctx, cancel := context.WithTimeout(ctx, joinTimeout)
 	defer cancel()
@@ -425,7 +453,7 @@ func (l *Lab) join(ctx context.Context, i int, d engine.PlanDevice) error {
 	if err != nil {
 		return fmt.Errorf("tailscale: an auth key for %s: %w", d.Name, err)
 	}
-	if _, err := l.run(ctx, node.Sandbox, []byte(key), joinArgs(d)...); err != nil {
+	if _, err := l.run(ctx, node.Sandbox, []byte(key), joinArgs(d, routes)...); err != nil {
 		return fmt.Errorf("tailscale: joining %s: %s", d.Name, redact(err.Error(), key))
 	}
 	if err := sandbox.CheckKernelTUN(ctx, l.sb, node.Sandbox, engine.TailnetInterface); err != nil {
@@ -587,22 +615,23 @@ func (l *Lab) verifyTags(ctx context.Context, plan engine.LabPlan) error {
 }
 
 // Attach reopens a running lab another process started, such as one
-// `tailsuite up` holds. nodes are the sandbox's nodes; devices are the ones
-// the lab was started with, in the plan's order. It is read-only: no tailnet
-// credentials are on disk, so it uses marker for StillHolds and can't apply a
-// new policy.
-func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, devices []engine.PlanDevice, marker uint16) (*Lab, error) {
+// `tailsuite up` holds. nodes are the sandbox's nodes; plan is the one the lab
+// was started with. It is read-only: no tailnet credentials are on disk, so it
+// uses the ports of the lab's markers for StillHolds, and can't apply a new
+// policy or turn a route on or off.
+func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, plan engine.LabPlan, marker, machineMarker uint16) (*Lab, error) {
 	if e.cfg.Sandbox == nil {
 		return nil, errors.New("tailscale: the engine needs a sandbox")
 	}
 	if marker == 0 {
 		return nil, fmt.Errorf("tailscale: run %s has no recorded readiness marker", e.cfg.Sandbox.RunID())
 	}
+	devices := plan.Devices
 	byName := map[string]sandbox.Node{}
 	for _, n := range nodes {
 		byName[n.Name] = n
 	}
-	lab := &Lab{sb: e.cfg.Sandbox, wait: e.cfg.Wait, marker: marker}
+	lab := &Lab{sb: e.cfg.Sandbox, wait: e.cfg.Wait, marker: marker, machineMarker: machineMarker}
 	for _, d := range devices {
 		n, ok := byName[d.Name]
 		if !ok || n.Role != sandbox.RoleTailnetNode {
@@ -630,6 +659,19 @@ func (e *Engine) Attach(ctx context.Context, nodes []sandbox.Node, devices []eng
 		if n.Role == sandbox.RoleTailnetNode && !slices.ContainsFunc(devices, func(d engine.PlanDevice) bool { return d.Name == n.Name }) {
 			return nil, fmt.Errorf("tailscale: run %s has a node %s the plan doesn't", e.cfg.Sandbox.RunID(), n.Name)
 		}
+	}
+	lans, err := engine.PlanLANs(plan.LANs)
+	if err != nil {
+		return nil, fmt.Errorf("tailscale: %w", err)
+	}
+	if err := lab.withLANs(plan, lans, nodes); err != nil {
+		return nil, fmt.Errorf("tailscale: run %s: %w", e.cfg.Sandbox.RunID(), err)
+	}
+	if len(lab.served) > 0 && machineMarker == 0 {
+		return nil, fmt.Errorf("tailscale: run %s has no recorded marker for the machines behind its routers", e.cfg.Sandbox.RunID())
+	}
+	if err := engine.CheckGuards(ctx, lab.sb, lab.nodes, lans); err != nil {
+		return nil, fmt.Errorf("tailscale: %w", err)
 	}
 	return lab, nil
 }
@@ -736,16 +778,24 @@ func (l *Lab) SSHServer(ctx context.Context, n engine.Node) (engine.SSHServer, e
 }
 
 // WaitReady waits, bounded, for every node to show the apply whose marker
-// is on port and for every expected peer to be reachable.
+// is on port and for every expected peer to be reachable, and in a lab with LANs,
+// for each machine too.
 func (l *Lab) WaitReady(ctx context.Context, port uint16) error {
-	return engine.WaitReady(ctx, l.nodes, func(ctx context.Context, i int) (engine.Netmap, error) {
+	read := func(ctx context.Context, i int) (engine.Netmap, error) {
 		return l.Netmap(ctx, l.nodes[i])
-	}, port, l.wait)
+	}
+	if len(l.served) == 0 {
+		return engine.WaitReady(ctx, l.nodes, read, port, l.wait)
+	}
+	return engine.WaitRoutes(ctx, l.nodes, read, port, l.lacks, l.wait, l.served, func(ctx context.Context, n engine.Node, to []netip.Addr) (netip.Addr, error) {
+		return engine.Unsent(ctx, l.sb, n.Sandbox, to)
+	})
 }
 
 // StillHolds checks that every node still holds the policy this lab's
-// apply set, by its readiness markers. On an attached lab no API call is
-// made: the markers are the only proof available without credentials.
+// apply set, by its readiness markers, and that each machine's router still has
+// its route on and forwards. On an attached lab no API call is made: what the
+// nodes hold is the only proof available without credentials.
 func (l *Lab) StillHolds(ctx context.Context) error {
 	if l.marker == 0 {
 		return errors.New("tailscale: nothing was applied through this lab")
@@ -760,6 +810,21 @@ func (l *Lab) StillHolds(ctx context.Context) error {
 		}
 		if nm.Lacks(n, l.marker) != "" {
 			return fmt.Errorf("node %s no longer holds this run's policy: another process applied one to the lab", n.Name)
+		}
+		asked := false
+		for _, s := range l.served {
+			if s.Router != n.Name {
+				continue
+			}
+			if why := l.lacks(nm, s); why != "" {
+				return fmt.Errorf("node %s no longer serves %s: %s", n.Name, s.Name, why)
+			}
+			if !asked {
+				asked = true
+				if err := engine.CheckGuard(ctx, l.sb, n.Sandbox, l.lans); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil

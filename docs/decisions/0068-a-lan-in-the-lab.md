@@ -30,7 +30,8 @@ every path to a machine behind a router is REFUSED
 ([0066](0066-tofus-list-says-which-routes-are-on.md)).
 
 **Amended by [0069](0069-what-proves-a-path-behind-a-router.md):** labs on
-headscale have them now.
+headscale have them now. **And by [0070](0070-subnet-routers-on-tailscale.md):** so has
+the Tailscale engine, and there every device has the guard, in every lab.
 
 ## Decision
 
@@ -90,17 +91,20 @@ takes no privilege, and how it's said depends on the Docker version:
 
 ### The guard
 
-**Every device gets these routing rules before it joins, when the lab has a LAN.** They
-take the `NET_ADMIN` it already has, and live in its own network namespace.
+**Every device gets these routing rules before it joins, when the lab has a LAN** or a
+way out (0070). They take the `NET_ADMIN` it already has, and live in its own network
+namespace.
 
 ```sh
 # On a router, for each of its LANs. eth1 is whichever interface has its LAN address.
 ip route add 10.20.0.0/24 dev eth1 src 10.20.0.254 table 171
 ip rule add pref 101 to 10.20.0.0/24 lookup 171
-# On a router, once.
+# On every device, routers included (amended by 0070: the first two were a router's
+# alone, and the third is new). 172.18.0.0/16 is whatever range the lab's network has.
 ip route add unreachable default table 171
 ip rule add pref 100 iif tailscale0 lookup 171
-# On every device, routers included: for each LAN, and for the tailnet's own range.
+ip rule add pref 102 to 172.18.0.0/16 lookup main
+# And for each LAN, and for the tailnet's own range.
 ip route replace throw 10.20.0.0/24 metric 4096
 ip route replace throw 100.64.0.0/10 metric 4096
 ```
@@ -124,7 +128,7 @@ ip route replace throw 100.64.0.0/10 metric 4096
     That one may be a bridge only where the device's way out goes through it.
   - **Is each rule there, and nothing before it?** Every line above is looked for in
     what the kernel lists (`ip rule show`, `ip route show table all`). A line in other
-    words counts as missing. Any other rule up to 101 is an error, but for the kernel's
+    words counts as missing. Any other rule up to 102 is an error, but for the kernel's
     own first one, and so is anything else in table 171. So is a route in the `local`
     table that isn't there for one of the node's own addresses: the address itself,
     `127.0.0.0/8`, or the broadcast address of its network. With any other `local`
@@ -151,6 +155,11 @@ ip route replace throw 100.64.0.0/10 metric 4096
   to any tailnet address, and where `rp_filter` is on, a kernel won't judge a packet
   from an address it has no route to. So before a device joins, `Guard` checks that
   its kernel has every rule, and where its own packets would go.
+
+**Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md#the-stand-in-and-the-exit-nodes-guard):**
+the lab's stand-in for the internet is one more network like a LAN's, whose router is the
+exit node. That device has these rules for it too. Its address there is a `/32`, and its
+kernel rejects what it would pass on over IPv6.
 
 ### When the range is in use
 
@@ -250,10 +259,10 @@ on 28.0.4 too, in CI, which runs them on every pull request.
     sinks have still counted only that one.
 - **Whether the check notices** (the same test, at its end). Each rule is taken out on
   its own, on `laptop` and on both routers, in four kinds of lab: with and without a
-  default route, and with both routers' overlapping routes on or only one's. That's 22
-  rules, 88 cases, and each is noticed and named. So is each of their 6 addresses, on
+  default route, and with both routers' overlapping routes on or only one's. That's 27
+  rules, 108 cases, and each is noticed and named. So is each of their 6 addresses, on
   the LANs and on the lab's own network, moved to an interface that isn't macvlan, in
-  24 cases. And so is each route or rule put before a whole guard, in 56 more without a
+  24 cases. And so is each route or rule put before a whole guard, in 60 more without a
   default route: 24 of them are a `local` route for a machine's address, or for a part
   of a LAN.
   - A sound guard passes on every device, after it has joined, with an SSH server on it
@@ -319,12 +328,11 @@ on 28.0.4 too, in CI, which runs them on every pull request.
   a control plane that's gone. It was so before, and labs without a LAN are unchanged
   here. A macvlan network would close that too, and 0042's gap on older versions.
 - `diff` builds labs of its own, so beside an `up` with the same LAN it will stop.
-- **Not covered: the guard also stops lookups by some name servers.** On a lab with
-  internet, Docker looks up public names from inside the device's own network
-  namespace, so the guard applies to what it sends. No lab has both yet.
-  [#234](https://github.com/bulkhead-labs/tailsuite/issues/234) has to settle it, and
-  [#240](https://github.com/bulkhead-labs/tailsuite/issues/240) too, if every node on
-  that engine gets the `throw` for the tailnet's range.
+- **The guard also stops lookups by some name servers. Settled by
+  [0070](0070-subnet-routers-on-tailscale.md)**, with the last of these, and so is
+  [#240](https://github.com/bulkhead-labs/tailsuite/issues/240). On a lab with
+  internet, Docker looks up public names from inside the device's own network namespace,
+  so the guard applies to what it sends.
   - **This computer's name server is in a LAN's range:** measured, above.
   - **It's `100.100.100.100`,** as on a computer that runs Tailscale with MagicDNS.
     That's in the tailnet's range, and until a device joins, nothing but the guard's

@@ -149,6 +149,12 @@ type NodeSpec struct {
 	// so it needs no privilege.
 	Forward bool
 
+	// Resolver looks up the names the node asks for that no node has, in place
+	// of the computer's own name server. It's an IPv4 address the node can
+	// reach. A node's own lookups leave it from its own network namespace, so
+	// its routes apply to them. Empty leaves the computer's.
+	Resolver netip.Addr
+
 	Env        map[string]string
 	Entrypoint []string // empty keeps the image's
 	Cmd        []string // empty keeps the image's
@@ -293,6 +299,9 @@ func CheckNodeSpec(spec NodeSpec) error {
 		if !addr.Is4() || !slices.ContainsFunc(spec.Networks, func(n Network) bool { return n.Name == name }) {
 			return fmt.Errorf("node %s: address %s on network %s: want an IPv4 address on a network it joins", spec.Name, addr, name)
 		}
+	}
+	if r := spec.Resolver; r.IsValid() && !r.Is4() {
+		return fmt.Errorf("node %s: resolver %s: want an IPv4 address", spec.Name, r)
 	}
 	if spec.Memory < 0 {
 		return fmt.Errorf("node %s: negative memory limit", spec.Name)

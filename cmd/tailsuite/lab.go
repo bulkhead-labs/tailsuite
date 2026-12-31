@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -47,7 +48,8 @@ type labState struct {
 	// Devices and LANs are the plan the lab was started with. A node's user, its
 	// tags, whether it runs an SSH server and the routes it advertises are fixed
 	// when it joins, and a LAN when the lab starts, so a changed plan needs a new
-	// lab. Which routes are on isn't: the next test turns them on and off.
+	// lab. Which routes are on isn't: the next test turns them on and off, but on
+	// Tailscale, where it hasn't the credentials.
 	Devices []engine.PlanDevice `json:"devices"`
 	LANs    []model.LAN         `json:"lans,omitempty"`
 	// Holder is the process holding the lab: up, in the foreground or
@@ -69,6 +71,8 @@ type labState struct {
 	// uses it to check the lab still holds the policy without credentials
 	// (decision 0043).
 	Marker uint16 `json:"marker,omitempty"`
+	// MachineMarker is the same for its machines behind subnet routers.
+	MachineMarker uint16 `json:"machine_marker,omitempty"`
 	// Policy is a hash of the lowered policy the lab was started with,
 	// so `test` can refuse a Tailscale lab whose policy has changed (its
 	// credentials are never on disk).
@@ -120,6 +124,15 @@ func samePlan(a, b []engine.PlanDevice) bool {
 	return slices.EqualFunc(a, b, func(x, y engine.PlanDevice) bool {
 		return x.Name == y.Name && x.User == y.User && x.IPv4 == y.IPv4 && x.SSH == y.SSH && slices.Equal(x.Tags, y.Tags) && slices.Equal(x.Routes.Advertised, y.Routes.Advertised)
 	})
+}
+
+// sameRoutesOn says whether tofu/ turns on the same routes in two plans that are
+// otherwise the same, in any order.
+func sameRoutesOn(a, b []engine.PlanDevice) bool {
+	on := func(d engine.PlanDevice) []netip.Prefix {
+		return slices.SortedFunc(slices.Values(engine.IPv4Routes(d.Routes.On())), netip.Prefix.Compare)
+	}
+	return slices.EqualFunc(a, b, func(x, y engine.PlanDevice) bool { return slices.Equal(on(x), on(y)) })
 }
 
 const labStateVersion = 1
@@ -374,8 +387,11 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		return fail(stderr, fmt.Errorf("the lab didn't start: %w", err))
 	}
-	if m, ok := lab.(interface{ Marker() uint16 }); ok {
-		st.Marker = m.Marker()
+	if m, ok := lab.(interface {
+		Marker() uint16
+		MachineMarker() uint16
+	}); ok {
+		st.Marker, st.MachineMarker = m.Marker(), m.MachineMarker()
 	}
 	if err := writeState(*dir, st); err != nil {
 		_, _ = fmt.Fprintf(stderr, "tailsuite: %v\n", err)

@@ -2,7 +2,8 @@
 
 Status: **accepted** (2026-12-31). Built so far, of five parts of
 [#172](https://github.com/bulkhead-labs/tailsuite/issues/172): what a project says (#253),
-and what the runner makes of a probe (#256). Amends
+the stand-in and the exit node's guard (#254), and what the runner makes of a probe
+(#256). Amends
 [0015](0015-test-file-labels-profiles.md): a test's `to` can be the internet;
 [0016](0016-engine-interface-capabilities.md) and [0059](0059-what-m3-covers.md):
 Tailscale's half is [#249](https://github.com/bulkhead-labs/tailsuite/issues/249);
@@ -12,7 +13,8 @@ Tailscale's half is [#249](https://github.com/bulkhead-labs/tailsuite/issues/249
 reader also reads the internet, and an exit node's approvers, and 0056's reason for a tag
 in another case; and
 [0066](0066-tofus-list-says-which-routes-are-on.md): how a project says that a device is
-an exit node, and what `autogroup:internet` says of a machine with a public address; and
+an exit node, and what `autogroup:internet` says of a machine with a public address;
+[0068](0068-a-lan-in-the-lab.md): the guard's lines for an exit node; and
 [0069](0069-what-proves-a-path-behind-a-router.md): the signs that an exit node is on,
 for a path to the internet.
 
@@ -23,8 +25,9 @@ may is the policy's to say, with `autogroup:internet`. A project couldn't descri
 `0.0.0.0/0` among a device's `routes` in `lab.yaml` didn't load, and a test to
 `autogroup:internet` didn't either.
 
-**No lab builds an exit node yet.** This record settles what a project says, when an exit
-node counts as on, and which rules name the internet. Until the later parts of #172, every
+**No command builds an exit node yet.** This record settles what a project says, when an
+exit node counts as on, which rules name the internet, and how a lab keeps what goes
+through an exit node away from the real one. Until the later parts of #172, every
 path to the internet is REFUSED on both engines, and names the issue that builds it. The
 lab that `up` starts is the one it would be without the exit node: that device is there as
 an ordinary one, and `up` and `test` warn of that.
@@ -117,6 +120,62 @@ word of exit nodes. #249 has to try it on real Tailscale before a path there res
 [2]: https://tailscale.com/docs/features/exit-nodes/configure
 [3]: https://tailscale.com/docs/reference/syntax/policy-file
 
+### The stand-in, and the exit node's guard
+
+**`internal/engine/exit.go` has both, and no engine uses them yet.** Nothing that goes
+through an exit node may leave the lab. Two things see to that, and neither needs the
+other:
+
+1. **No network of a lab on headscale has a way out,** the stand-in's included.
+2. **The exit node's kernel rejects all that it would pass on,** but for the stand-in and
+   its own LANs.
+
+**The stand-in is a machine on a network of its own,** made as a LAN is (0068): internal,
+`macvlan`, with an empty `parent`. Its container runs the lab's agent alone and has no
+capability. Only the exit node joins that network.
+
+- **Its network is a free `/28`** in `198.51.100.0/24` or `203.0.113.0/24`: the first that
+  overlaps no LAN and no route of the project, and no network that Docker has. So 32 labs
+  fit on a computer. With none free, choosing one is an error, and nothing has been made.
+- **A block anywhere else is an error** (`StandInAt`), also for a lab that's already there.
+- **The stand-in has the block's third address,** such as `198.51.100.2`. The exit node has
+  the last but one, and the one before that is the one that nothing has.
+
+**The exit node's guard is a subnet router's (0068), with the stand-in's network as one more
+LAN.** It has two things more:
+
+```sh
+# 198.51.100.0/28 is the stand-in's block, and eth1 whichever interface is on it.
+ip addr del 198.51.100.14/28 dev eth1
+ip addr add 198.51.100.14/32 dev eth1
+ip route add 198.51.100.0/28 dev eth1 src 198.51.100.14 table 171
+# … and the rest of 0068's. Then, for IPv6:
+ip -6 route add unreachable default table 171
+ip -6 rule add pref 100 iif tailscale0 lookup 171
+```
+
+- **Its address there is a `/32`.** Tailscale's client doesn't forward to a network that its
+  device is on, so with a `/28` nobody would get through.
+- **Nothing is passed on over IPv6.** An exit node offers `::/0` too, and the lab has no
+  stand-in for that.
+- **The other devices have 0068's `throw`** for the block, so what they send to the stand-in
+  goes through the tunnel or nowhere.
+- **It takes no new privilege.** The container is the same as a subnet router's.
+- **The exit node may be the router of LANs too.** One of them may be called `internet`,
+  since the guard goes by the networks' names and those differ. One may also be in a
+  documentation range, beside the stand-in's block.
+
+**`CheckGuard` asks the exit node's kernel for all of it, and sends nothing.** Beside 0068's
+questions:
+
+- Is its address on the stand-in's network a `/32`?
+- Are both rules for IPv6 there, with nothing before them?
+- Where would it pass on a packet for the stand-in's block, for public addresses past it in
+  each of the three documentation ranges, and for one over IPv6? Only the first may go
+  anywhere. In the stand-in's two ranges those are the first and the last address that's on
+  none of the exit node's own networks. If its LANs leave none in one of them, the others
+  are still asked about, and the markers' `192.0.2.77` always is: no LAN can have it.
+
 ### What proves a path to the internet
 
 **The runner does this, and no engine gives it such a lab yet**, so nobody sees these
@@ -185,6 +244,9 @@ page lists a test of the internet, and its map draws no line for one.
   without a word of the one destination that matters most.
 - **Reading `198.51.100.0/24` as "no".** A deny would then be proven for a policy that
   opens a part of the internet. Tailscale's docs say that such a rule does.
+- **`192.0.2.0/24` for the stand-in.** The readiness markers use it.
+- **The exit node's address as Docker gives it,** a `/28`. An allowed device got no answer
+  (the planner's measurement, below).
 - **The marker alone as the sign.** It ties the answer to a policy, and says less about the
   route than the exit node's own map does.
 - **A setting for the stand-in's address.** Nobody has a use for it, and a real address
@@ -194,7 +256,7 @@ page lists a test of the internet, and its map draws no line for one.
 
 **Measured by the planner of #172 on 2026-12-31**, before this part, in a throwaway lab
 with internal networks only (headscale 0.29.6, Tailscale 1.102.5, Docker 26.1.5). No test
-in this repo repeats it yet. The later parts have to:
+in this repo repeats all of it yet. The later parts have to:
 
 - `autogroup:internet` and `*` reached a stand-in for the internet behind an exit node.
   A public range that didn't have its address in it didn't.
@@ -202,6 +264,8 @@ in this repo repeats it yet. The later parts have to:
 - UDP and ping worked for a device that the policy lets in. Ping failed for one that it
   doesn't.
 - Approving `0.0.0.0/0` on headscale approved `::/0` too.
+- With the exit node's address a `/24`, an allowed device got 0 of 5 answers, and 5 of 5
+  with a `/32`.
 
 **Read by the planner the same day**, in the sources of those versions: a device can't both
 offer an exit node and use one, and headscale's `autogroup:internet` has the ranges in it
@@ -210,6 +274,28 @@ that are reserved for documentation.
 **By the runner's tests, on a scripted lab** (#256): each question above answered with no,
 alone, for a deny and an allow over TCP, UDP and ping. All are UNKNOWN with their own
 cause. Those tests show what the runner does with an answer, and nothing about headscale.
+
+**By `TestNothingGoesPastTheStandIn`** (#254), in a lab on headscale whose devices each have
+a default route to a sink, as in 0068's test. The sink is inside the device, counts packets,
+and lets none out. The exit node is the router of two LANs too: one called `internet`, and one
+on `203.0.113.128/25`:
+
+- **The sink counts:** one packet that the exit node sent there on purpose.
+- **With the guard,** the stand-in answered `laptop` by name through the exit node, over TCP
+  and UDP, and to a ping. So did the machine on each of those two LANs. Probes to
+  `192.0.2.77`, `198.51.100.254` and `203.0.113.120` over each of the three added no packet.
+- **Without the guard's first rule,** the same nine probes added 24. With the rule back,
+  none again.
+- **In 124 cases `CheckGuard` noticed what was wrong.** They're each rule taken out alone,
+  and each address moved to another kind of interface, on the exit node, a subnet router
+  and `laptop`. On the exit node, also its address as a `/28`, and each rule for IPv6. All
+  that with a default route and without, and without one also what goes before a whole
+  guard.
+- **Docker's own answer:** each of the lab's networks is internal, `macvlan`, and without a
+  parent. The exit node's container has the capabilities, devices and settings of a subnet
+  router's, with `proxy_arp` off on each interface of either. The stand-in's has no capability, and one route, to its block.
+- **Not shown with packets: IPv6.** No container of a lab forwards it, so there's nothing for
+  a sink to count without the rules either. The kernel is asked, and the rules are listed.
 
 **Tailscale's docs**, read 2026-12-31:
 
@@ -228,6 +314,8 @@ Tailscale.**
 
 ## Consequences
 
+- **An exit node needs a kernel with IPv6,** turned off for its container or not. On one
+  without it the rules can't be set, and the lab stops. That wasn't tried.
 - A project can describe its exit node today, and the rest of its suite runs as before. A
   test of the internet is REFUSED, and so is one that takes the internet in with `*`,
   unless another of its paths fails.

@@ -107,7 +107,7 @@ and the DCO sign-off check run on every push to a pull request
 ([0018](decisions/0018-go-toolchain-flake-ci.md),
 [0040](decisions/0040-dco-check-in-ci.md)). On ready PRs, pushes to ready
 PRs and manual dispatch, `.github/workflows/journey.yml` runs integration
-on headscale in six jobs
+on headscale in seven jobs
 ([0064](decisions/0064-integration-tests-in-six-jobs.md)), the
 built-artifact user journey, the Playwright UI smoke tier and the GitHub
 Action's own steps ([0052](decisions/0052-the-github-action.md)) with no

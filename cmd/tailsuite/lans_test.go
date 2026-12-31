@@ -85,7 +85,6 @@ func TestNamesAndAddressesTheLabKeeps(t *testing.T) {
 const (
 	notInTheMatrix = "Machines behind routers aren't in the matrix or the baseline yet (#173)"
 	onlyYourTests  = notInTheMatrix + ". Only your tests check the paths to them."
-	noLANHere      = notInTheMatrix + ", and a test of one is REFUSED until this engine can build a LAN (#234)."
 	notCompared    = "Paths to machines behind routers aren't compared yet (#173), so a change that opens or closes one isn't seen here."
 	noSuchRoute    = "tofu/tailnet.auto.tfvars turns on 10.99.0.0/24 for server, and lab.yaml doesn't say that it advertises exactly that range"
 )
@@ -126,7 +125,7 @@ func TestCommandsWarnOfLANsAndRoutes(t *testing.T) {
 	// Tailscale engine stops before that when it has no credentials.
 	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
 	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
-	if code, _, errOut := runCmd(t, "up", "--dir", dir, "--engine", "tailscale"); code != exitCouldNotRun || !strings.Contains(errOut, "tailsuite: warning: "+noLANHere+"\n") || !strings.Contains(errOut, noSuchRoute) {
+	if code, _, errOut := runCmd(t, "up", "--dir", dir, "--engine", "tailscale"); code != exitCouldNotRun || !strings.Contains(errOut, "tailsuite: warning: "+onlyYourTests+"\n") || !strings.Contains(errOut, noSuchRoute) {
 		t.Errorf("up: exit %d, and says:\n%s", code, errOut)
 	}
 	if code, _, errOut := runCmd(t, "export", "tofu", "--dir", dir, t.TempDir()); code != 0 || !strings.Contains(errOut, noSuchRoute) || strings.Contains(errOut, notInTheMatrix) {
@@ -313,6 +312,11 @@ func TestDiffWarnsThatLANsArentCompared(t *testing.T) {
 	}
 }
 
+// noRoutes is an engine that refuses subnet routes.
+type noRoutes struct{ engine.Engine }
+
+func (noRoutes) Capabilities() engine.Capabilities { return nil }
+
 // An engine that can't build a LAN gets a plan without one, and so without a
 // route. Its lab is the one it had before there were LANs.
 func TestPlanForLeavesLANsOut(t *testing.T) {
@@ -320,12 +324,12 @@ func TestPlanForLeavesLANsOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	on, off := planFor(headscale.New(headscale.Config{}), p.Tailnet), planFor(tailscale.New(tailscale.Config{}), p.Tailnet)
+	on, off := planFor(headscale.New(headscale.Config{}), p.Tailnet), planFor(noRoutes{}, p.Tailnet)
 	if len(on.LANs) != 2 || !on.HasRoutes() || !buildsLANs(on) {
 		t.Errorf("headscale: %+v", on)
 	}
 	if len(off.LANs) != 0 || off.HasRoutes() || buildsLANs(off) || len(off.Devices) != len(on.Devices) {
-		t.Errorf("Tailscale: %+v", off)
+		t.Errorf("an engine without routes: %+v", off)
 	}
 	if !on.HasRoutes() {
 		t.Error("leaving them out of one plan changed the other")

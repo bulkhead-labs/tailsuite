@@ -200,13 +200,13 @@ func (s *lanLab) kernel(router bool, cmd string, spec sandbox.ExecSpec) (int, er
 		"ip -batch -":        "",
 		"ip -o -4 addr show": "5: eth0    inet 172.18.0.4/16 brd 172.18.255.255 scope global eth0\n",
 		"ip -o -d link show": "5: eth0@if6: <UP> mtu 1500 \\    macvlan mode bridge addrgenmode eui64\n",
-		"ip -4 -batch -":     "0:	from all lookup local\n32766:	from all lookup main\nthrow 10.20.0.0/24 metric 4096 \nthrow 100.64.0.0/10 metric 4096 \n",
+		"ip -4 -batch -":     "0:	from all lookup local\n100:	from all iif tailscale0 lookup 171\n102:	from all to 172.18.0.0/16 lookup main\n32766:	from all lookup main\nunreachable default table 171 \nthrow 10.20.0.0/24 metric 4096 \nthrow 100.64.0.0/10 metric 4096 \n",
 	}[cmd]
 	if router {
 		more := map[string]string{
 			"ip -o -4 addr show":            "7: eth7    inet 10.20.0.254/24 brd 10.20.0.255 scope global eth7\n",
 			"ip -o -d link show":            "7: eth7@if8: <UP> mtu 1500 \\    macvlan mode bridge addrgenmode eui64\n",
-			"ip -4 -batch -":                "100:	from all iif tailscale0 lookup 171\n101:	from all to 10.20.0.0/24 lookup 171\nunreachable default table 171 \n10.20.0.0/24 dev eth7 table 171 scope link src 10.20.0.254 \n",
+			"ip -4 -batch -":                "101:	from all to 10.20.0.0/24 lookup 171\n10.20.0.0/24 dev eth7 table 171 scope link src 10.20.0.254 \n",
 			"ip route get 10.20.0.253":      "10.20.0.253 dev eth7 table 171 src 10.20.0.254 uid 0 \n",
 			"ip route get 10.20.0.253 from": "10.20.0.253 from 100.100.100.100 dev eth7 table 171 \n",
 		}
@@ -390,7 +390,7 @@ func TestStillHoldsNeedsMachineMarkers(t *testing.T) {
 		"nothing":               {func(*lanLab) {}, ""},
 		"its route is off":      {func(s *lanLab) { s.approved = nil }, "node office-router no longer serves printer under this run's policy: another process turned its route off"},
 		"another marker for it": {func(s *lanLab) { s.grants[len(s.grants)-1].IP = []string{"tcp:41000"} }, "node office-router no longer serves printer"},
-		"no forwarding":         {func(s *lanLab) { s.noForwarding = true }, "node office-router doesn't pass traffic from the tailnet on to its LAN office"},
+		"no forwarding":         {func(s *lanLab) { s.noForwarding = true }, "node office-router doesn't pass traffic from the tailnet on to the LAN office"},
 		"no kernel to ask":      {func(s *lanLab) { s.fails = map[string]string{"ip ": "gone"} }, "node office-router: "},
 	} {
 		s := &lanLab{advertised: office}

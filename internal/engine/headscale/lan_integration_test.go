@@ -217,7 +217,7 @@ func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWa
 	ahead("rule", "pref 50 iif tailscale0 to "+near+" lookup main", "which goes before")
 	ahead("rule", "pref 50 iif tailscale0 ipproto tcp dport 443 lookup main", "which goes before")
 	// All but Tailscale's own table, 52, which it changes whenever it likes.
-	const all = "(ip -4 rule show; ip -4 route show table all | grep -v ' table 52'; ip -6 rule show; ip -6 route show table 171) | sort"
+	const all = "(ip -4 rule show; ip -4 route show table all | grep -v ' table 52'; ip -6 rule show; ip -6 route show table all | grep ' table 171') | sort"
 	whole := run(all)
 	if err := engine.CheckGuard(ctx, s.Sandbox, n, s.plan); err != nil {
 		t.Errorf("%s, with the guard whole: %v", what, err)

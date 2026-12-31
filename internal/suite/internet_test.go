@@ -133,13 +133,16 @@ func TestExitNodesStayRefused(t *testing.T) {
 // doing. So nothing but the capability holds the paths back above.
 func TestWhichRulesOpenTheInternet(t *testing.T) {
 	const beside = `{"src": ["bob@example.com"], "dst": ["autogroup:internet"], "ip": ["*"]}`
+	to := func(dst string) *project.Project {
+		return asExit(withPolicy(t, office(t), `{"tagOwners": {"tag:prod": []}, "grants": [{"src": ["alice@example.com"], "dst": [`+dst+`], "ip": ["*"]}, `+beside+`]}`), "server", true)
+	}
 	for dst, want := range map[string]string{
 		`"autogroup:internet"`: "open", `"*"`: "open", `"tag:prod", "autogroup:internet"`: "open",
 		`"tag:prod"`: "closed", `"alice@example.com"`: "closed", `"10.20.0.0/24"`: "closed",
-		`"127.0.0.0/8"`: "unclear", `"198.51.100.0/24"`: "unclear", `"198.51.100.7"`: "unclear", `"0.0.0.0/0"`: "unclear", `"::/0"`: "unclear", `"2001:db8::/32"`: "unclear", `"autogroup:Internet"`: "unclear",
+		`"127.0.0.0/8"`: "unclear", `"198.51.100.0/24"`: "unclear", `"198.51.100.7"`: "unclear", `"0.0.0.0/0"`: "unclear", `"::/0"`: "unclear", `"2001:db8::/32"`: "unclear",
 		`"autogroup:internet", "198.51.100.0/24"`: "open",
 	} {
-		p := asExit(withPolicy(t, office(t), `{"tagOwners": {"tag:prod": []}, "grants": [{"src": ["alice@example.com"], "dst": [`+dst+`], "ip": ["*"]}, `+beside+`]}`), "server", true)
+		p := to(dst)
 		for name, e := range both(t, p) {
 			pl := NewPlanner(p.Tailnet, building(e.caps), e.low)
 			n := pl.Needs(Test{Port: 443}, Pair{From: "laptop", To: model.Internet})
@@ -160,6 +163,21 @@ func TestWhichRulesOpenTheInternet(t *testing.T) {
 				t.Errorf("%s: %s: the control, guest: %+v", name, dst, n)
 			}
 		}
+	}
+
+	// A misspelled autogroup refuses the whole run on headscale (0072), and only the
+	// path on the other engine.
+	p := to(`"autogroup:Internet"`)
+	if low, err := headscale.Lower(p.Tailnet); err != nil || !low.Refused() {
+		t.Errorf("headscale runs with a misspelled autogroup: %v", err)
+	}
+	low, err := tailscale.Lower(p.Tailnet)
+	if err != nil || low.Refused() {
+		t.Fatal(err, low.Err())
+	}
+	pl := NewPlanner(p.Tailnet, building(tailscale.New(tailscale.Config{}).Capabilities()), low)
+	if n := pl.Needs(Test{Port: 443}, Pair{From: "laptop", To: model.Internet}); len(n.Refused) == 0 || n.Cause() != CauseUnclearName {
+		t.Errorf("tailscale, with a misspelled autogroup: %+v", n)
 	}
 }
 

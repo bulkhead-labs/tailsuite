@@ -1,7 +1,7 @@
 // Command tailsuite-branch-run asks GitHub for a branch-run: tailscale.yml on
-// a branch, with real Tailscale, which the maintainer has to approve (decision
-// 0058). It refuses, with the reason, a run that isn't worth an approval. It
-// never approves one.
+// a branch, with real Tailscale, which needs an approval (decisions 0058
+// and 0073). It refuses, with the reason, a run that isn't worth one. It never
+// approves one.
 //
 //	go run ./cmd/tailsuite-branch-run [-check] <branch>
 //
@@ -76,8 +76,9 @@ func (t tool) main(ctx context.Context, args []string, stdout, stderr io.Writer)
 	}
 	_, _ = fmt.Fprintf(stdout, `Asked for %s
 It is on %s, which contains main and passed ci, journey and go vet.
-The maintainer reads that commit's diff, workflows first, then approves the run:
+It waits for an approval. Whoever gives it must read that commit's diff, workflows first:
 https://github.com/%s/compare/main...%s
+When an agent may: docs/process.md, "Approving a branch-run".
 `, runLink(id), sha, repo, sha)
 	return 0
 }

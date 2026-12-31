@@ -64,15 +64,11 @@ func listenLocal() (net.Listener, error) {
 	return lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
 }
 
-// freePort returns a port that was free a moment ago.
+// freePort returns a port from the test pool that no other test in this
+// run will get and nothing else on the machine can take.
 func freePort(t *testing.T) int {
 	t.Helper()
-	ln, err := listenLocal()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ln.Close() }()
-	return port(t, ln.Addr().String())
+	return testPorts.get(t)
 }
 
 func port(t *testing.T, addr string) int {

@@ -26,6 +26,9 @@ type LAN struct {
 	RouterIP netip.Addr
 	// Spare is an address that nothing has (sandbox.NetworkSpec.Spare).
 	Spare netip.Addr
+	// internet makes it the network of the lab's stand-in for the internet, whose
+	// router is the exit node (exit.go). Only StandInAt makes one.
+	internet bool
 }
 
 // PlanLANs chooses the lab's own two addresses on each LAN: the highest that no
@@ -70,6 +73,7 @@ type LANs struct {
 	plan     []LAN
 	networks []sandbox.Network // in plan's order
 	machines []sandbox.Node
+	standIn  sandbox.Node // the zero Node without an exit node
 }
 
 // StartLANs creates the LANs' networks, then starts their machines. Start them
@@ -81,7 +85,7 @@ func StartLANs(ctx context.Context, sb sandbox.Sandbox, plan []LAN, image string
 	for _, lan := range plan {
 		n, err := sb.CreateNetwork(ctx, sandbox.NetworkSpec{Name: lan.network(), Range: lan.Range, Spare: lan.Spare})
 		if err != nil {
-			return nil, fmt.Errorf("lan %s: %w", lan.Name, err)
+			return nil, lan.failed(err)
 		}
 		l.networks = append(l.networks, n)
 	}
@@ -97,7 +101,11 @@ func StartLANs(ctx context.Context, sb sandbox.Sandbox, plan []LAN, image string
 				Files:      []sandbox.File{control.AgentFile(agentBinary)},
 			})
 			if err != nil {
-				return nil, fmt.Errorf("lan %s: %w", lan.Name, err)
+				return nil, lan.failed(err)
+			}
+			if lan.internet {
+				l.standIn = n
+				continue
 			}
 			l.machines = append(l.machines, n)
 		}
@@ -106,10 +114,33 @@ func StartLANs(ctx context.Context, sb sandbox.Sandbox, plan []LAN, image string
 }
 
 // network is the name of the LAN's network in the sandbox. The prefix keeps it
-// apart from the lab's own network, whatever the LAN is called.
-func (l LAN) network() string { return "lan-" + l.Name }
+// apart from the lab's own network, and from the stand-in's, whatever the LAN is
+// called.
+func (l LAN) network() string {
+	if l.internet {
+		return standInNetwork
+	}
+	return "lan-" + l.Name
+}
 
-// Machines are the LANs' machines, in the plan's order.
+// String is what an error calls it.
+func (l LAN) String() string {
+	if l.internet {
+		return fmt.Sprintf("the lab's stand-in for the internet (%s)", l.Range)
+	}
+	return fmt.Sprintf("the LAN %s (%s)", l.Name, l.Range)
+}
+
+// failed says of an error in building it which one it is, as lab.yaml has it.
+func (l LAN) failed(err error) error {
+	if l.internet {
+		return fmt.Errorf("the lab's stand-in for the internet: %w", err)
+	}
+	return fmt.Errorf("lan %s: %w", l.Name, err)
+}
+
+// Machines are the LANs' machines, in the plan's order. The stand-in for the
+// internet isn't one of them.
 func (l *LANs) Machines() []sandbox.Node { return slices.Clone(l.machines) }
 
 // Join puts a device on the LANs it's the router of, and makes it forward. It
@@ -164,6 +195,9 @@ var (
 //   - What it sends to the lab's own network goes there, also when a route it
 //     takes has that range in it: the lab's name lookups go that way.
 //
+// The stand-in for the internet is one more LAN here, whose router is the exit
+// node. That one gets more: see exit.go.
+//
 // Without it, the first two would go out of the default route that nodes with
 // internet have, to whatever real network has these addresses. It's routing rules
 // in the device's own network namespace, set with the NET_ADMIN it already has.
@@ -177,18 +211,43 @@ func Guard(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LA
 		return err
 	}
 	rules := guardRules(node.Name, plan, ifaces, lab)
-	var batch strings.Builder
-	for _, r := range rules {
-		batch.WriteString(r.set + "\n")
+	if err := setRules(ctx, sb, node, narrowed(node.Name, plan, addrs)+lines(rules)); err != nil {
+		return err
 	}
-	// ip stops at the first line that the kernel doesn't take.
-	if _, err := ip(ctx, sb, node, batch.String(), "-batch", "-"); err != nil {
-		return fmt.Errorf("node %s: setting the guard around the lab: %w", node.Name, err)
+	if _, isExit := standInOf(plan, node.Name); isExit {
+		if err := setRules(ctx, sb, node, lines(guardRulesIPv6), "-6"); err != nil {
+			return err
+		}
+		// It has another one now.
+		if addrs, err = addrsOf(ctx, sb, node); err != nil {
+			return err
+		}
 	}
 	if err := checkRules(ctx, sb, node, rules, addrs); err != nil {
 		return err
 	}
+	if err := checkExitSet(ctx, sb, node, plan, addrs); err != nil {
+		return err
+	}
 	return checkOwnTraffic(ctx, sb, node, plan, ifaces)
+}
+
+// setRules gives a node's kernel lines of ip's.
+func setRules(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, batch string, family ...string) error {
+	// ip stops at the first line that the kernel doesn't take.
+	if _, err := ip(ctx, sb, node, batch, append(family, "-batch", "-")...); err != nil {
+		return fmt.Errorf("node %s: setting the guard around the lab: %w", node.Name, err)
+	}
+	return nil
+}
+
+// lines are what ip is given to set rules.
+func lines(rules []guardRule) string {
+	var batch strings.Builder
+	for _, r := range rules {
+		batch.WriteString(r.set + "\n")
+	}
+	return batch.String()
 }
 
 // A guardRule is one line of the guard: what `ip -batch` is given, and how ip
@@ -241,7 +300,8 @@ func guardRules(device string, plan []LAN, ifaces map[string]string, lab []nodeA
 
 // CheckGuard asks a device's kernel whether the whole guard is in place, and
 // whether a router forwards to each of its LANs. It sends nothing. The device
-// has to have joined, and to have had Guard.
+// has to have joined, and to have had Guard. An exit node is asked more: see
+// checkExit.
 //
 // It asks in three ways, since none is enough alone:
 //
@@ -271,6 +331,9 @@ func CheckGuard(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan
 	if err := checkForwarding(ctx, sb, node, plan, ifaces, lab); err != nil {
 		return err
 	}
+	if err := checkExit(ctx, sb, node, plan, addrs); err != nil {
+		return err
+	}
 	return checkOwnTraffic(ctx, sb, node, plan, ifaces)
 }
 
@@ -290,7 +353,13 @@ func CheckGuards(ctx context.Context, sb sandbox.Sandbox, nodes []Node, plan []L
 // addresses. A line that ip words in another way counts as missing, so it can't
 // pass for one that's there.
 func checkRules(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, rules []guardRule, addrs []nodeAddr) error {
-	out, err := ip(ctx, sb, node, "rule show\nroute show table all\n", "-4", "-batch", "-")
+	return checkListed(ctx, sb, node, "-4", rules, func(line string) bool { return goesBefore(line, addrs) })
+}
+
+// checkListed is checkRules for one family of addresses. first says whether a line
+// that isn't the guard's goes before it.
+func checkListed(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, family string, rules []guardRule, first func(line string) bool) error {
+	out, err := ip(ctx, sb, node, "rule show\nroute show table all\n", family, "-batch", "-")
 	if err != nil {
 		return fmt.Errorf("node %s: asking its kernel for the guard around the lab: %w", node.Name, err)
 	}
@@ -310,7 +379,7 @@ func checkRules(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, rule
 		return fmt.Errorf("node %s: the guard around the lab isn't whole: its kernel doesn't have %s", node.Name, strings.Join(missing, ", "))
 	}
 	for line := range has {
-		if goesBefore(line, addrs) {
+		if first(line) {
 			before = append(before, fmt.Sprintf("%q", line))
 		}
 	}
@@ -326,19 +395,22 @@ func checkRules(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, rule
 // kernel's first table that isn't there for one of the node's own addresses. The
 // kernel answers a ping itself for whatever a "local" route there covers.
 func goesBefore(listed string, addrs []nodeAddr) bool {
-	if pref, _, ok := strings.Cut(listed, ":"); ok {
+	// "100: from all …" is a rule. An IPv6 route has colons too, and no space after one.
+	if pref, _, ok := strings.Cut(listed, ": "); ok {
 		n, err := strconv.Atoi(pref)
 		return err != nil || n <= guardLastRule && listed != "0: from all lookup local"
 	}
-	f := strings.Fields(listed)
-	switch i := slices.Index(f, "table"); {
-	case i < 0 || i+1 == len(f):
-		return false
-	case f[i+1] == "local":
+	if f := strings.Fields(listed); tableIs(listed, "local") {
 		return !ownRoute(f[0], f[1], addrs)
-	default:
-		return f[i+1] == guardTable
 	}
+	return tableIs(listed, guardTable)
+}
+
+// tableIs says whether a route is in this table. ip names every one but main.
+func tableIs(listed, table string) bool {
+	f := strings.Fields(listed)
+	i := slices.Index(f, "table")
+	return i > 0 && i+1 < len(f) && f[i+1] == table
 }
 
 // ownRoute says whether a route in the kernel's first table is one that it has
@@ -363,7 +435,7 @@ func ownRoute(kind, to string, addrs []nodeAddr) bool {
 // anything else nowhere, not even to the lab's own network, which every device has
 // a route to.
 func checkForwarding(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LAN, ifaces map[string]string, lab []nodeAddr) error {
-	past := []netip.Addr{pastEveryLAN}
+	past := append([]netip.Addr{pastEveryLAN}, pastStandIn(plan, node.Name)...)
 	for _, at := range lab {
 		past = append(past, neighbour(at.own))
 	}
@@ -377,9 +449,9 @@ func checkForwarding(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node,
 		case err != nil:
 			return err
 		case got == way{}:
-			return fmt.Errorf("node %s doesn't pass traffic from the tailnet on to its LAN %s (%s)", node.Name, l.Name, l.Range)
+			return fmt.Errorf("node %s doesn't pass traffic from the tailnet on to %s", node.Name, l)
 		case got != way{iface, guardTable}:
-			return fmt.Errorf("node %s passes traffic for its LAN %s (%s) on to %s, and the LAN is on %s", node.Name, l.Name, l.Range, got, way{iface, guardTable})
+			return fmt.Errorf("node %s passes traffic for %s on to %s, and that's on %s", node.Name, l, got, way{iface, guardTable})
 		}
 	}
 	for _, to := range past {
@@ -387,7 +459,7 @@ func checkForwarding(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node,
 		case err != nil:
 			return err
 		case got != way{}:
-			return fmt.Errorf("node %s passes traffic from the tailnet on past its LANs, for %s to %s", node.Name, to, got)
+			return fmt.Errorf("node %s passes traffic from the tailnet on past what's behind it, for %s to %s", node.Name, to, got)
 		}
 	}
 	return nil
@@ -403,7 +475,7 @@ func checkOwnTraffic(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node,
 			case err != nil:
 				return err
 			case got != way{iface, guardTable}:
-				return fmt.Errorf("node %s sends its own traffic for its LAN %s (%s) to %s, and the LAN is on %s", node.Name, l.Name, l.Range, got, way{iface, guardTable})
+				return fmt.Errorf("node %s sends its own traffic for %s to %s, and that's on %s", node.Name, l, got, way{iface, guardTable})
 			}
 			continue
 		}
@@ -411,7 +483,7 @@ func checkOwnTraffic(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node,
 		case err != nil:
 			return err
 		case got != way{}:
-			return fmt.Errorf("node %s can send traffic for the LAN %s (%s) out of %s, past the tunnel", node.Name, l.Name, l.Range, got)
+			return fmt.Errorf("node %s can send traffic for %s out of %s, past the tunnel", node.Name, l, got)
 		}
 	}
 	switch got, err := wayOut(ctx, sb, node, fromTailnet, "mark", bypassMark); {
@@ -446,7 +518,7 @@ func lanIfaces(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan 
 			return nil, nil, err
 		}
 		if !slices.Contains(apart, at.iface) {
-			return nil, nil, shared(at, fmt.Sprintf("the LAN %s (%s)", l.Name, l.Range))
+			return nil, nil, shared(at, l.String())
 		}
 		ifaces[l.Name] = at.iface
 	}

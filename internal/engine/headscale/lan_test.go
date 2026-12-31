@@ -390,7 +390,7 @@ func TestStillHoldsNeedsMachineMarkers(t *testing.T) {
 		"nothing":               {func(*lanLab) {}, ""},
 		"its route is off":      {func(s *lanLab) { s.approved = nil }, "node office-router no longer serves printer under this run's policy: another process turned its route off"},
 		"another marker for it": {func(s *lanLab) { s.grants[len(s.grants)-1].IP = []string{"tcp:41000"} }, "node office-router no longer serves printer"},
-		"no forwarding":         {func(s *lanLab) { s.noForwarding = true }, "node office-router doesn't pass traffic from the tailnet on to its LAN office"},
+		"no forwarding":         {func(s *lanLab) { s.noForwarding = true }, "node office-router doesn't pass traffic from the tailnet on to the LAN office"},
 		"no kernel to ask":      {func(s *lanLab) { s.fails = map[string]string{"ip ": "gone"} }, "node office-router: "},
 	} {
 		s := &lanLab{advertised: office}

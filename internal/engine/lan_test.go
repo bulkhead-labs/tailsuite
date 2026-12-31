@@ -74,6 +74,7 @@ type ipSandbox struct {
 	networks []sandbox.NetworkSpec
 	nodes    []sandbox.NodeSpec
 	guard    string // what Guard set
+	guard6   string // what it set for IPv6
 	say      func(command string) (out, stderr string, code int)
 }
 
@@ -99,6 +100,9 @@ func (s *ipSandbox) Exec(_ context.Context, _ sandbox.Node, spec sandbox.ExecSpe
 		}
 		if command == "ip -batch -" {
 			s.guard = string(in)
+		} else if command == "ip -6 -batch -" && !strings.Contains(string(in), "show") {
+			s.guard6 = string(in)
+			command += " set"
 		} else if string(in) != "rule show\nroute show table all\n" {
 			return -1, fmt.Errorf("%s was given %q", command, in)
 		}
@@ -506,12 +510,12 @@ func TestCheckGuardFails(t *testing.T) {
 		code                     int
 		want                     string
 	}{
-		"it doesn't forward":              {"office-router", toLAN, "", "RTNETLINK answers: Host is unreachable", 2, "doesn't pass traffic from the tailnet on to its LAN office"},
-		"the wrong interface":             {"office-router", toLAN, by("10.20.0.253", "eth0"), "", 0, "on to eth0 by table main, and the LAN is on eth7 by table 171"},
-		"not by the guard":                {"office-router", toLAN, by("10.20.0.253", "eth7"), "", 0, "on to eth7 by table main, and the LAN is on eth7 by table 171"},
-		"past the LAN":                    {"office-router", past, by("192.0.2.77", "eth0"), "", 0, "past its LANs, for 192.0.2.77 to eth0"},
-		"a device without a LAN, past it": {"laptop", past, by("192.0.2.77", "eth0"), "", 0, "past its LANs, for 192.0.2.77 to eth0"},
-		"to the lab's network":            {"office-router", toLab, by("172.18.0.1", "eth0"), "", 0, "past its LANs, for 172.18.0.1 to eth0"},
+		"it doesn't forward":              {"office-router", toLAN, "", "RTNETLINK answers: Host is unreachable", 2, "doesn't pass traffic from the tailnet on to the LAN office"},
+		"the wrong interface":             {"office-router", toLAN, by("10.20.0.253", "eth0"), "", 0, "on to eth0 by table main, and that's on eth7 by table 171"},
+		"not by the guard":                {"office-router", toLAN, by("10.20.0.253", "eth7"), "", 0, "on to eth7 by table main, and that's on eth7 by table 171"},
+		"past the LAN":                    {"office-router", past, by("192.0.2.77", "eth0"), "", 0, "past what's behind it, for 192.0.2.77 to eth0"},
+		"a device without a LAN, past it": {"laptop", past, by("192.0.2.77", "eth0"), "", 0, "past what's behind it, for 192.0.2.77 to eth0"},
+		"to the lab's network":            {"office-router", toLab, by("172.18.0.1", "eth0"), "", 0, "past what's behind it, for 172.18.0.1 to eth0"},
 		"not on its LAN":                  {"office-router", addrs, strings.Replace(routerAddrs, "10.20.0.254/", "10.20.0.25/", 1), "", 0, "0 of its interfaces have 10.20.0.254"},
 		"on its LAN twice":                {"office-router", addrs, routerAddrs + "9: eth9    inet 10.20.0.254/24 scope global eth9\n", "", 0, "2 of its interfaces have 10.20.0.254"},
 		"its LAN on a bridge":             {"office-router", links, onBridge(routerLinks, "eth7"), "", 0, "interface eth7 on the LAN office (10.20.0.0/24) isn't a macvlan one"},
@@ -519,9 +523,9 @@ func TestCheckGuardFails(t *testing.T) {
 		"a macvlan one of another mode":   {"office-router", links, strings.ReplaceAll(routerLinks, "mode bridge", "mode passthru"), "", 0, "interface eth7 on the LAN office (10.20.0.0/24) isn't a macvlan one"},
 		"not on the lab's":                {"office-router", addrs, strings.Replace(routerAddrs, "172.18.0.4/", "172.18.0.40/", 1), "", 0, "0 of its interfaces have 172.18.0.4"},
 		"no addresses it can read":        {"office-router", addrs, "", "", 0, "0 of its interfaces have 10.20.0.254"},
-		"its own, to the tunnel":          {"office-router", mine, by("10.20.0.253", "tailscale0"), "", 0, "its own traffic for its LAN office (10.20.0.0/24) to tailscale0 by table main"},
-		"its own, by luck":                {"office-router", mine, by("10.20.0.253", "eth7"), "", 0, "its own traffic for its LAN office (10.20.0.0/24) to eth7 by table main"},
-		"its own, nowhere":                {"office-router", mine, "", "RTNETLINK answers: Network unreachable", 2, "its own traffic for its LAN office (10.20.0.0/24) to nowhere"},
+		"its own, to the tunnel":          {"office-router", mine, by("10.20.0.253", "tailscale0"), "", 0, "its own traffic for the LAN office (10.20.0.0/24) to tailscale0 by table main"},
+		"its own, by luck":                {"office-router", mine, by("10.20.0.253", "eth7"), "", 0, "its own traffic for the LAN office (10.20.0.0/24) to eth7 by table main"},
+		"its own, nowhere":                {"office-router", mine, "", "RTNETLINK answers: Network unreachable", 2, "its own traffic for the LAN office (10.20.0.0/24) to nowhere"},
 		"another router's LAN":            {"office-router", other, by("10.21.0.253", "eth0"), "", 0, "for the LAN annex (10.21.0.0/24) out of eth0"},
 		"a device's own traffic":          {"laptop", other, by("10.21.0.253", "eth0"), "", 0, "for the LAN annex (10.21.0.0/24) out of eth0"},
 		"a peer that left":                {"laptop", own, by("100.100.100.100", "eth0"), "", 0, "for the tailnet out of eth0"},

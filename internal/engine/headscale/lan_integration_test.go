@@ -144,7 +144,7 @@ func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWa
 	}
 	var lab netip.Addr
 	for name, a := range n.Addrs {
-		if !strings.HasPrefix(name, "lan-") {
+		if name == "tailnet" {
 			lab = a
 		}
 	}
@@ -178,18 +178,34 @@ func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWa
 		ahead("route", machine, "its kernel has \""+machine)
 		without("throw "+r+" metric 4096", "route", "throw "+r+" metric 4096")
 		if l.Router != n.Name {
-			ahead("route", r+" dev "+iface(lab), "the LAN "+l.Name+" ("+r+") out of "+iface(lab)+" by table main, past the tunnel")
+			ahead("route", r+" dev "+iface(lab), l.String()+" out of "+iface(lab)+" by table main, past the tunnel")
 			continue
 		}
 		via := iface(l.RouterIP)
 		without(r+" dev "+via+" table 171 scope link src "+l.RouterIP.String(), "route", r+" dev "+via+" src "+l.RouterIP.String()+" table 171")
-		part := "local " + netip.PrefixFrom(l.Range.Addr(), 25).String() + " dev lo table local"
+		// Inside its range, of whatever size that is.
+		inside := func(more int) string { return netip.PrefixFrom(l.Range.Addr(), l.Range.Bits()+more).String() }
+		part := "local " + inside(1) + " dev lo table local"
 		ahead("route", part, "its kernel has \""+part)
 		without("101: from all to "+r+" lookup 171", "rule", "pref 101 to "+r+" lookup 171")
 		ahead("rule", "pref 50 to "+r+" iif lo lookup main", "from all to "+r+" iif lo lookup main\", which goes before")
-		ahead("route", netip.PrefixFrom(l.Range.Addr(), 28).String()+" dev "+iface(lab)+" table 171", "/28 dev "+iface(lab)+" table 171 scope link\", which goes before")
+		ahead("route", inside(2)+" dev "+iface(lab)+" table 171", inside(2)+" dev "+iface(lab)+" table 171 scope link\", which goes before")
 		// Taking the address away takes the guard's route along.
-		elsewhere(l.RouterIP, " && ip route replace "+r+" dev "+via+" src "+l.RouterIP.String()+" table 171", "the LAN "+l.Name+" ("+r+")")
+		elsewhere(l.RouterIP, " && ip route replace "+r+" dev "+via+" src "+l.RouterIP.String()+" table 171", l.String())
+	}
+	if in, ok := s.exitNodeOf(n); ok {
+		// What only an exit node has.
+		own, via := in.RouterIP.String(), iface(in.RouterIP)
+		back := " && ip route replace " + in.Range.String() + " dev " + via + " src " + own + " table 171"
+		ways = append(ways, broken{
+			"ip addr del " + own + "/32 dev " + via + " && ip addr add " + own + "/28 brd + dev " + via + back,
+			"ip addr del " + own + "/28 dev " + via + " && ip addr add " + own + "/32 dev " + via + back,
+			"is " + own + "/28, not a /32",
+		})
+		without("unreachable default dev lo table 171 metric 1024 pref medium", "-6 route", "unreachable default table 171")
+		without("100: from all iif tailscale0 lookup 171", "-6 rule", "pref 100 iif tailscale0 lookup 171")
+		ahead("-6 rule", "pref 50 iif tailscale0 lookup main", "50: from all iif tailscale0 lookup main\", which goes before")
+		ahead("-6 route", "unreachable 2000::/3 table 171", "which goes before")
 	}
 	elsewhere(lab, "", "the lab's own network")
 	without("throw 100.64.0.0/10 metric 4096", "route", "throw 100.64.0.0/10 metric 4096")
@@ -201,7 +217,7 @@ func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWa
 	ahead("rule", "pref 50 iif tailscale0 to "+near+" lookup main", "which goes before")
 	ahead("rule", "pref 50 iif tailscale0 ipproto tcp dport 443 lookup main", "which goes before")
 	// All but Tailscale's own table, 52, which it changes whenever it likes.
-	const all = "(ip -4 rule show; ip -4 route show table all | grep -v ' table 52') | sort"
+	const all = "(ip -4 rule show; ip -4 route show table all | grep -v ' table 52'; ip -6 rule show; ip -6 route show table 171) | sort"
 	whole := run(all)
 	if err := engine.CheckGuard(ctx, s.Sandbox, n, s.plan); err != nil {
 		t.Errorf("%s, with the guard whole: %v", what, err)
@@ -221,6 +237,15 @@ func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWa
 	if now := run(back + " && " + all); now != whole {
 		t.Errorf("%s: %s isn't as it was:\n%s\nbefore:\n%s", what, n.Name, now, whole)
 	}
+}
+
+// exitNodeOf is the stand-in for the internet that a device is the exit node of.
+func (s *lanSandbox) exitNodeOf(n sandbox.Node) (engine.LAN, bool) {
+	i := slices.IndexFunc(s.plan, func(l engine.LAN) bool { return l.Name == model.Internet && l.Router == n.Name })
+	if i < 0 {
+		return engine.LAN{}, false
+	}
+	return s.plan[i], true
 }
 
 func eventually(t *testing.T, what string, ok func() bool) {

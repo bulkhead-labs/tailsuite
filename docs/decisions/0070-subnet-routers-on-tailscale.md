@@ -76,6 +76,10 @@ map has to list the route too**, exactly as `tofu/` does.
 - **The copy of the policy keeps route approvers,** with users and groups as tags. One
   that no tag can stand for is left out and recorded, such as `autogroup:admin`: an
   API-only tailnet has no people. It used to refuse the run.
+- **When none is left, the copy has an empty section:** `"autoApprovers": {"routes": {}}`
+  where admins approve every route, and `"autoApprovers": {}` where they approve only
+  exit nodes. tailsuite hasn't seen Tailscale's API save either yet
+  ([below](#not-yet-shown-on-real-tailscale)).
 - **So Tailscale may turn on a route that `tofu/` doesn't list.** The lab leaves it on.
   A path over it is UNKNOWN (`route-not-enabled`) as anywhere (0066). What arrives by it
   goes to the lab's own LAN where the route leads to one, and is rejected otherwise. It
@@ -145,8 +149,17 @@ The tests named here run in CI, on every pull request that's ready.
 It also logs, without failing on it, whether a denied device gets no route or no answer,
 and whether an approver turned on a route that was advertised before the policy came.
 
+`TestNoApproverIsLeft` asks one more thing in the same run, on two tailnets of its own:
+
+5. Does the API save a copy in which no approver is left? The engine starts a lab for
+   each of the two empty sections above, and OpenTofu saves the copy, as in any run. The
+   API can't be taken to: on 2026-12-31 it refused empty lists in `ssh` rules that
+   recordings had as saved (0065).
+
 If 1 is false, subnet routes go back to refused on this engine. If 2 or 3 is, the
-router's own map has to do alone.
+router's own map has to do alone. If 5 is, the copy has to leave the whole section out.
+Until then, `up` for such a project would stop with the API's reason, and nothing would be
+proven.
 
 ## Consequences
 
@@ -163,5 +176,5 @@ router's own map has to do alone.
   route through that one, and the lab wouldn't get ready: exit 3, not a wrong result.
   That's reasoned from the code. The run logs whether an approver does it at all.
 - **On a computer whose own lookups don't work, `up` fails at the first join,** as before.
-- **Exit nodes will need more** ([#172](https://github.com/bulkhead-labs/tailsuite/issues/172)):
+- **Exit nodes will need more** ([#249](https://github.com/bulkhead-labs/tailsuite/issues/249)):
   the guard rejects everything that one would pass on.

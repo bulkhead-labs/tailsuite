@@ -81,6 +81,16 @@ func waitFor[T any](ctx context.Context, w *wait[T], bound time.Duration, read f
 // what it found.
 const reportBound = 150 * time.Second
 
+// What TestSubnetRoutes and TestNoApproverIsLeft may take, and what each leaves for the
+// tests after it. TestSSHLogins needs no more than the 2 minutes here, and TestSSHForms
+// comes last.
+const (
+	routesBound    = 5 * time.Minute
+	approversBound = 2 * time.Minute
+	afterApprovers = 2*time.Minute + reportBound + formsBound + reportBound
+	afterRoutes    = approversBound + reportBound + afterApprovers
+)
+
 // limitWithin is how long a test may take when go test stops everything in left, and
 // the tests after it need some of that. They get no more than half: a test that runs
 // late still tries.
@@ -100,6 +110,39 @@ func TestLimitWithin(t *testing.T) {
 	} {
 		if got := limitWithin(c.left, c.most, c.after); got != c.want {
 			t.Errorf("%s of %s, with %s for others: %s, want %s", c.most, c.left, c.after, got, c.want)
+		}
+	}
+}
+
+// In a branch run these tests share go test's 20 minutes. Whichever one hangs until its
+// limit, and then takes all of its time to report, each other one still gets what it
+// needs. In the run of 2026-12-31 the tests before them took 2 minutes.
+//
+// What a test needs is what it took on that day or, where it hasn't run there, on
+// headscale or with a scripted API. To that comes 5 s for each time it saves a policy, as
+// if Tailscale's API held back every one of them (ssh_forms_test.go).
+func TestTheTestsShareTheirTime(t *testing.T) {
+	tests := []struct {
+		name               string
+		most, after, needs time.Duration
+	}{
+		{"TestSubnetRoutes", routesBound, afterRoutes, 30 * time.Second},                // 20 s, and 2 saves
+		{"TestNoApproverIsLeft", approversBound, afterApprovers, 40 * time.Second},      // 2 labs at once, and 4 saves
+		{"TestSSHLogins", 12 * time.Minute, formsBound + reportBound, 75 * time.Second}, // 24 s, and 10 saves
+		{"TestSSHForms", formsBound, 0, 30 * time.Second},                               // TestOnlyWhatIsOpenIsAsked
+	}
+	for hangs, late := range tests {
+		left := 18 * time.Minute
+		for i, c := range tests {
+			limit := limitWithin(left, c.most, c.after)
+			if limit < c.needs {
+				t.Errorf("%s gets %s when %s hangs, and needs %s", c.name, limit, late.name, c.needs)
+			}
+			if i == hangs {
+				left -= limit + reportBound
+			} else {
+				left -= c.needs
+			}
 		}
 	}
 }

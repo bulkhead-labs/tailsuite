@@ -1,7 +1,8 @@
 # 0071: Exit nodes, and a stand-in for the internet
 
-Status: **accepted** (2026-12-31). Built so far: what a project says, in #253, the first
-of five parts of [#172](https://github.com/bulkhead-labs/tailsuite/issues/172). Amends
+Status: **accepted** (2026-12-31). Built so far, of five parts of
+[#172](https://github.com/bulkhead-labs/tailsuite/issues/172): what a project says (#253),
+and what the runner makes of a probe (#256). Amends
 [0015](0015-test-file-labels-profiles.md): a test's `to` can be the internet;
 [0016](0016-engine-interface-capabilities.md) and [0059](0059-what-m3-covers.md):
 Tailscale's half is [#249](https://github.com/bulkhead-labs/tailsuite/issues/249);
@@ -11,7 +12,9 @@ Tailscale's half is [#249](https://github.com/bulkhead-labs/tailsuite/issues/249
 reader also reads the internet, and an exit node's approvers, and 0056's reason for a tag
 in another case; and
 [0066](0066-tofus-list-says-which-routes-are-on.md): how a project says that a device is
-an exit node.
+an exit node, and what `autogroup:internet` says of a machine with a public address; and
+[0069](0069-what-proves-a-path-behind-a-router.md): the signs that an exit node is on,
+for a path to the internet.
 
 ## Context
 
@@ -100,7 +103,7 @@ behind a router have:
 | A tag, a login, a group, a role, `autogroup:self`, `member` or `tagged` | No | They name devices |
 | A range that's private, shared (`100.64.0.0/10`), link-local or `::1` | No | [Tailscale's definition][1] of `autogroup:internet` leaves them out |
 | Any other address or range, such as `198.51.100.0/24`, `127.0.0.0/8` or `::/0` | Can't tell | [Tailscale's docs][1] say that a rule for any address in the definition "makes exit nodes available to the source devices", and [reaches only those addresses][2]. The lab will have one address in place of the whole internet, and whether a range has that one in it says nothing about the policy |
-| `0.0.0.0/0` | Can't tell | By the same page it makes exit nodes available. headscale rejects a policy with it, so its lab can't show what it opens |
+| `0.0.0.0/0` | Can't tell | By the same page it makes exit nodes available. headscale rejects a policy with it, so its lab can't show what it opens, and nobody has tried one on Tailscale's |
 | Any other form | Can't tell | As in 0056 |
 
 **Can't tell is REFUSED** (`unclear-name`). `autogroup:internet` stays an error as a source.
@@ -113,6 +116,51 @@ word of exit nodes. #249 has to try it on real Tailscale before a path there res
 [1]: https://tailscale.com/docs/reference/targets-and-selectors
 [2]: https://tailscale.com/docs/features/exit-nodes/configure
 [3]: https://tailscale.com/docs/reference/syntax/policy-file
+
+### What proves a path to the internet
+
+**The runner does this, and no engine gives it such a lab yet**, so nobody sees these
+results before the last part of #172.
+
+**It sends only to the lab's stand-in**, and that one's address has to be in
+`198.51.100.0/24` or `203.0.113.0/24`. Those are reserved for documentation
+([RFC 5737](https://www.rfc-editor.org/rfc/rfc5737)), as is `192.0.2.0/24`, which the
+readiness markers use. Before the first probe, the run stops with exit 3 when:
+
+- the address or its network isn't in one of the two ranges, or the stand-in's own agent
+  doesn't have that address;
+- the lab has no stand-in, or another exit node than the test's.
+
+**An answer proves a path is open** when it's the stand-in's own, as for a machine on a
+LAN (0069). The stand-in listens on what the run's tests ask for. When one test of a port
+has `probe: http`, every TCP test of that port sends an HTTP request.
+
+**A block is the policy's only when each of these holds**, asked in this order after the
+blocked probe. The first "no" decides:
+
+| Question | If not, it's UNKNOWN as |
+|---|---|
+| Can the exit node's filter be read, now? | `filter-unreadable` |
+| Does it hold the marker of the stand-in's own address, and does the exit node's own network map have `0.0.0.0/0`? | `route-down` |
+| Is the source still told to use the exit node? | `route-down` |
+| Is the exit node's guard whole? | `route-down` |
+| Does the stand-in answer another device through the exit node, over the same protocol? | `control-dead` |
+| Is it sure that the filter has nothing for this source, to this address and port? | `filter-may-admit` |
+
+- **It takes both signs.** headscale lists `0.0.0.0/0` in an exit node's own map exactly
+  while the route is on, and the marker ties the answer to the policy just applied.
+- **Not settled: a machine on a LAN whose router is an exit node too.** Its marker stays in
+  the filter when only the LAN's route is off (0069), and neither sign above says so. The
+  plan is a marker the other way round, from the machine's address to the router. The part
+  of #172 that builds exit nodes on headscale has to prove that one, or refuse such a device.
+- **With no exit node in the project there's no stand-in.** A device or a LAN's host may be
+  called `internet` there, and its paths are proven like any other's.
+- **The control is never an exit node**, on or off, since one can't use another. Only when
+  the filter lets no other device in is it this exit node, from its own side
+  (`"onLAN": true`), which is weaker.
+- **The filter, both signs and the guard are asked for again after the last test.** If
+  one of them is gone, every path to the internet in that run is UNKNOWN (`route-down`),
+  the open ones too.
 
 ### What isn't covered yet, and what a run says of it
 
@@ -137,6 +185,8 @@ page lists a test of the internet, and its map draws no line for one.
   without a word of the one destination that matters most.
 - **Reading `198.51.100.0/24` as "no".** A deny would then be proven for a policy that
   opens a part of the internet. Tailscale's docs say that such a rule does.
+- **The marker alone as the sign.** It ties the answer to a policy, and says less about the
+  route than the exit node's own map does.
 - **A setting for the stand-in's address.** Nobody has a use for it, and a real address
   there would be a mistake with consequences.
 
@@ -156,6 +206,10 @@ in this repo repeats it yet. The later parts have to:
 **Read by the planner the same day**, in the sources of those versions: a device can't both
 offer an exit node and use one, and headscale's `autogroup:internet` has the ranges in it
 that are reserved for documentation.
+
+**By the runner's tests, on a scripted lab** (#256): each question above answered with no,
+alone, for a deny and an allow over TCP, UDP and ping. All are UNKNOWN with their own
+cause. Those tests show what the runner does with an answer, and nothing about headscale.
 
 **Tailscale's docs**, read 2026-12-31:
 

@@ -5,6 +5,7 @@ package headscale
 import (
 	"context"
 	"net/netip"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -90,11 +91,11 @@ func TestExitNodeOnHeadscale(t *testing.T) {
 	for _, n := range []string{"server", "printer", "camera", model.Internet} {
 		l.listenOn(n, agent.Listener{Proto: "tcp", Port: 443}, agent.Listener{Proto: "udp", Port: 443})
 	}
-	sessions := map[string]func(to, proto string) (agent.ProbeResult, error){}
+	sessions := map[string]func(to, proto string, wait time.Duration) (agent.ProbeResult, error){}
 	for _, n := range users {
 		s := l.session(n.Name)
-		sessions[n.Name] = func(to, proto string) (agent.ProbeResult, error) {
-			spec := agent.ProbeSpec{Proto: proto, Host: l.nodes[to].IPv4.String(), Port: 443, Via: engine.TailnetInterface, Timeout: agent.Duration(1500 * time.Millisecond)}
+		sessions[n.Name] = func(to, proto string, wait time.Duration) (agent.ProbeResult, error) {
+			spec := agent.ProbeSpec{Proto: proto, Host: l.nodes[to].IPv4.String(), Port: 443, Via: engine.TailnetInterface, Timeout: agent.Duration(wait)}
 			if proto == "icmp" {
 				spec.Port = 0
 			}
@@ -103,7 +104,8 @@ func TestExitNodeOnHeadscale(t *testing.T) {
 	}
 	// opens probes every path in want, the devices at once, over all three protocols
 	// where it's to the internet. "+" is one that has to be open. Each step has open
-	// ones, so its closed ones aren't a lab where nothing works.
+	// ones, so its closed ones aren't a lab where nothing works. An open one has the time
+	// for a lost first handshake to be sent again (0062), and a slow one is logged.
 	opens := func(when string, want map[string]string) {
 		t.Helper()
 		var all sync.WaitGroup
@@ -116,7 +118,18 @@ func TestExitNodeOnHeadscale(t *testing.T) {
 						protocols = append(protocols, "udp", "icmp")
 					}
 					for _, proto := range protocols {
-						r, err := sessions[from](to, proto)
+						wait, began := 1500*time.Millisecond, time.Now()
+						if open {
+							wait = 12 * time.Second
+						}
+						r, err := sessions[from](to, proto, wait)
+						if took := time.Since(began); open && took > time.Second {
+							t.Logf("%s: %s → %s over %s took %s, from %s", when, from, to, proto, took, began.UTC().Format(time.TimeOnly))
+							for _, n := range []string{from, exit.Name} {
+								out, _ := exec.CommandContext(ctx, "docker", "logs", "--since", "30s", sandbox.ResourceName(l.sb.RunID(), n)).CombinedOutput() //nolint:gosec // G204: this lab's own containers
+								t.Logf("%s:\n%s", n, out)
+							}
+						}
 						if err != nil || (r.Outcome == agent.Success) != open || open && proto != "icmp" && r.Peer != to {
 							t.Errorf("%s: %s → %s over %s: %+v, %v; want it open: %v", when, from, to, proto, r, err, open)
 						}

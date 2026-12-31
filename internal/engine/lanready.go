@@ -23,7 +23,8 @@ import (
 const machineMarkerNote = "tailsuite's readiness marker for a machine behind a router: from an address no node holds, so it allows nothing"
 
 // Served is a machine that the tailnet has a way to: its router is the only
-// device with a route to it that's on, and Route is the narrowest of them.
+// device with a route to it that's on, and Route is the narrowest of them. The
+// stand-in for the internet is one too, by its exit node's 0.0.0.0/0.
 type Served struct {
 	LANNode
 	Route netip.Prefix
@@ -68,10 +69,16 @@ func JoinRoutes(routes []netip.Prefix) string {
 }
 
 // LANNodes finds the running machines of the plan's LANs among a lab's nodes. A
-// machine that isn't there, or one that the plan doesn't have, is an error.
+// machine that isn't there, or one that the plan doesn't have, is an error. The
+// stand-in for the internet isn't among them: see StandInNode.
 func LANNodes(plan []LAN, nodes []sandbox.Node) ([]LANNode, error) {
 	var out []LANNode
+	hasStandIn := false
 	for _, l := range plan {
+		if l.internet {
+			hasStandIn = true
+			continue
+		}
 		for _, m := range l.Machines {
 			i := slices.IndexFunc(nodes, func(n sandbox.Node) bool { return n.Name == m.Name && n.Role == sandbox.RoleMachine })
 			if i < 0 {
@@ -81,6 +88,9 @@ func LANNodes(plan []LAN, nodes []sandbox.Node) ([]LANNode, error) {
 		}
 	}
 	for _, n := range nodes {
+		if hasStandIn && n.Name == model.Internet {
+			continue
+		}
 		if n.Role == sandbox.RoleMachine && !slices.ContainsFunc(out, func(m LANNode) bool { return m.Name == n.Name }) {
 			return nil, fmt.Errorf("the lab has a machine %s the plan doesn't", n.Name)
 		}
@@ -105,14 +115,24 @@ func WithMachineMarkers(src []byte, port uint16, machines []Served) ([]byte, []P
 	}
 	var ops []PatchOp
 	for _, m := range machines {
-		marker, err := json.Marshal(map[string][]string{"src": {MarkerSource}, "dst": {m.IPv4.String()}, "ip": {fmt.Sprintf("tcp:%d", port)}})
+		note := machineMarkerNote
+		if m.Route == model.ExitRoute {
+			note = standInMarkerNote
+		}
+		op, err := grantOf(grants, MarkerSource, m.IPv4.String(), port, note)
 		if err != nil {
 			return nil, nil, err
 		}
-		ops = append(ops, PatchOp{Op: "add", Path: grants + "/-", Value: marker, Note: machineMarkerNote})
+		ops = append(ops, op)
 	}
 	out, err := ApplyPatch(src, ops)
 	return out, ops, err
+}
+
+// grantOf adds one grant to the policy's list of them.
+func grantOf(grants, src, dst string, port uint16, note string) (PatchOp, error) {
+	b, err := json.Marshal(map[string][]string{"src": {src}, "dst": {dst}, "ip": {fmt.Sprintf("tcp:%d", port)}})
+	return PatchOp{Op: "add", Path: grants + "/-", Value: b, Note: note}, err
 }
 
 // HasMachineMarker says whether a filter holds the marker on port for exactly
@@ -138,7 +158,7 @@ func (f Filter) HasMachineMarker(port uint16, addr netip.Addr) bool {
 // tunnel, or that there's none: see Unsent.
 func WaitRoutes(ctx context.Context, nodes []Node, read func(ctx context.Context, i int) (Netmap, error), port uint16, lacks func(router Netmap, s Served) string, w Wait, served []Served,
 	unsent func(ctx context.Context, n Node, to []netip.Addr) (netip.Addr, error)) error {
-	return waitReady(ctx, nodes, read, port, w, func(ctx context.Context, nm []Netmap) (string, string, error) {
+	return waitReady(ctx, nodes, read, port, w, served, func(ctx context.Context, nm []Netmap) (string, string, error) {
 		return missingRoute(ctx, nodes, nm, lacks, served, unsent)
 	})
 }
@@ -159,7 +179,7 @@ func missingRoute(ctx context.Context, nodes []Node, nm []Netmap, serves func(Ne
 		var to []netip.Addr
 		for k, s := range served {
 			r := nm[routers[k]]
-			if i == routers[k] || !slices.ContainsFunc(nm[i].Self, func(a netip.Addr) bool { return r.Filter.Admits(a, 0, 0, s.IPv4) }) {
+			if i == routers[k] || !slices.ContainsFunc(nm[i].Self, func(a netip.Addr) bool { return s.letsIn(r.Filter, a) }) {
 				continue
 			}
 			if peer, _ := findPeer(nm[i], r.Self); !slices.Contains(peer.Routes, s.Route) {

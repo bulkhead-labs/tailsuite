@@ -161,7 +161,9 @@ references, in the file's own spelling (0014, 0022):
 | `derpMap`, `oneCGNATRoute`, `disableIPv4: false` | Removed: they don't change who reaches what | Rewrite |
 | An ACL's legacy `users` and `ports` | Moved to `src` and `dst` | Rewrite |
 | Role autogroups as tag owners | The lab's admin, `lab-admin@tailsuite.invalid` | Rewrite |
-| Role autogroups in rules and exit node approvers (**amended by 0069**) | The users lab.yaml gives that role (below) | Rewrite, or Change |
+| `autoApprovers.exitNode` (**amended by 0071**) | Removed: an exit node is on when `tofu/` says so | Rewrite |
+| A grant to `0.0.0.0/0` or another `/0` (**amended by 0071**) | Removed: headscale rejects it. It takes the same in an ACL, and as a host | Change |
+| Role autogroups in rules (**amended by 0069 and 0071**) | The users lab.yaml gives that role (below) | Rewrite, or Change |
 
 - **If removals leave no rule in `acls` and `grants`** that the user had,
   and some were removed because headscale can't do them, the run is
@@ -180,9 +182,10 @@ common policy can't run on headscale without them: headscale rejects
 - **As tag owners**, every role autogroup becomes the lab's admin. Tags
   come from `tofu/` and the engine, never from a device asking, so a
   tag's owners can't change who reaches what. That's exact.
-- **In rules and exit node approvers**, `autogroup:<role>` becomes the users
-  lab.yaml gives that role (0022). Route approvers did too, until
-  [0069](0069-what-proves-a-path-behind-a-router.md) left them all out. That's exact only when the lab knows
+- **In rules**, `autogroup:<role>` becomes the users
+  lab.yaml gives that role (0022). Approvers did too, until
+  [0069](0069-what-proves-a-path-behind-a-router.md) and
+  [0071](0071-exit-nodes-and-a-stand-in-internet.md) left them all out. That's exact only when the lab knows
   every role, so it happens only when:
   - **every user has their roles listed.** A user with none could be an
     admin in production;

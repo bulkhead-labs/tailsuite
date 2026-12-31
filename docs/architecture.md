@@ -1182,7 +1182,7 @@ REFUSED.
 
 ### Exit nodes
 
-No lab builds one yet, so **every path to the internet is REFUSED**: on headscale until
+No command builds one yet, so **every path to the internet is REFUSED**: on headscale until
 [#172](https://github.com/bulkhead-labs/tailsuite/issues/172), and on the Tailscale engine
 until [#249](https://github.com/bulkhead-labs/tailsuite/issues/249)
 ([M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)). A project can describe one
@@ -1197,22 +1197,27 @@ until [#249](https://github.com/bulkhead-labs/tailsuite/issues/249)
   or for `0.0.0.0/0`, can't be told, and refuses the path on any engine.
 - **Two exit nodes that are on** are REFUSED (`overlapping-routes`), since nothing says
   which of them a device uses.
-- **`autoApprovers.exitNode` turns nothing on**, and a mistyped approver there is a warning,
-  as a route's is.
-- **The lab's stand-in for the internet and the exit node's guard are built, and no command
-  uses them yet** ([how](decisions/0071-exit-nodes-and-a-stand-in-internet.md#the-stand-in-and-the-exit-nodes-guard)).
+- **`autoApprovers.exitNode` turns nothing on**, and headscale's copy leaves it out. A
+  mistyped approver there is a warning, as a route's is.
+- **The headscale engine builds one when a lab's plan has a stand-in for the internet, and no
+  command's plan does yet** ([how](decisions/0071-exit-nodes-and-a-stand-in-internet.md#the-stand-in-and-the-exit-nodes-guard)).
   The stand-in is a container without a capability, on a network of its own that has no way
   out. `engine.PlanStandIn` chooses that network's `/28` among addresses reserved for
   documentation, beside the project's ranges and Docker's (`docker.Ranges`). The exit node's
   `engine.Guard` lets it pass traffic on to there and to its own LANs, and to nowhere else,
   nor over IPv6. `CheckGuard` asks its kernel for each part of that.
-- **What proves a path to the internet is settled, and waits for a lab to use it.** The runner sends only
+- **What proves a path to the internet is settled, and waits for a command to use it.** The runner sends only
   to a stand-in at an address reserved for documentation, and asks about the exit node after
   each blocked probe and at the end of the tests
   ([the questions](decisions/0071-exit-nodes-and-a-stand-in-internet.md#what-proves-a-path-to-the-internet)).
-  An engine that builds one implements `engine.InternetLab`. What proves a path to a LAN
-  whose router is an exit node too
-  [isn't settled](decisions/0069-what-proves-a-path-behind-a-router.md#consequences).
+  An engine that builds one implements `engine.InternetLab`.
+- **Every other device is told to use the exit node last**, after its routes are on, the
+  policy is set and its guard has been checked. The lab is ready when the exit node's filter
+  has the stand-in's marker, its own network map has `0.0.0.0/0`, and each device that it
+  lets in sends the stand-in's address through the tunnel
+  ([how](decisions/0071-exit-nodes-and-a-stand-in-internet.md#an-exit-node-on-headscale)).
+  An exit node that's the router of a LAN too shows by a second marker, from each machine's
+  address to its own, that the LAN's route is on.
 - **The matrix, the headline, the baseline checks, the diff and the page's map don't have
   the internet.** `up`, `test` and `diff` warn of it, and their sentences say "between
   devices", as for a LAN.

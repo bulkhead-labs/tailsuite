@@ -186,7 +186,7 @@ tests named here also run in CI, on every pull request that's ready.
   [#172](https://github.com/bulkhead-labs/tailsuite/issues/172) has to settle that.
 
   **Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** for a path to the
-  internet, it's also asked for `0.0.0.0/0` in its own network map. **Still open for a
-  machine on a LAN whose router is an exit node too:** with the exit node on and the LAN's
-  route off, the machine's marker is there, and so is `0.0.0.0/0`. The engine part of #172
-  has to settle that before a lab turns on an exit node that's also a router.
+  internet, it's also asked for `0.0.0.0/0` in its own network map. For a machine on a LAN
+  whose router is an exit node too, a second marker, from the machine's address to the
+  router's, puts the LAN's route in that map, exactly while it's on. In a lab with an exit
+  node every device has a route to everywhere, so there no path to a LAN ends as "no route".

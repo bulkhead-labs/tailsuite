@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strconv"
 
 	"github.com/bulkhead-labs/tailsuite/internal/model"
+	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 )
 
@@ -71,6 +73,100 @@ func StandInAt(exit string, block netip.Prefix) (LAN, error) {
 	return lans[0], nil
 }
 
+// Networks are the LANs of a lab with this plan, as PlanLANs has them, and after
+// them the network of its stand-in for the internet.
+func (p LabPlan) Networks() ([]LAN, error) {
+	lans, err := PlanLANs(p.LANs)
+	if err != nil || p.Internet == nil {
+		return lans, err
+	}
+	// Made anew, so that no plan has one that StandInAt wouldn't make.
+	in, err := StandInAt(p.Internet.Router, p.Internet.Range)
+	if err != nil {
+		return nil, err
+	}
+	return append(lans, in), nil
+}
+
+// ExitNodeOn says whether the lab's exit node is on: tofu/ lists 0.0.0.0/0 for it.
+func (p LabPlan) ExitNodeOn() bool {
+	return p.Internet != nil && slices.ContainsFunc(p.Devices, func(d PlanDevice) bool {
+		return d.Name == p.Internet.Router && slices.Contains(d.Routes.Enabled, model.ExitRoute)
+	})
+}
+
+// StandInNode finds the plan's stand-in for the internet among a lab's nodes, and
+// false when the plan has none. One that isn't there, or that has another address
+// than the plan's, is an error.
+func StandInNode(plan []LAN, nodes []sandbox.Node) (LANNode, bool, error) {
+	i := slices.IndexFunc(plan, func(l LAN) bool { return l.internet })
+	if i < 0 {
+		return LANNode{}, false, nil
+	}
+	in, ip := plan[i], plan[i].Machines[0].IP
+	k := slices.IndexFunc(nodes, func(n sandbox.Node) bool { return n.Name == model.Internet && n.Role == sandbox.RoleMachine })
+	if k < 0 {
+		return LANNode{}, false, fmt.Errorf("the lab has no stand-in for the internet, and the plan has one at %s", ip)
+	}
+	if got := nodes[k].Addrs[standInNetwork]; got != ip {
+		return LANNode{}, false, fmt.Errorf("the lab's stand-in for the internet is at %s, and the plan has it at %s", got, ip)
+	}
+	return LANNode{Name: model.Internet, IPv4: ip, Range: in.Range, Router: in.Router, RouterIP: in.RouterIP, Sandbox: nodes[k]}, true, nil
+}
+
+// firstIPv4 and finalIPv4 are the two ends of IPv4. Nobody has either address.
+var firstIPv4, finalIPv4 = netip.MustParseAddr("0.0.0.1"), netip.MustParseAddr("255.255.255.254")
+
+// letsIn says whether a filter, the router's, may let a device in to the machine, so
+// that the lab has to give it the way there. For the stand-in that takes a rule for
+// the internet as a whole, which has both ends of IPv4 in it too. headscale gives
+// nobody an exit node for a rule that has only some addresses, though the stand-in's
+// may be one of them, and a path that such a rule touches is REFUSED (0071).
+func (s Served) letsIn(f Filter, from netip.Addr) bool {
+	if s.Route != model.ExitRoute {
+		return f.Admits(from, 0, 0, s.IPv4)
+	}
+	return slices.ContainsFunc(f.Rules, func(r FilterRule) bool {
+		one := Filter{Rules: []FilterRule{r}}
+		return one.Admits(from, 0, 0, s.IPv4) && one.Admits(from, 0, 0, firstIPv4) && one.Admits(from, 0, 0, finalIPv4)
+	})
+}
+
+const (
+	standInMarkerNote = "tailsuite's readiness marker for the lab's stand-in for the internet: from an address no node holds, so it allows nothing"
+	// reversedMarkerNote labels a marker of WithReversedMarkers.
+	reversedMarkerNote = "tailsuite's sign that the route to this machine is on: from the machine's own address, which no device holds, to its router, so it allows nothing"
+)
+
+// WithReversedMarkers adds a marker the other way round for each machine: from its
+// address to its router's, on the machines' marker port. headscale lists a route in
+// a router's own network map only where the router itself has to do with a rule for
+// it, and this is one. An exit node that's a router too needs that as its sign: its
+// filter holds the machine's marker also with the LAN's route off (0071).
+func WithReversedMarkers(src []byte, port uint16, machines []Served, router netip.Addr) ([]byte, []PatchOp, error) {
+	if len(machines) == 0 {
+		return src, nil, nil
+	}
+	f, err := policy.Parse(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	grants, ok := f.FilePointer("/grants")
+	if !ok {
+		return nil, nil, errors.New("the policy has no marker yet")
+	}
+	var ops []PatchOp
+	for _, m := range machines {
+		op, err := grantOf(grants, m.IPv4.String(), router.String(), port, reversedMarkerNote)
+		if err != nil {
+			return nil, nil, err
+		}
+		ops = append(ops, op)
+	}
+	out, err := ApplyPatch(src, ops)
+	return out, ops, err
+}
+
 // StandIn is the running stand-in for the internet, and false when the plan has none.
 func (l *LANs) StandIn() (sandbox.Node, bool) { return l.standIn, l.standIn.Name != "" }
 
@@ -81,6 +177,19 @@ func standInOf(plan []LAN, device string) (LAN, bool) {
 		return LAN{}, false
 	}
 	return plan[i], true
+}
+
+// narrowFirst is an exit node's command, which does what narrowed's lines do before
+// it starts anything. tailscaled takes a change of an address for a change of
+// network, and closes its connections about a second later. Where Guard made that
+// change right before the device joined, the client registered a second time with a
+// key that was spent, and never joined.
+func narrowFirst(in LAN, command []string) []string {
+	if len(command) == 0 {
+		return command
+	}
+	const script = `i=$(ip -o -4 addr show to "$1" | awk '{print $2}') && ip addr del "$1/$2" dev "$i" && ip addr add "$1/32" dev "$i" && shift 2 && exec "$@"`
+	return append([]string{"sh", "-c", script, "sh", in.RouterIP.String(), strconv.Itoa(in.Range.Bits())}, command...)
 }
 
 // narrowed are the lines that make an exit node's address on the stand-in's network

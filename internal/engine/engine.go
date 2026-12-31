@@ -104,6 +104,10 @@ type LANNode struct {
 type LabPlan struct {
 	Devices []PlanDevice
 	LANs    []model.LAN
+	// Internet is the lab's stand-in for the internet, from PlanStandIn or
+	// StandInAt. The device that's its router is the lab's exit node, and it's on
+	// when tofu/ lists 0.0.0.0/0 for it (0071). Without one the lab has no exit node.
+	Internet *LAN
 }
 
 // PlanDevice is one device the lab rebuilds.

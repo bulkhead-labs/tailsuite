@@ -155,6 +155,9 @@ func (l *LANs) Join(spec sandbox.NodeSpec) sandbox.NodeSpec {
 		addrs := map[string]netip.Addr{lan.network(): lan.RouterIP}
 		maps.Copy(addrs, spec.Addrs)
 		spec.Addrs = addrs
+		if lan.internet {
+			spec.Entrypoint = narrowFirst(lan, spec.Entrypoint)
+		}
 	}
 	return spec
 }

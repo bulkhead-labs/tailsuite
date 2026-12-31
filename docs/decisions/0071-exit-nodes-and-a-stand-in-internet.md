@@ -2,8 +2,8 @@
 
 Status: **accepted** (2026-12-31). Built so far, of five parts of
 [#172](https://github.com/bulkhead-labs/tailsuite/issues/172): what a project says (#253),
-the stand-in and the exit node's guard (#254), and what the runner makes of a probe
-(#256). Amends
+the stand-in and the exit node's guard (#254), the headscale engine's part (#255), and what
+the runner makes of a probe (#256). Amends
 [0015](0015-test-file-labels-profiles.md): a test's `to` can be the internet;
 [0016](0016-engine-interface-capabilities.md) and [0059](0059-what-m3-covers.md):
 Tailscale's half is [#249](https://github.com/bulkhead-labs/tailsuite/issues/249);
@@ -14,9 +14,11 @@ reader also reads the internet, and an exit node's approvers, and 0056's reason 
 in another case; and
 [0066](0066-tofus-list-says-which-routes-are-on.md): how a project says that a device is
 an exit node, and what `autogroup:internet` says of a machine with a public address;
-[0068](0068-a-lan-in-the-lab.md): the guard's lines for an exit node; and
+[0068](0068-a-lan-in-the-lab.md): the guard's lines for an exit node;
 [0069](0069-what-proves-a-path-behind-a-router.md): the signs that an exit node is on,
-for a path to the internet.
+for a path to the internet, and that a LAN's route is on where the router is an exit node
+too; and [0025](0025-headscale-engine.md): headscale's copy of the policy has no approver
+of an exit node, and no grant to `0.0.0.0/0`.
 
 ## Context
 
@@ -25,9 +27,10 @@ may is the policy's to say, with `autogroup:internet`. A project couldn't descri
 `0.0.0.0/0` among a device's `routes` in `lab.yaml` didn't load, and a test to
 `autogroup:internet` didn't either.
 
-**No command builds an exit node yet.** This record settles what a project says, when an
-exit node counts as on, which rules name the internet, and how a lab keeps what goes
-through an exit node away from the real one. Until the later parts of #172, every
+**No command builds an exit node yet.** The headscale engine can, when a lab's plan has a
+stand-in, and only its tests make such a plan. This record settles what a project says, when
+an exit node counts as on, which rules name the internet, and how a lab keeps what goes
+through an exit node away from the real one. Until the last part of #172, every
 path to the internet is REFUSED on both engines, and names the issue that builds it. The
 lab that `up` starts is the one it would be without the exit node: that device is there as
 an ordinary one, and `up` and `test` warn of that.
@@ -69,9 +72,9 @@ devices = {
   for a route, with the line to add to `tofu/`. No run shows that yet, because REFUSED
   comes first.
 - **`autoApprovers.exitNode` turns nothing on in the lab.** A mistyped approver there gets
-  the warning that a route's approver gets. headscale's copy still has the list. No
-  device there offers what it could approve, and headscale may refuse to start over an
-  approver that it can't take.
+  the warning that a route's approver gets. headscale's copy of the policy leaves the list
+  out, as it does a route's (0069): headscale would turn on what `tofu/` doesn't list, and it
+  rejects a whole policy over an approver such as `autogroup:member`.
 
 ### What a test calls the internet
 
@@ -106,7 +109,7 @@ behind a router have:
 | A tag, a login, a group, a role, `autogroup:self`, `member` or `tagged` | No | They name devices |
 | A range that's private, shared (`100.64.0.0/10`), link-local or `::1` | No | [Tailscale's definition][1] of `autogroup:internet` leaves them out |
 | Any other address or range, such as `198.51.100.0/24`, `127.0.0.0/8` or `::/0` | Can't tell | [Tailscale's docs][1] say that a rule for any address in the definition "makes exit nodes available to the source devices", and [reaches only those addresses][2]. The lab will have one address in place of the whole internet, and whether a range has that one in it says nothing about the policy |
-| `0.0.0.0/0` | Can't tell | By the same page it makes exit nodes available. headscale rejects a policy with it, so its lab can't show what it opens, and nobody has tried one on Tailscale's |
+| `0.0.0.0/0` | Can't tell | By the same page it makes exit nodes available. headscale rejects a policy with a grant to it, so its copy leaves that grant out, and its lab can't show what it opens. Nobody has tried one on Tailscale's |
 | Any other form | Can't tell | As in 0056 |
 
 **Can't tell is REFUSED** (`unclear-name`). `autogroup:internet` stays an error as a source.
@@ -122,7 +125,7 @@ word of exit nodes. #249 has to try it on real Tailscale before a path there res
 
 ### The stand-in, and the exit node's guard
 
-**`internal/engine/exit.go` has both, and no engine uses them yet.** Nothing that goes
+**`internal/engine/exit.go` has both.** Nothing that goes
 through an exit node may leave the lab. Two things see to that, and neither needs the
 other:
 
@@ -155,7 +158,10 @@ ip -6 rule add pref 100 iif tailscale0 lookup 171
 ```
 
 - **Its address there is a `/32`.** Tailscale's client doesn't forward to a network that its
-  device is on, so with a `/28` nobody would get through.
+  device is on, so with a `/28` nobody would get through. The container sets it before
+  `tailscaled` starts. That one takes a later change for a change of network and drops its
+  connections. When the guard made the change right before the exit node joined, it
+  registered twice with one key and failed, 3 times of 3.
 - **Nothing is passed on over IPv6.** An exit node offers `::/0` too, and the lab has no
   stand-in for that.
 - **The other devices have 0068's `throw`** for the block, so what they send to the stand-in
@@ -176,9 +182,52 @@ questions:
   none of the exit node's own networks. If its LANs leave none in one of them, the others
   are still asked about, and the markers' `192.0.2.77` always is: no LAN can have it.
 
+### An exit node on headscale
+
+`internal/engine/headscale/exit.go` does this when the lab's plan has a stand-in
+(`LabPlan.Internet`). The exit node is on when `tofu/` lists `0.0.0.0/0` for it.
+
+**The order keeps the lab closed.** It's the networks, each device's guard, and the devices'
+joining, with every guard checked after that. Then each apply:
+
+1. turns the routes on and off, so `tofu/`'s list holds (0069);
+2. sets the policy;
+3. checks the exit node's guard again. If it isn't whole, the run stops with exit 3;
+4. tells every other device to use the exit node, or to use none while it's off;
+5. waits for the signs below, and only then is the lab ready.
+
+**Every device is told, also those that the policy keeps out,** by the exit node's stable
+ID, through `tailscale debug localapi`. Then its preferences are read back.
+`tailscale set --exit-node` fails while the policy hides the exit node. With an address, a
+device doesn't look the exit node up again when a later policy lets it in.
+
+**The lab is ready once:**
+
+- the exit node's filter holds the marker of the stand-in's address, and its own network map
+  has `0.0.0.0/0`;
+- each device that its filter lets in to the internet has `0.0.0.0/0` from it in its network
+  map, and its kernel sends the stand-in's address through the tunnel.
+
+**An exit node's filter has every rule of the policy while it's on,** those about other
+people's devices included. So the wait for peers takes from it only the rules for its own
+addresses and for what's behind it. A rule for some public addresses makes nobody its peer,
+though the stand-in may have one of them, so nothing is waited for there. Such a path is
+REFUSED.
+
+**A machine on a LAN whose router is the exit node has a second marker, the other way
+round**: a grant from the machine's address to the router's. headscale lists a LAN's route
+in the router's own network map only where a rule concerns the router itself, and this one
+does. So the lab asks for both: the machine's marker in the filter, which stays when only the
+LAN's route is off, and the route in that map, which goes. No device has the machine's
+address, so the grant lets nobody in.
+
+**The same signs, each guard and each device's choice are asked for again** at the end of a
+run (`StillHolds`). A command that attaches to a running lab checks that the stand-in is
+there, on the block that its plan has, and each guard.
+
 ### What proves a path to the internet
 
-**The runner does this, and no engine gives it such a lab yet**, so nobody sees these
+**The runner does this, and no command gives it such a lab yet**, so nobody sees these
 results before the last part of #172.
 
 **It sends only to the lab's stand-in**, and that one's address has to be in
@@ -208,10 +257,9 @@ blocked probe. The first "no" decides:
 
 - **It takes both signs.** headscale lists `0.0.0.0/0` in an exit node's own map exactly
   while the route is on, and the marker ties the answer to the policy just applied.
-- **Not settled: a machine on a LAN whose router is an exit node too.** Its marker stays in
-  the filter when only the LAN's route is off (0069), and neither sign above says so. The
-  plan is a marker the other way round, from the machine's address to the router. The part
-  of #172 that builds exit nodes on headscale has to prove that one, or refuse such a device.
+- **For a machine on a LAN whose router is an exit node too**, the engine's check that the
+  router forwards asks for the reversed marker's sign as well, so a LAN's route that's off
+  is `route-down`.
 - **With no exit node in the project there's no stand-in.** A device or a LAN's host may be
   called `internet` there, and its paths are proven like any other's.
 - **The control is never an exit node**, on or off, since one can't use another. Only when
@@ -249,18 +297,21 @@ page lists a test of the internet, and its map draws no line for one.
   (the planner's measurement, below).
 - **The marker alone as the sign.** It ties the answer to a policy, and says less about the
   route than the exit node's own map does.
+- **Telling only the devices that the policy lets in to use the exit node.** The lab would
+  decide by reading the policy, and a deny would rest on that and not on the exit node.
 - **A setting for the stand-in's address.** Nobody has a use for it, and a real address
   there would be a mistake with consequences.
 
 ## Evidence
 
 **Measured by the planner of #172 on 2026-12-31**, before this part, in a throwaway lab
-with internal networks only (headscale 0.29.6, Tailscale 1.102.5, Docker 26.1.5). No test
-in this repo repeats all of it yet. The later parts have to:
+with internal networks only (headscale 0.29.6, Tailscale 1.102.5, Docker 26.1.5):
 
 - `autogroup:internet` and `*` reached a stand-in for the internet behind an exit node.
   A public range that didn't have its address in it didn't.
 - headscale rejected `0.0.0.0/0` as a destination.
+- `tailscale set --exit-node` failed while the policy hid the exit node. Chosen by address, it
+  was never found after a later policy let the device in. Chosen by its ID, it was.
 - UDP and ping worked for a device that the policy lets in. Ping failed for one that it
   doesn't.
 - Approving `0.0.0.0/0` on headscale approved `::/0` too.
@@ -270,6 +321,29 @@ in this repo repeats all of it yet. The later parts have to:
 **Read by the planner the same day**, in the sources of those versions: a device can't both
 offer an exit node and use one, and headscale's `autogroup:internet` has the ranges in it
 that are reserved for documentation.
+
+**By `TestExitNodeOnHeadscale`** (#255), with the same versions. `exit-1` is the router of the
+LAN `annex` too, and the router of the LAN `office` uses the exit node:
+
+- **The policy decides.** `laptop` and `office-router`, which it lets in, reached the stand-in
+  by name over TCP and UDP, and with a ping. A person whose rule has both documentation
+  ranges, one without a rule and a tagged server didn't. Nothing waited for them in vain,
+  though the exit node's filter had other people's `autogroup:self` rules.
+- **A router that uses an exit node still serves its LAN.** `laptop` reached the machine on
+  `office` through it.
+- **The signs come and go.** Another process turned `0.0.0.0/0` off: both signs went, and came
+  back with the route. It turned `annex` off: the machine's marker stayed, and the route went
+  from the exit node's own map. `StillHolds` noticed each.
+- **A later policy** let in somebody who was told to use the exit node while the policy hid it,
+  and shut out somebody who was in before.
+- **With `0.0.0.0/0` out of `tofu/`** the next apply left no device using the exit node.
+- **With the guard broken** the apply stopped, and no device was told to use the exit node.
+- **`headscale policy check`** rejects a grant to `0.0.0.0/0` or `::/0`, and `autogroup:member`
+  as an exit node's approver. It takes an ACL to `0.0.0.0/0:*`.
+
+**By `TestLANsWithAnExitNode`** (#255): 0069's `TestLANs`, with an exit node in the lab that
+every other device uses. Each of its results is the same, also with something broken. A
+denied path to a LAN is dropped now, since no device lacks a route.
 
 **By the runner's tests, on a scripted lab** (#256): each question above answered with no,
 alone, for a deny and an allow over TCP, UDP and ping. All are UNKNOWN with their own

@@ -207,6 +207,9 @@ func checkPlan(plan engine.LabPlan) error {
 		}
 		seen[d.Name] = true
 	}
+	if plan.Internet != nil {
+		errs = append(errs, errors.New("tailscale: this engine builds no exit node yet (#249)"))
+	}
 	for _, l := range plan.LANs {
 		if !seen[l.Router] {
 			errs = append(errs, fmt.Errorf("tailscale: the router of the LAN %s, %s, isn't in the plan", l.Name, l.Router))

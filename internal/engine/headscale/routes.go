@@ -9,25 +9,45 @@ import (
 	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 )
 
 // Subnet routes, and the LANs behind them (0066, 0068, 0069).
 
-// withLANs notes the plan's routes and LANs. nodes has the LANs' machines, which
-// are running.
+// withLANs notes the plan's routes and LANs, and its exit node. nodes has the LANs'
+// machines and the stand-in for the internet, which are running.
 func (l *Lab) withLANs(plan engine.LabPlan, lans []engine.LAN, nodes []sandbox.Node) error {
 	machines, err := engine.LANNodes(lans, nodes)
 	if err != nil {
 		return err
 	}
-	l.lans, l.machines, l.served = lans, machines, plan.Served(machines)
+	if l.standIn, l.hasStandIn, err = engine.StandInNode(lans, nodes); err != nil {
+		return err
+	}
+	l.lans, l.machines, l.served, l.exitOn = lans, machines, plan.Served(machines), plan.ExitNodeOn()
+	if l.exitOn {
+		l.served = append(l.served, engine.Served{LANNode: l.standIn, Route: model.ExitRoute})
+	}
 	for _, d := range plan.Devices {
-		if len(engine.IPv4Routes(d.Routes.Advertised)) > 0 {
-			l.routes = append(l.routes, d)
+		r := routing{d.Name, engine.IPv4Routes(d.Routes.Advertised), engine.IPv4Routes(d.Routes.On())}
+		if l.isExit(d.Name) {
+			r.offers = append(r.offers, exitRoutes...)
+			if l.exitOn {
+				r.on = append(r.on, exitRoutes...)
+			}
+		}
+		if len(r.offers) > 0 {
+			l.routes = append(l.routes, r)
 		}
 	}
 	return nil
+}
+
+// routing is a device with the routes it advertises, and those that are to be on.
+type routing struct {
+	name       string
+	offers, on []netip.Prefix
 }
 
 // Machines are the machines behind the lab's subnet routers.
@@ -35,7 +55,8 @@ func (l *Lab) Machines() []engine.LANNode { return slices.Clone(l.machines) }
 
 // Serves says whether f, the filter of m's router, holds m's own marker from the
 // last Apply. headscale gives a router a rule only for what its routes that are on
-// overlap, and the marker's rule is for m's address alone.
+// overlap, and the marker's rule is for m's address alone. An exit node gets every
+// rule while it's on, so there Forwards asks for a second sign.
 func (l *Lab) Serves(f engine.Filter, m engine.LANNode) bool {
 	l.mu.Lock()
 	port := l.machine
@@ -44,18 +65,40 @@ func (l *Lab) Serves(f engine.Filter, m engine.LANNode) bool {
 }
 
 // Forwards asks the kernel of m's router whether its guard is whole, and whether
-// it passes traffic from the tailnet on to its LANs.
+// it passes traffic from the tailnet on to its LANs. Where that's the exit node, its
+// own network map has to list the route to m too.
 func (l *Lab) Forwards(ctx context.Context, m engine.LANNode) error {
-	for _, n := range l.nodes {
-		if n.Name == m.Router {
-			return engine.CheckGuard(ctx, l.sb, n.Sandbox, l.lans)
+	n, err := l.node(m.Router)
+	if err != nil {
+		return err
+	}
+	if l.isExit(n.Name) {
+		k := slices.IndexFunc(l.served, func(s engine.Served) bool { return s.Name == m.Name })
+		if k < 0 {
+			return fmt.Errorf("the lab has no route to %s through %s", m.Name, m.Router)
+		}
+		nm, err := l.Netmap(ctx, n)
+		if err != nil {
+			return err
+		}
+		if why := l.lacks(nm, l.served[k]); why != "" {
+			return fmt.Errorf("node %s: %s", n.Name, why)
 		}
 	}
-	return fmt.Errorf("the lab has no node %s", m.Router)
+	return engine.CheckGuard(ctx, l.sb, n.Sandbox, l.lans)
+}
+
+func (l *Lab) node(name string) (engine.Node, error) {
+	for _, n := range l.nodes {
+		if n.Name == name {
+			return n, nil
+		}
+	}
+	return engine.Node{}, fmt.Errorf("the lab has no node %s", name)
 }
 
 // checkGuards asks each device's kernel whether the guard is whole. A lab without
-// LANs has none.
+// LANs and without an exit node has none.
 func (l *Lab) checkGuards(ctx context.Context) error {
 	if len(l.lans) == 0 {
 		return nil
@@ -75,7 +118,7 @@ type routed struct {
 }
 
 // setRoutes turns on exactly the routes that tofu/ lists and each router
-// advertises, and turns off the rest. headscale knows a route only once its router
+// or exit node advertises, and turns off the rest. headscale knows a route only once its router
 // has told it, so it waits for that, in the readiness wait's bound.
 func (l *Lab) setRoutes(ctx context.Context) error {
 	if len(l.routes) == 0 {
@@ -91,18 +134,17 @@ func (l *Lab) setRoutes(ctx context.Context) error {
 		case err != nil:
 			return err
 		}
-		want := engine.IPv4Routes(d.Routes.On())
-		if sameRoutes(now.Approved, want) {
+		if sameRoutes(now.Approved, d.on) {
 			continue
 		}
-		if _, err := l.headscale(ctx, nil, "nodes", "approve-routes", "--identifier", now.ID.String(), "--routes", engine.JoinRoutes(want), "-o", "json"); err != nil {
-			return fmt.Errorf("headscale: turning on the routes of %s: %w", d.Name, err)
+		if _, err := l.headscale(ctx, nil, "nodes", "approve-routes", "--identifier", now.ID.String(), "--routes", engine.JoinRoutes(d.on), "-o", "json"); err != nil {
+			return fmt.Errorf("headscale: turning on the routes of %s: %w", d.name, err)
 		}
-		if now, err = l.routesOf(ctx, d.Name); err != nil {
+		if now, err = l.routesOf(ctx, d.name); err != nil {
 			return err
 		}
-		if !sameRoutes(now.Approved, want) {
-			return fmt.Errorf("headscale: %s was to have the routes %q on, and headscale has %q", d.Name, engine.JoinRoutes(want), engine.JoinRoutes(now.Approved))
+		if !sameRoutes(now.Approved, d.on) {
+			return fmt.Errorf("headscale: %s was to have the routes %q on, and headscale has %q", d.name, engine.JoinRoutes(d.on), engine.JoinRoutes(now.Approved))
 		}
 	}
 	return nil
@@ -110,19 +152,18 @@ func (l *Lab) setRoutes(ctx context.Context) error {
 
 // waitAdvertised waits until headscale knows every route that a device
 // advertises, and returns what it has for the device.
-func (l *Lab) waitAdvertised(ctx context.Context, d engine.PlanDevice) (routed, error) {
-	want := engine.IPv4Routes(d.Routes.Advertised)
+func (l *Lab) waitAdvertised(ctx context.Context, d routing) (routed, error) {
 	for {
-		now, err := l.routesOf(ctx, d.Name)
+		now, err := l.routesOf(ctx, d.name)
 		if err != nil && ctx.Err() == nil {
 			return routed{}, err
 		}
-		if err == nil && !slices.ContainsFunc(want, func(p netip.Prefix) bool { return !slices.Contains(now.Available, p) }) {
+		if err == nil && !slices.ContainsFunc(d.offers, func(p netip.Prefix) bool { return !slices.Contains(now.Available, p) }) {
 			return now, nil
 		}
 		select {
 		case <-ctx.Done():
-			return routed{}, &engine.NotReadyError{Node: d.Name, Reason: fmt.Sprintf("headscale doesn't know yet that it advertises %s (waited %s)", engine.JoinRoutes(want), l.wait.Bound)}
+			return routed{}, &engine.NotReadyError{Node: d.name, Reason: fmt.Sprintf("headscale doesn't know yet that it advertises %s (waited %s)", engine.JoinRoutes(d.offers), l.wait.Bound)}
 		case <-time.After(l.wait.Poll):
 		}
 	}

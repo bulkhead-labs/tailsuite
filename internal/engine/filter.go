@@ -41,11 +41,15 @@ type PortRange struct {
 
 // Netmap is what readiness needs from a node's network map.
 type Netmap struct {
+	// StableID is the node's own ID, by which other nodes choose it as their exit
+	// node.
+	StableID string
 	// Self are the node's own tailnet addresses.
 	Self []netip.Addr
 	// Routes are the node's own routes. Tailscale lists those that are on.
 	// headscale lists one only where the policy lets the node itself reach it, so
-	// there they say nothing (0069).
+	// there they say nothing (0069). An exit node's own 0.0.0.0/0 is there exactly
+	// while it's on, on headscale too (0071).
 	Routes []netip.Prefix
 	// SelfHomeDERP is the DERP region the node uses; zero until headscale
 	// has learned it from the node, and often zero on Tailscale's control
@@ -99,6 +103,7 @@ func routesPast(own []netip.Addr, allowed []string) ([]netip.Prefix, error) {
 func ParseNetmap(b []byte) (Netmap, error) {
 	var raw struct {
 		SelfNode struct {
+			StableID   string
 			Addresses  []string
 			AllowedIPs []string
 			HomeDERP   int
@@ -132,7 +137,7 @@ func ParseNetmap(b []byte) (Netmap, error) {
 	if nm.Routes, err = routesPast(nm.Self, raw.SelfNode.AllowedIPs); err != nil {
 		return Netmap{}, err
 	}
-	nm.SelfHomeDERP = raw.SelfNode.HomeDERP
+	nm.StableID, nm.SelfHomeDERP = raw.SelfNode.StableID, raw.SelfNode.HomeDERP
 	for _, p := range raw.Peers {
 		addrs, err := prefixAddrs(p.Addresses)
 		if err != nil {

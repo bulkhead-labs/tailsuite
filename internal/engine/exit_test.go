@@ -128,6 +128,14 @@ func TestStartTheStandIn(t *testing.T) {
 	if !exit.Forward || len(exit.Networks) != 2 || exit.Networks[1].Name != "internet" || exit.Addrs["internet"] != in.RouterIP || exit.Role != "" {
 		t.Errorf("exit-1: %+v", exit)
 	}
+	if exit.Entrypoint != nil {
+		t.Errorf("exit-1 runs %q in place of its image's own command", exit.Entrypoint)
+	}
+	// Its address is a /32 before tailscaled starts.
+	runs := lans.Join(sandbox.NodeSpec{Name: "exit-1", Entrypoint: []string{"agent", "tailscaled"}, Networks: tailnet}).Entrypoint
+	if n := len(runs); n != 8 || runs[0] != "sh" || !strings.HasSuffix(runs[2], `ip addr add "$1/32" dev "$i" && shift 2 && exec "$@"`) || !slices.Equal(runs[4:], []string{"198.51.100.14", "28", "agent", "tailscaled"}) {
+		t.Errorf("exit-1 runs %q", runs)
+	}
 	if laptop := lans.Join(sandbox.NodeSpec{Name: "laptop", Image: pinnedImage, Networks: tailnet}); laptop.Forward || len(laptop.Networks) != 1 {
 		t.Errorf("laptop: %+v", laptop)
 	}

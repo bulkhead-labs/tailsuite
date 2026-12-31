@@ -28,7 +28,7 @@ func TestSSHServerFlags(t *testing.T) {
 		{true, up + " --ssh", daemon + " --statedir=/var/lib/tailscale"},
 	} {
 		d := engine.PlanDevice{Name: "db", Tags: []string{"tag:db"}, SSH: c.ssh}
-		if got := strings.Join(joinArgs(d, false), " "); got != c.up {
+		if got := strings.Join(joinArgs(d, false, false), " "); got != c.up {
 			t.Errorf("SSH %t: joins with\n%s\nwant\n%s", c.ssh, got, c.up)
 		}
 		if got := strings.Join(entrypoint(d), " "); got != c.daemon {

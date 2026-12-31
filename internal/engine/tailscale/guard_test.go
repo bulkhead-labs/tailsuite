@@ -177,3 +177,14 @@ func TestStartGuardsEveryDevice(t *testing.T) {
 		}
 	}
 }
+
+// Until this engine builds one, a plan with an exit node starts nothing.
+func TestNoExitNodeYet(t *testing.T) {
+	in, err := engine.StandInAt("exit-1", netip.MustParsePrefix("198.51.100.0/28"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPlan(engine.LabPlan{Devices: []engine.PlanDevice{{Name: "exit-1", Tags: []string{"tag:exit"}}}, Internet: &in}); err == nil || !strings.Contains(err.Error(), "builds no exit node yet") {
+		t.Error(err)
+	}
+}

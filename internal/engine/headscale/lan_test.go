@@ -440,7 +440,7 @@ func TestALabWithoutRoutesIsUnchanged(t *testing.T) {
 		if err := (&Lab{sb: s, wait: DefaultWait}).start(t.Context(), plan, []byte("agent")); err == nil || !strings.Contains(err.Error(), "stop here") {
 			t.Fatal(err)
 		}
-		return s, strings.Join(joinArgs(plan.Devices[0], plan.HasRoutes()), " ")
+		return s, strings.Join(joinArgs(plan.Devices[0], plan.HasRoutes(), false), " ")
 	}
 	with := lanPlan([]string{officeRange}, nil, false)
 	bare := engine.LabPlan{Devices: []engine.PlanDevice{{Name: "laptop", User: "alice@example.com"}, {Name: "office-router", Tags: []string{"tag:router"}}}}
@@ -468,7 +468,7 @@ func TestALabWithoutRoutesIsUnchanged(t *testing.T) {
 
 	s, join = started(with)
 	if !slices.Equal(s.networks, []string{"lan-office", "tailnet"}) || len(s.specs) != 4 || join != joins+"true --timeout=1m0s" ||
-		!strings.HasSuffix(strings.Join(joinArgs(with.Devices[1], true), " "), "--accept-routes=true --timeout=1m0s --advertise-routes=10.20.0.0/24") {
+		!strings.HasSuffix(strings.Join(joinArgs(with.Devices[1], true, false), " "), "--accept-routes=true --timeout=1m0s --advertise-routes=10.20.0.0/24") {
 		t.Errorf("with a LAN: networks %q, %d nodes, joined with %s", s.networks, len(s.specs), join)
 	}
 	first := slices.IndexFunc(s.log, func(l string) bool { return strings.Contains(l, "preauthkeys") })

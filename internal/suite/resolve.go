@@ -141,7 +141,7 @@ func (r *Resolver) matching(id string, side Side) (Match, error) {
 		}
 		return Match{}, &ResolveError{Identity: id, Kind: kind, Reason: "isn't a device in lab.yaml, or an identity the policy uses"}
 	}
-	m := Match{Self: id == "autogroup:self", id: id}
+	m := Match{Self: id == autogroupSelf, id: id}
 	for _, d := range t.Devices {
 		switch in := r.names(id, side, d); in.Naming {
 		case Names:
@@ -204,7 +204,7 @@ func (r *Resolver) Pairs(from, to Match) []Joined {
 					continue
 				}
 				if j.Sure && same.Naming == MayName {
-					j.Sure, j.Why = false, whether("the test's to is autogroup:self", b.Name, fmt.Sprintf("its user is %s, and %s's is %s. %s", b.User, a.Name, a.User, capFirst(same.why)))
+					j.Sure, j.Why = false, whether("the test's to is autogroup:self", b.Name, same.why)
 				}
 			}
 			out = append(out, j)

@@ -1,0 +1,21 @@
+# Synthetic. Each deny has an allow beside it that reaches the same place, but for
+# the kiosk's port, which nobody may reach.
+version: 1
+tests:
+  - { name: laptop reaches the desk, from: laptop, to: desk, port: 8080, expect: allow }
+  - { name: phone reaches the studio, from: phone, to: studio, port: 8080, expect: allow }
+  - { name: laptop reaches the server, from: laptop, to: server, port: 8080, expect: allow }
+  - { name: laptop can't reach the studio, from: laptop, to: studio, port: 8080, expect: deny }
+  - { name: phone can't reach the desk, from: phone, to: desk, port: 8080, expect: deny }
+  - { name: kiosk can't reach the desk, from: kiosk, to: desk, port: 8080, expect: deny }
+  - { name: kiosk can't reach the server, from: kiosk, to: server, port: 8080, expect: deny }
+  - { name: laptop can't reach the kiosk, from: laptop, to: kiosk, port: 8080, expect: deny }
+
+  - { name: laptop logs in to the desk, from: laptop, to: desk, ssh: deploy, expect: allow }
+  - { name: phone logs in to the studio, from: phone, to: studio, ssh: deploy, expect: allow }
+  - { name: laptop logs in to the server, from: laptop, to: server, ssh: deploy, expect: allow }
+  - { name: laptop can't log in to the studio, from: laptop, to: studio, ssh: deploy, expect: deny }
+  - { name: phone can't log in to the desk, from: phone, to: desk, ssh: deploy, expect: deny }
+  - { name: kiosk can't log in to the desk, from: kiosk, to: desk, ssh: deploy, expect: deny }
+  - { name: kiosk can't log in to the server, from: kiosk, to: server, ssh: deploy, expect: deny }
+  - { name: laptop can't log in to the desk as root, from: laptop, to: desk, ssh: root, expect: deny }

@@ -680,3 +680,89 @@ func TestLowerSSHUserWhoIsNoSource(t *testing.T) {
 		}
 	}
 }
+
+// notPeople are sources that Tailscale takes nowhere beside autogroup:self, with
+// what the refusal says of each. An ACL may have *, and a grant may not (0072).
+var notPeople = map[string]string{
+	"tag:prod": "a tag", "autogroup:tagged": "every tagged device", "192.0.2.1": "an address", "192.0.2.0/24": "an address",
+	"100.64.0.0/10": "an address", "web": "a host", "autogroup:danger-all": "everybody, outsiders too", "*": "every device, the tagged ones too",
+}
+
+// selfRule is a policy with one rule to autogroup:self, from these sources.
+func selfRule(section string, src ...string) string {
+	list := `["` + strings.Join(src, `", "`) + `"]`
+	rule := map[string]string{
+		"grants": `"grants": [{"src": ` + list + `, "dst": ["autogroup:self"], "ip": ["tcp:80"]}, `,
+		"acls":   `"acls": [{"action": "accept", "src": ` + list + `, "dst": ["tag:prod:80", "autogroup:self:80"]}, `,
+		"users":  `"acls": [{"action": "accept", "users": ` + list + `, "ports": ["autogroup:self:*"]}, `,
+	}[section]
+	other := `{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod:80"]}`
+	if section == "grants" {
+		other = `{"src": ["alice@example.com"], "dst": ["tag:prod"], "ip": ["tcp:80"]}`
+	}
+	return `{"groups": {"group:eng": ["alice@example.com"]}, "tagOwners": {"tag:prod": []}, "hosts": {"web": "192.0.2.10"}, ` + rule + other + `]}`
+}
+
+// A rule from something other than people to autogroup:self refuses the run, and
+// says which source: headscale would reject the whole policy, and so does
+// Tailscale's API (0072).
+func TestLowerSelfSources(t *testing.T) {
+	for _, section := range []string{"grants", "acls", "users"} {
+		at := map[string]string{"grants": "/grants/0/src/", "acls": "/acls/0/src/", "users": "/acls/0/users/"}[section]
+		for src, what := range notPeople {
+			if src == "*" && section != "grants" {
+				continue
+			}
+			for i, l := range []engine.Lowering{lower(t, selfRule(section, src)), lower(t, selfRule(section, "alice@example.com", src))} {
+				if len(l.Refusals) != 1 {
+					t.Errorf("%s, %s, beside %d others: refusals %v", section, src, i, l.Refusals)
+					continue
+				}
+				if r := l.Refusals[0]; r.Capability != engine.AutogroupMember || r.Pointer != at+string(rune('0'+i)) || !strings.Contains(r.Reason, " is "+what+". ") || !strings.Contains(r.Reason, "Write autogroup:member") {
+					t.Errorf("%s, %s: %+v", section, src, r)
+				}
+			}
+		}
+		// The controls: people, and * in an ACL, stay as they're written.
+		for _, src := range []string{"alice@example.com", "group:eng", "autogroup:member", "*"} {
+			if src == "*" && section == "grants" {
+				continue
+			}
+			l := lower(t, selfRule(section, src))
+			if l.Refused() || len(l.Changes) != 0 || !strings.Contains(string(l.Policy), `"`+src+`"`) {
+				t.Errorf("%s, %s: %v %+v", section, src, l.Err(), l.Changes)
+			}
+		}
+		// The same source elsewhere is no matter.
+		if l := lower(t, strings.ReplaceAll(selfRule(section, "tag:prod"), "autogroup:self", "tag:prod")); l.Refused() {
+			t.Errorf("%s, a tag to a tag: %v", section, l.Err())
+		}
+	}
+	// Two places, each named.
+	if l := lower(t, selfRule("grants", "tag:prod", "alice@example.com", "*")); len(l.Refusals) != 2 {
+		t.Errorf("two such sources: %v", l.Refusals)
+	}
+}
+
+// ownedByMembers is a policy where every member owns a tag.
+const ownedByMembers = `{
+	"tagOwners": {"tag:prod": ["alice@example.com", "autogroup:member", "autogroup:admin"], "tag:db": ["alice@example.com"]},
+	"grants": [{"src": ["autogroup:member"], "dst": ["autogroup:self", "tag:prod"], "ip": ["tcp:80"]}],
+}`
+
+// headscale takes no autogroup:member as a tag's owner, so the lab's admin owns the
+// tag there. Nothing else in the copy changes.
+func TestLowerMemberOwnsATag(t *testing.T) {
+	l := lower(t, ownedByMembers)
+	if l.Refused() || len(l.Changes) != 0 || len(l.Patch) != 1 || len(l.Rewrites) != 1 {
+		t.Fatalf("%v: %+v", l.Err(), l)
+	}
+	if r := l.Rewrites[0]; r.Pointer != "/tagOwners/tag:prod" || r.Was != "alice@example.com, autogroup:member, autogroup:admin" || r.Now != "alice@example.com, "+LabAdmin || !strings.Contains(r.Reason, "autogroup:member") {
+		t.Errorf("rewrite %+v", r)
+	}
+	want := typed(t, []byte(ownedByMembers))
+	want.TagOwners["tag:prod"] = []string{"alice@example.com", LabAdmin}
+	if got := typed(t, l.Policy); !reflect.DeepEqual(got, want) {
+		t.Errorf("the copy is %+v, want %+v", got, want)
+	}
+}

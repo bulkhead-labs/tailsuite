@@ -8,7 +8,7 @@ import "github.com/bulkhead-labs/tailsuite/internal/engine"
 var capabilities = engine.Capabilities{
 	{Capability: engine.GrantsACLs, Support: engine.Native, Note: "between tags, hosts, users and groups, and *, in every port and protocol form Tailscale's docs give; any other spelling refuses the run. Traffic is TCP, UDP and pings: what only another protocol could show is UNKNOWN (decision 0055)"},
 	{Capability: engine.UsersGroups, Support: engine.Native, Note: "matched by login, as the user's email"},
-	{Capability: engine.AutogroupMember, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "#169"},
+	{Capability: engine.AutogroupMember, Support: engine.Native, Note: "in grants, ACLs and ssh rules. A tag, an address, a host or, in a grant, * as a source of autogroup:self refuses the run, as Tailscale's API rejects the policy; an ssh rule into autogroup:member refuses its logins (decision 0072)"},
 	{Capability: engine.AutogroupTagged, Support: engine.Refused, Target: engine.Native, Milestone: "M4"},
 	{Capability: engine.AutogroupShared, Support: engine.Refused, Note: "headscale has no sharing, and no groups from an identity provider"},
 	{Capability: engine.RoleAutogroups, Support: engine.Lowered, Note: "as tag owners, to the lab's admin, which can't change who reaches what; elsewhere, to the users lab.yaml gives that role, when every user has their roles listed (decision 0025)"},

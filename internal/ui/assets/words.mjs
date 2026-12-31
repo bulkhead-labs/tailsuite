@@ -20,7 +20,7 @@ export const CAPABILITY = {
   "autogroup-shared": "autogroup:shared or synced groups", "role-autogroups": "a role autogroup such as autogroup:admin",
   posture: "a device posture condition", "ip-sets": "an IP set",
   "subnet-routes": "subnet routes", "exit-nodes": "exit nodes or autogroup:internet", via: "via, which picks the router to go through",
-  "ipv6-routes": "IPv6 subnet routes", "overlapping-routes": "two routers with a route to the same machine",
+  "ipv6-routes": "IPv6 subnet routes", "overlapping-routes": "two routers with a route to the same place",
   ssh: "SSH servers and logins", "ssh-localpart": "SSH logins tied to the user's name", "ssh-check": "SSH check mode",
   "ssh-recording": "SSH session recording", funnel: "Funnel", "node-attrs": "node attributes", "attr-config": "attrConfig",
   services: "services", "external-tailnets": "external tailnets", "app-grants": "app capabilities",
@@ -300,6 +300,9 @@ const oddlyWritten = ({ refusal, rule }) => !!rule && !!rule.ssh && refusal.capa
 // what the engine can't do, or only a name nobody can tell.
 export const refusedCause = (code) => code === "engine" || code === UNCLEAR;
 
+// INTERNET is what the policy calls whatever is behind an exit node.
+const INTERNET = "autogroup:internet";
+
 // CAUSE says, for each cause code, the group's headline, why it stopped
 // the row, and what would prove it. A code with no entry falls back to the
 // runner's free text in the model. A row with `cell` set is a path of the
@@ -352,7 +355,12 @@ export const CAUSE = {
           : `lab.yaml gives ${id} no device, so there's nothing to send this traffic from on that side.`;
       }
       if (kind === "not-a-group") return `The policy has no group named ${id}, so tailsuite can't tell who the test means.`;
-      if (kind === "unbuildable") return `${id} isn't something the lab builds, such as an IP set or autogroup:internet.`;
+      if (kind === "unbuildable" && id === INTERNET) {
+        return side === "from"
+          ? `${id} is only ever a destination: the lab sends nothing from there.`
+          : `${id} is behind an exit node, and lab.yaml has none.`;
+      }
+      if (kind === "unbuildable") return `${id} isn't something the lab builds, such as an IP set.`;
       if (kind === "conflict") return `${id} names a lab device and a policy host whose address isn't the device's, so it's ambiguous.`;
       if (kind === "lan-conflict") return `In the policy's own tests, ${id} is the policy's host, and nothing in the lab has that host's address. The machine that lab.yaml calls ${id} is another one.`;
       if (kind === "lan-source") return `${id} is behind a subnet router, and the lab sends nothing from there.`;
@@ -366,6 +374,11 @@ export const CAUSE = {
       const add = `Add a device for ${id} to lab.yaml, ${side === "to" ? "or a host on one of its LANs, " : ""}or fix the test's ${side}.`;
       if (kind === "no-device" || !kind) return add;
       if (kind === "not-a-group") return `Add a group for ${id} to the policy, or fix the test's ${side}.`;
+      if (kind === "unbuildable" && id === INTERNET) {
+        return side === "from"
+          ? "Test what a device can reach. The internet can only be the test's to."
+          : "Write exit_node: true in lab.yaml under the device that is an exit node.";
+      }
       if (kind === "unbuildable") return "Test a device, user, group or tag this lab has.";
       if (kind === "conflict") return "Make the host's address the device's, or rename one of them.";
       if (kind === "lan-conflict") {
@@ -399,13 +412,19 @@ export const CAUSE = {
     text: () => "Its source and destination are the same device, whose traffic to itself never meets a filter.",
     prove: () => "Name two different devices, or an identity that resolves to another one.",
   },
-  // The two below are of a machine behind a subnet router (0066). The runner's
-  // reason names the route, the router and what to write. It starts with a
-  // device's name, which keeps its own case.
+  // The three below are of a machine behind a subnet router (0066), or of the
+  // internet behind an exit node (0071). The runner's reason names the route, the
+  // router and what to write. It starts with a device's name, which keeps its own
+  // case.
   "own-lan": {
     title: () => "The source is the router of that LAN",
     text: (row) => (row.detail ? stop(row.detail) + "." : "A router reaches its own LAN without the tailnet, so no rule decides it."),
     prove: () => "Test from another device.",
+  },
+  "own-exit": {
+    title: () => "The source is an exit node",
+    text: (row) => (row.detail ? stop(row.detail) + "." : "What an exit node sends to the internet never goes through the tailnet, so no rule decides it."),
+    prove: () => "Test from a device that isn't an exit node.",
   },
   "route-not-enabled": {
     title: (row) => `The route to ${row.to} isn't on`,

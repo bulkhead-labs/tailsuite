@@ -122,7 +122,7 @@ The design rounds on #93, against the synthetic startup template:
   `route-not-enabled`.
 
   **Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** or `own-exit`, for an
-  exit node tested against the internet. The page shows the runner's own words for it.
+  exit node tested against the internet.
 
   **Amended by [0067](0067-ssh-logins.md):** or `no-ssh-server`, for a
   login on a device without one, or on a machine behind a router. A half has five

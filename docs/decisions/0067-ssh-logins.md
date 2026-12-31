@@ -127,8 +127,8 @@ was read (`compileSSHPolicy`, `hscontrol/policy/v2/filter.go`):
 | A `localpart:` login, and a `dst` other than `autogroup:self` | **More than the text.** Those of a user's devices that `src` names may also log in to each other, as every login in the rule. A tagged source gets only itself, which no login reaches | Nothing about it | REFUSED |
 | `localpart:*@example.com` as a login | What's before the `@` in the source's own, `root` too, if the domain is the same but for case. A tagged source has none | The same, but nothing about case | REFUSED, whichever login it is |
 | Another `localpart:`, such as `localpart:alice` | An account with that whole name | No such form | REFUSED |
-| `autogroup:self` as a destination | The source's own devices, none of them tagged | The same | REFUSED until #169 |
-| `autogroup:member`, `autogroup:tagged` | Every device without a tag, or with one | The same | REFUSED until #169, and M4 |
+| `autogroup:self` as a destination | The source's own devices, none of them tagged | The same | Tried (**amended by 0072**) |
+| `autogroup:member`, `autogroup:tagged` | Every device without a tag, or with one | The same | Tried for `autogroup:member` as a source, and REFUSED as a destination (**amended by 0072**). `autogroup:tagged` is REFUSED until M4 |
 | A check | Comes before every accept rule, wherever it's written | The same | REFUSED until #170 |
 | `root`, `autogroup:nonroot` and plain names | `root` only when it's named, `autogroup:nonroot` for every other account, a name for itself | The same | Tried |
 | A user or a group with several devices | Each device counts | The same | Tried |
@@ -217,7 +217,7 @@ have to hold:
 | The login is | A rule could be about it when |
 |---|---|
 | From a device | `src` names the device, or may |
-| Into a device | `dst` names the device, or may. **Until #169, `autogroup:self` names every user's devices here**, not only the source's own. **With any `localpart:` login, also when** the two devices are one user's and `src` names both, or may, unless `dst` is an empty list |
+| Into a device | `dst` names the device, or may. `autogroup:self` names only the source's own, but for a rule that the engine's copy leaves out or changes, where it's every user's (**amended by 0072**). **With any `localpart:` login, also when** the two devices are one user's and `src` names both, or may, unless `dst` is an empty list |
 | As an account | `users` names it, or has `autogroup:nonroot` and it isn't `root`. **A `localpart:` login, or a name that nobody can read, could be any account** |
 
 A rule that an engine can't show refuses the logins it could be about, and no others.

@@ -176,7 +176,18 @@ not built yet. What isn't proven is said too.
   ([#184](https://github.com/bulkhead-labs/tailsuite/issues/184)).
 
 - **`autogroup:member` and `autogroup:self`.**
-  Not built yet ([#169](https://github.com/bulkhead-labs/tailsuite/issues/169), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)), and planned for headscale only.
+  On `main`, on headscale: grants, ACLs and `ssh` rules that use them are proven with
+  real traffic and real logins. A person reaches their own devices and not another's,
+  and a tagged device is nobody's
+  ([0072](docs/decisions/0072-members-and-their-own-devices.md)).
+  With the `ssh` rule that Tailscale gives a new tailnet, a login to one's own device is
+  still REFUSED, since it asks for a check
+  ([#170](https://github.com/bulkhead-labs/tailsuite/issues/170)); that nobody gets in to
+  somebody else's is proven.
+  Still REFUSED: an `ssh` rule into `autogroup:member`, and both autogroups on the
+  Tailscale engine, whose throwaway tailnets have no human users. A tag, an address or a
+  host as the source of `autogroup:self`, or `*` in a grant, refuses the whole run:
+  Tailscale rejects such a policy.
 
 - **SSH logins.**
   On `main`, on headscale: `ssh: true` on a device in `lab.yaml` gives it Tailscale's

@@ -36,8 +36,8 @@ keeps there under `testdata/`, by status code. "The docs" are Tailscale's
 | Anything else to `autogroup:self`: `autogroup:danger-all`, `autogroup:shared`, an IP set, a name that's none of these | Rejects the policy | Not asked. The docs allow only "individual users, groups, or role-based autogroups" | **The run is refused** |
 | `ssh`, from `autogroup:member` | Every device without a tag | Saved | Native |
 | `ssh`, into `autogroup:self` | Its own user's devices that `src` names | Saved | Native |
-| `ssh`, from a tag into either | Rejects the policy | Not asked | The rule is left out, and its logins are REFUSED (0065) |
-| `ssh`, into `autogroup:member` | Lets any member in to every member's device | Not asked, and the docs disagree (0065) | The rule is left out, and its logins are REFUSED |
+| `ssh`, from a tag into either | Rejects the policy | Not asked. For `autogroup:self`, headscale's newer recordings have it refused, which [#260](https://github.com/bulkhead-labs/tailsuite/issues/260) settles | The rule is left out, and its logins are REFUSED (0065) |
+| `ssh`, into `autogroup:member` | Lets any member in to every member's device | Not asked, and the docs disagree (0065). Headscale's newer recordings have it refused, which [#260](https://github.com/bulkhead-labs/tailsuite/issues/260) settles | The rule is left out, and its logins are REFUSED |
 | `autogroup:self` as a source of a grant or ACL, whatever its `dst` | Rejects the policy | Rejected (`acl-err02`, `grant-h10`) | **The run is refused** |
 | `autogroup:danger-all` as a `dst`, and an autogroup in `via` | Rejects the policy | Rejected (`grant-k7`, `grant-k8`; `grant-i4`, with `autogroup:tagged`) | **The run is refused** |
 | `autogroup:internet` as a source, and an autogroup it doesn't know on either side | Rejects the policy | Not asked. The docs have no such form | **The run is refused** |

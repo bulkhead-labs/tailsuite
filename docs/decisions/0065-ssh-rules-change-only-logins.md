@@ -170,7 +170,9 @@ A kept rule isn't a login that's supported: both engines still refuse them all.
 
 **Amended by [0067](0067-ssh-logins.md):** both engines try logins now. A rule with
 a check, a `localpart:` login or an autogroup still refuses the logins it could be
-about, kept or left out.
+about, kept or left out. headscale has two exceptions
+([0072](0072-members-and-their-own-devices.md)): it tries those of
+`autogroup:member` as a source and of `autogroup:self` as a destination.
 
 - **An `ssh` rule from the readiness marker's address** no longer refuses the run.
   The wait reads what the network rules let through.

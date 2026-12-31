@@ -348,7 +348,7 @@ func TestPort22OfAnSSHServer(t *testing.T) {
 	if p := onlyPair(t, execute(t, s.config(), portTest("phone>server", suite.Allow))); p.Result != Unknown || p.Halves[0].Cause != "other-peer" {
 		t.Errorf("answered from another device: %+v", p)
 	}
-	// And only on a lab that runs one there.
+	// And only on a lab that runs one there, as both engines do for ssh: true.
 	s = sshScript()
 	s.ssh = nil
 	for _, tst := range []suite.Planned{portTest("kiosk>server", suite.Deny), loginTest("kiosk>server root", suite.Deny)} {

@@ -39,7 +39,7 @@ func New(ctx context.Context, t *testing.T, sb sandbox.Sandbox, lab engine.Lab) 
 	for _, n := range lab.Nodes() {
 		s, err := control.Start(ctx, sb, n.Sandbox)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("a session with %s: %s", n.Name, c.clean(err.Error()))
 		}
 		t.Cleanup(func() { _ = s.Close() })
 		c.nodes[n.Name], c.sessions[n.Name] = n, s
@@ -48,11 +48,11 @@ func New(ctx context.Context, t *testing.T, sb sandbox.Sandbox, lab engine.Lab) 
 		}
 		made, err := s.MakeAccounts(ctx, accounts[n.Name])
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s's accounts: %s", n.Name, c.clean(err.Error()))
 		}
 		for _, a := range made {
 			if !a.Exists {
-				t.Fatalf("%s has no account %s: %s", n.Name, a.Name, a.Detail)
+				t.Fatalf("%s has no account %s: %s", n.Name, a.Name, c.clean(a.Detail))
 			}
 		}
 	}
@@ -68,6 +68,11 @@ func (c *Checker) probe(ctx context.Context, from, to, as string) (agent.ProbeRe
 	})
 }
 
+// FirstLine reads only the server's first line, which shows that the port is open.
+func (c *Checker) FirstLine(ctx context.Context, from, to string) (agent.ProbeResult, error) {
+	return c.probe(ctx, from, to, "")
+}
+
 func (c *Checker) login(ctx context.Context, t *testing.T, from, to, as string) agent.ProbeResult {
 	t.Helper()
 	if as == "" {
@@ -75,7 +80,7 @@ func (c *Checker) login(ctx context.Context, t *testing.T, from, to, as string) 
 	}
 	r, err := c.probe(ctx, from, to, as)
 	if err != nil {
-		t.Errorf("%s to %s as %s: %v", from, to, as, err)
+		t.Errorf("%s to %s as %s: %s", from, to, as, c.clean(err.Error()))
 	}
 	return r
 }
@@ -93,7 +98,7 @@ func (c *Checker) Servers(ctx context.Context, t *testing.T) {
 	for _, d := range Plan().Devices {
 		s, err := c.lab.SSHServer(ctx, c.nodes[d.Name])
 		if err != nil {
-			t.Errorf("%s: %v", d.Name, err)
+			t.Errorf("%s: %s", d.Name, c.clean(err.Error()))
 			continue
 		}
 		if s.On != d.SSH || d.SSH && !s.Current {
@@ -103,20 +108,40 @@ func (c *Checker) Servers(ctx context.Context, t *testing.T) {
 }
 
 // Rows tries every row, each with the traffic and with what the target itself
-// holds: its packet filter and its SSH policy.
+// holds: its packet filter and its SSH policy. One that fails is tried again, to
+// tell a bad moment from a rule, and still fails.
 func (c *Checker) Rows(ctx context.Context, t *testing.T, rows []Row) {
 	t.Helper()
 	for _, r := range rows {
 		t.Run(r.Name(), func(t *testing.T) {
-			for _, p := range c.row(ctx, t, r) {
-				t.Error(p)
+			problems := c.row(ctx, t, r)
+			for _, p := range problems {
+				t.Error(c.clean(p))
 			}
-			if t.Failed() {
-				s, err := c.lab.SSHServer(ctx, c.nodes[r.To])
-				t.Logf("%s's SSH server: %+v, %v", r.To, s, err)
+			if len(problems) > 0 {
+				held, _ := Held(ctx, c.lab, c.nodes[r.To])
+				t.Log(held)
+				t.Logf("tried again: %s", c.clean(fmt.Sprintf("%q", c.row(ctx, t, r))))
 			}
 		})
 	}
+}
+
+func (c *Checker) clean(text string) string { return Clean(text, c.lab.Nodes()) }
+
+// said is a probe's result on one line.
+func (c *Checker) said(r agent.ProbeResult) string {
+	out := string(r.Outcome)
+	if r.Detail != "" {
+		out += " (" + c.clean(r.Detail) + ")"
+	}
+	if r.Connected {
+		out += ", connected"
+	}
+	if r.NoRoute {
+		out += ", no route"
+	}
+	return out + ", in " + time.Duration(r.Total).Round(time.Millisecond).String()
 }
 
 func (c *Checker) row(ctx context.Context, t *testing.T, r Row) (problems []string) {
@@ -130,11 +155,12 @@ func (c *Checker) row(ctx context.Context, t *testing.T, r Row) (problems []stri
 	wg.Go(func() { first, err = c.probe(ctx, r.From, r.To, "") })
 	got := c.login(ctx, t, r.From, r.To, r.As)
 	wg.Wait()
+	t.Logf("the first line: %s; the login: %s", c.said(first), c.said(got))
 	switch {
 	case err != nil:
 		problem("the first line: %v", err)
 	case r.Open && first.Outcome != agent.Success, !r.Open && !blocked(first):
-		problem("port 22 is open: %t, and the first line gave %+v", r.Open, first)
+		problem("port 22 is open: %t, and the first line gave %s", r.Open, c.said(first))
 	}
 
 	ok := false
@@ -149,7 +175,7 @@ func (c *Checker) row(ctx context.Context, t *testing.T, r Row) (problems []stri
 		ok = got.Outcome == agent.Denied && strings.Contains(got.Detail, r.Says)
 	}
 	if !ok {
-		problem("the login gave %+v", got)
+		problem("the login gave %s", c.said(got))
 	}
 
 	// A refusal is the policy's only when the target's own rules say so too.
@@ -180,6 +206,11 @@ func swap(who string) string {
 	return Policy[:at] + `"ssh": [{"action": "accept", "src": ["` + who + `"], "dst": ["tag:prod"], "users": ["root"]}],` + "\n}"
 }
 
+// Policies are all that the lab runs under, each as a user would write it.
+func Policies() []string { return []string{Policy, swap(alice), swap(bob), swap("")} }
+
+const alice, bob = "alice@example.com", "bob@example.com"
+
 // swaps is how often who may log in changes, before nobody may.
 const swaps = 4
 
@@ -189,7 +220,7 @@ const swaps = 4
 // rule must go with it.
 func (c *Checker) Changes(ctx context.Context, t *testing.T, apply func(ctx context.Context, policy string) error) {
 	t.Helper()
-	owners := map[string]string{"laptop": "alice@example.com", "phone": "bob@example.com"}
+	owners := map[string]string{"laptop": alice, "phone": bob}
 	turns := []string{"phone", "laptop"}
 	old := 0
 	for i := range swaps + 1 {
@@ -197,9 +228,11 @@ func (c *Checker) Changes(ctx context.Context, t *testing.T, apply func(ctx cont
 		if i < swaps {
 			in = turns[i%len(turns)]
 		}
+		began := time.Now()
 		if err := apply(ctx, swap(owners[in])); err != nil {
-			t.Fatal(err)
+			t.Fatalf("change %d: %s", i+1, c.clean(err.Error()))
 		}
+		t.Logf("change %d took %s to apply", i+1, time.Since(began).Round(time.Millisecond))
 		var mu sync.Mutex
 		var wg sync.WaitGroup
 		for _, from := range turns {
@@ -213,7 +246,7 @@ func (c *Checker) Changes(ctx context.Context, t *testing.T, apply func(ctx cont
 					mu.Lock()
 					defer mu.Unlock()
 					old++
-					t.Errorf("change %d: %s logs in as root: %+v, want %s", i+1, from, r, want)
+					t.Errorf("change %d: %s logs in as root: %s, want %s", i+1, from, c.said(r), want)
 				}
 			})
 		}

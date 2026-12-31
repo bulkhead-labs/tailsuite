@@ -77,6 +77,33 @@ func waitFor[T any](ctx context.Context, w *wait[T], bound time.Duration, read f
 	}
 }
 
+// reportBound is what a test needs after its own time: to remove its lab, and to say
+// what it found.
+const reportBound = 150 * time.Second
+
+// limitWithin is how long a test may take when go test stops everything in left, and
+// the tests after it need some of that. They get no more than half: a test that runs
+// late still tries.
+func limitWithin(left, most, after time.Duration) time.Duration {
+	left -= reportBound
+	return min(most, left-min(after, max(left, 0)/2))
+}
+
+func TestLimitWithin(t *testing.T) {
+	const m = time.Minute
+	for _, c := range []struct{ left, most, after, want time.Duration }{
+		{20 * m, 12 * m, 0, 12 * m},
+		{10 * m, 12 * m, 0, 7*m + 30*time.Second},
+		{18 * m, 12 * m, 7*m + 30*time.Second, 8 * m},
+		{12*m + 30*time.Second, 12 * m, 7*m + 30*time.Second, 5 * m},
+		{2 * m, 12 * m, 0, -30 * time.Second},
+	} {
+		if got := limitWithin(c.left, c.most, c.after); got != c.want {
+			t.Errorf("%s of %s, with %s for others: %s, want %s", c.most, c.left, c.after, got, c.want)
+		}
+	}
+}
+
 // The waits of TestBareGrantsCompiledFilter.
 var (
 	hasIPv4 = newWait("a tailnet IPv4 address",
@@ -135,7 +162,35 @@ var (
 			{Outcome: agent.Refused},
 			{Outcome: agent.Error, Detail: "the agent's session ended"},
 		})
+
+	// bothMarkers is what every SSH server has to show after an apply.
+	bothMarkers = newWait("both markers",
+		func(s shown) bool { return s.filter && s.ssh },
+		[]shown{
+			markersIn(netmap(`{"PacketFilterRules": [`+filterMarker+`], "SSHPolicy": {"rules": [`+sshMarker+`]}}`), 41000),
+			markersIn(netmap(`{"PacketFilterRules": [`+filterMarker+`], "SSHPolicy": {"rules": [{}, `+sshMarker+`]}}`), 41000),
+		},
+		[]shown{
+			markersIn(netmap(`{}`), 41000),
+			markersIn(netmap(`{"PacketFilterRules": [`+filterMarker+`]}`), 41000),
+			markersIn(netmap(`{"PacketFilterRules": [`+filterMarker+`], "SSHPolicy": {"rules": []}}`), 41000),
+			markersIn(netmap(`{"PacketFilterRules": [], "SSHPolicy": {"rules": [`+sshMarker+`]}}`), 41000),
+			markersIn(netmap(`{"PacketFilterRules": [`+filterMarker+`], "SSHPolicy": {"rules": [`+sshMarker+`]}}`), 41001),
+		})
 )
+
+// The markers of the apply on port 41000, as Tailscale compiles them.
+const (
+	filterMarker = `{"SrcIPs": ["192.0.2.77"], "IPProto": [6], "DstPorts": [{"IP": "*", "Ports": {"First": 41000, "Last": 41000}}]}`
+	sshMarker    = `{"principals": [{"nodeIP": "100.64.0.1"}], "sshUsers": {"root": "", "tailsuite-marker-41000": "tailsuite-marker-41000"}, "action": {"accept": true}}`
+)
+
+// shown says which of an apply's markers a node shows.
+type shown struct{ filter, ssh bool }
+
+func markersIn(nm engine.Netmap, port uint16) shown {
+	return shown{nm.Filter.HasMarker(port), nm.SSH.HasMarker(port)}
+}
 
 // blocked says whether a probe ended as a deny does: dropped in silence, or
 // never sent because the tailnet has no route.

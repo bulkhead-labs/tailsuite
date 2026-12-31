@@ -24,6 +24,12 @@ func TestPortFormsRefused(t *testing.T) {
 	creds := orgCreds(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+	portforms.LogBadRules(ctx, t, ask(emptyTailnet(ctx, t, creds)))
+}
+
+// emptyTailnet creates a throwaway tailnet with no device, which goes with the test.
+func emptyTailnet(ctx context.Context, t *testing.T, creds OAuthClient) *TailnetAPI {
+	t.Helper()
 	org, err := NewOrgAPI(DefaultBaseURL, nil, creds)
 	if err != nil {
 		t.Fatal(err)
@@ -34,20 +40,20 @@ func TestPortFormsRefused(t *testing.T) {
 	}
 	tn, err := org.CreateTailnet(ctx, "tailsuite-"+runID)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("creating the tailnet: %s", said(err))
 	}
 	client, err := org.TailnetClient(*tn.OAuthClient, tn.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		tctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		if err := client.DeleteTailnet(tctx); err != nil && !IsNotFound(err) {
-			t.Errorf("deleting the tailnet: %v", err)
+			t.Errorf("deleting the tailnet: %s", said(err))
 		}
-	}()
-	portforms.LogBadRules(ctx, t, ask(client))
+	})
+	return client
 }
 
 // TestPortForms proves every port and protocol form the docs give on one
@@ -61,13 +67,7 @@ func TestPortForms(t *testing.T) {
 		// Not a skip: the nightly job would pass with nothing proven.
 		t.Fatal("OpenTofu (tofu) isn't in PATH")
 	}
-	// It ends before go test's own timeout, whatever ran before it, so that
-	// what it found is reported and the tailnet deleted.
-	limit := 12 * time.Minute
-	if d, ok := t.Deadline(); ok {
-		limit = min(limit, time.Until(d)-150*time.Second)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	ctx, cancel := context.WithTimeout(context.Background(), testLimit(t, 12*time.Minute, 0))
 	defer cancel()
 	sb, err := docker.New(ctx)
 	if err != nil {

@@ -163,8 +163,8 @@ func engineSaw(t *testing.T, p *project.Project, e labEngine, pair suite.Pair, l
 	if behind { // it has no SSH server, whatever the policy says (0066, 0071)
 		delete(out, sshLogins)
 	}
-	// A test of a login needs Tailscale's SSH server at its end. A test of TCP 22
-	// needs a listener there, since not every engine has the server yet.
+	// A test of a login needs Tailscale's SSH server at its end. Any other test of
+	// TCP 22 is of a listener there.
 	own := p
 	if len(p.Tailnet.Policy.Policy.SSHTests) > 0 {
 		own = withServers(p)

@@ -12,10 +12,12 @@ import (
 // What to write instead, for the reasons below. Each is a form Tailscale's
 // policy file page gives, and none says there's no other.
 const (
-	sshActions = "write accept or check"
-	sshUsers   = "write accounts on the host, such as root, or autogroup:nonroot for any but root"
-	sshDst     = "write a tag, autogroup:self, or one user who is also the rule's only source"
-	sshDomain  = "write one of the tailnet's own domains"
+	sshActions  = "write accept or check"
+	sshSrc      = "write whose devices may log in, such as a user, a group or a tag"
+	sshCheckSrc = "write users or groups, or make the action accept"
+	sshUsers    = "write accounts on the host, such as root, or autogroup:nonroot for any but root"
+	sshDst      = "write a tag, autogroup:self, or one user who is also the rule's only source"
+	sshDomain   = "write one of the tailnet's own domains"
 )
 
 // maxCheckPeriod is the longest checkPeriod Tailscale takes.
@@ -37,11 +39,16 @@ func (f *File) unreadableSSH(add func(canonical, reason string)) {
 			continue
 		}
 		f.unreadableAction(at, r.Action, add)
+		f.missingList(at, "src", r.Src, sshSrc, add)
+		f.missingList(at, "dst", r.Dst, sshDst, add)
 		f.unreadableUsers(at, r.Users, add)
 		for j, s := range r.Src {
-			if anyDomain(s, "user:*@") {
-				entry := at + "/src/" + strconv.Itoa(j)
+			entry := at + "/src/" + strconv.Itoa(j)
+			switch {
+			case anyDomain(s, "user:*@"):
 				add(entry, "the ssh rule's src has "+f.quoted(entry, s)+noDomain)
+			case strings.TrimSpace(r.Action) == "check" && KindOf(strings.TrimSpace(s), f.Policy.Hosts) == Tag:
+				add(entry, "the ssh rule's src has "+f.quoted(entry, s)+", and Tailscale takes no tag as the source of a check: "+sshCheckSrc)
 			}
 		}
 		for j, d := range r.Dst {
@@ -73,17 +80,24 @@ func (f *File) unreadableAction(at, action string, add func(canonical, reason st
 	}
 }
 
-func (f *File) unreadableUsers(at string, users []string, add func(canonical, reason string)) {
-	if len(users) == 0 {
-		where, what := at, "has no users"
-		if _, given := f.FilePointer(at + "/users"); given {
-			where, what = at+"/users", "has an empty users list"
-			if f.IsNull(where) {
-				what = "has null for its users"
-			}
-		}
-		add(where, "the ssh rule "+what+", and Tailscale needs at least one: "+sshUsers)
+// missingList is for a list that Tailscale needs a name in, and that has none: it
+// isn't there, or it's empty or null.
+func (f *File) missingList(at, field string, names []string, write string, add func(canonical, reason string)) {
+	if len(names) > 0 {
+		return
 	}
+	where, what := at, "has no "+field
+	if _, given := f.FilePointer(at + "/" + field); given {
+		where, what = at+"/"+field, "has an empty "+field+" list"
+		if f.IsNull(where) {
+			what = "has null for its " + field
+		}
+	}
+	add(where, "the ssh rule "+what+", and Tailscale needs at least one: "+write)
+}
+
+func (f *File) unreadableUsers(at string, users []string, add func(canonical, reason string)) {
+	f.missingList(at, "users", users, sshUsers, add)
 	for j, u := range users {
 		why := ""
 		switch name := strings.TrimSpace(u); {

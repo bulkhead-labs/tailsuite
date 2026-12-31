@@ -269,7 +269,7 @@ func TestExitNodes(t *testing.T) {
 		{"true", `, routes = ["0.0.0.0/0"]`, true, nil},
 		{"true", `, routes = ["10.20.0.0/24"]`, false, nil},
 		{"true", ``, false, nil},
-		{"true", `, routes = ["::/0"]`, false, []string{"turns on ::/0 for exit-1 and not 0.0.0.0/0, so in the lab it isn't an exit node: list both"}},
+		{"true", `, routes = ["::/0"]`, false, []string{"turns on ::/0 for exit-1 and not 0.0.0.0/0, so it isn't on as an exit node: list both"}},
 		{"false", `, routes = ["0.0.0.0/0"]`, false, []string{"lab.yaml doesn't say that it is one"}},
 	} {
 		p, err := Load(project(t, map[string]string{LabFile: fmt.Sprintf(lab, c.exit), TFVarsFile: fmt.Sprintf(tagged, c.routes)}))

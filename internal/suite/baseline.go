@@ -24,8 +24,8 @@ type Baseline struct {
 	// Paths are every path the checks need, each once, sorted as the matrix's
 	// cells are.
 	Paths []BaselinePath
-	// LANs is the matrix's: the pack leaves out machines behind routers too.
-	LANs bool
+	// Beyond is the matrix's: the pack leaves out the same paths.
+	Beyond bool
 }
 
 // BaselineCheck is one check of the pack, planned.
@@ -132,7 +132,7 @@ func SelectAll(tests []Planned, o Options) (pack []Planned, warnings []string, e
 func BuildBaseline(p *project.Project, caps engine.Capabilities, low engine.Lowering, tests, pack []Planned) *Baseline {
 	b := &baselineBuilder{p: p, pl: NewPlanner(p.Tailnet, caps, low), r: NewResolver(p.Tailnet), at: map[pathKey]int{}}
 	b.expect(tests)
-	out := &Baseline{LANs: len(p.Lab.LANs) > 0}
+	out := &Baseline{Beyond: p.Lab.Beyond()}
 	for _, t := range pack {
 		c := BaselineCheck{Planned: t}
 		if len(t.Labels) > 0 {

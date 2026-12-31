@@ -49,6 +49,17 @@ func (lab Lab) ListenField(name string) string {
 	return "devices." + name
 }
 
+// ExitNodes are the devices that lab.yaml says are exit nodes, sorted.
+func (lab Lab) ExitNodes() []string {
+	return slices.DeleteFunc(sortedKeys(lab.Devices), func(name string) bool { return !lab.Devices[name].ExitNode })
+}
+
+// Beyond says whether the project has paths that end beyond a device: at a machine
+// on a LAN, or on the internet behind an exit node (0066, 0071).
+func (lab Lab) Beyond() bool {
+	return len(lab.LANs) > 0 || len(lab.ExitNodes()) > 0
+}
+
 func (lab Lab) host(name string) (lan string, h LabHost, ok bool) {
 	for _, lan := range sortedKeys(lab.LANs) {
 		if h, ok := lab.LANs[lan].Hosts[name]; ok {
@@ -315,7 +326,7 @@ func onlyEnabled(devices []model.Device) []string {
 			case p.Bits() == 0 && !d.ExitNode:
 				out = append(out, fmt.Sprintf("%s turns on %s for %s, which makes it an exit node, and lab.yaml doesn't say that it is one: if %s does advertise it, write `exit_node: true` under devices.%s", TFVarsFile, p, d.Name, d.Name, d.Name))
 			case p.Bits() == 0 && !d.ExitNodeOn():
-				out = append(out, fmt.Sprintf("%s turns on %s for %s and not %s, so in the lab it isn't an exit node: list both", TFVarsFile, p, d.Name, model.ExitRoute))
+				out = append(out, fmt.Sprintf("%s turns on %s for %s and not %s, so it isn't on as an exit node: list both", TFVarsFile, p, d.Name, model.ExitRoute))
 			case p.Bits() == 0:
 			case noRouteThere(p) != "":
 				out = append(out, fmt.Sprintf("%s turns on %s for %s, and the lab can't build a route there, so nothing here tests it: %s", TFVarsFile, p, d.Name, noRouteThere(p)))

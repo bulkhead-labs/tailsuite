@@ -639,8 +639,8 @@ func TestNoLANInTheMatrixOrTheBaseline(t *testing.T) {
 	p := withPolicy(t, office(t), `{"groups": {"group:office": ["alice@example.com"]}, "grants": [{"src": ["*"], "dst": ["10.20.0.0/24"], "ip": ["*"]}, {"src": ["*"], "dst": ["tag:prod"], "ip": ["*"]}]}`)
 	e := both(t, p)[headscale.Name]
 	m, b := BuildMatrix(p, e.caps, e.low, Options{}), planBaseline(t, p, Options{})
-	if !m.LANs || !b.LANs || len(m.Cells) != 4 || len(b.Paths) == 0 {
-		t.Fatalf("matrix: LANs %v, %d cells; baseline: LANs %v, %d paths", m.LANs, len(m.Cells), b.LANs, len(b.Paths))
+	if !m.Beyond || !b.Beyond || len(m.Cells) != 4 || len(b.Paths) == 0 {
+		t.Fatalf("matrix: LANs %v, %d cells; baseline: LANs %v, %d paths", m.Beyond, len(m.Cells), b.Beyond, len(b.Paths))
 	}
 	var tos []string
 	for _, c := range m.Cells {
@@ -660,8 +660,8 @@ func TestNoLANInTheMatrixOrTheBaseline(t *testing.T) {
 		t.Errorf("rules %+v", r)
 	}
 	none, _ := startup(t)
-	if m, b := matrixOf(t, Options{}, nil), planBaseline(t, none, Options{}); m.LANs || b.LANs {
-		t.Errorf("with no LAN: %v, %v", m.LANs, b.LANs)
+	if m, b := matrixOf(t, Options{}, nil), planBaseline(t, none, Options{}); m.Beyond || b.Beyond {
+		t.Errorf("with no LAN: %v, %v", m.Beyond, b.Beyond)
 	}
 }
 

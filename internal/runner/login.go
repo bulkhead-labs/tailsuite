@@ -32,8 +32,8 @@ const (
 // policy's ssh rules do, as the planner reads them (suite.Needs.SSHRules). The
 // engine compiles those rules, and one that it takes for more or less than it says
 // would otherwise decide a result (0067). Only the planner's reading of a pair that
-// isn't REFUSED is exact enough for this, and #169 has to keep it so for
-// autogroup:self, which it reads as any user's device.
+// isn't REFUSED is exact enough for this, autogroup:self as the source's own
+// devices included (0072).
 const causeRulesDiffer = "ssh-rules-differ"
 
 // checkIssue is the issue that brings SSH checks.

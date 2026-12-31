@@ -85,6 +85,10 @@ use it. For one name and one device it says *names it*, *doesn't name it* or
 Being read isn't being supported: `autogroup:member`, say, is still refused by
 its capability.
 
+**Amended by [0072](0072-members-and-their-own-devices.md):** on headscale
+`autogroup:member` and `autogroup:self` are supported, and in a rule
+`autogroup:self` is read for the pair of devices.
+
 ### What can't be told
 
 | Name | Why |

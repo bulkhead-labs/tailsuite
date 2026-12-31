@@ -191,7 +191,7 @@ func Forms() []Form {
 		unknown("a tag that's a number", rule("dst", `["tag:22"]`), unclear, unclear),
 		unknown("a user in another case", rule("dst", `["Alice@example.com"]`), unclear, ""),
 		unknown("a user, and nobody as a source", rule("src", `[]`, "dst", `["alice@example.com"]`), unclear, ""),
-		unknown("every user's device", rule("dst", `["autogroup:member"]`), "", member),
+		unknown("every user's device", rule("dst", `["autogroup:member"]`), member, member),
 		unknown("every tagged device as a destination", rule("dst", `["autogroup:tagged"]`), "", tagged),
 		unknown("a tag to a user's own devices", rule("src", `["tag:prod"]`, "dst", `["autogroup:self"]`), member, member),
 		unknown("a tag to every user's", rule("src", `["autogroup:tagged"]`, "dst", `["autogroup:member"]`), member, tagged),

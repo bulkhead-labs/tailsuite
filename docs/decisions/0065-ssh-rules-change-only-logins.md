@@ -156,7 +156,7 @@ are REFUSED.
 |---|---|---|
 | A check, or a `checkPeriod` beside one | Kept | Left out: a tagged device can't be in check mode |
 | A `localpart:` login | Kept | Left out: a tagged device has no login |
-| `autogroup:member` or `tagged`, or `autogroup:self` as a destination | Kept, unless a tag would reach a user's device | Left out |
+| `autogroup:member` or `tagged`, or `autogroup:self` as a destination | Kept, unless a tag would reach a user's device. **Amended by 0072:** with `autogroup:member` as a destination it's left out | Left out |
 | A group as a destination | Left out: headscale rejects it | Left out: the docs disagree, above |
 | A role, such as `autogroup:owner` | A source becomes the users who hold it. A destination is left out | Left out |
 | Any source the docs rule out, above, such as `*`, an address or `autogroup:self` | Left out | Left out |

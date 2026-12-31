@@ -1017,7 +1017,25 @@ its paths. In the JSON it's the run's `baseline`, here shortened:
 
 ### `autogroup:member` and `autogroup:self`
 
-Not built yet ([#169](https://github.com/bulkhead-labs/tailsuite/issues/169), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)), and planned for headscale only.
+**Built on headscale** ([0072](decisions/0072-members-and-their-own-devices.md)), in
+grants, ACLs and `ssh` rules. On the Tailscale engine both are REFUSED.
+
+- **`autogroup:member` is every device without a tag**, on either side of a rule.
+- **`autogroup:self`, in a rule's `dst`, is the source's own user's untagged devices.**
+  headscale compiles it so for each device. The planner reads it for the pair of devices:
+  another user's isn't named, and between two logins that differ only in case the pair is
+  REFUSED, `unclear-name`.
+- **Its source may be a user, a group, `autogroup:member`, a role or, in an ACL, `*`.**
+  Anything else refuses the run, since headscale rejects the whole policy over it: a tag,
+  an address, a host, an IP set, another autogroup, `*` in a grant, or a name that's none
+  of these.
+- **An autogroup where headscale takes none refuses the run too**, with its place in the
+  file: `autogroup:self` or `autogroup:internet` as a source, `autogroup:danger-all` as a
+  destination, any in `via`, and one it doesn't know.
+- **An `ssh` rule into `autogroup:member` is left out of headscale's copy**, and refuses the
+  logins it could be about: Tailscale's docs disagree on whether one is allowed.
+- **As a tag's owner, `autogroup:member` or `autogroup:tagged` becomes the lab's admin**, as
+  a role does. Another autogroup there refuses the run.
 
 ### SSH logins
 
@@ -1068,8 +1086,8 @@ the policy says. The rules' text never makes a PASS or a FAIL. It only takes one
 - **The lab makes the accounts** that the policy's `ssh` rules and `sshTests` and the
   run's tests name. A result says what the policy allows, not that your real server
   has that account.
-- **An `ssh` rule that headscale's lab can't show**, such as one with a check, a
-  `localpart:` login or `autogroup:member`, refuses the logins it could be about.
+- **An `ssh` rule that headscale's lab can't show**, such as one with a check or a
+  `localpart:` login, refuses the logins it could be about.
   Those aren't always only the ones into its `dst`: a rule with a `localpart:` login
   could also let its source in to the same user's other devices.
   [This table](decisions/0067-ssh-logins.md#which-logins-are-refused) says which. One

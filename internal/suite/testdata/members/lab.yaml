@@ -1,0 +1,9 @@
+# Synthetic. Two people with two devices each, and two devices that are nobody's.
+version: 1
+devices:
+  laptop: { user: alice@example.com, os: macos }
+  desk: { user: alice@example.com, os: linux, ssh: true, listen: [{ tcp: 8080 }] }
+  phone: { user: bob@example.com, os: ios }
+  studio: { user: bob@example.com, os: linux, ssh: true, listen: [{ tcp: 8080 }] }
+  kiosk: { os: linux, listen: [{ tcp: 8080 }] }
+  server: { os: linux, ssh: true, listen: [{ tcp: 8080 }] }

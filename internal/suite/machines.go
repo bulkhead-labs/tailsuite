@@ -78,7 +78,7 @@ func (r *Resolver) namesMachine(id string, side Side, m model.Machine) reading {
 		return r.inGroup(id, notAPerson)
 	case policy.Autogroup:
 		switch {
-		case id == "autogroup:member", id == "autogroup:tagged", roleOf[id] != "", id == "autogroup:self" && side == AsDestination:
+		case id == "autogroup:member", id == "autogroup:tagged", roleOf[id] != "", id == autogroupSelf && side == AsDestination:
 			return surely(false)
 		case id == "autogroup:internet" && side == AsDestination:
 			if m.IP.IsPrivate() {

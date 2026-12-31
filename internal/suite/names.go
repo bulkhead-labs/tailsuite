@@ -23,6 +23,9 @@ const (
 	NamesNot
 )
 
+// autogroupSelf, as a destination, is the source's own devices.
+const autogroupSelf = "autogroup:self"
+
 // mappedV4 is where IPv6 writes IPv4 addresses.
 var mappedV4 = netip.MustParsePrefix("::ffff:0:0/96")
 
@@ -107,7 +110,7 @@ func (r *Resolver) Joins(src, dst string) []Joined {
 				continue
 			}
 			sure := from[i] == Names && to[j] == Names
-			if dst == "autogroup:self" {
+			if dst == autogroupSelf {
 				same := sameUser(a, b)
 				if same.Naming == NamesNot {
 					continue
@@ -133,8 +136,8 @@ func (r *Resolver) Naming(id string, side Side) []Naming {
 // names is the closed list of forms read exactly (decision 0056). The page,
 // the planner, the tests and the baseline all read with it. Whatever isn't
 // here may name any device: add a form only with what makes it exact.
-// autogroup:self is every user's device here, and Joins and Pairs keep it to
-// one user's.
+// autogroup:self is every user's device here, and Joins, Pairs and
+// Planner.destination keep it to one user's.
 func (r *Resolver) names(id string, side Side, d model.Device) reading {
 	tagged := len(d.Tags) > 0
 	var pol policy.Policy
@@ -166,7 +169,7 @@ func (r *Resolver) names(id string, side Side, d model.Device) reading {
 		switch {
 		case id == "autogroup:danger-all" && side == AsSource:
 			return surely(true)
-		case id == "autogroup:member", id == "autogroup:self" && side == AsDestination:
+		case id == "autogroup:member", id == autogroupSelf && side == AsDestination:
 			return surely(!tagged)
 		case id == "autogroup:tagged":
 			return surely(tagged)
@@ -293,12 +296,17 @@ func sameLogin(id, user string) reading {
 }
 
 // sameUser says whether autogroup:self lets the first device reach the
-// second: both are one user's, and the first has no tags.
+// second: both are one user's, and the first has no tags. That the second has
+// none is for the caller to have read.
 func sameUser(a, b model.Device) reading {
 	if len(a.Tags) > 0 {
 		return surely(false)
 	}
-	return sameLogin(a.User, b.User)
+	same := sameLogin(a.User, b.User)
+	if same.Naming == MayName {
+		same.why = fmt.Sprintf("its user is %s, and %s's is %s. %s", b.User, a.Name, a.User, capFirst(same.why))
+	}
+	return same
 }
 
 // inGroup reads a group. Each member should be one person's login: another

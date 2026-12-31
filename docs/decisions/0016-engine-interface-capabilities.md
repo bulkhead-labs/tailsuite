@@ -195,7 +195,7 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 |---|---|---|
 | Grants, ACLs, ports, hosts, tags (**amended by 0055**) | native, in every port and protocol form Tailscale documents; proven with TCP, UDP and pings, and UNKNOWN for traffic over another protocol | the same forms, passed on as written; proven the same way on real Tailscale (2026-12-29) |
 | Users and groups | native (matched by email) | lowered: one user becomes one tag (#6, 0043). Rules whose meaning depends on the source's login are refused until #21 (rows below) |
-| `autogroup:member`, `autogroup:self` (**amended by 0059**) | planned for M3 (#169), refused until then | refused: no human users; #21 (M4) has the hard cases |
+| `autogroup:member`, `autogroup:self` (**amended by 0059**, **amended by 0072**) | native since 2026-12-31 (#169), in grants, ACLs and `ssh` rules, but for the forms in 0072's table that refuse the run or a login | refused: no human users; #21 (M4) has the hard cases |
 | `autogroup:tagged` | native from M4 | refused while users are lowered to tags, since every device is then tagged (#21) |
 | `autogroup:shared`, groups synced from an identity provider | refused | refused |
 | Role autogroups (`autogroup:admin`…) | lowered from M4: as tag owners, to the lab's admin, which can't change who reaches what because tags come from `tofu/`; in rules, to the users with that role in `lab.yaml`, else refused | refused: no human users (Tailscale says users are coming) |

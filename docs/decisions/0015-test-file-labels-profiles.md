@@ -74,6 +74,9 @@ tests:
   test from one can't load. When a test's `to` has devices and machines in it, the
   devices alone decide its protocol and its labels.
 
+  **Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** or the internet, as
+  `internet` or `autogroup:internet`, in a project with an exit node.
+
 - **An identity means every matching device.**
   - Results list each device pair.
   - **A test's result combines its pairs:**

@@ -80,7 +80,9 @@ func TestNeedsByLogin(t *testing.T) {
 		"a check and an odd name":     {rule("check", `"Root"`), "ssh-check /ssh/1 unclear-name /ssh/1", "ssh-check /ssh/1 unclear-name /ssh/1"},
 		"a recorder for root":         {`{"action": "accept", ` + alices + `"users": ["root"], "recorder": ["tag:db"]}`, "ssh-recording /ssh/1/recorder", ""},
 		"a posture for the others":    {`{"action": "accept", ` + alices + `"users": ["autogroup:nonroot"], "srcPosture": ["posture:a"]}`, "", "posture /ssh/1 posture /ssh/1/srcPosture"},
-		"members, as root":            {`{"action": "accept", "src": ["autogroup:member"], "dst": ["tag:prod"], "users": ["root"]}`, "autogroup-member /ssh/1", ""},
+		"members, as root":            {`{"action": "accept", "src": ["autogroup:member"], "dst": ["tag:prod"], "users": ["root"]}`, "", ""},
+		"to tagged devices, as root":  {`{"action": "accept", "src": ["alice@example.com"], "dst": ["autogroup:tagged"], "users": ["root"]}`, "autogroup-tagged /ssh/1", ""},
+		"to every member's, as root":  {`{"action": "accept", "src": ["alice@example.com"], "dst": ["autogroup:member", "tag:prod"], "users": ["root"]}`, "autogroup-member /ssh/1", ""},
 		"a rule headscale can't take": {`{"action": "accept", "src": ["*"], "dst": ["tag:prod"], "users": ["deploy"]}`, "", "ssh /ssh/1"},
 		"a check for another source":  {`{"action": "check", "src": ["bob@example.com"], "dst": ["tag:prod"], "users": ["root"]}`, "", ""},
 		"a check on another device":   {`{"action": "check", ` + strings.Replace(alices, "prod", "db", 1) + `"users": ["root"]}`, "", ""},
@@ -144,7 +146,7 @@ func TestLocalpartRulesReachTheSourcesOwnDevices(t *testing.T) {
 		"one device":  {`"bob@example.com"`, `"tag:spare"`, `"localpart:*@example.com"`, ""},
 		"tagged ones": {`"tag:prod"`, `"tag:spare"`, `"localpart:*@example.com", "root"`, ""},
 		// The controls: without such a login, or with nobody as its dst, a rule is
-		// only about its dst.
+		// only about its dst. The run is refused for the second (0065).
 		"no such login":          {`"alice@example.com"`, `"tag:spare"`, `"root", "autogroup:nonroot"`, ""},
 		"nobody's to get in":     {`"alice@example.com"`, ``, `"localpart:*@example.com", "root"`, ""},
 		"no such login, its dst": {`"alice@example.com"`, `"tag:prod"`, `"root"`, ""},
@@ -174,7 +176,7 @@ func TestLocalpartRulesReachTheSourcesOwnDevices(t *testing.T) {
 				lower, caps = tailscale.Lower, tailscale.New(tailscale.Config{}).Capabilities()
 			}
 			low, err := lower(p.Tailnet)
-			if err != nil || low.Refused() {
+			if err != nil || low.Refused() != (c.dst == "") {
 				t.Fatal(name, e, err, low.Err())
 			}
 			engines := map[string]engine.Capabilities{e: withSSH(caps)}
@@ -559,5 +561,46 @@ func TestAccountsARunNeeds(t *testing.T) {
 	}
 	if got := Accounts(nil, nil); len(got) != 0 {
 		t.Errorf("%q for no policy and no test", got)
+	}
+}
+
+// Tailscale's default ssh rule lets members in to their own devices, with a check.
+// So the lab can't show a login to one's own device yet (#170), and it can show that
+// nobody gets in to somebody else's.
+func TestTheDefaultSSHRule(t *testing.T) {
+	p, err := project.Load("testdata/members")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Tailnet.Policy, err = policy.Parse([]byte(`{"tagOwners": {"tag:kiosk": [], "tag:prod": []}, "grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}], "ssh": [` + sshforms.Default + `]}`)); err != nil {
+		t.Fatal(err)
+	}
+	low, err := headscale.Lower(p.Tailnet)
+	if err != nil || low.Refused() || len(low.Changes) != 0 {
+		t.Fatal(err, low.Err(), low.Changes)
+	}
+	pl := NewPlanner(p.Tailnet, headscale.New(headscale.Config{}).Capabilities(), low)
+	own := []string{"laptop>desk", "desk>laptop", "phone>studio", "studio>phone"}
+	for _, from := range p.Tailnet.Devices {
+		for _, to := range p.Tailnet.Devices {
+			if from.Name == to.Name {
+				continue
+			}
+			at := from.Name + ">" + to.Name
+			for _, login := range []string{"root", "deploy"} {
+				n := pl.Needs(Test{SSH: login, Port: 22, Expect: Deny}, Pair{From: from.Name, To: to.Name})
+				var why []string
+				for _, r := range n.Refusals {
+					why = append(why, string(r.Capability)+" "+r.Rule)
+				}
+				want, rules := "", 0
+				if slices.Contains(own, at) {
+					want, rules = "ssh-check /ssh/0", 1
+				}
+				if got := strings.Join(why, " "); got != want || len(n.SSHRules) != rules {
+					t.Errorf("%s as %s: refused for %q by the rules %q, want %q", at, login, got, n.SSHRules, want)
+				}
+			}
+		}
 	}
 }

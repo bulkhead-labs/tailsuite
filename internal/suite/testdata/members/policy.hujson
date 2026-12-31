@@ -1,0 +1,15 @@
+// Synthetic. Everybody reaches their own devices, and nobody else's.
+{
+	"tagOwners": {"tag:kiosk": ["autogroup:member"], "tag:prod": []},
+	"grants": [
+		{"src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["tcp:8080"]},
+		// Port 22 is open wider than the logins are, so that the ssh rules decide them.
+		{"src": ["autogroup:member"], "dst": ["autogroup:member"], "ip": ["tcp:22"]},
+		{"src": ["tag:kiosk"], "dst": ["autogroup:member"], "ip": ["tcp:22"]},
+		{"src": ["autogroup:member"], "dst": ["tag:prod"], "ip": ["tcp:22", "tcp:8080"]},
+	],
+	"ssh": [
+		{"action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:self"], "users": ["autogroup:nonroot"]},
+		{"action": "accept", "src": ["autogroup:member"], "dst": ["tag:prod"], "users": ["deploy"]},
+	],
+}

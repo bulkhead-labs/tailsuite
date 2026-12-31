@@ -26,6 +26,19 @@ func (r Routes) On() []netip.Prefix {
 	return out
 }
 
+// Internet is what a test calls whatever is behind an exit node, and where a
+// path there ends.
+const Internet = "internet"
+
+// ExitRoute is the route that turns an exit node on (decision 0071).
+var ExitRoute = netip.MustParsePrefix("0.0.0.0/0")
+
+// ExitNodeOn says whether the device is an exit node that's on: lab.yaml says it
+// is one, and tofu/ lists 0.0.0.0/0 for it.
+func (d Device) ExitNodeOn() bool {
+	return d.ExitNode && slices.Contains(d.Routes.Enabled, ExitRoute)
+}
+
 // LAN is a network behind a subnet router. It isn't part of the tailnet: it's
 // what a route of the tailnet leads to, and no command exports or deploys it.
 type LAN struct {

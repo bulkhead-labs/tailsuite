@@ -40,9 +40,6 @@ func (l *lowerer) sshLeftOut(base string, r policy.SSHRule) (c engine.Capability
 		field string
 		names []string
 	}{{"src", r.Src}, {"dst", r.Dst}} {
-		if l.f.IsNull(base + "/" + side.field) {
-			return engine.UnclearName, "its " + side.field + " is null, which Tailscale's docs give no meaning"
-		}
 		for _, v := range side.names {
 			if c, why := l.sshName(v, side.field == "src"); why != "" {
 				return c, why
@@ -54,6 +51,9 @@ func (l *lowerer) sshLeftOut(base string, r policy.SSHRule) (c engine.Capability
 			switch {
 			case tagged && (v == "autogroup:self" || v == "autogroup:member"):
 				return engine.AutogroupMember, "it lets a tag into " + v + ", and headscale lets no tagged device into a user's"
+			case v == "autogroup:member":
+				// headscale takes it, as every member into every other's device (0072).
+				return engine.AutogroupMember, "it names autogroup:member as a destination, and Tailscale's docs disagree on whether an ssh rule may. Write autogroup:self for each person's own devices, or a tag"
 			case strings.Contains(v, "@") && !slices.Contains(r.Src, v):
 				return engine.UnclearName, "its destination " + strconv.Quote(v) + " isn't written among its sources"
 			}

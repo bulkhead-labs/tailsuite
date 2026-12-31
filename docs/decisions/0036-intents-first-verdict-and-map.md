@@ -121,6 +121,9 @@ The design rounds on #93, against the synthetic startup template:
   `no-host` or `lan-conflict`. A pair to a machine behind a router can be
   `route-not-enabled`.
 
+  **Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** or `own-exit`, for an
+  exit node tested against the internet.
+
   **Amended by [0067](0067-ssh-logins.md):** or `no-ssh-server`, for a
   login on a device without one, or on a machine behind a router. A half has five
   more causes: `no-account`, `check-demanded`, `ssh-may-accept`, `ssh-unreadable` and

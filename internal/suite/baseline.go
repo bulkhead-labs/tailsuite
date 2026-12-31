@@ -24,8 +24,8 @@ type Baseline struct {
 	// Paths are every path the checks need, each once, sorted as the matrix's
 	// cells are.
 	Paths []BaselinePath
-	// LANs is the matrix's: the pack leaves out machines behind routers too.
-	LANs bool
+	// Beyond is the matrix's: the pack leaves out the same paths.
+	Beyond bool
 }
 
 // BaselineCheck is one check of the pack, planned.
@@ -132,7 +132,7 @@ func SelectAll(tests []Planned, o Options) (pack []Planned, warnings []string, e
 func BuildBaseline(p *project.Project, caps engine.Capabilities, low engine.Lowering, tests, pack []Planned) *Baseline {
 	b := &baselineBuilder{p: p, pl: NewPlanner(p.Tailnet, caps, low), r: NewResolver(p.Tailnet), at: map[pathKey]int{}}
 	b.expect(tests)
-	out := &Baseline{LANs: len(p.Lab.LANs) > 0}
+	out := &Baseline{Beyond: p.Lab.Beyond()}
 	for _, t := range pack {
 		c := BaselineCheck{Planned: t}
 		if len(t.Labels) > 0 {
@@ -290,6 +290,7 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 	open := map[string][]policy.Opening{} // by device
 	other := map[string]policy.Opening{}  // by device: opened, but over neither TCP nor UDP
 	var behind []string                   // the machines behind routers it leads to, or may
+	internet := false                     // it leads to the internet, or may
 	for _, o := range r.Opens {
 		m, err := b.r.resolveAsWritten(o.Dst, AsDestination)
 		var unclear *ResolveError
@@ -297,7 +298,10 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 		case errors.As(err, &unclear) && unclear.Kind == ResolveUnclear:
 			problem("no-device", "its destination "+unclear.Error())
 			continue
-		case err != nil || m.Self:
+		case err == nil && m.Self:
+			problem("no-device", "its destination autogroup:self is each person's own devices, and this check looks only for a device that every other one reaches")
+			continue
+		case err != nil:
 			problem("no-device", "tailsuite can't match one of its destinations to a device in the lab")
 			continue
 		}
@@ -307,6 +311,7 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 			problem("no-device", whether("it names "+quoteOdd(o.Dst)+" as a destination", m.Unclear[0].Device, m.Unclear[0].Why))
 		}
 		behind = slices.Concat(behind, m.Machines, devicesOf(m.UnclearMachines))
+		internet = internet || m.internet().Naming != NamesNot
 		for _, d := range m.Devices {
 			if o.Protocol == "" || o.Protocol == "tcp" || o.Protocol == "udp" {
 				open[d] = append(open[d], o)
@@ -344,6 +349,9 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 	}
 	if len(behind) > 0 { // last: what would have a device tried says more
 		problem("no-device", "it leads to "+behind[0]+", behind a subnet router, and these checks try devices alone (#173)")
+	}
+	if internet {
+		problem("no-device", "it leads to the internet, behind an exit node, and these checks try devices alone (#173)")
 	}
 	return out
 }

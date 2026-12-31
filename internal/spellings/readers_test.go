@@ -39,7 +39,7 @@ const (
 	expected    = "expected"     // whether one of those excuses the path being open
 	page        = "page"         // what the page says each rule opens
 	headline    = "headline"     // whether the policy is allow-all
-	approvers   = "approvers"    // whether one of the pair may turn on approved's route
+	approvers   = "approvers"    // whether one of the pair may turn on approved's route, or an exit node
 )
 
 var approved = netip.MustParsePrefix("192.0.2.0/24")
@@ -71,6 +71,22 @@ func (e labEngine) refused(c engine.Capability) bool {
 	return c != "" && e.caps.Support(c) == engine.Refused
 }
 
+// asked is the engine as it's asked about a path. No engine has exit nodes yet
+// (#172, #249), and refuses every path to the internet for that, however odd the
+// policy. So those are asked of what it will be, where only a spelling can stop one.
+func (e labEngine) asked(to string) labEngine {
+	if to != internet {
+		return e
+	}
+	e.caps = slices.Clone(e.caps)
+	for i, row := range e.caps {
+		if row.Capability == engine.ExitNodes {
+			e.caps[i].Support = engine.Native
+		}
+	}
+	return e
+}
+
 // answers asks every reader about a policy. It's nil when the policy doesn't
 // parse, which nobody could take for an answer.
 func answers(t *testing.T, src []byte, v value) map[reader]saw {
@@ -80,8 +96,11 @@ func answers(t *testing.T, src []byte, v value) map[reader]saw {
 		return nil
 	}
 	p := lab(f, v.unpinned)
-	if v.to == machine {
+	switch v.to {
+	case machine:
 		p = withLAN(p)
+	case internet:
+		p = withExit(p)
 	}
 	pair := suite.Pair{From: cmp.Or(v.from, "laptop"), To: cmp.Or(v.to, "server")}
 	out := map[reader]saw{
@@ -90,7 +109,7 @@ func answers(t *testing.T, src []byte, v value) map[reader]saw {
 		{name: approvers}: approversSaw(p, pair),
 	}
 	for _, e := range engines {
-		for name, s := range engineSaw(t, p, e, pair, cmp.Or(v.login, "root")) {
+		for name, s := range engineSaw(t, p, e.asked(v.to), pair, cmp.Or(v.login, "root")) {
 			out[reader{name, e.name}] = s
 		}
 	}
@@ -131,7 +150,8 @@ func engineSaw(t *testing.T, p *project.Project, e labEngine, pair suite.Pair, l
 			out[paths] = needsSaw(c.Needs)
 		}
 	}
-	if pair.To == machine { // the matrix has none yet (#173)
+	behind := pair.To == machine || pair.To == internet
+	if behind { // the matrix has none yet (#173)
 		out[paths] = needsSaw(suite.NewPlanner(p.Tailnet, e.caps, low).Needs(suite.Test{Port: 22}, pair))
 	}
 	// A login needs the path as well as a rule for it.
@@ -140,7 +160,7 @@ func engineSaw(t *testing.T, p *project.Project, e labEngine, pair suite.Pair, l
 	if out[sshLogins] = needsSaw(needs); out[sshLogins] == open && (out[paths] != open || len(needs.SSHRules) == 0) {
 		out[sshLogins] = nothing
 	}
-	if pair.To == machine { // it has no SSH server, whatever the policy says (0066)
+	if behind { // it has no SSH server, whatever the policy says (0066, 0071)
 		delete(out, sshLogins)
 	}
 	// A test of a login needs Tailscale's SSH server at its end. Any other test of
@@ -254,9 +274,13 @@ func pageSaw(p *project.Project, pair suite.Pair) saw {
 
 func approversSaw(p *project.Project, pair suite.Pair) saw {
 	r, out := suite.NewResolver(p.Tailnet), nothing
-	for _, name := range []string{pair.From, pair.To} {
+	may, names := func(d model.Device) (suite.Naming, string) { return r.Approves(d, approved) }, []string{pair.From, pair.To}
+	if pair.To == internet {
+		may, names[1] = r.ApprovesExit, "db"
+	}
+	for _, name := range names {
 		d, _ := p.Tailnet.Device(name)
-		switch who, _ := r.Approves(d, approved); who {
+		switch who, _ := may(d); who {
 		case suite.Names:
 			return open
 		case suite.MayName:

@@ -59,3 +59,21 @@ func TestThePageNamesRulesForAMachine(t *testing.T) {
 		}
 	}
 }
+
+// The page says "between devices" of the matrix when there are paths to the internet
+// too, which the matrix leaves out.
+func TestThePageKnowsOfAnExitNode(t *testing.T) {
+	p, err := project.Load("../suite/testdata/office")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if NewView(p).Internet {
+		t.Error("the internet, with no exit node")
+	}
+	d := p.Lab.Devices["server"]
+	d.ExitNode = true
+	p.Lab.Devices["server"] = d
+	if !NewView(p).Internet {
+		t.Error("no internet, with an exit node")
+	}
+}

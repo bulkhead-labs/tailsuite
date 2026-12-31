@@ -302,7 +302,7 @@ func TestBaselineWildcardPaths(t *testing.T) {
 		"pings, and UDP":                {grant("tag:db", `icmp:*", "udp:53`), []string{"db:53/udp"}, "", ""},
 		"an IP set":                     {grant("ipset:office", "*"), nil, "no-device", "match one of its destinations"},
 		"a host outside the lab":        {grant("far", "*"), nil, "no-device", "match one of its destinations"},
-		"the source's own devices":      {grant("autogroup:self", "*"), nil, "no-device", "match one of its destinations"},
+		"the source's own devices":      {grant("autogroup:self", "*"), nil, "no-device", "autogroup:self is each person's own devices"},
 		"a tag no device has":           {strings.Replace(grant("tag:none", "*"), `"tagOwners": {`, `"tagOwners": {"tag:none": ["autogroup:admin"], `, 1), nil, "no-device", "match one of its destinations"},
 		"a port it can't read":          {strings.Replace(grant("tag:db", "tcp:5432"), `"tcp:5432"`, `"tcp:5432", "http"`, 1), []string{"db:5432"}, "ports", "can't read every port"},
 		"a null source":                 {strings.Replace(grant("tag:db", "tcp:5432"), `["*"]`, `null`, 1), nil, "null", "null"},

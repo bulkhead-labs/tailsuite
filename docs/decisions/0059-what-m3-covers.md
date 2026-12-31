@@ -43,6 +43,10 @@ table said M3, but no M3 issue builds them.
 reach the real internet, so a test must first show that the exit node forwards
 only to the lab's stand-in internet. If it can't, they stay refused there.
 
+**Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** that test and
+Tailscale's half are [#249](https://github.com/bulkhead-labs/tailsuite/issues/249). #172 is
+headscale's.
+
 **A table in a record is amended in its cells**, marked `**amended by NNNN**` in
 the row. [0057](0057-docs-two-prs-can-change.md)'s note after the passage can't
 go between two rows, and notes after the table would all land in one place and

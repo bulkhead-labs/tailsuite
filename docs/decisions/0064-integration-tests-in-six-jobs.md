@@ -143,9 +143,9 @@ on `cc76baf`, passed in **4:45 from start to finish**:
 
 ## What we give up
 
-- **More runners.** A push to a ready pull request starts nine `journey` jobs, not
-  four. If too many are busy, jobs wait.
-- **Setup five more times.** In that run, 57 to 73 s passed in each job before its
+- **More runners.** A push to a ready pull request starts ten `journey` jobs, not
+  four (nine until 2026-12-31). If too many are busy, jobs wait.
+- **Setup six more times**, five until 2026-12-31. In the run above, 57 to 73 s passed in each job before its
   first test started.
 - **Longer logs**, from `-v`: 8,857 lines in the six, 4,247 of them in `rest`.
-- **One name to look for.** The run is green only when all six are.
+- **One name to look for.** The run is green only when all seven are.

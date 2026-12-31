@@ -87,6 +87,23 @@ func TestNamesOfTheInternet(t *testing.T) {
 	}
 }
 
+// Where a misspelled autogroup doesn't refuse the run, it holds back only the paths of
+// its own rule: guest's, by the rule beside it, stays open.
+func TestAMisspelledInternetIsItsOwnRules(t *testing.T) {
+	p := asExit(withPolicy(t, office(t), `{"grants": [{"src": ["alice@example.com"], "dst": ["autogroup:Internet"], "ip": ["*"]}, {"src": ["bob@example.com"], "dst": ["autogroup:internet"], "ip": ["*"]}]}`), "server", true)
+	low, err := tailscale.Lower(p.Tailnet)
+	if err != nil || low.Refused() {
+		t.Fatal(err, low.Err())
+	}
+	pl := NewPlanner(p.Tailnet, building(tailscale.New(tailscale.Config{}).Capabilities()), low)
+	if n := pl.Needs(Test{Port: 443}, Pair{From: "laptop", To: model.Internet}); len(n.Refused) == 0 || n.Cause() != CauseUnclearName {
+		t.Errorf("laptop: %+v", n)
+	}
+	if n := pl.Needs(Test{Port: 443}, Pair{From: "guest", To: model.Internet}); len(n.Refused) > 0 || !slices.Contains(n.All, engine.GrantsACLs) {
+		t.Errorf("the control, guest: %+v", n)
+	}
+}
+
 // A path to the internet is planned for each device but the exit node, and it's
 // REFUSED on both engines, naming the issue that builds it, whether the exit node is
 // on or not and whatever the policy says.

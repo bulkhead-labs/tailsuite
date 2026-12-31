@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -86,8 +87,8 @@ func whoEachDeviceLetsIn(t *testing.T, l *testLab) {
 	}
 }
 
-// headscale rejects each policy that Lower refuses for a source of autogroup:self,
-// and the tag owner that Lower rewrites, and takes the same rule from people.
+// headscale rejects each policy that Lower refuses for an autogroup, and the tag owner
+// that Lower rewrites, and takes the same rule from people.
 func rejectsWhatTheRunRefuses(t *testing.T, l *testLab) {
 	check := func(policy string) string {
 		t.Helper()
@@ -115,8 +116,28 @@ func rejectsWhatTheRunRefuses(t *testing.T, l *testLab) {
 				}
 				continue
 			}
-			if !strings.Contains(said, "autogroup:self") {
-				t.Errorf("%s to autogroup:self in %s: headscale says %q, want it rejected for that", src, section, said)
+			// It says the source, or that it can't be beside autogroup:self.
+			if !strings.Contains(said, "autogroup:self") && !strings.Contains(said, strconv.Quote(src)) {
+				t.Errorf("%q to autogroup:self in %s: headscale says %q, want it rejected for that", src, section, said)
+			}
+		}
+		if low := lower(t, selfRule(section, "autogroup:admin"), admins...); low.Refused() || check(string(low.Policy)) != "" {
+			t.Errorf("headscale rejects its copy of a role to autogroup:self in %s: %v\n%s", section, low.Err(), low.Policy)
+		}
+		for field, names := range misplacedNames {
+			for name := range names {
+				policy := misplacedRule(section, field, name)
+				if policy == "" {
+					continue
+				}
+				if said := check(policy); !strings.Contains(said, "autogroup") && !strings.Contains(said, "via can only be a tag") {
+					t.Errorf("%q as %s in %s: headscale says %q, want it rejected for that", name, field, section, said)
+				}
+			}
+		}
+		for field, name := range map[string]string{"src": "autogroup:member", "dst": "autogroup:internet"} {
+			if said := check(misplacedRule(section, field, name)); said != "" {
+				t.Errorf("the control: headscale rejects %s as %s in %s: %s", name, field, section, said)
 			}
 		}
 	}

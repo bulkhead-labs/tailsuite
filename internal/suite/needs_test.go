@@ -320,6 +320,7 @@ func TestAnUnreadRuleIsRefusedWhereItCouldMatch(t *testing.T) {
 		policy string
 		pair   Pair
 		why    string // "" is a pair that isn't refused
+		noRun  bool   // headscale rejects the policy, so its lowering refuses the run (0072)
 	}{
 		"a tag in another case":              {policy: `"grants": [{"src": ["tag:db"], "dst": ["tag:Prod"], "ip": ["*"]}]`, pair: Pair{From: "db", To: "server"}, why: "it differs only in case from tag:prod"},
 		"the same, for another device":       {policy: `"grants": [{"src": ["tag:db"], "dst": ["tag:Prod"], "ip": ["*"]}]`, pair: Pair{From: "db", To: "laptop"}},
@@ -335,10 +336,10 @@ func TestAnUnreadRuleIsRefusedWhereItCouldMatch(t *testing.T) {
 		"a grant from nobody":                {policy: `"grants": [{"src": [], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer},
 		"a null in a list":                   {policy: `"grants": [{"src": [null], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: `names "" as a source`},
 		"a plain name beside an odd one":     {policy: `"grants": [{"src": ["user:*@example.com", "alice@example.com"], "dst": ["tag:prod"], "ip": ["*"]}]`, pair: toServer},
-		"the internet as a source":           {policy: `"grants": [{"src": ["autogroup:internet"], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: "names autogroup:internet as a source"},
+		"the internet as a source":           {policy: `"grants": [{"src": ["autogroup:internet"], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: "names autogroup:internet as a source", noRun: true},
 		"a name nothing defines":             {policy: `"grants": [{"src": ["alice@example.com"], "dst": ["svc:web"], "ip": ["*"]}]`, pair: toServer, why: "names svc:web as a destination"},
 		"the same, beside a star":            {policy: `"grants": [{"src": ["alice@example.com"], "dst": ["*", "svc:web"], "ip": ["*"]}]`, pair: toServer, why: "names svc:web as a destination"},
-		"autogroup:self as a source":         {policy: `"grants": [{"src": ["autogroup:Self"], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: "names autogroup:Self as a source"},
+		"autogroup:self as a source":         {policy: `"grants": [{"src": ["autogroup:Self"], "dst": ["tag:prod"], "ip": ["*"]}, ` + kept + `]`, pair: toServer, why: "names autogroup:Self as a source", noRun: true},
 		"both sides":                         {policy: `"grants": [{"src": ["*@example.com"], "dst": ["user:*@example.com"], "ip": ["*"]}]`, pair: toBob, why: "names user:*@example.com as a destination"},
 		"a node attribute on an odd login":   {policy: `"grants": [` + kept + `], "nodeAttrs": [{"target": ["user:*@example.com"], "attr": ["x"]}]`, pair: toServer, why: "leaves out /nodeAttrs/0"},
 		"a node attribute with no target":    {policy: `"grants": [` + kept + `], "nodeAttrs": [{"attr": ["x"]}]`, pair: toServer, why: "leaves out /nodeAttrs/0"},
@@ -349,8 +350,10 @@ func TestAnUnreadRuleIsRefusedWhereItCouldMatch(t *testing.T) {
 		for _, e := range bothEngines {
 			t.Run(name+" on "+e, func(t *testing.T) {
 				n, refused := onEngine(t, e, nameLab(), `{"tagOwners": {"tag:prod": [], "tag:db": []}, `+c.policy+"}", c.pair)
-				if refused {
-					t.Fatal("the run is refused")
+				if want := c.noRun && e == headscale.Name; refused != want {
+					t.Fatalf("the run is refused: %v, want %v", refused, want)
+				} else if want {
+					return
 				}
 				for _, r := range n.Refusals {
 					// Nothing here is a name only an engine could take.
@@ -489,7 +492,10 @@ func TestALoginInLabYAMLIsThatUsers(t *testing.T) {
 // case may be one person's, so nothing between them is proven (0072).
 func TestSelfIsTheSourcesOwnDevices(t *testing.T) {
 	lab := model.Tailnet{
-		Users: []model.User{{Login: "alice@example.com"}, {Login: "Alice@example.com"}, {Login: "bob@example.com"}},
+		Users: []model.User{
+			{Login: "alice@example.com", Roles: []string{"admin"}}, {Login: "Alice@example.com", Roles: []string{"member"}},
+			{Login: "bob@example.com", Roles: []string{"it-admin"}},
+		},
 		Devices: []model.Device{
 			{Name: "desk", User: "alice@example.com", SSH: true},
 			{Name: "kiosk", User: "alice@example.com", Tags: []string{"tag:kiosk"}, SSH: true}, // she added it
@@ -523,6 +529,8 @@ func TestSelfIsTheSourcesOwnDevices(t *testing.T) {
 		"alice":                    {`"alice@example.com"`, `"autogroup:self"`, alices, case1 + case2, ""},
 		"bob":                      {`"bob@example.com"`, `"autogroup:self"`, bobs, "", ""},
 		"a group of both":          {`"group:both"`, `"autogroup:self"`, alices + bobs, case1 + case2, ""},
+		"a role":                   {`"autogroup:admin"`, `"autogroup:self"`, alices, case1, ""}, // lab.yaml says Alice@ is no admin
+		"another role":             {`"autogroup:it-admin"`, `"autogroup:self"`, bobs, "", ""},
 		"another entry counts too": {`"autogroup:member"`, `"autogroup:self", "tag:prod"`, alices + bobs + server, case1 + case2, ""},
 		"in the other order":       {`"autogroup:member"`, `"tag:prod", "autogroup:self"`, alices + bobs + server, case1 + case2, ""},
 	} {

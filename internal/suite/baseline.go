@@ -297,7 +297,10 @@ func (b *baselineBuilder) rule(r policy.WildcardRule) BaselineRule {
 		case errors.As(err, &unclear) && unclear.Kind == ResolveUnclear:
 			problem("no-device", "its destination "+unclear.Error())
 			continue
-		case err != nil || m.Self:
+		case err == nil && m.Self:
+			problem("no-device", "its destination autogroup:self is each person's own devices, and this check looks only for a device that every other one reaches")
+			continue
+		case err != nil:
 			problem("no-device", "tailsuite can't match one of its destinations to a device in the lab")
 			continue
 		}

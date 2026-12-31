@@ -14,8 +14,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 )
 
-// LabAdmin owns, in headscale's copy, every tag a role autogroup or
-// autogroup:member owned.
+// LabAdmin owns, in headscale's copy, every tag that an autogroup owned.
 // Tags come from tofu/ and the engine, never from a device asking, so a
 // tag's owners can't change who reaches what. The .invalid domain can't be
 // anyone's login (RFC 2606).
@@ -100,7 +99,7 @@ func Lower(t model.Tailnet) (engine.Lowering, error) {
 		l.refuse(engine.IPv4Disabled, l.ptr("/disableIPv4"), "the tailnet has IPv4 disabled, and the lab's probes are IPv4")
 	}
 
-	l.selfSources()
+	l.autogroups()
 
 	before := len(l.p.ACLs) + len(l.p.Grants)
 	removed, dropped := 0, 0
@@ -358,13 +357,12 @@ func (l *lowerer) rule(section string, i int) ruleOutcome {
 	return ruleKept
 }
 
-// selfSources refuses a policy where something other than people reaches
-// autogroup:self. headscale rejects the whole policy over it, and so did Tailscale's
-// API over each that it's known to have been asked about, so the lab would answer for
-// a policy nobody can have (0072).
-// An ACL may have * there, which is then each person's own devices, and a grant
-// may not. An ssh rule is sshLeftOut's. A name nobody can read isn't judged here.
-func (l *lowerer) selfSources() {
+// autogroups refuses a policy where a grant or ACL has an autogroup in a place that
+// headscale takes none, or that isn't one it knows, and where something other than
+// people reaches autogroup:self. headscale rejects the whole policy over either, and
+// would say so only once the lab is up, with no place in the file (0072).
+// An ssh rule is sshLeftOut's.
+func (l *lowerer) autogroups() {
 	for _, section := range []string{"acls", "grants"} {
 		n := len(l.p.ACLs)
 		if section == "grants" {
@@ -372,51 +370,112 @@ func (l *lowerer) selfSources() {
 		}
 		for i := range n {
 			lists := l.lists(section, i)
-			if !slices.ContainsFunc(lists, func(rl ruleList) bool {
+			toSelf := slices.ContainsFunc(lists, func(rl ruleList) bool {
 				return !rl.src && rl.field != "via" && slices.ContainsFunc(rl.values, func(v string) bool {
-					return v == "autogroup:self" || rl.hostPort && stripPort(v) == "autogroup:self"
+					return entryName(v, false) == "autogroup:self" || rl.hostPort && entryName(v, true) == "autogroup:self"
 				})
-			}) {
-				continue
-			}
+			})
 			for _, rl := range lists {
-				if !rl.src {
-					continue
-				}
 				for j, v := range rl.values {
-					what := l.notPeople(v)
-					if what == "" || section == "acls" && policy.KindOf(v, l.p.Hosts) == policy.Wildcard {
+					at := l.ptr(fmt.Sprintf("/%s/%d/%s/%d", section, i, rl.field, j))
+					if why := misplaced(rl, v); why != "" {
+						l.refuse(engine.UnclearName, at, fmt.Sprintf("the rule's %s has %s, and headscale rejects the whole policy over it there. %s", rl.field, strconv.Quote(v), why))
 						continue
 					}
-					l.refuse(engine.AutogroupMember, l.ptr(fmt.Sprintf("/%s/%d/%s/%d", section, i, rl.field, j)),
-						fmt.Sprintf("the rule's destination is autogroup:self, each person's own devices, and its source %s is %s. Tailscale takes only people there, and headscale rejects the whole policy over it. Write autogroup:member, a group or a user, or give the other source a rule of its own", strconv.Quote(v), what))
+					if !toSelf || !rl.src {
+						continue
+					}
+					if what := l.notPeople(v, section == "acls"); what != "" {
+						l.refuse(engine.AutogroupMember, at,
+							fmt.Sprintf("the rule's destination is autogroup:self, each person's own devices, and its source %s is %s. Tailscale takes only people there, and headscale rejects the whole policy over it. Write autogroup:member, a group or a user, or give the other source a rule of its own", strconv.Quote(v), what))
+					}
 				}
 			}
 		}
 	}
 }
 
-// notPeople says what a source is that Tailscale takes nowhere beside
-// autogroup:self, or "" for people, and for a name it isn't sure of.
-func (l *lowerer) notPeople(v string) string {
-	switch policy.KindOf(v, l.p.Hosts) {
+// entryName is the name in a rule's entry as headscale reads it, with no spaces
+// around it.
+func entryName(v string, hostPort bool) string {
+	if hostPort {
+		v = stripPort(v)
+	}
+	return strings.TrimSpace(v)
+}
+
+// misplaced says what's wrong with an autogroup that headscale takes nowhere in a
+// list of a grant or ACL, or "". It's the list of those it takes, so that one nobody
+// has heard of is refused too. A role is lowered to its users, and a rule with
+// autogroup:shared is left out.
+func misplaced(rl ruleList, v string) string {
+	name := entryName(v, rl.hostPort)
+	if !strings.HasPrefix(name, "autogroup:") || strings.Contains(name, "@") { // with an @, headscale reads a login
+		return ""
+	}
+	if rl.field == "via" {
+		return "Tailscale takes only tags there"
+	}
+	switch name {
+	case "autogroup:member", "autogroup:tagged", "autogroup:shared":
+		return ""
+	case "autogroup:danger-all":
+		if rl.src {
+			return ""
+		}
+		return "Tailscale's docs allow it only as a source"
+	case "autogroup:self", "autogroup:internet":
+		if !rl.src {
+			return ""
+		}
+		return "Tailscale's docs allow it only as a destination"
+	case "autogroup:members":
+		return "Write autogroup:member, which Tailscale's docs recommend in its place"
+	}
+	if roleAutogroups[name] != "" {
+		if v == name || rl.hostPort && stripPort(v) == name { // as lowerRoles reads it
+			return ""
+		}
+		return "Take out the spaces around it"
+	}
+	return "Check its spelling: it's no autogroup that Tailscale's docs have there"
+}
+
+// notPeople says what a source of autogroup:self is, or "" for one that may be there:
+// a user, a group, autogroup:member, a role or, in an ACL, *. Tailscale's docs give
+// that list, so whatever isn't on it is refused, and not only what's known to be wrong.
+// A login or a group nobody can read passes: the planner refuses its pairs.
+func (l *lowerer) notPeople(v string, acl bool) string {
+	name := strings.TrimSpace(v)
+	switch policy.KindOf(name, l.p.Hosts) {
+	case policy.User, policy.Group:
+		return ""
+	case policy.Wildcard:
+		if acl {
+			return ""
+		}
+		return "every device, the tagged ones too"
 	case policy.Tag:
 		return "a tag"
 	case policy.Address:
 		return "an address"
 	case policy.Host:
 		return "a host"
-	case policy.Wildcard:
-		return "every device, the tagged ones too"
+	case policy.IPSet:
+		return "an IP set"
 	case policy.Autogroup:
-		switch v {
-		case "autogroup:tagged":
+		switch {
+		case name == "autogroup:member" || roleAutogroups[name] != "":
+			return ""
+		case name == "autogroup:tagged":
 			return "every tagged device"
-		case "autogroup:danger-all":
+		case name == "autogroup:danger-all":
 			return "everybody, outsiders too"
+		case name == "autogroup:shared":
+			return "people outside the tailnet"
 		}
 	}
-	return ""
+	return "no user, group or role"
 }
 
 // srcPosture removes a rule's posture condition: the condition, not the
@@ -583,20 +642,24 @@ func (l *lowerer) lowerRoles(canonical string, values []string, hostPort bool) (
 	return out, changed, ""
 }
 
-// tagOwners lowers role autogroups and autogroup:member as tag owners to the
-// lab's admin. headscale rejects a policy with either there.
+// tagOwners lowers the autogroups that Tailscale's docs let own a tag to the lab's
+// admin, and refuses the run for another. headscale rejects a policy with any there.
 func (l *lowerer) tagOwners() {
 	for _, tag := range sortedKeys(l.p.TagOwners) {
 		owners := l.p.TagOwners[tag]
 		var out []string
 		changed := false
-		for _, o := range owners {
-			if _, ok := roleAutogroups[o]; ok || o == "autogroup:member" {
+		for i, o := range owners {
+			if roleAutogroups[o] != "" || o == "autogroup:member" || o == "autogroup:tagged" {
 				changed = true
 				if !slices.Contains(out, LabAdmin) {
 					out = append(out, LabAdmin)
 				}
 				continue
+			}
+			if strings.HasPrefix(o, "autogroup:") {
+				l.refuse(engine.UnclearName, l.ptr("/tagOwners/"+escape(tag)+"/"+strconv.Itoa(i)),
+					"the tag's owner "+strconv.Quote(o)+" is no autogroup that Tailscale's docs let own a tag, and headscale rejects the whole policy over it. Write autogroup:member, autogroup:tagged, a role, a group or a user")
 			}
 			out = append(out, o)
 		}
@@ -605,7 +668,7 @@ func (l *lowerer) tagOwners() {
 		}
 		canonical := "/tagOwners/" + escape(tag)
 		l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: l.ptr(canonical), Was: strings.Join(owners, ", "), Now: strings.Join(out, ", "),
-			Reason: "headscale takes no role autogroup, and no autogroup:member, as a tag owner; tags come from tofu/, so a tag's owners can't change who reaches what"})
+			Reason: "headscale takes no autogroup as a tag owner, be it a role or autogroup:member; tags come from tofu/, so a tag's owners can't change who reaches what"})
 		l.replaceList(canonical, out, "autogroups as tag owners, lowered to the lab's admin")
 	}
 }

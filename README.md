@@ -185,9 +185,11 @@ not built yet. What isn't proven is said too.
   ([#170](https://github.com/bulkhead-labs/tailsuite/issues/170)); that nobody gets in to
   somebody else's is proven.
   Still REFUSED: an `ssh` rule into `autogroup:member`, and both autogroups on the
-  Tailscale engine, whose throwaway tailnets have no human users. A tag, an address or a
-  host as the source of `autogroup:self`, or `*` in a grant, refuses the whole run:
-  Tailscale rejects such a policy.
+  Tailscale engine, whose throwaway tailnets have no human users. A source of
+  `autogroup:self` that isn't a user, a group, a role or `autogroup:member` refuses the
+  whole run: Tailscale's docs allow no other. An ACL may also have `*` there, which its API
+  saves. An autogroup in a place where headscale takes none, such as `autogroup:self` as a
+  source, refuses the run too.
 
 - **SSH logins.**
   On `main`, on headscale: `ssh: true` on a device in `lab.yaml` gives it Tailscale's

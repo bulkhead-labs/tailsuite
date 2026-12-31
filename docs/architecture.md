@@ -1025,12 +1025,17 @@ grants, ACLs and `ssh` rules. On the Tailscale engine both are REFUSED.
   headscale compiles it so for each device. The planner reads it for the pair of devices:
   another user's isn't named, and between two logins that differ only in case the pair is
   REFUSED, `unclear-name`.
-- **A source that isn't people refuses the run**: a tag, `autogroup:tagged`, an address, a
-  host, `autogroup:danger-all` or, in a grant, `*`. headscale rejects the whole policy
-  over one beside `autogroup:self`. An ACL may have `*` there.
+- **Its source may be a user, a group, `autogroup:member`, a role or, in an ACL, `*`.**
+  Anything else refuses the run, since headscale rejects the whole policy over it: a tag,
+  an address, a host, an IP set, another autogroup, `*` in a grant, or a name that's none
+  of these.
+- **An autogroup where headscale takes none refuses the run too**, with its place in the
+  file: `autogroup:self` or `autogroup:internet` as a source, `autogroup:danger-all` as a
+  destination, any in `via`, and one it doesn't know.
 - **An `ssh` rule into `autogroup:member` is left out of headscale's copy**, and refuses the
   logins it could be about: Tailscale's docs disagree on whether one is allowed.
-- **As a tag's owner, `autogroup:member` becomes the lab's admin**, as a role does.
+- **As a tag's owner, `autogroup:member` or `autogroup:tagged` becomes the lab's admin**, as
+  a role does. Another autogroup there refuses the run.
 
 ### SSH logins
 

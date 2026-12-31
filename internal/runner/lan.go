@@ -25,7 +25,14 @@ const causeRouteDown = "route-down"
 // reads the filter and asks the kernel again after each blocked probe, so neither
 // answer is from before a router broke.
 func (r *runner) blockOnLAN(ctx context.Context, pp suite.PlannedPair, m engine.LANNode, port int, h *HalfResult) {
-	if h.Outcome.NoRoute {
+	what := m.Name
+	if r.isStandIn(m.Name) {
+		what = theStandIn
+	}
+	switch {
+	case h.Outcome.NoRoute && r.isStandIn(m.Name):
+		h.Reason = fmt.Sprintf("no route: %s holds no route through the exit node %s", pp.From, m.Router)
+	case h.Outcome.NoRoute:
 		h.Reason = fmt.Sprintf("no route: %s holds no route to the LAN %s", pp.From, m.LAN)
 	}
 	unknown := func(cause, why string) {
@@ -36,21 +43,36 @@ func (r *runner) blockOnLAN(ctx context.Context, pp suite.PlannedPair, m engine.
 		unknown("filter-unreadable", m.Router+"'s packet filter couldn't be read: the router may be down")
 		return
 	}
-	if !r.cfg.Lab.Serves(f, m) {
-		unknown(causeRouteDown, fmt.Sprintf("%s isn't serving %s in the lab", m.Router, m.Range))
-		return
-	}
-	if err := r.ask(ctx, m.Router+"'s kernel", filterWait, func(ctx context.Context) error { return r.cfg.Lab.Forwards(ctx, m) }); err != nil {
-		unknown(causeRouteDown, fmt.Sprintf("the check that %s forwards to its LANs and nowhere else failed (%v)", m.Router, err))
+	if why := r.routeDown(ctx, m, f, pp.From); why != "" {
+		unknown(causeRouteDown, why)
 		return
 	}
 	if h.Control = r.controlOnLAN(ctx, pp, m, f, port, h.Protocol, h.Probe); !h.Control.Alive {
-		h.controlDead(m.Name)
+		h.controlDead(what)
 		return
 	}
 	if cause, why := labsFault(f, nil, h.Protocol, uint16(port), r.nodes[pp.From].IPv4, m.IPv4); why != "" { //nolint:gosec // G115: checked when the suite loaded
 		unknown(cause, strings.Replace(why, "the target's", m.Router+"'s", 1))
 	}
+}
+
+// routeDown says what shows that a router doesn't carry traffic to a machine now, or
+// "". f is its filter, just read. For the internet it also asks whether from uses the
+// exit node: see exitDown.
+func (r *runner) routeDown(ctx context.Context, m engine.LANNode, f engine.Filter, from string) string {
+	to := "its LANs"
+	if r.isStandIn(m.Name) {
+		if why := r.exitDown(ctx, m, f, from); why != "" {
+			return why
+		}
+		to = theStandIn + ", its LANs"
+	} else if !r.cfg.Lab.Serves(f, m) {
+		return fmt.Sprintf("%s isn't serving %s in the lab", m.Router, m.Range)
+	}
+	if err := r.ask(ctx, m.Router+"'s kernel", filterWait, func(ctx context.Context) error { return r.cfg.Lab.Forwards(ctx, m) }); err != nil {
+		return fmt.Sprintf("the check that %s forwards to %s and nowhere else failed (%v)", m.Router, to, err)
+	}
+	return ""
 }
 
 // filterNow is filter without what an earlier probe read.
@@ -72,7 +94,8 @@ func (r *runner) filterNow(ctx context.Context, name string) (f engine.Filter, e
 // router. The router itself is never that device, since it reaches its LAN without
 // the tailnet. Only when the policy lets no device in is it the router, from its
 // own side of the LAN. A device that's let in and gets no answer is no reason to
-// fall back on that: the way there may be what's broken.
+// fall back on that: the way there may be what's broken. For the internet, no exit
+// node is such a device, on or off: it can't use another one.
 func (r *runner) controlOnLAN(ctx context.Context, pp suite.PlannedPair, m engine.LANNode, f engine.Filter, port int, proto, probe string) *Control {
 	key := fmt.Sprintf("%s:%d:%s", m.Name, port, probe)
 	defer r.turn("control " + key)()
@@ -84,7 +107,7 @@ func (r *runner) controlOnLAN(ctx context.Context, pp suite.PlannedPair, m engin
 	}
 	addrs := map[string]netip.Addr{}
 	for name, n := range r.nodes {
-		if name != m.Router {
+		if name != m.Router && (!r.isStandIn(m.Name) || !r.cfg.Project.Lab.Devices[name].ExitNode) {
 			addrs[name] = n.IPv4
 		}
 	}

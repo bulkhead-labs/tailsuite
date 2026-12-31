@@ -167,7 +167,8 @@ type TestResult struct {
 type PairResult struct {
 	From string `json:"from"`
 	To   string `json:"to"`
-	// Through is the router in front of To, when that's a machine behind one.
+	// Through is the router in front of To, when that's a machine behind one, or the
+	// exit node when it's the internet.
 	Through *suite.Through `json:"through,omitempty"`
 	// Probe is the first half's that something listens for. Each half has
 	// its own.
@@ -196,8 +197,8 @@ type HalfResult struct {
 	Reason string `json:"reason,omitempty"`
 	// Cause is why an unknown half is unknown: no-probe, no-listener,
 	// probe-error, other-peer, silent, target-refused, filter-may-admit,
-	// filter-unreadable, control-dead or, for a machine behind a router,
-	// route-down. On an SSH server also no-ssh-server, and
+	// filter-unreadable, control-dead or, for a machine behind a router or the
+	// internet, route-down. On an SSH server also no-ssh-server, and
 	// for a login no-account, check-demanded, ssh-may-accept, ssh-unreadable or
 	// ssh-rules-differ (#221). Issue is the one that brings what's missing, if one does.
 	Cause   string             `json:"cause,omitempty"`
@@ -226,8 +227,9 @@ type Control struct {
 	// answered: the client's word is all there is.
 	SSHServer string `json:"sshServer,omitempty"`
 	// OnLAN says that From is the router in front of the target, which reached it
-	// from its own side of the LAN: the policy lets no other device in. It's the
-	// weaker control, since that traffic never met the tailnet.
+	// from its own side of the LAN, or an exit node that reached the lab's stand-in
+	// for the internet from its own side: the policy lets no other device in. It's
+	// the weaker control, since that traffic never met the tailnet.
 	OnLAN bool `json:"onLAN,omitempty"`
 }
 
@@ -241,7 +243,7 @@ const (
 type runner struct {
 	cfg      Config
 	nodes    map[string]engine.Node
-	machines map[string]engine.LANNode   // behind routers: see lan.go
+	machines map[string]engine.LANNode   // behind routers: see lan.go. And the internet: see internet.go
 	sessions map[string]*control.Session // the nodes' and the machines'
 	gens     map[string]uint64
 	silent   map[string]bool // nodes that never said what they opened for the pack
@@ -249,6 +251,10 @@ type runner struct {
 	// for, by device and name. They're made before the first login: see
 	// makeAccounts.
 	accounts map[string]map[string]agent.Account
+	// exits is the lab when it has a stand-in for the internet, or nil, and standIn
+	// what that one listens on: whatever the tests ask for.
+	exits   engine.InternetLab
+	standIn []agent.Listener
 
 	mu       sync.Mutex
 	controls map[string]*Control // by "to:port:probe"
@@ -308,7 +314,13 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	}
 	r := newRunner(cfg)
 	defer r.end()
+	if err := r.addInternet(planned); err != nil {
+		return nil, err
+	}
 	if err := r.declare(ctx); err != nil {
+		return nil, err
+	}
+	if err := r.checkInternet(ctx); err != nil {
 		return nil, err
 	}
 	warnings, err := r.makeAccounts(ctx, planned)
@@ -367,6 +379,7 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 			}
 		}
 	}
+	r.recheckInternet(ctx, results)
 
 	run := &Run{Engine: cfg.Engine, Version: cfg.Version, Profile: cfg.Options.Profile, Strict: cfg.Options.Strict, Warnings: warnings}
 	for ti, pt := range planned {
@@ -581,8 +594,8 @@ func (p *PairResult) notProven(cause, reason string) {
 	}
 }
 
-// declare makes every node's and machine's listeners exactly lab.yaml's, on one
-// session per node that lasts the run, and records each set's generation.
+// declare makes every node's and machine's listeners exactly what declared has for
+// it, on one session per node that lasts the run, and records each set's generation.
 func (r *runner) declare(ctx context.Context) error {
 	for _, name := range slices.Concat(r.names(), slices.Sorted(maps.Keys(r.machines))) {
 		in := r.nodes[name].Sandbox
@@ -609,9 +622,13 @@ func (r *runner) declare(ctx context.Context) error {
 	return nil
 }
 
-// declared are the listeners that lab.yaml has a node's agent open. Its SSH
-// server isn't one: Tailscale's own client runs that.
+// declared are the listeners that lab.yaml has a node's agent open, or for the lab's
+// stand-in for the internet, the ones that the tests ask for. A node's SSH server isn't
+// one: Tailscale's own client runs that.
 func (r *runner) declared(name string) []agent.Listener {
+	if r.isStandIn(name) {
+		return append([]agent.Listener{}, r.standIn...)
+	}
 	want := []agent.Listener{}
 	listen := r.cfg.Project.Lab.Devices[name].Listen
 	if _, ok := r.machines[name]; ok {
@@ -675,6 +692,9 @@ func (r *runner) moved(ctx context.Context) map[string]string {
 }
 
 func (r *runner) pair(ctx context.Context, pt suite.Planned, pp suite.PlannedPair) PairResult {
+	if r.overHTTP(pp, pt.Port) {
+		pp.Probe = agent.ProtoHTTP
+	}
 	pr := PairResult{From: pp.From, To: pp.To, Through: pp.Through, Probe: pp.Probe}
 	if len(pp.Needs.Refused) > 0 {
 		pr.Result, pr.Reason, pr.Refusals, pr.Cause = Refused, strings.Join(pp.Needs.Refused, "; "), pp.Needs.Refusals, pp.Needs.Cause()
@@ -807,7 +827,8 @@ func (r *runner) probe(ctx context.Context, from, to string, port int, probe str
 // send sends a probe through the tailnet or not at all: without Via, a
 // node with another way out could reach the target, or something else, past
 // the policy. The one exception is a router's control of a machine on its own
-// LAN, which goes through its interface there or not at all. Every probe of a run
+// LAN, or an exit node's of the stand-in for the internet, which goes through its
+// interface there or not at all. Every probe of a run
 // goes through here, controls and logins included, so this is where two devices'
 // first probes are put in order.
 func (r *runner) send(ctx context.Context, from, to string, spec agent.ProbeSpec) (agent.ProbeResult, error) {
@@ -825,7 +846,11 @@ func (r *runner) send(ctx context.Context, from, to string, spec agent.ProbeSpec
 				return agent.ProbeResult{}, err
 			}
 			if via = interfaceWith(addrs, m.RouterIP); via == "" {
-				return agent.ProbeResult{}, fmt.Errorf("%s has no interface on the LAN %s", from, m.LAN)
+				network := "the LAN " + m.LAN
+				if r.isStandIn(to) {
+					network = fmt.Sprintf("%s, the network of %s", m.Range, theStandIn)
+				}
+				return agent.ProbeResult{}, fmt.Errorf("%s has no interface on %s", from, network)
 			}
 		}
 	}
@@ -855,6 +880,9 @@ func (r *runner) send(ctx context.Context, from, to string, spec agent.ProbeSpec
 // only if the target holds that address, which its own agent says (0049).
 func (r *runner) saw(ctx context.Context, probe string, res agent.ProbeResult, to string) (saw, reason, cause string) {
 	saw, reason, cause = read(probe, res, to)
+	if cause == "target-refused" && probe == "udp" && r.isStandIn(to) { // lab.yaml has no line for it
+		reason = "port unreachable came back: nothing listened, though this run had " + theStandIn + " open a UDP listener there"
+	}
 	answered := map[string]string{"icmp": "the ping was answered", agent.ProtoSSH: "an SSH server answered"}[probe]
 	if answered == "" || saw != sawReached {
 		return saw, reason, cause

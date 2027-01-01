@@ -210,9 +210,8 @@ type HalfResult struct {
 	// filter-unreadable, control-dead or, for a machine behind a router or the
 	// internet, route-down. On an SSH server also no-ssh-server, and
 	// for a login no-account, ssh-may-accept, ssh-unreadable or
-	// ssh-rules-differ (#221). Issue is the one that brings what's missing, if one does.
+	// ssh-rules-differ (#221).
 	Cause   string             `json:"cause,omitempty"`
-	Issue   int                `json:"issue,omitempty"`
 	Outcome *agent.ProbeResult `json:"outcome,omitempty"`
 	// StoppedAt is where the policy is shown to have refused a login: network
 	// or ssh. Nothing else has it.

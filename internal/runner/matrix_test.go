@@ -41,7 +41,7 @@ func TestCellState(t *testing.T) {
 		"blocked past both":                      {blocked, suite.Needs{Refused: []string{"a name", "a rule"}, Refusals: []suite.Refusal{{Capability: suite.UnclearName}, {Capability: engine.IPSets}}}, CellRefused, "engine"},
 		"blocked, with no control":               {HalfResult{Saw: sawBlocked, Outcome: timeout}, suite.Needs{}, CellUnknown, "control-dead"},
 		"blocked, with a dead control":           {HalfResult{Saw: sawBlocked, Outcome: timeout, Control: dead}, suite.Needs{}, CellUnknown, "control-dead"},
-		"no probe yet":                           {HalfResult{Saw: sawUnknown, Cause: "no-probe", Issue: 59}, suite.Needs{}, CellUnknown, "no-probe"},
+		"no probe yet":                           {HalfResult{Saw: sawUnknown, Cause: "no-probe"}, suite.Needs{}, CellUnknown, "no-probe"},
 		"a failed probe past a rule left out":    {unknown("probe-error"), ruleLeftOut, CellRefused, "engine"},
 		"a dead control past a rule left out":    {HalfResult{Saw: sawUnknown, Cause: "control-dead", Control: dead}, ruleLeftOut, CellRefused, "engine"},
 		"something new, that no state is due to": {HalfResult{Saw: "something-new"}, suite.Needs{}, CellUnknown, ""},
@@ -66,9 +66,6 @@ func TestCellState(t *testing.T) {
 		// What each state carries, for the readers of the JSON.
 		if (len(cell.Refusals) > 0) != (cell.State == CellRefused) {
 			t.Errorf("%s: %s with refusals %v", name, cell.State, cell.Refusals)
-		}
-		if (cell.Issue != 0) != (cell.Cause == "no-probe") {
-			t.Errorf("%s: cause %q with issue %d", name, cell.Cause, cell.Issue)
 		}
 		if cell.Control != nil && cell.State != CellClosed && cell.Cause != "control-dead" {
 			t.Errorf("%s: %s %q with a control", name, cell.State, cell.Cause)

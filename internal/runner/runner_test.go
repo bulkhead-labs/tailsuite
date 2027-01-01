@@ -153,7 +153,7 @@ func TestPairAndHalfCauses(t *testing.T) {
 	pp.Probe = ""
 	for proto, want := range map[string]string{"sctp": "has no probe for sctp", "gre": "has no probe for gre", "16": "has no probe for protocol 16"} {
 		h := r.half(t.Context(), pt.Test, pp, proto)
-		if h.Saw != sawUnknown || h.Cause != "no-probe" || h.Issue != 0 || h.Probe != "" || !strings.HasSuffix(h.Reason, want) {
+		if h.Saw != sawUnknown || h.Cause != "no-probe" || h.Probe != "" || !strings.HasSuffix(h.Reason, want) {
 			t.Errorf("%s half: %+v", proto, h)
 		}
 		// So the test is UNKNOWN whatever it expects.
@@ -179,7 +179,7 @@ func TestPairAndHalfCauses(t *testing.T) {
 	} {
 		pp.Probe, pp.NoListener = c.probe, []string{c.missing}
 		h := r.half(t.Context(), c.pt, pp, c.missing)
-		if h.Saw != sawUnknown || h.Cause != "no-listener" || h.Issue != 0 || h.Probe != "" || h.Outcome != nil || h.Reason != c.want {
+		if h.Saw != sawUnknown || h.Cause != "no-listener" || h.Probe != "" || h.Outcome != nil || h.Reason != c.want {
 			t.Errorf("no %s listener: %+v, want %q", c.missing, h, c.want)
 		}
 	}

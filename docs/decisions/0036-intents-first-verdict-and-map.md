@@ -131,7 +131,7 @@ The design rounds on #93, against the synthetic startup template:
 
   **Amended by [0075](0075-ssh-checks.md):** `needs-ssh` and `check-demanded` are gone. A demanded
   check is a result, and the page's words for a test that expects one are "should need a
-  check to log in to".
+  check to log in to". A half no longer has an `issue`: nothing set one any more.
 
   **Amended by [0069](0069-what-proves-a-path-behind-a-router.md):** or `route-down`, when
   the router wasn't carrying traffic to a machine behind it.

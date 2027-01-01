@@ -137,7 +137,7 @@ func TestAHalfWithNothingToSend(t *testing.T) {
 					}
 					continue
 				}
-				if h.Saw != sawUnknown || h.Cause != c.cause || h.Issue != 0 || h.Outcome != nil || h.Probe != "" {
+				if h.Saw != sawUnknown || h.Cause != c.cause || h.Outcome != nil || h.Probe != "" {
 					t.Errorf("%v without %v, %s: the %s half is %+v, want unknown for %s", c.protocols, c.missing, expect, h.Protocol, h, c.cause)
 				}
 			}

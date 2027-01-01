@@ -328,7 +328,7 @@ function causeKey(row, code) {
   if (code === "no-listener" && row.half) return `no-listener:${row.to}:${row.half.protocol}:${row.port}`;
   if (code === "no-account") return `no-account:${row.to}:${row.test.ssh}`;
   if (code === "no-ssh-server") return `no-ssh-server:${row.half ? row.to : row.detail}`;
-  if (code === "no-probe") return `no-probe:${row.half.protocol}:${row.half.issue || ""}:${protocols(row.test).join("+")}`;
+  if (code === "no-probe") return `no-probe:${row.half.protocol}:${protocols(row.test).join("+")}`;
   if (row.half) return `${code}:${isSSH(row.half) ? "ssh" : row.half.protocol}:${routerOf(row)}`;
   if (code === "unproved" || code === "moved" || code === "two-spellings" || code === "incomplete" || code === "own-lan" || code === "own-exit" || code === "route-not-enabled") return `${code}:${row.detail || ""}`;
   return code;

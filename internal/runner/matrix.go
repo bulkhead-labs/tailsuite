@@ -91,10 +91,8 @@ type CellResult struct {
 	Cause  string `json:"cause,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	// Refusals are a REFUSED cell's reasons as fields.
-	Refusals []suite.Refusal `json:"refusals,omitempty"`
-	// Issue is the issue that adds the probe, with the cause no-probe.
-	Issue   int                `json:"issue,omitempty"`
-	Outcome *agent.ProbeResult `json:"outcome,omitempty"`
+	Refusals []suite.Refusal    `json:"refusals,omitempty"`
+	Outcome  *agent.ProbeResult `json:"outcome,omitempty"`
 	// Control is the positive control behind a closed cell, or the one that
 	// didn't answer (control-dead).
 	Control *Control `json:"control,omitempty"`
@@ -313,7 +311,7 @@ func (c *CellResult) settle(h HalfResult, late string) {
 		c.State, c.Cause, c.Reason = CellUnknown, "control-dead", "blocked, with no positive control"
 		c.Control = h.Control
 	default:
-		c.State, c.Cause, c.Reason, c.Issue, c.Control = CellUnknown, h.Cause, h.Reason, h.Issue, h.Control
+		c.State, c.Cause, c.Reason, c.Control = CellUnknown, h.Cause, h.Reason, h.Control
 	}
 }
 
@@ -321,7 +319,7 @@ func (c *CellResult) settle(h HalfResult, late string) {
 // exact for the pair, or a name can't be told. saw leads the reason, with what a probe saw.
 func (c *CellResult) refuse(saw string) {
 	c.State, c.Cause, c.Reason, c.Refusals = CellRefused, c.needs.Cause(), saw+strings.Join(c.needs.Refused, "; "), c.needs.Refusals
-	c.Issue, c.Control = 0, nil
+	c.Control = nil
 }
 
 // notProven takes back what the cell says, or stands for what was never
@@ -335,7 +333,7 @@ func (c *CellResult) notProven(cause, reason string) {
 		c.refuse(reason + "; ")
 	default:
 		c.State, c.Cause, c.Reason = CellUnknown, cause, reason
-		c.Issue, c.Control = 0, nil
+		c.Control = nil
 	}
 }
 

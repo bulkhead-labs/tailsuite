@@ -795,7 +795,7 @@ func TestBaselineAgentAnswersLate(t *testing.T) {
 	r.cfg.BaselineStarts = func(int, time.Duration) { r.lab.muteListeners("") }
 	admin := checkOf(t, r.run(t), "admin-ports")
 	if p := pathOf(t, admin, "laptop>db:5432"); p.State != CellUnknown || p.Cause != "moved" ||
-		!strings.Contains(p.Reason, "db's agent didn't answer when tailsuite opened its own listeners there") {
+		!strings.Contains(p.Reason, "db's agent didn't answer when tailsuite opened or closed its own listeners there") {
 		t.Errorf("a declared port: %s %q (%s)", p.State, p.Cause, p.Reason)
 	}
 	if p := pathOf(t, admin, "laptop>db:6379"); p.State != CellUnknown || p.Cause != "no-stand-in" {
@@ -988,7 +988,7 @@ func TestBaselineTakenBack(t *testing.T) {
 	if c := checkOf(t, run, "wildcard-sources"); c.AllowAll || c.Cause != "unproved" {
 		t.Errorf("unproved: %+v", c)
 	}
-	run = RefuseAll("x", "x", suite.Options{Findings: "fail"}, r.planned, r.cfg.Matrix, r.cfg.Baseline, "tofu/ applies more")
+	run = RefuseAll("x", "x", suite.Options{Findings: "fail"}, r.planned, r.cfg.Matrix, nil, r.cfg.Baseline, "tofu/ applies more")
 	if s := run.Baseline.Summary; s != (BaselineSummary{Refused: 3}) || run.Exit != 2 {
 		t.Errorf("refused: %+v, exit %d", s, run.Exit)
 	}

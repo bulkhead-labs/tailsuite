@@ -42,14 +42,8 @@ type Cell struct {
 // tests (Test, Run or Only) leaves the matrix out: whoever asks for one
 // test shouldn't wait for every pair. Skip leaves out tests, not paths.
 func BuildMatrix(p *project.Project, caps engine.Capabilities, low engine.Lowering, o Options) *Matrix {
-	switch {
-	case o.Test != "":
-		return &Matrix{Skipped: "test " + o.Test, SkippedBy: &Skip{Flag: "test", Value: o.Test}}
-	case o.Run != "":
-		return &Matrix{Skipped: "--run " + o.Run, SkippedBy: &Skip{Flag: "run", Value: o.Run}}
-	case len(o.Only) > 0:
-		only := strings.Join(o.Only, ", ")
-		return &Matrix{Skipped: "only " + only, SkippedBy: &Skip{Flag: "only", Value: only}}
+	if skipped, by := narrowed(o); by != nil {
+		return &Matrix{Skipped: skipped, SkippedBy: by}
 	}
 	pl := NewPlanner(p.Tailnet, caps, low)
 	m := &Matrix{Beyond: p.Lab.Beyond()}
@@ -65,6 +59,21 @@ func BuildMatrix(p *project.Project, caps engine.Capabilities, low engine.Loweri
 	}
 	slices.SortFunc(m.Cells, compareCells)
 	return m
+}
+
+// narrowed says which option narrows a run to some tests, for a person and as
+// fields, or nil when none does.
+func narrowed(o Options) (string, *Skip) {
+	switch {
+	case o.Test != "":
+		return "test " + o.Test, &Skip{Flag: "test", Value: o.Test}
+	case o.Run != "":
+		return "--run " + o.Run, &Skip{Flag: "run", Value: o.Run}
+	case len(o.Only) > 0:
+		only := strings.Join(o.Only, ", ")
+		return "only " + only, &Skip{Flag: "only", Value: only}
+	}
+	return "", nil
 }
 
 // cell plans one path: a pair, and what listens on the destination.

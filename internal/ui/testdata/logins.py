@@ -239,7 +239,7 @@ def suite(page):
     cols = page.locator(".mx-colname").evaluate_all("els => els.map(e => e.textContent)")
     same("the columns", cols, ["db:22", "db:5432", "desk:22", "server:22", "vault:22"])
     for cell, state, traffic in (
-            ("phone>server:22/tcp", "open", "phone reached server on TCP 22. Its Tailscale SSH server answered. Who may log in is for a test to say."),
+            ("phone>server:22/tcp", "open", "phone reached server on TCP 22. Its Tailscale SSH server answered. This doesn't say who may log in."),
             ("laptop>db:5432/tcp", "open", "laptop reached db on TCP 5432. db answered by its own name."),
             ("phone>db:22/tcp", "closed", "phone couldn't reach db on TCP 22. db's filter lets nothing from phone in on TCP 22, and db was up: it answered server in this run."),
             ("laptop>vault:22/tcp", "closed", "laptop couldn't reach vault on TCP 22. vault's filter lets nothing from laptop in on TCP 22. " + OWN_WORD)):

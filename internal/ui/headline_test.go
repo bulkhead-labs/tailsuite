@@ -150,7 +150,7 @@ func refused(t *testing.T, p *project.Project, o suite.Options) *runner.Run {
 	t.Helper()
 	planned, matrix := planTemplate(t, p, o)
 	o.Profile = "default"
-	return runner.RefuseAll("headscale", "headscale 0.29.6", o, planned, matrix, nil, "tofu/ applies more than tailsuite's module")
+	return runner.RefuseAll("headscale", "headscale 0.29.6", o, planned, matrix, nil, nil, "tofu/ applies more than tailsuite's module")
 }
 
 // filledIn is a project's run where the paths open says get through, the

@@ -56,23 +56,42 @@ func (r *runner) makeAccounts(ctx context.Context, planned []suite.Planned) (war
 	}
 	names := suite.Accounts(r.cfg.Project.Tailnet.Policy, planned)
 	servers := slices.DeleteFunc(r.names(), func(name string) bool { return !r.nodes[name].SSH })
+	warnings, errs := r.askAccounts(ctx, servers, func(string) []string { return names })
+	for _, name := range servers {
+		if err := errs[name]; err != nil {
+			return nil, fmt.Errorf("runner: making %s's accounts: %w", name, err)
+		}
+	}
+	return warnings, nil
+}
+
+// askAccounts asks each of these servers' agents, all at once, to make sure it has
+// the accounts that names gives for it, and notes in accounts what it says of each.
+// It returns a warning for each that can't be made, and an error for each server
+// whose agent didn't say.
+func (r *runner) askAccounts(ctx context.Context, servers []string, names func(server string) []string) (warnings []string, unsaid map[string]error) {
 	made, errs := make([][]agent.Account, len(servers)), make([]error, len(servers))
 	var wg sync.WaitGroup
 	for i, name := range servers {
 		wg.Go(func() {
+			ask := names(name)
 			errs[i] = r.ask(ctx, agentOf(name), answerWait, func(ctx context.Context) error {
 				var err error
-				made[i], err = r.sessions[name].MakeAccounts(ctx, names)
+				made[i], err = r.sessions[name].MakeAccounts(ctx, ask)
 				return err
 			})
 		})
 	}
 	wg.Wait()
+	unsaid = map[string]error{}
 	for i, name := range servers {
 		if errs[i] != nil {
-			return nil, fmt.Errorf("runner: making %s's accounts: %w", name, errs[i])
+			unsaid[name] = errs[i]
+			continue
 		}
-		r.accounts[name] = map[string]agent.Account{}
+		if r.accounts[name] == nil {
+			r.accounts[name] = map[string]agent.Account{}
+		}
 		for _, a := range made[i] {
 			r.accounts[name][a.Name] = a
 			if !a.Exists {
@@ -80,7 +99,7 @@ func (r *runner) makeAccounts(ctx context.Context, planned []suite.Planned) (war
 			}
 		}
 	}
-	return warnings, nil
+	return warnings, unsaid
 }
 
 // tryLogin tries one login on a device's SSH server. A probe with no login only
@@ -109,6 +128,8 @@ func (r *runner) login(ctx context.Context, pp suite.PlannedPair, user string) H
 		return unknown(suite.CauseNoSSHServer, noSSHServer(pp))
 	}
 	switch a, asked := r.accounts[pp.To][user]; {
+	case !asked && r.unsaid[pp.To] != nil:
+		return unknown("no-account", fmt.Sprintf("the lab couldn't say whether %s has the account %s, so no login as it was tried: %v", pp.To, user, r.unsaid[pp.To]))
 	case !asked:
 		return unknown("no-account", fmt.Sprintf("nobody asked the lab for the account %s on %s, so no login as it was tried", user, pp.To))
 	case !a.Exists:
@@ -137,7 +158,7 @@ func (r *runner) login(ctx context.Context, pp suite.PlannedPair, user string) H
 		h.Issue = checkIssue
 		return unknown("check-demanded", fmt.Sprintf("the SSH server asks for a check before it lets %s in, which is neither yes nor no, and tailsuite can't judge one yet (#%d)", user, checkIssue))
 	case agent.NoAccount:
-		return unknown("no-account", fmt.Sprintf("the SSH server found no account %s on %s, though the lab had one before the tests, so nothing shows what the policy does", user, pp.To))
+		return unknown("no-account", fmt.Sprintf("the SSH server found no account %s on %s, though the lab had said that it was there, so nothing shows what the policy does", user, pp.To))
 	}
 	h.Saw, h.Reason, h.Cause = r.saw(ctx, h.Probe, res, pp.To)
 	switch {

@@ -147,6 +147,11 @@ outlives `test`, not `up`, which holds it until Ctrl-C. Names the commands
   read under this run's policy (0001). **Amended by 0048:** it's asked
   after the tests, and again after the matrix, where it takes back only
   the matrix's cells.
+
+  **Amended by [0053](0053-the-baseline-pack.md) and [0074](0074-every-ssh-login.md):**
+  and before and after the baseline checks, and after the SSH logins, where it takes
+  back only theirs.
+
 - **With no lab up, `test` starts one of its own** and tears it down
   however the run ends. A state file whose run is gone is removed, and
   said.

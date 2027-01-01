@@ -192,7 +192,7 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 		add(c, why, "")
 	}
 	if pl.needsServer(t, p) {
-		why := "it's an SSH test"
+		why := "it's an SSH login"
 		if t.SSH == "" {
 			why = "port 22 on " + p.To + " is its Tailscale SSH server"
 		}

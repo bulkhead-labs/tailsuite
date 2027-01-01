@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -231,7 +232,8 @@ func (s *sshSteps) theSuite(ctx context.Context, t *testing.T, p *project.Projec
 	if err != nil {
 		t.Fatal(err)
 	}
-	planned, err := suite.Build(p, append(tests, suite.PolicyTests(p.Tailnet.Policy)...), New(Config{}).Capabilities(), low)
+	caps := New(Config{}).Capabilities()
+	planned, err := suite.Build(p, append(tests, suite.PolicyTests(p.Tailnet.Policy)...), caps, low)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,6 +243,8 @@ func (s *sshSteps) theSuite(ctx context.Context, t *testing.T, p *project.Projec
 	}
 	run, err := runner.Execute(ctx, runner.Config{
 		Sandbox: s.sb, Lab: s.lab, Engine: Name, Version: VersionString, Project: p, Options: options, Holds: s.lab.StillHolds,
+		Matrix: suite.BuildMatrix(p, caps, low, options),
+		Logins: suite.BuildLogins(p, caps, low, options, suite.Accounts(p.Tailnet.Policy, planned)),
 	}, planned)
 	if err != nil {
 		t.Fatal(s.said(err))
@@ -249,6 +253,17 @@ func (s *sshSteps) theSuite(ctx context.Context, t *testing.T, p *project.Projec
 	for _, problem := range suiteProblems(run, clean) {
 		t.Error(problem)
 	}
+	table := map[string]string{}
+	for _, l := range run.Logins.Cells {
+		at := l.From + ">" + l.To + " " + l.Login
+		if table[at] = strings.TrimSpace(string(l.State) + " " + l.StoppedAt); l.State == runner.LoginUnknown {
+			t.Log(clean(at + ": " + l.Cause + ": " + l.Reason))
+		}
+	}
+	for _, problem := range sshlogins.TableProblems(table) {
+		t.Error(problem)
+	}
+	t.Log(run.Headline.Logins)
 	for _, r := range run.Tests {
 		t.Log(clean(r.Name + ": " + became(r)))
 	}

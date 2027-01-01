@@ -64,7 +64,7 @@ export function runAnnounce(job) {
     case "running":
       if (job.total < 0) return "Getting the lab ready";
       if (job.done >= job.total) return "Checking the results still hold";
-      return "Probing the tests";
+      return "Probing the lab";
     case "stopping": return "Stopping the run";
     case "done": return "The run finished";
     default: return "";

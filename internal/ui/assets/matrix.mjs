@@ -200,7 +200,7 @@ export function cellSays(view, cell, rows, older) {
   if (state === "open") {
     // An SSH server gives no name: its address says whose it is.
     traffic = `${from} reached ${to} on ${up(protocol)} ${port}${String(cell.probe) === "http" ? ", over HTTP" : ""}. ${isSSH(cell)
-      ? "Its Tailscale SSH server answered. Who may log in is for a test to say."
+      ? "Its Tailscale SSH server answered. This doesn't say who may log in."
       : `${to} answered by its own name.`}`;
     rules = covering.length
       ? { label: "Rules that allow it:", rules: covering }

@@ -168,6 +168,22 @@ func TestCheckRanges(t *testing.T) {
 	}
 }
 
+func TestRanges(t *testing.T) {
+	const networks = `[
+		{"Name": "shop_default", "Scope": "local", "Driver": "bridge", "IPAM": {"Driver": "default", "Config": [{"Subnet": "10.20.0.0/16"}, {"Subnet": "fd00::/64"}]}},
+		{"Name": "host", "Scope": "local", "Driver": "host", "IPAM": {"Driver": "default"}},
+		{"Name": "ingress", "Scope": "swarm", "Driver": "overlay", "IPAM": {"Driver": "default", "Config": [{"Subnet": "10.0.0.0/24"}]}},
+		{"Name": "another-lab", "Scope": "local", "Driver": "macvlan", "IPAM": {"Driver": "default", "Config": [{"Subnet": "198.51.100.0/28"}]}}]`
+	got, err := Ranges(context.Background(), engineAnswers(t, map[string]string{"/networks": networks}))
+	if err != nil || fmt.Sprint(got) != "[10.20.0.0/16 fd00::/64 198.51.100.0/28]" {
+		t.Errorf("%v, %v", got, err)
+	}
+	// Not being able to tell never means that none is taken.
+	if got, err := Ranges(context.Background(), engineAnswers(t, nil)); err == nil {
+		t.Errorf("an engine that doesn't answer has %v", got)
+	}
+}
+
 // What Docker says when a network took the range after the check.
 func TestDockersOwnRefusal(t *testing.T) {
 	for _, words := range []string{"Error response from daemon: Pool overlaps with other one on this address space", "conflicts with network ab (br-ab): networks have overlapping IPv4"} {

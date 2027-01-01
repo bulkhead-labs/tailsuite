@@ -15,7 +15,7 @@ var capabilities = engine.Capabilities{
 	{Capability: engine.Posture, Support: engine.Refused, Note: "declined upstream (headscale#2458)"},
 	{Capability: engine.IPSets, Support: engine.Refused, Target: engine.Lowered, Milestone: "M4", Note: "to be expanded to addresses (#144)"},
 	{Capability: engine.SubnetRoutes, Support: engine.Native, Note: "IPv4: the routes that tofu/ lists, and the machines on lab.yaml's lans (decisions 0066, 0068 and 0069)"},
-	{Capability: engine.ExitNodes, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "#172"},
+	{Capability: engine.ExitNodes, Support: engine.Native, Note: "IPv4: the one that tofu/ turns on. The internet behind it is a stand-in inside the lab, and nothing reaches the real one (decision 0071)"},
 	{Capability: engine.Via, Support: engine.Refused, Target: engine.Native, Milestone: "M4", Note: "#178"},
 	{Capability: engine.IPv6Routes, Support: engine.Refused, Note: "the lab's probes are IPv4"},
 	{Capability: engine.OverlappingRoutes, Support: engine.Refused, Note: "which router carries the traffic can change, and with it whose filter decides (decision 0066)"},

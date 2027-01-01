@@ -13,6 +13,7 @@ import (
 	tsengine "github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
 	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
+	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
 // engineFor returns a built engine by its name (0016, 0030). A capability
@@ -49,13 +50,26 @@ func tailscaleCredentials() (tsengine.OAuthClient, error) {
 
 // planFor is the lab an engine runs for a model: every device. Where the engine
 // refuses subnet routes, it leaves them out: every path to a machine behind a
-// router is REFUSED there, so no result could be about one.
-func planFor(e engine.Engine, t model.Tailnet) engine.LabPlan {
+// router is REFUSED there, so no result could be about one. In the same way, the
+// lab has an exit node only where the engine builds one, and not when two are on.
+//
+// The stand-in behind the exit node is on a block that's free in the project. Which
+// ones Docker has is for freeBlock to ask, before a lab starts.
+func planFor(e engine.Engine, t model.Tailnet) (engine.LabPlan, error) {
 	plan := engine.PlanEveryDevice(t)
 	if e.Capabilities().Support(engine.SubnetRoutes) == engine.Refused {
 		plan = withoutRoutes(plan)
 	}
-	return plan
+	exit, on := suite.ExitNode(t)
+	if exit == "" || len(on) > 1 || e.Capabilities().Support(engine.ExitNodes) == engine.Refused {
+		return plan, nil
+	}
+	in, err := engine.PlanStandIn(exit, plan, nil)
+	if err != nil {
+		return engine.LabPlan{}, err
+	}
+	plan.Internet = &in
+	return plan, nil
 }
 
 type startConfig struct {
@@ -86,12 +100,12 @@ func startLab(ctx context.Context, e engine.Engine, cfg startConfig, plan engine
 	}
 }
 
-func attachLab(ctx context.Context, sb sandbox.Sandbox, engineName string, nodes []sandbox.Node, plan engine.LabPlan, marker uint16) (engine.Lab, error) {
+func attachLab(ctx context.Context, sb sandbox.Sandbox, engineName string, nodes []sandbox.Node, plan engine.LabPlan, st labState) (engine.Lab, error) {
 	switch engineName {
 	case headscale.Name:
 		return headscale.New(headscale.Config{Sandbox: sb}).Attach(ctx, nodes, plan)
 	case tsengine.Name:
-		return tsengine.New(tsengine.Config{Sandbox: sb}).Attach(ctx, nodes, plan.Devices, marker)
+		return tsengine.New(tsengine.Config{Sandbox: sb}).Attach(ctx, nodes, plan, st.Marker, st.MachineMarker)
 	default:
 		return nil, fmt.Errorf("no engine %q", engineName)
 	}

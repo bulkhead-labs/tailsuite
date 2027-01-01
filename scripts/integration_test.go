@@ -28,7 +28,7 @@ import (
 // one of these is a change to what every pull request must pass.
 const (
 	journeyOn = `{"pull_request":{"types":["opened","synchronize","reopened","ready_for_review"]},"workflow_dispatch":null}`
-	// Six jobs of one name would show as one in `gh pr checks`.
+	// Jobs of one name would show as one in `gh pr checks`.
 	integrationName   = "Integration (${{ matrix.part }})"
 	integrationIf     = "github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false"
 	integrationRunsOn = "ubuntu-24.04"
@@ -398,7 +398,7 @@ func newMadeUp(t *testing.T) *madeUp {
 	m.write("scripts/integration.sh", read(t, "integration.sh"))
 	m.write(".github/workflows/journey.yml", read(t, "../.github/workflows/journey.yml"))
 	m.write("internal/agentbin/agentbin.go", "package agentbin\n")
-	for pkg, part := range map[string]string{"cmd/tailsuite": "cli-1", "internal/runner": "runner-1"} {
+	for pkg, part := range map[string]string{"cmd/tailsuite": "cli-1", "internal/runner": "runner-1", "internal/engine/headscale": "headscale-1"} {
 		out, status := runScript(t, "..", "--list", part, "-timeout", "10m")
 		sel, err := readSelection(strings.Split(strings.TrimSpace(out), "\n"))
 		if status != 0 || err != nil {
@@ -407,7 +407,6 @@ func newMadeUp(t *testing.T) *madeUp {
 		m.write(pkg+"/named_test.go", testFile(sel.run...))
 		m.write(pkg+"/other_test.go", testFile("TestOther"))
 	}
-	m.write("internal/engine/headscale/lab_test.go", testFile("TestLab"))
 	m.write("internal/added/added_test.go", addedTests)
 	m.write("internal/added/outside_test.go", strings.Replace(testFile("TestAdded"), "package p\n", "package added_test\n", 1))
 	return m
@@ -448,7 +447,7 @@ func TestALeftOutTestIsReported(t *testing.T) {
 	const (
 		script   = "scripts/integration.sh"
 		workflow = ".github/workflows/journey.yml"
-		matrix   = "part: [cli-1, cli-2, runner-1, runner-2, headscale, rest]"
+		matrix   = "part: [cli-1, cli-2, runner-1, runner-2, headscale-1, headscale-2, rest]"
 		runLine  = `scripts/integration.sh "$PART" -timeout 10m`
 		partEnv  = "PART: ${{ matrix.part }}"
 	)
@@ -465,8 +464,8 @@ func TestALeftOutTestIsReported(t *testing.T) {
 			[]string{module + "/cmd/tailsuite: in no part: TestOther"}},
 		{"a part twice", workflow, " cli-2,", " cli-2, cli-2,",
 			[]string{"TestOther is in 2 parts: cli-2, cli-2"}},
-		{"a mistyped part", workflow, "headscale, rest]", "headscael, rest]",
-			[]string{"no part is named 'headscael'", module + "/internal/engine/headscale: in no part: TestLab"}},
+		{"a mistyped part", workflow, "headscale-2, rest]", "headscael-2, rest]",
+			[]string{"no part is named 'headscael-2'", module + "/internal/engine/headscale: in no part: TestOther"}},
 		{"no parts", workflow, matrix, "part: []",
 			[]string{"/cmd/tailsuite: in no part: ", "/internal/runner: in no part: ", "/internal/added: in no part: "}},
 		{"a matrix with exclude", workflow, matrix, matrix + "\n        exclude: [{part: rest}]", []string{"field exclude not found"}},
@@ -482,8 +481,8 @@ func TestALeftOutTestIsReported(t *testing.T) {
 			[]string{"TestDiff is in 2 parts: cli-1, cli-2"}},
 		{"a package taken out of rest", script, `-e "$module/internal/engine/headscale" <<<`, `-e "$module/internal/engine/headscale" -e "$module/internal/added" <<<`,
 			[]string{module + "/internal/added: in no part: TestAdded, FuzzAdded, Example_runs"}},
-		{"a package that isn't there", script, `"$@" "$module/internal/engine/headscale"`, `"$@" "$module/internal/engine/headscael"`,
-			[]string{"there is no package " + module + "/internal/engine/headscael", "/internal/engine/headscale: in no part: TestLab"}},
+		{"a package that isn't there", script, `-skip "$headscale" "$module/internal/engine/headscale"`, `-skip "$headscale" "$module/internal/engine/headscael"`,
+			[]string{"there is no package " + module + "/internal/engine/headscael", "/internal/engine/headscale: in no part: TestOther"}},
 		{"a flag that leaves tests out", script, "-tags integration \"$@\"", "-tags integration -short \"$@\"",
 			[]string{"part rest: its arguments are"}},
 
@@ -540,13 +539,14 @@ func TestAPartThatRunsNothingFails(t *testing.T) {
 		{"a pattern that matches nothing", "cli-1", func(m *madeUp) {
 			m.write("cmd/tailsuite/named_test.go", testFile("TestRenamed"))
 		}, 1, []string{ranNothing}},
-		{"a package with no test files", "headscale", func(m *madeUp) {
-			m.write("internal/engine/headscale/lab_test.go", "//go:build other\n\n"+testFile("TestLab"))
+		{"a package with no test files", "headscale-2", func(m *madeUp) {
+			m.write("internal/engine/headscale/named_test.go", "//go:build other\n\n"+testFile("TestNamed"))
+			m.write("internal/engine/headscale/other_test.go", "//go:build other\n\n"+testFile("TestOther"))
 			m.write("internal/engine/headscale/lab.go", "package p\n")
 		}, 1, []string{ranNothing}},
-		{"a failing test", "headscale", func(m *madeUp) {
-			m.write("internal/engine/headscale/lab_test.go", "package p\n\nimport \"testing\"\n\nfunc TestLab(t *testing.T) { t.Fatal(\"broken\") }\n")
-		}, 1, []string{"--- FAIL: TestLab", "FAIL\t" + module}},
+		{"a failing test", "headscale-2", func(m *madeUp) {
+			m.write("internal/engine/headscale/other_test.go", "package p\n\nimport \"testing\"\n\nfunc TestOther(t *testing.T) { t.Fatal(\"broken\") }\n")
+		}, 1, []string{"--- FAIL: TestOther", "FAIL\t" + module}},
 		{"a failing package beside one that passes", "rest", func(m *madeUp) {
 			m.write("internal/failing/failing_test.go", "package failing\n\nimport \"testing\"\n\nfunc TestFailing(t *testing.T) { t.Fatal(\"broken\") }\n")
 		}, 1, []string{"--- FAIL: TestFailing", "FAIL\t" + module + "/internal/failing\t", "ok  \t" + module + "/internal/added\t"}},

@@ -279,7 +279,9 @@ func TestARuleNameTailsuiteCantReadIsRefused(t *testing.T) {
 					if len(n.Refused) != 1 && want != run && want != leftOut || len(n.Refusals) != len(n.Refused) || len(n.Refused) == 0 {
 						t.Fatalf("refused %q %+v, want one reason", n.Refused, n.Refusals)
 					}
-					if n.OpenProvable != (want == leftOut || want == removed) {
+					// headscale's copy has no grant to every address (0071).
+					everywhere := c.id == "::/0" && side.name == "destination" && e == headscale.Name
+					if n.OpenProvable != (want == leftOut || want == removed || everywhere) {
 						t.Errorf("OpenProvable is %v: %q", n.OpenProvable, n.Refused)
 					}
 					why, r := n.Refused[0], n.Refusals[0]
@@ -420,7 +422,7 @@ func TestARangeCoversEveryDeviceItHolds(t *testing.T) {
 				if e == headscale.Name && strings.HasPrefix(id, "100.") && id != "100.64.0.0/10" {
 					refused = true // it can't give a device its address (#67)
 				}
-				src := `{"tagOwners": {"tag:prod": [], "tag:db": []}, "grants": [{"src": ["alice@example.com"], "dst": ["` + id + `"], "ip": ["tcp:80"]}]}`
+				src := `{"tagOwners": {"tag:prod": [], "tag:db": []}, "grants": [{"src": ["alice@example.com"], "dst": ["` + id + `"], "ip": ["tcp:80"]}, {"src": ["tag:db"], "dst": ["tag:db"], "ip": ["tcp:9"]}]}`
 				n, run := onEngine(t, e, nameLab(), src, Pair{From: from, To: to})
 				if run || (len(n.Refused) > 0) != refused {
 					t.Errorf("%s to %s on %s: refused %q, want %v", id, to, e, n.Refused, refused)

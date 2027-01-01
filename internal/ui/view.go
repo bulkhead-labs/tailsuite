@@ -24,11 +24,11 @@ type View struct {
 	Devices    []Device `json:"devices"`
 	// Machines are the hosts of lab.yaml's LANs, each behind a subnet router.
 	Machines []Machine `json:"machines,omitempty"`
-	// Internet says that lab.yaml has an exit node, so there are paths to the
-	// internet, which the matrix leaves out (0071).
-	Internet bool   `json:"internet,omitempty"`
-	Rules    []Rule `json:"rules,omitempty"`
-	Paths    []Path `json:"paths"`
+	// Internet is there when lab.yaml has an exit node, so that there are paths to
+	// the internet, which the matrix leaves out (0071).
+	Internet *Internet `json:"internet,omitempty"`
+	Rules    []Rule    `json:"rules,omitempty"`
+	Paths    []Path    `json:"paths"`
 	// Reads are what each rule opens, device to device. The page takes every
 	// "this rule allows it" from here, and reads no port or protocol itself.
 	Reads []Read `json:"reads,omitempty"`
@@ -75,7 +75,7 @@ type Rule struct {
 	// destination and ports, such as srcPosture.
 	Condition string `json:"condition,omitempty"`
 	// Missing says, per entry, that it names no lab device, such as
-	// autogroup:internet, so the map can't draw it.
+	// autogroup:internet without an exit node, so the map can't draw it.
 	Missing []string `json:"missing,omitempty"`
 	// Unclear are the entries tailsuite can't match to devices for certain,
 	// such as an IP set: "which lab devices ipset:office names".
@@ -97,6 +97,17 @@ type Machine struct {
 	LAN  string `json:"lan"`
 	// Router is the device between it and the tailnet.
 	Router string `json:"router"`
+}
+
+// Internet is the internet, as the project has it: behind an exit node. Whether the lab
+// has a stand-in there is the engine's to say, and the lab's that's up, so the page
+// says nothing of one here.
+type Internet struct {
+	// Router is the exit node that leads there: see suite.ExitNode.
+	Router string `json:"router"`
+	// On are the exit nodes that are on, when there's more than one. Nothing then
+	// says which of them leads there.
+	On []string `json:"on,omitempty"`
 }
 
 // Path is one source device reaching one destination, as the policy
@@ -164,7 +175,13 @@ func (v *View) WithSuite(planned []suite.Planned, err error) *View {
 
 // NewView draws the map from a project.
 func NewView(p *project.Project) View {
-	v := View{Project: filepath.Base(p.Dir), PolicyFile: project.PolicyFile, Internet: len(p.Lab.ExitNodes()) > 0}
+	v := View{Project: filepath.Base(p.Dir), PolicyFile: project.PolicyFile}
+	if exit, on := suite.ExitNode(p.Tailnet); exit != "" {
+		v.Internet = &Internet{Router: exit}
+		if len(on) > 1 {
+			v.Internet.On = on
+		}
+	}
 	for _, d := range p.Tailnet.Devices {
 		v.Devices = append(v.Devices, Device{Name: d.Name, User: d.User, Tags: d.Tags, OS: d.OS})
 	}
@@ -225,14 +242,14 @@ func NewView(p *project.Project) View {
 		return rule
 	}
 	// note says what an entry of a rule names, when that isn't simply some of
-	// the lab's devices, or of the machines behind them.
+	// the lab's devices, or of the machines or the internet behind them.
 	note := func(rule *Rule, id string, side suite.Side) {
 		if id == "" && rule.Unread != "" {
 			return // a null, or nothing given, which the rule's Unread says
 		}
-		devices, machines := r.Naming(id, side), []suite.Naming(nil)
+		devices, machines, internet := r.Naming(id, side), []suite.Naming(nil), suite.NamesNot
 		if side == suite.AsDestination {
-			machines = r.NamingMachines(id)
+			machines, internet = r.NamingMachines(id), r.NamingInternet(id)
 		}
 		id = visible(id)
 		list, why := &rule.Missing, id+" names no lab device"
@@ -243,8 +260,10 @@ func NewView(p *project.Project) View {
 			list, why = &rule.Unclear, "which lab devices "+id+" names"
 		case mayM:
 			list, why = &rule.Unclear, "which machines behind a router "+id+" names"
-		case slices.Contains(devices, suite.Names), slices.Contains(machines, suite.Names):
+		case slices.Contains(devices, suite.Names), slices.Contains(machines, suite.Names), internet == suite.Names:
 			return
+		case internet == suite.MayName:
+			list, why = &rule.Unclear, "whether "+id+" names the internet"
 		}
 		if !slices.Contains(*list, why) {
 			*list = append(*list, why)
@@ -294,7 +313,7 @@ func NewView(p *project.Project) View {
 		note(rule, dst, suite.AsDestination)
 		for _, src := range srcs {
 			note(rule, src, suite.AsSource)
-			for _, j := range append(r.Joins(src, dst), r.JoinsMachines(src, dst)...) {
+			for _, j := range slices.Concat(r.Joins(src, dst), r.JoinsMachines(src, dst), r.JoinsInternet(src, dst)) {
 				switch {
 				case rule.Unread != "":
 					open(rule, j.Pair, ports, UnsureUnread)

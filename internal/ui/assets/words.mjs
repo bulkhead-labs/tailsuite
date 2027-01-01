@@ -20,7 +20,7 @@ export const CAPABILITY = {
   "autogroup-shared": "autogroup:shared or synced groups", "role-autogroups": "a role autogroup such as autogroup:admin",
   posture: "a device posture condition", "ip-sets": "an IP set",
   "subnet-routes": "subnet routes", "exit-nodes": "exit nodes or autogroup:internet", via: "via, which picks the router to go through",
-  "ipv6-routes": "IPv6 subnet routes", "overlapping-routes": "two routers with a route to the same place",
+  "ipv6-routes": "IPv6 subnet routes", "overlapping-routes": "two routers, or two exit nodes, that lead to the same place",
   ssh: "SSH servers and logins", "ssh-localpart": "SSH logins tied to the user's name", "ssh-check": "SSH check mode",
   "ssh-recording": "SSH session recording", funnel: "Funnel", "node-attrs": "node attributes", "attr-config": "attrConfig",
   services: "services", "external-tailnets": "external tailnets", "app-grants": "app capabilities",
@@ -270,10 +270,17 @@ const NEW_LAB = "start a new lab: tailsuite down, then tailsuite up.";
 // routerOf is the router in front of a row's target, when that's a machine behind
 // one, or "". The filter that decides is then the router's (0069).
 export const routerOf = (row) => (row.pair && row.pair.through ? row.pair.through.router : "");
+// toInternet says whether a row's target is the lab's stand-in for the internet,
+// behind an exit node (0071).
+const toInternet = (row) => !!(row.pair && row.pair.through && row.pair.through.internet);
 const whoseFilter = (row) => `${routerOf(row) || "the target"}'s`;
 
 // FIX_SERVER is what to do about an SSH server that doesn't answer.
 const FIX_SERVER = `Run the tests again. If something turned Tailscale SSH off on that device, ${NEW_LAB}`;
+
+// FIX_STAND_IN is the same for the lab's stand-in for the internet, whose listeners
+// no file of the project declares.
+const FIX_STAND_IN = `Run the tests again. If it stays so, ${NEW_LAB}`;
 
 // engineRefusals are a row's refusals that are the engine's own.
 const engineRefusals = (row) => refusalList(row).filter((e) => e.refusal.capability !== UNCLEAR);
@@ -434,8 +441,12 @@ export const CAUSE = {
   // The route is on in tofu/, and nothing shows that the lab's router carried
   // it (0069). Which of the two it was is the runner's to say.
   "route-down": {
-    title: (row) => `Nothing shows that ${routerOf(row)} was carrying traffic to its LAN`,
-    text: (row) => `The ${row.half.protocol === "icmp" ? "ping" : "probe"} was blocked, and that may not be the policy's doing: in the lab, the router of ${row.to} didn't serve the route, or the check that it forwards to its LANs and nowhere else failed. The technical detail says which.`,
+    title: (row) => `Nothing shows that ${routerOf(row)} was carrying traffic to ${toInternet(row) ? "the internet" : "its LAN"}`,
+    // An open path to the internet can end here too, when the last check of a run
+    // finds the exit node off.
+    text: (row) => (toInternet(row)
+      ? `What the ${row.half.protocol === "icmp" ? "ping" : "probe"} showed may not be the policy's doing: in the lab, ${routerOf(row)} wasn't on as an exit node, ${row.from} wasn't using it, or the check that it forwards to the lab's stand-in for the internet and its own LANs, and nowhere else, failed. The technical detail says which.`
+      : `The ${row.half.protocol === "icmp" ? "ping" : "probe"} was blocked, and that may not be the policy's doing: in the lab, the router of ${row.to} didn't serve the route, or the check that it forwards to its LANs and nowhere else failed. The technical detail says which.`),
     prove: () => `Run the tests again. If it stays so, ${NEW_LAB}`,
   },
   // Either the whole test has no listener, or one protocol of a policy's
@@ -603,12 +614,12 @@ export const CAUSE = {
   silent: {
     title: () => "The connection opened, then went quiet",
     text: () => "The target accepted the connection but never answered, so the result is unknown.",
-    prove: (row) => (isSSH(row.half) ? FIX_SERVER : "Check the listener the target serves, then run the tests again."),
+    prove: (row) => (toInternet(row) ? FIX_STAND_IN : isSSH(row.half) ? FIX_SERVER : "Check the listener the target serves, then run the tests again."),
   },
   "target-refused": {
     title: (row) => (row.half.protocol === "udp" ? "Port unreachable came back" : "The target refused the connection"),
-    text: (row) => `Nothing listened on that port, even though lab.yaml ${isSSH(row.half) ? "gives the device an SSH server" : `declares a ${row.half.protocol === "udp" ? "UDP " : ""}listener there`}, so a block can't be told from a dead service.`,
-    prove: (row) => (isSSH(row.half) ? FIX_SERVER : "Check the listener starts on the target, then run the tests again."),
+    text: (row) => `Nothing listened on that port, even though ${toInternet(row) ? "the lab's stand-in for the internet was told to" : isSSH(row.half) ? "lab.yaml gives the device an SSH server" : `lab.yaml declares a ${row.half.protocol === "udp" ? "UDP " : ""}listener there`}, so a block can't be told from a dead service.`,
+    prove: (row) => (toInternet(row) ? FIX_STAND_IN : isSSH(row.half) ? FIX_SERVER : "Check the listener starts on the target, then run the tests again."),
   },
   "filter-may-admit": {
     title: (row) => `${routerOf(row) ? whoseFilter(row) : "The target's"} filter may admit the source`,
@@ -628,7 +639,7 @@ export const CAUSE = {
       : isSSH(row.half)
         ? "The probe was blocked, but nothing showed the target's SSH server running, so a dead one can't be ruled out."
       : `The probe was blocked, but the positive control didn't show the target up on that ${row.half.protocol === "udp" ? "UDP " : ""}port, so a dead service can't be ruled out.`),
-    prove: (row) => (isSSH(row.half) ? FIX_SERVER
+    prove: (row) => (toInternet(row) ? FIX_STAND_IN : isSSH(row.half) ? FIX_SERVER
       : `Check ${row.half.protocol === "icmp" ? "that the target answers pings" : "the target's listener"}, then run the tests again.`),
   },
 };

@@ -25,7 +25,7 @@ var exitNodeParts = []part{
 		{kind: login, plain: "alice@example.com", gone: "bob@example.com", to: internet},
 		{kind: group, plain: "group:eng", gone: "group:ops", to: internet},
 		{kind: tag, plain: "tag:db", gone: "tag:prod", to: internet},
-		{kind: autogroup, plain: "autogroup:member", gone: "tag:prod", to: internet, mayRefuse: true}},
+		{kind: autogroup, plain: "autogroup:member", gone: "tag:prod", to: internet}},
 		odd:    []string{"*", "autogroup:danger-all", "autogroup:self", "autogroup:internet", "group:nobody", "ipset:x", "web", "100.64.0.10"},
 		policy: `{"autoApprovers": {"exitNode": ["§"]}, ` + aliceOut + `}`},
 	{at: "grants.dst", required: true, values: toInternet, odd: someAddresses,

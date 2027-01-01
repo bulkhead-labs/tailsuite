@@ -5,6 +5,7 @@ package headscale
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -36,7 +37,7 @@ const onPurpose = "203.0.113.9"
 // sinkCounts are what the sinks count: the addresses the test sends to, and the
 // tailnet's. The rest is dropped uncounted, since a tailscaled that has a way
 // out looks up names there as soon as it starts.
-var sinkCounts = []string{"10.20.0.0/16", "10.21.0.0/16", "10.99.0.1", "100.64.0.0/10", onPurpose}
+var sinkCounts = []string{"10.20.0.0/16", "10.21.0.0/16", "10.22.0.0/16", "10.99.0.1", "100.64.0.0/10", onPurpose}
 
 // withSink runs a device's command with the default route there from the start,
 // as Docker's own would be: one that comes while a node joins makes it join
@@ -73,6 +74,7 @@ func (s *lanSandbox) StartNode(ctx context.Context, spec sandbox.NodeSpec) (sand
 		return s.Sandbox.StartNode(ctx, spec)
 	}
 	spec.Entrypoint = withSink(spec.Entrypoint)
+	spec.Forward = true // as where the computer passes packets on, and so does each container
 	n, err := s.Sandbox.StartNode(ctx, s.lans.Join(spec))
 	if err != nil {
 		return sandbox.Node{}, err
@@ -90,20 +92,26 @@ func (s *lanSandbox) exec(ctx context.Context, n sandbox.Node, script string) (s
 	return out.String(), err
 }
 
-// counted is what each device's sink got for each of sinkCounts, in packets.
+// got is what a device's sink got for each of sinkCounts, in packets.
+func (s *lanSandbox) got(t *testing.T, n sandbox.Node) []string {
+	t.Helper()
+	out, err := s.exec(context.Background(), n, "iptables -t mangle -L PREROUTING -v -x -n | awk '/DROP/ && /out1/ {print $1}'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := strings.Fields(out)
+	if len(counts) != len(sinkCounts)+1 {
+		t.Fatalf("%s's sink: %q", n.Name, out)
+	}
+	return counts[:len(sinkCounts)]
+}
+
+// counted is that for each device.
 func (s *lanSandbox) counted(t *testing.T) string {
 	t.Helper()
 	var all []string
 	for _, n := range s.devices {
-		out, err := s.exec(context.Background(), n, "iptables -t mangle -L PREROUTING -v -x -n | awk '/DROP/ && /out1/ {print $1}'")
-		if err != nil {
-			t.Fatal(err)
-		}
-		counts := strings.Fields(out)
-		if len(counts) != len(sinkCounts)+1 {
-			t.Fatalf("%s's sink: %q", n.Name, out)
-		}
-		all = append(all, n.Name+" "+strings.Join(counts[:len(sinkCounts)], "/"))
+		all = append(all, n.Name+" "+strings.Join(s.got(t, n), "/"))
 	}
 	return strings.Join(all, ", ")
 }
@@ -142,7 +150,7 @@ func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWa
 	}
 	var lab netip.Addr
 	for name, a := range n.Addrs {
-		if !strings.HasPrefix(name, "lan-") {
+		if name == "tailnet" {
 			lab = a
 		}
 	}
@@ -169,7 +177,6 @@ func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWa
 			"its interface far0 on " + network + " isn't a macvlan one",
 		})
 	}
-	router := false
 	for _, l := range s.plan {
 		r := l.Range.String()
 		// With this one, the node itself answers a ping for the machine.
@@ -177,31 +184,46 @@ func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWa
 		ahead("route", machine, "its kernel has \""+machine)
 		without("throw "+r+" metric 4096", "route", "throw "+r+" metric 4096")
 		if l.Router != n.Name {
-			ahead("route", r+" dev "+iface(lab), "the LAN "+l.Name+" ("+r+") out of "+iface(lab)+" by table main, past the tunnel")
+			ahead("route", r+" dev "+iface(lab), l.String()+" out of "+iface(lab)+" by table main, past the tunnel")
 			continue
 		}
-		router = true
 		via := iface(l.RouterIP)
 		without(r+" dev "+via+" table 171 scope link src "+l.RouterIP.String(), "route", r+" dev "+via+" src "+l.RouterIP.String()+" table 171")
-		part := "local " + netip.PrefixFrom(l.Range.Addr(), 25).String() + " dev lo table local"
+		// Inside its range, of whatever size that is.
+		inside := func(more int) string { return netip.PrefixFrom(l.Range.Addr(), l.Range.Bits()+more).String() }
+		part := "local " + inside(1) + " dev lo table local"
 		ahead("route", part, "its kernel has \""+part)
 		without("101: from all to "+r+" lookup 171", "rule", "pref 101 to "+r+" lookup 171")
 		ahead("rule", "pref 50 to "+r+" iif lo lookup main", "from all to "+r+" iif lo lookup main\", which goes before")
-		ahead("route", netip.PrefixFrom(l.Range.Addr(), 28).String()+" dev "+iface(lab)+" table 171", "/28 dev "+iface(lab)+" table 171 scope link\", which goes before")
+		ahead("route", inside(2)+" dev "+iface(lab)+" table 171", inside(2)+" dev "+iface(lab)+" table 171 scope link\", which goes before")
 		// Taking the address away takes the guard's route along.
-		elsewhere(l.RouterIP, " && ip route replace "+r+" dev "+via+" src "+l.RouterIP.String()+" table 171", "the LAN "+l.Name+" ("+r+")")
+		elsewhere(l.RouterIP, " && ip route replace "+r+" dev "+via+" src "+l.RouterIP.String()+" table 171", l.String())
+	}
+	if in, ok := s.exitNodeOf(n); ok {
+		// What only an exit node has.
+		own, via := in.RouterIP.String(), iface(in.RouterIP)
+		back := " && ip route replace " + in.Range.String() + " dev " + via + " src " + own + " table 171"
+		ways = append(ways, broken{
+			"ip addr del " + own + "/32 dev " + via + " && ip addr add " + own + "/28 brd + dev " + via + back,
+			"ip addr del " + own + "/28 dev " + via + " && ip addr add " + own + "/32 dev " + via + back,
+			"is " + own + "/28, not a /32",
+		})
+		without("unreachable default dev lo table 171 metric 1024 pref medium", "-6 route", "unreachable default table 171")
+		without("100: from all iif tailscale0 lookup 171", "-6 rule", "pref 100 iif tailscale0 lookup 171")
+		ahead("-6 rule", "pref 50 iif tailscale0 lookup main", "50: from all iif tailscale0 lookup main\", which goes before")
+		ahead("-6 route", "unreachable 2000::/3 table 171", "which goes before")
 	}
 	elsewhere(lab, "", "the lab's own network")
 	without("throw 100.64.0.0/10 metric 4096", "route", "throw 100.64.0.0/10 metric 4096")
-	if router {
-		without("unreachable default table 171", "route", "unreachable default table 171")
-		without("100: from all iif tailscale0 lookup 171", "rule", "pref 100 iif tailscale0 lookup 171")
-		near := netip.PrefixFrom(lab, 24).Masked().String()
-		ahead("rule", "pref 50 iif tailscale0 to "+near+" lookup main", "which goes before")
-		ahead("rule", "pref 50 iif tailscale0 ipproto tcp dport 443 lookup main", "which goes before")
-	}
+	without("unreachable default table 171", "route", "unreachable default table 171")
+	without("100: from all iif tailscale0 lookup 171", "rule", "pref 100 iif tailscale0 lookup 171")
+	at := addrs[slices.Index(addrs, iface(lab))-1]
+	near := netip.MustParsePrefix(at).Masked().String()
+	without("102: from all to "+near+" lookup main", "rule", "pref 102 to "+near+" lookup main")
+	ahead("rule", "pref 50 iif tailscale0 to "+near+" lookup main", "which goes before")
+	ahead("rule", "pref 50 iif tailscale0 ipproto tcp dport 443 lookup main", "which goes before")
 	// All but Tailscale's own table, 52, which it changes whenever it likes.
-	const all = "(ip -4 rule show; ip -4 route show table all | grep -v ' table 52') | sort"
+	const all = "(ip -4 rule show; ip -4 route show table all | grep -v ' table 52'; ip -6 rule show; ip -6 route show table all | grep ' table 171') | sort"
 	whole := run(all)
 	if err := engine.CheckGuard(ctx, s.Sandbox, n, s.plan); err != nil {
 		t.Errorf("%s, with the guard whole: %v", what, err)
@@ -221,6 +243,16 @@ func (s *lanSandbox) breakGuard(t *testing.T, n sandbox.Node, what string, hasWa
 	if now := run(back + " && " + all); now != whole {
 		t.Errorf("%s: %s isn't as it was:\n%s\nbefore:\n%s", what, n.Name, now, whole)
 	}
+}
+
+// exitNodeOf is the stand-in for the internet that a device is the exit node of. A LAN
+// may be called internet too, so it goes by the machine, whose name nothing else has.
+func (s *lanSandbox) exitNodeOf(n sandbox.Node) (engine.LAN, bool) {
+	i := slices.IndexFunc(s.plan, func(l engine.LAN) bool { return l.Router == n.Name && l.Machines[0].Name == model.Internet })
+	if i < 0 {
+		return engine.LAN{}, false
+	}
+	return s.plan[i], true
 }
 
 func eventually(t *testing.T, what string, ok func() bool) {
@@ -251,7 +283,8 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 	})
 
 	// office-router has two LANs, and a route wider than both. annex-router's
-	// route is wider still, and has office-router's LANs in it.
+	// route is wider still, and has office-router's LANs in it. phone's leads to no
+	// LAN at all.
 	lan := func(name, router, r, machine, ip string) model.LAN {
 		return model.LAN{Name: name, Range: netip.MustParsePrefix(r), Router: router, Machines: []model.Machine{{Name: machine, IP: netip.MustParseAddr(ip)}}}
 	}
@@ -263,7 +296,7 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	routes := map[string]string{"office-router": "10.20.0.0/16", "annex-router": "10.0.0.0/8"}
+	routes := map[string]string{"office-router": "10.20.0.0/16", "annex-router": "10.0.0.0/8", "phone": "10.22.0.0/16"}
 	sb := &lanSandbox{Sandbox: base, plan: plan}
 	lab := &testLab{Lab: &Lab{sb: sb, wait: DefaultWait}, t: t, nodes: map[string]engine.Node{}}
 	if err := lab.start(ctx, engine.LabPlan{Devices: []engine.PlanDevice{
@@ -320,13 +353,13 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 		return out
 	}
 	eventually(t, "every route is in the kernels", func() bool {
-		return leavesBy(phone, "10.20.0.15") == engine.TailnetInterface && leavesBy(laptop, "10.20.0.15") == engine.TailnetInterface && leavesBy(laptop, "10.99.0.1") == engine.TailnetInterface &&
+		return leavesBy(phone, "10.20.0.15") == engine.TailnetInterface && leavesBy(laptop, "10.20.0.15") == engine.TailnetInterface && leavesBy(laptop, "10.99.0.1") == engine.TailnetInterface && leavesBy(laptop, "10.22.0.9") == engine.TailnetInterface &&
 			leavesBy(office, "10.99.0.1") == engine.TailnetInterface && leavesBy(annex, "10.20.0.15") == engine.TailnetInterface
 	})
 
 	// The sinks work: each counts one packet sent there on purpose. Until then
 	// there was none, though the devices have been running and joining.
-	none, onlyOurs := sb.each("0/0/0/0/0"), sb.each("0/0/0/0/1")
+	none, onlyOurs := sb.each("0/0/0/0/0/0"), sb.each("0/0/0/0/0/1")
 	if got := sb.counted(t); got != none {
 		t.Errorf("before anything was sent there, the sinks counted %s (for %v)", got, sinkCounts)
 	}
@@ -404,7 +437,7 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 	}
 
 	// Past the LANs, inside each router's route.
-	for _, to := range []string{"10.20.9.9", "10.99.0.1"} {
+	for _, to := range []string{"10.20.9.9", "10.99.0.1", "10.22.0.9"} {
 		for _, proto := range []string{"tcp", "udp", "icmp"} {
 			if r := probe("laptop", to, proto); r.Outcome == agent.Success {
 				t.Errorf("laptop → %s over %s: %+v", to, proto, r)
@@ -430,6 +463,22 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 	}
 	if got := sb.counted(t); got != onlyOurs {
 		t.Errorf("the sinks counted %s (for %v); want only what was sent there on purpose", got, sinkCounts)
+	}
+
+	// Without the guard on the router whose route leads to no LAN, it would have gone
+	// out there. phone takes annex-router's wider route too, so that one has to go.
+	if _, err := sb.exec(ctx, phone, "ip rule del pref 100; ip route del 10.0.0.0/8 dev tailscale0 table 52"); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.CheckGuard(ctx, base, phone, plan); err == nil || !strings.Contains(err.Error(), "node phone") {
+		t.Errorf("CheckGuard doesn't notice that phone would pass anything on: %v", err)
+	}
+	probe("laptop", "10.22.0.9", "icmp")
+	if got := sb.counted(t); !strings.Contains(got, "phone 0/0/") || strings.Contains(got, "phone 0/0/0/") {
+		t.Errorf("without phone's guard, the sinks counted %s (for %v)", got, sinkCounts)
+	}
+	if _, err := sb.exec(ctx, phone, "ip rule add pref 100 iif tailscale0 lookup 171 && iptables -t mangle -Z PREROUTING && ! ping -c 1 -W 1 "+onPurpose); err != nil {
+		t.Fatal(err)
 	}
 
 	// A machine answers after the device has left the tailnet. The router no
@@ -471,6 +520,37 @@ func TestNothingGoesPastTheLAN(t *testing.T) {
 	if got := sb.counted(t); got != onlyOurs {
 		t.Errorf("after a late answer, the sinks counted %s (for %v); want only what was sent there on purpose", got, sinkCounts)
 	}
+
+	// A lab without a LAN, but with a way out, has the same guard (0070). Here laptop
+	// has something to send to phone, which has left (#240). And without that guard
+	// it goes out, which the sink shows.
+	reguard := func(plan []engine.LAN) {
+		if _, err := sb.exec(ctx, laptop, "ip route flush table 171; ip rule del pref 100; ip rule del pref 102; ip route show type throw | while read r; do ip route del $r; done"); err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(engine.Guard(ctx, base, laptop, plan), engine.CheckGuard(ctx, base, laptop, plan)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Only what's for the tailnet counts. laptop's own client may look for a direct path
+	// to office-router at any moment, by its addresses on the LANs. A lab without a LAN
+	// has no such address, and its guard no line for one.
+	toTailnet := func() string { return sb.got(t, laptop)[slices.Index(sinkCounts, "100.64.0.0/10")] }
+	reguard(nil)
+	eventually(t, "laptop has no route to phone", func() bool { return leavesBy(laptop, addr) != engine.TailnetInterface })
+	if out, err := sb.exec(ctx, laptop, "ping -c 1 -W 1 "+addr); err == nil {
+		t.Errorf("laptop reached phone, which has left: %s", out)
+	}
+	if got := toTailnet(); got != "0" {
+		t.Errorf("with the guard of a lab without a LAN, laptop's sink counted %s for the tailnet, want none", got)
+	}
+	if _, err := sb.exec(ctx, laptop, "ip route del throw 100.64.0.0/10 metric 4096; ! ping -c 1 -W 1 "+addr); err != nil {
+		t.Error(err)
+	}
+	if got := toTailnet(); got != "1" {
+		t.Errorf("without that guard, laptop's sink counted %s for the tailnet, want the ping", got)
+	}
+	reguard(plan)
 
 	// The sinks have counted. Now break each part of the guard on its own, in
 	// labs of four kinds: whether nodes have a way out, and whether another

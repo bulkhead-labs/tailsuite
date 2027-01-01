@@ -14,10 +14,10 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 )
 
-// errPodmanLAN is why a lab on Podman has no LANs. On its bridges the host has an
+// errPodmanLAN is why a lab on Podman has no LANs, and no stand-in for the internet. On its bridges the host has an
 // address of the range (0042). And a macvlan network without a parent, which
 // Docker keeps to itself, is put on the host's own network card.
-var errPodmanLAN = errors.New("LANs behind subnet routers need Docker: Podman can't make a network that this computer isn't on")
+var errPodmanLAN = errors.New("LANs behind subnet routers and the lab's stand-in for the internet need Docker: Podman can't make a network that this computer isn't on")
 
 // A Clash is one reason why this computer can't hold a LAN with its real range.
 type Clash struct {
@@ -79,19 +79,43 @@ func Clashes(networks []network.Summary, lans []model.LAN) []Clash {
 }
 
 // overlap finds a range of a Docker network that Docker won't hold r beside.
-// Docker keeps the ranges of the whole swarm, and those that another IPAM
-// driver gives out, apart from the ones it checks. A config-only network is a
-// template, and holds nothing.
 func overlap(n network.Summary, r netip.Prefix) (netip.Prefix, bool) {
-	if n.ConfigOnly || n.Scope == "swarm" || n.Scope == "global" || n.IPAM.Driver != "" && n.IPAM.Driver != "default" {
-		return netip.Prefix{}, false
-	}
-	for _, c := range n.IPAM.Config {
-		if c.Subnet.IsValid() && c.Subnet.Overlaps(r) {
-			return c.Subnet, true
+	for _, theirs := range held(n) {
+		if theirs.Overlaps(r) {
+			return theirs, true
 		}
 	}
 	return netip.Prefix{}, false
+}
+
+// held are a network's ranges, if Docker won't hold another beside them. It keeps
+// those of the whole swarm, and those that another IPAM driver gives out, apart from
+// the ones it checks. A config-only network is a template, and holds nothing.
+func held(n network.Summary) (out []netip.Prefix) {
+	if n.ConfigOnly || n.Scope == "swarm" || n.Scope == "global" || n.IPAM.Driver != "" && n.IPAM.Driver != "default" {
+		return nil
+	}
+	for _, c := range n.IPAM.Config {
+		if c.Subnet.IsValid() {
+			out = append(out, c.Subnet)
+		}
+	}
+	return out
+}
+
+// Ranges are the ranges that this computer's Docker networks have, for a lab to
+// choose one of its own beside them (engine.PlanStandIn). An error means that it
+// couldn't tell, which is never "none".
+func Ranges(ctx context.Context, cli *client.Client) ([]netip.Prefix, error) {
+	networks, err := cli.NetworkList(ctx, client.NetworkListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("docker: listing the ranges of its networks: %w", err)
+	}
+	var out []netip.Prefix
+	for _, n := range networks.Items {
+		out = append(out, held(n)...)
+	}
+	return out, nil
 }
 
 // has says that a Docker network has theirs, so not r, and what to do.
@@ -115,14 +139,14 @@ func CheckRanges(ctx context.Context, cli *client.Client, lans []model.LAN) erro
 	}
 	v, err := cli.ServerVersion(ctx, client.ServerVersionOptions{})
 	if err != nil {
-		return fmt.Errorf("docker: checking the LANs' ranges: %w", err)
+		return fmt.Errorf("docker: checking the ranges of the lab's networks: %w", err)
 	}
 	if isPodmanEngine(v) {
 		return errPodmanLAN
 	}
 	networks, err := cli.NetworkList(ctx, client.NetworkListOptions{})
 	if err != nil {
-		return fmt.Errorf("docker: checking the LANs' ranges: listing Docker's networks: %w", err)
+		return fmt.Errorf("docker: checking the ranges of the lab's networks: listing Docker's networks: %w", err)
 	}
 	if clashes := Clashes(networks.Items, lans); len(clashes) > 0 {
 		return &RangeError{Clashes: clashes, Before: true}

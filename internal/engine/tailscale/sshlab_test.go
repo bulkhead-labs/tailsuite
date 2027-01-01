@@ -5,6 +5,7 @@ package tailscale
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -72,7 +73,7 @@ func (s *sshSteps) run(ctx context.Context, t *testing.T) {
 		t.Fatal(err)
 	}
 	step("TestTheMarkersArrive", func(t *testing.T) { s.theMarkersArrive(ctx, t, low.Policy) })
-	step("TestTheSuite", func(t *testing.T) { s.theSuite(ctx, t, p, low) })
+	step("TestTheSuite", func(t *testing.T) { runSuite(ctx, t, s.sb, s.lab, p, low, suiteResults, true) })
 }
 
 // apply sets the engine's copy of a policy with new markers, as Start does, and
@@ -102,7 +103,7 @@ func (s *sshSteps) set(ctx context.Context, lowered []byte) (port uint16, err er
 	if err != nil {
 		return 0, err
 	}
-	marked, err := withMarkers(lowered, port, sshlogins.Plan().Devices)
+	marked, err := withMarkers(lowered, port, sshlogins.Plan().Devices, 0, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -226,13 +227,21 @@ func (s *sshSteps) theMarkersArrive(ctx context.Context, t *testing.T, lowered [
 	}
 }
 
-// theSuite runs a project's own tests, under its policy, as `tailsuite test` does.
-func (s *sshSteps) theSuite(ctx context.Context, t *testing.T, p *project.Project, low engine.Lowering) {
+// runSuite runs a project's own tests, under its policy, as `tailsuite test` does, and
+// wants these results. The engine's table may still refuse routes (#234): these tests
+// are what it goes by. With everyLogin it tries the table of SSH logins too, and wants
+// the one that sshlogins has (#271).
+func runSuite(ctx context.Context, t *testing.T, sb sandbox.Sandbox, lab interface {
+	engine.Lab
+	StillHolds(ctx context.Context) error
+}, p *project.Project, low engine.Lowering, results map[string]string, everyLogin bool) {
+	t.Helper()
 	tests, err := suite.ReadDir(p.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	caps := New(Config{}).Capabilities()
+	caps := slices.Clone(New(Config{}).Capabilities())
+	caps[slices.IndexFunc(caps, func(c engine.Entry) bool { return c.Capability == engine.SubnetRoutes })].Support = engine.Native
 	planned, err := suite.Build(p, append(tests, suite.PolicyTests(p.Tailnet.Policy)...), caps, low)
 	if err != nil {
 		t.Fatal(err)
@@ -241,31 +250,46 @@ func (s *sshSteps) theSuite(ctx context.Context, t *testing.T, p *project.Projec
 	if err != nil {
 		t.Fatal(err)
 	}
+	var matrix *suite.Matrix
+	var logins *suite.Logins
+	if everyLogin {
+		matrix = suite.BuildMatrix(p, caps, low, options)
+		logins = suite.BuildLogins(p, caps, low, options, suite.Accounts(p.Tailnet.Policy, planned))
+	}
+	clean := func(text string) string { return sshlogins.Clean(text, lab.Nodes()) }
 	run, err := runner.Execute(ctx, runner.Config{
-		Sandbox: s.sb, Lab: s.lab, Engine: Name, Version: VersionString, Project: p, Options: options, Holds: s.lab.StillHolds,
-		Matrix: suite.BuildMatrix(p, caps, low, options),
-		Logins: suite.BuildLogins(p, caps, low, options, suite.Accounts(p.Tailnet.Policy, planned)),
+		Sandbox: sb, Lab: lab, Engine: Name, Version: VersionString, Project: p, Options: options, Holds: lab.StillHolds,
+		Matrix: matrix, Logins: logins,
 	}, planned)
 	if err != nil {
-		t.Fatal(s.said(err))
+		t.Fatal(clean(said(err)))
 	}
-	clean := func(text string) string { return sshlogins.Clean(text, s.lab.Nodes()) }
-	for _, problem := range suiteProblems(run, clean) {
+	for _, problem := range suiteProblems(run, results, clean) {
 		t.Error(problem)
 	}
-	table := map[string]string{}
-	for _, l := range run.Logins.Cells {
-		at := l.From + ">" + l.To + " " + l.Login
-		if table[at] = strings.TrimSpace(string(l.State) + " " + l.StoppedAt); l.State == runner.LoginUnknown {
-			t.Log(clean(at + ": " + l.Cause + ": " + l.Reason))
+	if everyLogin {
+		table := map[string]string{}
+		for _, l := range run.Logins.Cells {
+			at := l.From + ">" + l.To + " " + l.Login
+			if table[at] = strings.TrimSpace(string(l.State) + " " + l.StoppedAt); l.State == runner.LoginUnknown {
+				t.Log(clean(at + ": " + l.Cause + ": " + l.Reason))
+			}
 		}
+		for _, problem := range sshlogins.TableProblems(table) {
+			t.Error(problem)
+		}
+		t.Log(run.Headline.Logins)
 	}
-	for _, problem := range sshlogins.TableProblems(table) {
-		t.Error(problem)
-	}
-	t.Log(run.Headline.Logins)
 	for _, r := range run.Tests {
-		t.Log(clean(r.Name + ": " + became(r)))
+		how := ""
+		for _, pair := range r.Pairs {
+			for _, h := range pair.Halves {
+				if h.Saw == "blocked" && h.Outcome != nil {
+					how += fmt.Sprintf(" (%s to %s ended in %s, with no route: %t)", pair.From, pair.To, h.Outcome.Outcome, h.Outcome.NoRoute)
+				}
+			}
+		}
+		t.Log(clean(r.Name + ": " + became(r) + how))
 	}
 }
 

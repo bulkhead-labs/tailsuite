@@ -324,28 +324,58 @@ func TestLowerRoleAutogroupsInRules(t *testing.T) {
 }
 
 // The copy has no route approvers, in no form, and that touches no path: a route is
-// on only when tofu/ lists it (0066). headscale would turn one back on by itself. An
-// exit node's approver that nobody can name is left out too.
+// on only when tofu/ lists it (0066). headscale would turn one back on by itself. The
+// same goes for an exit node's, and headscale rejects a whole policy over some of the
+// forms that Tailscale takes there, such as autogroup:member.
 func TestLowerApprovers(t *testing.T) {
 	l := lower(t, `{
 	"autoApprovers": {"routes": {"10.20.0.0/24": ["autogroup:admin"], "10.30.0.0/24": ["tag:router"],
-		"10.40.0.0-10.40.0.255": ["tag:router"], "100.64.0.10-100.64.0.20": ["tag:router"], "fd00:20::1-fd00:20::20": []}, "exitNode": ["autogroup:admin"]},
+		"10.40.0.0-10.40.0.255": ["tag:router"], "100.64.0.10-100.64.0.20": ["tag:router"], "fd00:20::1-fd00:20::20": []}, "exitNode": ["autogroup:admin", "autogroup:member", "tag:router"]},
 	"tagOwners": {"tag:router": []},
 	"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]
 }`, model.User{Login: "alice@example.com"}) // her roles aren't listed
 	if l.Refused() {
 		t.Fatal(l.Refusals)
 	}
-	if c := changes(l)["/autoApprovers/exitNode"]; len(l.Changes) != 1 || c.Kind != engine.Removed || c.Capability != engine.ExitNodes || c.Src != nil || c.Dst != nil || c.Targets != nil {
-		t.Errorf("changes %+v, want the exit node's approvers removed, touching nothing", l.Changes)
+	if len(l.Changes) != 0 {
+		t.Errorf("changes %+v, and nobody's approval touches a path", l.Changes)
 	}
-	want := engine.Rewrite{Pointer: "/autoApprovers/routes", Now: "(removed)", Was: "10.20.0.0/24, 10.30.0.0/24, 10.40.0.0-10.40.0.255, 100.64.0.10-100.64.0.20, fd00:20::1-fd00:20::20",
-		Reason: "the lab turns on the routes that tofu/ lists, and no others, so nobody approves one here"}
-	if !slices.Equal(l.Rewrites, []engine.Rewrite{want}) {
+	want := []engine.Rewrite{{Pointer: "/autoApprovers/routes", Now: "(removed)", Was: "10.20.0.0/24, 10.30.0.0/24, 10.40.0.0-10.40.0.255, 100.64.0.10-100.64.0.20, fd00:20::1-fd00:20::20",
+		Reason: "the lab turns on the routes that tofu/ lists, and no others, so nobody approves one here"}, {Pointer: "/autoApprovers/exitNode", Now: "(removed)", Was: "autogroup:admin, autogroup:member, tag:router",
+		Reason: "only tofu/ turns on an exit node in the lab, by listing 0.0.0.0/0 for it, so nobody approves one here"}}
+	if !slices.Equal(l.Rewrites, want) {
 		t.Errorf("rewrites %+v", l.Rewrites)
 	}
 	if p := typed(t, l.Policy); len(p.AutoApprovers.ExitNode) != 0 || len(p.AutoApprovers.Routes) != 0 {
 		t.Errorf("the copy's approvers: %+v", p.AutoApprovers)
+	}
+}
+
+// headscale rejects a policy with a grant to every address, so the copy leaves that
+// grant out, and what it could touch is REFUSED. It takes the same in an ACL, or as a
+// host, and those stay.
+func TestLowerEveryAddress(t *testing.T) {
+	for _, dst := range []string{"0.0.0.0/0", "::/0", "10.0.0.0/0"} {
+		l := lower(t, `{"grants": [{"src": ["alice@example.com"], "dst": ["tag:a", "`+dst+`"], "ip": ["tcp:443"]}, {"src": ["*"], "dst": ["autogroup:internet"], "ip": ["*"]}], "tagOwners": {"tag:a": []}}`)
+		c := changes(l)["/grants/0"]
+		if l.Refused() || len(l.Changes) != 1 || c.Kind != engine.Removed || c.Capability != engine.UnclearName || !strings.HasPrefix(c.Reason, "it names "+dst+", every address there is") ||
+			!slices.Equal(c.Src, []string{"alice@example.com"}) || !slices.Equal(c.Dst, []string{"tag:a", dst}) {
+			t.Errorf("%s: %v, %+v", dst, l.Err(), l.Changes)
+		} else if p := typed(t, l.Policy); len(p.Grants) != 1 || p.Grants[0].Dst[0] != "autogroup:internet" {
+			t.Errorf("%s: the copy has %+v", dst, p.Grants)
+		}
+		// With no rule left the lab would deny everything, which isn't the policy.
+		if l := lower(t, `{"grants": [{"src": ["*"], "dst": ["`+dst+`"], "ip": ["*"]}]}`); !l.Refused() {
+			t.Errorf("%s alone: %s", dst, l.Policy)
+		}
+	}
+	for _, src := range []string{
+		`{"acls": [{"action": "accept", "src": ["*"], "dst": ["0.0.0.0/0:*", "::/0:443"]}]}`,
+		`{"hosts": {"all": "0.0.0.0/0"}, "grants": [{"src": ["0.0.0.0/0"], "dst": ["all"], "ip": ["*"]}]}`,
+	} {
+		if l := lower(t, src); l.Refused() || len(l.Changes) != 0 {
+			t.Errorf("%s: %v, %+v", src, l.Err(), l.Changes)
+		}
 	}
 }
 
@@ -434,9 +464,9 @@ func TestLowerTailnetAddresses(t *testing.T) {
 }
 
 func TestLowerKeepsRulesThatOnlyCoverTheMarker(t *testing.T) {
-	// An exit-node rule, a wider source, a destination: none is the marker.
+	// Every address, a wider source, a destination: none is the marker.
 	for _, src := range []string{
-		`{"grants": [{"src": ["*"], "dst": ["0.0.0.0/0"], "ip": ["*"]}]}`,
+		`{"hosts": {"all": "0.0.0.0/0"}, "grants": [{"src": ["*"], "dst": ["all"], "ip": ["*"]}]}`,
 		`{"acls": [{"action": "accept", "src": ["*"], "dst": ["0.0.0.0/0:*", "192.0.2.0/24:22"]}]}`,
 		`{"grants": [{"src": ["192.0.2.0/24"], "dst": ["*"], "ip": ["*"]}]}`,
 	} {

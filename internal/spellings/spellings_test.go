@@ -75,25 +75,6 @@ type value struct {
 	// unpinned is a lab whose devices have no ip:, where a range that's shorter
 	// than the tailnet's can't be told.
 	unpinned bool
-	// mayRefuse says that an engine may refuse the whole run over the plain
-	// spelling, of a part that no path depends on. Then the other valid one says
-	// what the paths are there.
-	mayRefuse bool
-}
-
-// carried puts an engine's answers for the other spelling in place of those for the
-// plain one, when it refuses the run over that one.
-func (v value) carried(plain, gone map[reader]saw) {
-	for _, e := range engines {
-		if !v.mayRefuse || plain[reader{paths, e.name}] != cantTell {
-			continue
-		}
-		for r := range plain {
-			if r.engine == e.name {
-				plain[r] = gone[r]
-			}
-		}
-	}
 }
 
 // partFiles are the parts by the file they're in. Each section of the policy
@@ -250,7 +231,6 @@ func try(t *testing.T, file string, p part, v value) result {
 	}
 	plainPolicy := spelled(v.plain).in(p.policy)
 	plain, gone := ask(plainPolicy), ask(other.in(p.policy))
-	v.carried(plain, gone)
 	checkPlain(t, where, p, v, plain)
 	var could map[reader]saw
 	if p.could != "" {
@@ -277,7 +257,6 @@ func try(t *testing.T, file string, p part, v value) result {
 		if s.beside != "" {
 			where += s.String()
 			full, base = ask(spelled(v.plain).in(s.in(p.policy))), ask(s.without(p.policy))
-			v.carried(full, base)
 			for r := range full {
 				if base[r] == open {
 					full[r] = open // two alike can be one too many: a suite takes a test once

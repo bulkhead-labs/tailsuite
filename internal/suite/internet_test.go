@@ -104,15 +104,15 @@ func TestAMisspelledInternetIsItsOwnRules(t *testing.T) {
 	}
 }
 
-// A path to the internet is planned for each device but the exit node, and it's
-// REFUSED on both engines, naming the issue that builds it, whether the exit node is
-// on or not and whatever the policy says.
-func TestExitNodesStayRefused(t *testing.T) {
+// A path to the internet is planned for each device but the exit node. headscale's lab
+// proves it. On Tailscale it's REFUSED, naming the issue that builds it, whether the
+// exit node is on or not and whatever the policy says.
+func TestExitNodesOnEachEngine(t *testing.T) {
 	for _, src := range []string{everyoneOut, `{"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]}`, `{"tagOwners": {"tag:prod": []}, "grants": [{"src": ["*"], "dst": ["tag:prod"], "ip": ["*"]}]}`} {
 		for _, on := range []bool{true, false} {
 			p := asExit(withPolicy(t, office(t), src), "server", on)
 			for name, e := range both(t, p) {
-				issue := map[string]string{headscale.Name: "#172", tailscale.Name: "#249"}[name]
+				refused := name == tailscale.Name
 				for _, to := range []string{"internet", "autogroup:internet"} {
 					for _, tst := range []Test{
 						{From: "*", To: to, Port: 443, Expect: Allow, Source: SourceTests},
@@ -123,7 +123,8 @@ func TestExitNodesStayRefused(t *testing.T) {
 						var from []string
 						for _, pp := range pt.Pairs {
 							from = append(from, pp.From)
-							if pp.To != model.Internet || pp.Needs.OpenProvable || !slices.Contains(refusedFor(pp.Needs), engine.ExitNodes) || !strings.Contains(strings.Join(pp.Needs.Refused, "; "), "the internet is behind the exit node server ("+issue) {
+							if pp.To != model.Internet || pp.Needs.OpenProvable == refused || slices.Contains(refusedFor(pp.Needs), engine.ExitNodes) != refused || (len(pp.Needs.Refused) > 0) != refused ||
+								strings.Contains(strings.Join(pp.Needs.Refused, "; "), "the internet is behind the exit node server (#249") != refused {
 								t.Errorf("%s: %+v", name, pp)
 							}
 							if (pp.NoRoute == "") != on || pp.Through == nil || !pp.Through.Internet || pp.Through.Router != "server" || pp.Through.LAN != "" || (pp.Through.Route == "0.0.0.0/0") != on {
@@ -208,6 +209,11 @@ func TestTwoExitNodesAreRefused(t *testing.T) {
 				t.Errorf("%s: %+v", name, pt.Pairs)
 			}
 			for _, pp := range pt.Pairs {
+				// An engine without exit nodes names both too.
+				none := strings.Join(NewPlanner(p.Tailnet, nil, e.low).Needs(Test{Port: 443}, pp.Pair).Refused, "; ")
+				if want := map[bool]string{true: "the internet is behind the exit nodes guest and server", false: "the internet is behind the exit node guest"}[on]; !strings.Contains(none, want) {
+					t.Errorf("%s, both on %v: %q, want %q", name, on, none, want)
+				}
 				if got := slices.Contains(refusedFor(pp.Needs), engine.OverlappingRoutes); got != on || pp.Through.Router != "guest" || on && !strings.Contains(pp.Needs.Refused[0], "guest and server are each an exit node that's on") {
 					t.Errorf("%s, both on %v: %+v", name, on, pp)
 				}

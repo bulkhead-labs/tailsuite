@@ -309,10 +309,9 @@ func TestARouterIsNeverPairedWithItsLAN(t *testing.T) {
 	}
 }
 
-// Tailscale's engine doesn't build a LAN yet (#234). So every path to a machine is
-// REFUSED there, whether a rule names it or not, and says what's missing. On
-// headscale none is. What's between devices is as it would be with no LAN at all.
-func TestWhichEngineRefusesMachines(t *testing.T) {
+// Both engines build a LAN, so neither refuses a path to a machine on one, whether a
+// rule names it or not. What's between devices is as it would be with no LAN at all.
+func TestNoEngineRefusesMachines(t *testing.T) {
 	p := office(t)
 	bare := office(t)
 	bare.Lab.LANs, bare.Tailnet.LANs = nil, nil
@@ -326,14 +325,7 @@ func TestWhichEngineRefusesMachines(t *testing.T) {
 			for _, l := range p.Tailnet.LANs {
 				for _, m := range l.Machines {
 					n := pl.Needs(Test{Port: 9100}, Pair{From: from.Name, To: m.Name})
-					if name == headscale.Name {
-						if !n.OpenProvable || len(n.Refused) != 0 {
-							t.Errorf("%s: %s → %s: %+v", name, from.Name, m.Name, n)
-						}
-						continue
-					}
-					if n.OpenProvable || n.Cause() != CauseEngine || !slices.Equal(refusedFor(n), []engine.Capability{engine.SubnetRoutes}) ||
-						n.Refused[0] != fmt.Sprintf("%s refuses subnet-routes: %s is behind the subnet router %s", name, m.Name, l.Router) {
+					if !n.OpenProvable || len(n.Refused) != 0 {
 						t.Errorf("%s: %s → %s: %+v", name, from.Name, m.Name, n)
 					}
 				}
@@ -578,12 +570,20 @@ func TestViaStaysRefused(t *testing.T) {
 }
 
 // autogroup:internet is what an exit node leads to. It never names a machine
-// with a private address, and nobody can say of a public one.
-func TestInternetStaysRefused(t *testing.T) {
+// with a private address, and nobody can say of a public one, on either engine.
+func TestInternetNamesNoMachine(t *testing.T) {
 	p := withPolicy(t, office(t), `{"grants": [{"src": ["*"], "dst": ["autogroup:internet"], "ip": ["*"]}]}`)
 	i := slices.IndexFunc(p.Tailnet.LANs, func(l model.LAN) bool { return l.Name == "depot" })
 	p.Tailnet.LANs[i].Machines[0].IP = netip.MustParseAddr("198.51.100.7")
-	stays(t, p, engine.ExitNodes, Pair{From: "laptop", To: "scale"}, Pair{From: "laptop", To: "printer"})
+	for name, e := range both(t, p) {
+		pl := NewPlanner(p.Tailnet, building(e.caps), e.low)
+		if n := pl.Needs(Test{Port: 9100}, Pair{From: "laptop", To: "scale"}); n.OpenProvable || n.Cause() != CauseUnclearName {
+			t.Errorf("%s: a machine with a public address: %+v", name, n)
+		}
+		if n := pl.Needs(Test{Port: 9100}, Pair{From: "laptop", To: "printer"}); len(n.Refused) != 0 {
+			t.Errorf("%s: one with a private address: %q", name, n.Refused)
+		}
+	}
 	for name, e := range both(t, p) {
 		planned, err := Build(p, []Test{{Name: "x", From: "laptop", To: "autogroup:internet", Port: 443, Expect: Allow, Source: SourcePolicy, Protocols: []string{"tcp"}}}, e.caps, e.low)
 		if err != nil || planned[0].Unknown == "" || planned[0].Identity != ResolveUnbuildable || len(planned[0].Pairs) != 0 {

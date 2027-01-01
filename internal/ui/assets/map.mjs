@@ -6,7 +6,7 @@
 import { h } from "./vendor/preact.mjs";
 import { useEffect, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
-import { chipPort, shortPort, sideSelector, verbs } from "./words.mjs";
+import { andList, chipPort, shortPort, sideSelector, verbs } from "./words.mjs";
 
 const html = htm.bind(h);
 
@@ -323,7 +323,12 @@ export function LabMap({ view, rows, policy, sel, hot, onPick }) {
     return () => ro.disconnect();
   }, []);
   // A LAN's machine is a box like a device's, with its LAN's name on it.
-  const devices = [...((view && view.devices) || []), ...((view && view.machines) || [])];
+  // So is the internet, with its exit node's.
+  const internet = view && view.internet;
+  const devices = [...((view && view.devices) || []), ...((view && view.machines) || []),
+    ...(internet ? [{ name: "internet", router: internet.router, on: internet.on || [], internet: true }] : [])];
+  // That's all it says: on some labs nothing stands in for the internet (0071).
+  const isA = (d) => (d.internet ? `, behind the exit ${d.on.length > 1 ? `nodes ${andList(d.on)}` : `node ${d.router}`}` : d.lan ? `, on the LAN ${d.lan} behind ${d.router}` : "");
   const ls = lines(view, rows, policy);
   const { at, rank } = layout(devices, ls, down);
   const drawn = ls.map((l) => ({ l, r: route(l, ls, at, rank, down) }));
@@ -362,7 +367,7 @@ export function LabMap({ view, rows, policy, sel, hot, onPick }) {
   }
   return html`<div class="labmap" ref=${box}>
     <svg viewBox=${`${x0} ${y0} ${vw} ${vh}`} style=${{ maxWidth: Math.round(vw * (down ? 1.3 : 1.45)) + "px" }}
-      role="group" aria-label=${`The lab: its devices${devices.some((d) => d.lan) ? ", the machines behind them" : ""}, and a line for every pair a test or a rule names`} onClick=${() => onPick(null)}>
+      role="group" aria-label=${`The lab: its devices${devices.some((d) => d.lan) ? ", the machines behind them" : ""}, and a line for every pair a test or a rule names${internet ? ", to the internet too" : ""}`} onClick=${() => onPick(null)}>
       ${drawn.map(({ l, r }) => {
         const now = on(l);
         const cls = "line tone-" + l.tone + (now === true ? " on" : any && now !== true ? " dim" : "");
@@ -379,14 +384,14 @@ export function LabMap({ view, rows, policy, sel, hot, onPick }) {
           ${r.chips.map((c) => html`<${Chip} c=${c} />`)}
         </g>`;
       })}
-      ${devices.map((d) => html`<g class=${"node" + (d.lan ? " node-lan" : "") + (lit(d.name) ? " on" : any ? " dim" : "")}
+      ${devices.map((d) => html`<g class=${"node" + (d.lan ? " node-lan" : d.internet ? " node-internet" : "") + (lit(d.name) ? " on" : any ? " dim" : "")}
         data-node=${d.name} transform=${`translate(${at[d.name][0] - W / 2},${at[d.name][1] - H / 2})`}
         tabindex="0" role="button" aria-pressed=${!!(sel && sel.device === d.name)}
-        aria-label=${`${d.name}${d.lan ? `, on the LAN ${d.lan} behind ${d.router}` : ""}: show its intents`}
+        aria-label=${`${d.name}${isA(d)}: show its intents`}
         onClick=${(e) => { e.stopPropagation(); pickDevice(d.name); }} onKeyDown=${key(() => pickDevice(d.name))}>
         <rect class="node-box" width=${W} height=${H} rx="3" />
         <text class="node-n" x=${W / 2} y="19" text-anchor="middle">${d.name}</text>
-        <text class="node-s" x=${W / 2} y="34" text-anchor="middle">${d.lan ? "LAN " + d.lan : (d.tags || []).join(" ") || (d.user || "").split("@")[0]}</text>
+        <text class="node-s" x=${W / 2} y="34" text-anchor="middle">${d.internet ? (d.on.length > 1 ? `${d.on.length} exit nodes` : "behind " + d.router) : d.lan ? "LAN " + d.lan : (d.tags || []).join(" ") || (d.user || "").split("@")[0]}</text>
       </g>`)}
     </svg>
     ${ghosts.length > 0 && html`<p class="ghosts">Not in this lab: ${ghosts.map((g) => {

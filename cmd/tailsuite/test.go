@@ -153,7 +153,10 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 		Matrix: suite.BuildMatrix(p, e.Capabilities(), low, o), MatrixStarts: sayMatrixStarts(stderr, "The tests are done. Checking every device against every declared port before the results"),
 		Baseline: pack, BaselineStarts: sayMatrixStarts(stderr, "Running tailsuite's baseline checks, on its own listeners where lab.yaml declares none"),
 		Logins: loginsFor(p, e, low, o, planned), LoginsStart: sayLoginsStart(stderr)}
-	plan := planFor(e, p.Tailnet)
+	plan, err := planFor(e, p.Tailnet)
+	if err != nil {
+		return nil, err
+	}
 
 	st, up, err := readState(dir)
 	if err != nil {
@@ -234,11 +237,18 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 	case !samePlan(plan.Devices, st.Devices), !sameLANs(plan.LANs, st.LANs):
 		return nil, fmt.Errorf("lab.yaml or tailnet.auto.tfvars changed a device or a LAN since the lab came up (run %s): a node keeps the user, tags, SSH server and advertised routes it joined with, and a LAN its machines%s", st.Run, again)
 	}
-	if cfg.Engine == tsengine.Name && (st.Marker == 0 || st.Policy == "" || st.Policy != policyHash(low.Policy)) {
-		// Checked before Docker is touched: a Tailscale lab's credentials
-		// are never on disk, so a later test can't apply a new policy and
-		// must refuse a different lowered policy (decision 0043).
+	if plan, err = onItsBlock(plan, cfg.Project, st.Internet); err != nil {
+		return nil, fmt.Errorf("the lab that's up (run %s) %w%s", st.Run, err, again)
+	}
+	// Checked before the lab is touched: a Tailscale lab's credentials are never on
+	// disk, so a later test can't apply a new policy, nor turn a route on or off,
+	// and must refuse either (decisions 0043, 0070).
+	switch {
+	case cfg.Engine != tsengine.Name:
+	case st.Marker == 0 || st.Policy == "" || st.Policy != policyHash(low.Policy):
 		return nil, fmt.Errorf("the lab that's up (run %s) was started with another policy; its credentials aren't on disk, so tailsuite can't apply the new one%s", st.Run, again)
+	case !sameRoutesOn(plan.Devices, st.Devices):
+		return nil, fmt.Errorf("the lab that's up (run %s) was started with other routes on; its credentials aren't on disk, so tailsuite can't turn on what tofu/ lists now%s", st.Run, again)
 	}
 	sb, err := docker.Attach(ctx, st.Run)
 	if err != nil {
@@ -253,7 +263,7 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 		return nil, fmt.Errorf("the lab that's up (run %s) was started by another tailsuite build (%s, agent %.12s), and this is %s, agent %.12s%s", st.Run, st.Build.Tailsuite, st.Build.Agent, b.Tailsuite, b.Agent, again)
 	}
 	if cfg.Engine == tsengine.Name {
-		lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), plan, st.Marker)
+		lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), plan, st)
 		if err != nil {
 			return nil, fmt.Errorf("%w%s", err, again)
 		}
@@ -269,7 +279,7 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 		cfg.Sandbox, cfg.Lab, cfg.Holds = sb, lab, holds.StillHolds
 		return runner.Execute(ctx, cfg, planned)
 	}
-	lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), plan, 0)
+	lab, err := attachLab(ctx, sb, cfg.Engine, sb.Nodes(), plan, st)
 	if err != nil {
 		return nil, fmt.Errorf("%w%s", err, again)
 	}
@@ -307,7 +317,8 @@ func onOwnLab(ctx context.Context, abs, project string, plan engine.LabPlan, low
 			return nil, err
 		}
 	}
-	if err := checkRanges(ctx, plan); err != nil {
+	plan, err = freeBlock(ctx, plan)
+	if err != nil {
 		return nil, err
 	}
 	sb, agent, err := newSandbox(ctx, project)

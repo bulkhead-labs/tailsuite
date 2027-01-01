@@ -372,10 +372,14 @@ func TestBaselineReachesEveryDeviceInARange(t *testing.T) {
 		}
 		return strings.Join(to, " ")
 	}
-	for _, dst := range []string{"*", "100.64.0.0/10", "0.0.0.0/0"} {
+	for _, dst := range []string{"*", "100.64.0.0/10"} {
 		if r, _ := plan(dst); targets(r) != "bobs-laptop db laptop server" || r.Cause != "" {
 			t.Errorf("%s: tried on %q, %q %q; want every device, and nothing left over", dst, targets(r), r.Cause, r.Reason)
 		}
+	}
+	// headscale's copy can't have a grant to every address, and the check says so.
+	if r, _ := plan("0.0.0.0/0"); targets(r) != "" || r.LeftOutCause != CauseUnclearName || !strings.Contains(r.LeftOut, "it names 0.0.0.0/0, every address there is") {
+		t.Errorf("0.0.0.0/0: tried on %q, left out for %q %q", targets(r), r.LeftOutCause, r.LeftOut)
 	}
 	r, b := plan("100.64.0.0/24")
 	if targets(r) != "server" || r.Cause != "no-device" || !strings.Contains(r.Reason, "it names 100.64.0.0/24 as a destination, and tailsuite can't tell whether that's bobs-laptop") {

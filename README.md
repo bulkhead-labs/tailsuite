@@ -219,10 +219,13 @@ not built yet. What isn't proven is said too.
   ([0065](docs/decisions/0065-ssh-rules-change-only-logins.md)).
 
 - **Subnet routers.**
-  On `main`, on headscale: `lab.yaml` describes the network behind one, with its real
+  On `main`, on both engines: `lab.yaml` describes the network behind one, with its real
   IPv4 range and the machines on it, and `test` proves which devices reach a machine
   there and which don't
-  ([0069](docs/decisions/0069-what-proves-a-path-behind-a-router.md)). A route that
+  ([0069](docs/decisions/0069-what-proves-a-path-behind-a-router.md)).
+  It hasn't run on real Tailscale yet
+  ([what's left to show](docs/decisions/0070-subnet-routers-on-tailscale.md#not-yet-shown-on-real-tailscale)).
+  A route that
   `tofu/` doesn't turn on is never read as a deny. A mistyped route approver in the
   policy is a warning, on both engines.
   The lab's devices accept routes. A real Linux device does only after
@@ -231,14 +234,22 @@ not built yet. What isn't proven is said too.
   weren't tried ([#244](https://github.com/bulkhead-labs/tailsuite/issues/244)), and
   Podman can't hold such a network. Without it the run stops and says so. One lab at a
   time can have a range, and your computer may be on that network itself.
-  Still REFUSED: every such path on the Tailscale engine
-  ([#234](https://github.com/bulkhead-labs/tailsuite/issues/234)), IPv6 routes, and a
-  machine that two devices route to. The matrix, the baseline checks and the diff don't
-  cover these machines yet
+  Still REFUSED: IPv6 routes, and a machine that two devices route to. The matrix, the
+  baseline checks and the diff don't cover these machines yet
   ([#173](https://github.com/bulkhead-labs/tailsuite/issues/173)).
 
 - **Exit nodes.**
-  Not built yet ([#172](https://github.com/bulkhead-labs/tailsuite/issues/172), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
+  On `main`, on headscale: `exit_node: true` in `lab.yaml` marks one, and `test` proves
+  over TCP, UDP and ping who `autogroup:internet` lets use it, and who it doesn't
+  ([0071](docs/decisions/0071-exit-nodes-and-a-stand-in-internet.md)).
+  The internet behind it is a stand-in inside the lab, at an address reserved for
+  documentation, and no probe goes to the real one. One that `tofu/` doesn't turn on is
+  never read as a deny.
+  It needs what a LAN needs of Docker, above.
+  Still REFUSED: the Tailscale engine ([#249](https://github.com/bulkhead-labs/tailsuite/issues/249), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)), two
+  exit nodes that are on at once, and a rule for only some public addresses. IPv6 isn't
+  tested. The matrix, the baseline checks and the diff don't cover the internet yet
+  ([#173](https://github.com/bulkhead-labs/tailsuite/issues/173)).
 
 - **The filter comparison.**
   Not built yet ([#176](https://github.com/bulkhead-labs/tailsuite/issues/176), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
@@ -347,7 +358,7 @@ The tiers are in [the plan](docs/plan.md#test-and-release-tiers) and
   release scripts as CI runs them.
 - **Integration on headscale:** `nix develop .#ci --command sh -c 'go
   generate ./internal/agentbin && go test -count=1 -p 1 -tags integration ./...'`
-  with Docker. CI runs the same tests in six jobs
+  with Docker. CI runs the same tests in seven jobs
   ([0064](docs/decisions/0064-integration-tests-in-six-jobs.md)). To run one
   job's part: `nix develop .#ci --command bash scripts/integration.sh runner-1`.
   The parts are in [the script](scripts/integration.sh).

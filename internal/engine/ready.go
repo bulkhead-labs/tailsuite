@@ -13,6 +13,7 @@ import (
 
 	"github.com/tailscale/hujson"
 
+	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 )
 
@@ -199,7 +200,9 @@ type Wait struct {
 //     reads its own, and nobody says that Tailscale sends it one;
 //   - its network map or status knows the node's DERP region;
 //   - its peers include every node it should have: those its filter
-//     admits traffic from, and those whose filters admit traffic from it;
+//     admits traffic from, and those whose filters admit traffic from it. An exit
+//     node's filter has everybody's rules, so only those for itself and for what's
+//     behind it count (lets);
 //   - those peers are online and have a DERP region.
 //
 // A DERP region is known from the netmap's HomeDERP or, on Tailscale's
@@ -215,13 +218,13 @@ type Wait struct {
 // through SSH rules, are fine. read returns a node's netmap, by its place in
 // nodes. At the bound it returns a *NotReadyError.
 func WaitReady(ctx context.Context, nodes []Node, read func(ctx context.Context, i int) (Netmap, error), port uint16, w Wait) error {
-	return waitReady(ctx, nodes, read, port, w, nil)
+	return waitReady(ctx, nodes, read, port, w, nil, nil)
 }
 
-// waitReady is WaitReady, and with more, waits in the same bound until that finds
-// nothing missing either: the node it's missing on and what, or why that couldn't
-// be read.
-func waitReady(ctx context.Context, nodes []Node, read func(ctx context.Context, i int) (Netmap, error), port uint16, w Wait, more func(ctx context.Context, nm []Netmap) (node, lacks string, err error)) error {
+// waitReady is WaitReady for a lab where served is behind its nodes, and with more,
+// waits in the same bound until that finds nothing missing either: the node it's
+// missing on and what, or why that couldn't be read.
+func waitReady(ctx context.Context, nodes []Node, read func(ctx context.Context, i int) (Netmap, error), port uint16, w Wait, served []Served, more func(ctx context.Context, nm []Netmap) (node, lacks string, err error)) error {
 	ctx, cancel := context.WithTimeout(ctx, w.Bound)
 	defer cancel()
 	// prev is the last reason a poll found the lab not ready. A read that
@@ -255,7 +258,7 @@ func waitReady(ctx context.Context, nodes []Node, read func(ctx context.Context,
 			nm[i] = m
 		}
 		if last == nil {
-			last = missingPeer(nodes, nm)
+			last = missingPeer(nodes, nm, served)
 		}
 		if last == nil && more != nil {
 			if node, lacks, err := more(ctx, nm); err != nil {
@@ -282,18 +285,13 @@ func waitReady(ctx context.Context, nodes []Node, read func(ctx context.Context,
 
 // missingPeer finds a node missing a peer its filters say it should have,
 // or a peer that isn't online with a DERP region yet.
-func missingPeer(nodes []Node, nm []Netmap) *NotReadyError {
-	admits := func(f Filter, addrs []netip.Addr) bool {
-		return slices.ContainsFunc(f.Rules, func(r FilterRule) bool {
-			return slices.ContainsFunc(addrs, r.SrcAdmits)
-		})
-	}
+func missingPeer(nodes []Node, nm []Netmap, served []Served) *NotReadyError {
 	for i := range nm {
 		for j := range nm {
 			if i == j {
 				continue
 			}
-			if !admits(nm[i].Filter, nm[j].Self) && !admits(nm[j].Filter, nm[i].Self) {
+			if !lets(nodes[i], nm[i], nm[j], served) && !lets(nodes[j], nm[j], nm[i], served) {
 				continue
 			}
 			peer, has := findPeer(nm[i], nm[j].Self)
@@ -308,6 +306,22 @@ func missingPeer(nodes []Node, nm []Netmap) *NotReadyError {
 		}
 	}
 	return nil
+}
+
+// lets says whether a node's filter lets another one in, so that the two have to be
+// peers. Every rule in a filter is about the node itself or a route of its own, so
+// its source is enough. An exit node's route is everything, and headscale 0.29.6
+// gives it every rule there is, those of autogroup:self for other people's devices
+// included, and makes no peers of it for them. There a rule counts for the node's
+// own addresses, and for what's behind it.
+func lets(n Node, nm Netmap, from Netmap, served []Served) bool {
+	if !slices.Contains(nm.Routes, model.ExitRoute) {
+		return slices.ContainsFunc(nm.Filter.Rules, func(r FilterRule) bool { return slices.ContainsFunc(from.Self, r.SrcAdmits) })
+	}
+	return slices.ContainsFunc(from.Self, func(a netip.Addr) bool {
+		return slices.ContainsFunc(nm.Self, func(own netip.Addr) bool { return nm.Filter.Admits(a, 0, 0, own) }) ||
+			slices.ContainsFunc(served, func(s Served) bool { return s.Router == n.Name && s.letsIn(nm.Filter, a) })
+	})
 }
 
 func findPeer(nm Netmap, addrs []netip.Addr) (Peer, bool) {

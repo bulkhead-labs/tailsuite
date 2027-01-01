@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"html"
 	"io"
 	"net/netip"
@@ -85,7 +84,6 @@ func TestNamesAndAddressesTheLabKeeps(t *testing.T) {
 const (
 	notInTheMatrix = "Machines behind routers aren't in the matrix or the baseline yet (#173)"
 	onlyYourTests  = notInTheMatrix + ". Only your tests check the paths to them."
-	noLANHere      = notInTheMatrix + ", and a test of one is REFUSED until this engine can build a LAN (#234)."
 	notCompared    = "Paths to machines behind routers aren't compared yet (#173), so a change that opens or closes one isn't seen here."
 	noSuchRoute    = "tofu/tailnet.auto.tfvars turns on 10.99.0.0/24 for server, and lab.yaml doesn't say that it advertises exactly that range"
 )
@@ -126,7 +124,7 @@ func TestCommandsWarnOfLANsAndRoutes(t *testing.T) {
 	// Tailscale engine stops before that when it has no credentials.
 	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
 	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
-	if code, _, errOut := runCmd(t, "up", "--dir", dir, "--engine", "tailscale"); code != exitCouldNotRun || !strings.Contains(errOut, "tailsuite: warning: "+noLANHere+"\n") || !strings.Contains(errOut, noSuchRoute) {
+	if code, _, errOut := runCmd(t, "up", "--dir", dir, "--engine", "tailscale"); code != exitCouldNotRun || !strings.Contains(errOut, "tailsuite: warning: "+onlyYourTests+"\n") || !strings.Contains(errOut, noSuchRoute) {
 		t.Errorf("up: exit %d, and says:\n%s", code, errOut)
 	}
 	if code, _, errOut := runCmd(t, "export", "tofu", "--dir", dir, t.TempDir()); code != 0 || !strings.Contains(errOut, noSuchRoute) || strings.Contains(errOut, notInTheMatrix) {
@@ -212,12 +210,13 @@ func TestCommandsWarnOfApprovers(t *testing.T) {
 	}
 }
 
-// A lab has an exit node as an ordinary device, and only the warnings say so: no
-// test of this project names the internet. So test, up and diff each say it, and on
-// both engines with the issue that builds it there.
+// On Tailscale a lab has an exit node as an ordinary device, and only the warnings say
+// so: no test of this project names the internet. So test, up and diff each say it, with
+// the issue that builds it there. On headscale it's what the matrix leaves out.
 func TestCommandsWarnOfExitNodes(t *testing.T) {
 	const (
-		asOrdinary = "This engine's lab has office-router as an ordinary device, and not as an exit node. Every path to the internet is REFUSED until the engine can build one (%s). The internet, behind an exit node, isn't in the matrix or the baseline yet (#173)."
+		left       = "The internet, behind an exit node, isn't in the matrix or the baseline yet (#173)."
+		asOrdinary = "This engine's lab has office-router as an ordinary device, and not as an exit node. Every path to the internet is REFUSED, since the engine can't build one yet (#249). " + left
 		unseen     = "Paths to the internet, behind an exit node, aren't compared yet (#173), so a change that opens or closes one isn't seen here."
 	)
 	withExit := func(dir string) {
@@ -226,7 +225,7 @@ func TestCommandsWarnOfExitNodes(t *testing.T) {
 	}
 	plain, dir := officeProject(t, nil), officeProject(t, nil)
 	withExit(dir)
-	for name, issue := range map[string]string{headscale.Name: "#172", tailscale.Name: "#249"} {
+	for name, says := range map[string]string{headscale.Name: left + " Only your tests check the paths to it.", tailscale.Name: asOrdinary} {
 		for at, want := range map[string]int{plain: 0, dir: 1} {
 			sr, err := runSuite(t.Context(), at, suite.Options{Engine: name}, func(context.Context, string, *project.Project, suite.Options, engine.Lowering, []suite.Planned, *suite.Baseline) (*runner.Run, error) {
 				return &runner.Run{}, nil
@@ -235,7 +234,7 @@ func TestCommandsWarnOfExitNodes(t *testing.T) {
 				t.Fatalf("%s: %v", name, err)
 			}
 			said := strings.Join(sr.Run.Warnings, "\n")
-			if strings.Count(said, fmt.Sprintf(asOrdinary, issue)) != want || strings.Count(said, "exit node") != 2*want {
+			if strings.Count(said, says) != want || strings.Count(said, "exit node") != strings.Count(says, "exit node")*want {
 				t.Errorf("%s: test warns, want it %d times:\n%s", name, want, said)
 			}
 		}
@@ -243,7 +242,7 @@ func TestCommandsWarnOfExitNodes(t *testing.T) {
 
 	t.Setenv("TAILSCALE_OAUTH_CLIENT_ID", "")
 	t.Setenv("TAILSCALE_OAUTH_CLIENT_SECRET", "")
-	if _, _, errOut := runCmd(t, "up", "--dir", dir, "--engine", tailscale.Name); strings.Count(errOut, "tailsuite: warning: "+fmt.Sprintf(asOrdinary, "#249")+"\n") != 1 {
+	if _, _, errOut := runCmd(t, "up", "--dir", dir, "--engine", tailscale.Name); strings.Count(errOut, "tailsuite: warning: "+asOrdinary+"\n") != 1 {
 		t.Errorf("up says:\n%s", errOut)
 	}
 	base := committedIn(t, func(dir string) {
@@ -252,7 +251,7 @@ func TestCommandsWarnOfExitNodes(t *testing.T) {
 		}
 	}, nil)
 	withExit(base)
-	f := &fakeLabs{t: t}
+	f := &fakeLabs{t: t} // on headscale, whose lab now has the exit node, and the base's none
 	code, out, errOut := f.diff(t.Context(), base, "--base", "HEAD", "--json")
 	var d runner.Diff
 	if err := json.Unmarshal([]byte(out), &d); err != nil || code != 0 || !slices.Contains(d.Warnings, unseen) || strings.Count(errOut, "tailsuite: warning: "+unseen+"\n") != 1 {
@@ -313,6 +312,11 @@ func TestDiffWarnsThatLANsArentCompared(t *testing.T) {
 	}
 }
 
+// noRoutes is an engine that refuses subnet routes.
+type noRoutes struct{ engine.Engine }
+
+func (noRoutes) Capabilities() engine.Capabilities { return nil }
+
 // An engine that can't build a LAN gets a plan without one, and so without a
 // route. Its lab is the one it had before there were LANs.
 func TestPlanForLeavesLANsOut(t *testing.T) {
@@ -320,12 +324,19 @@ func TestPlanForLeavesLANsOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	on, off := planFor(headscale.New(headscale.Config{}), p.Tailnet), planFor(tailscale.New(tailscale.Config{}), p.Tailnet)
+	on, err := planFor(headscale.New(headscale.Config{}), p.Tailnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	off, err := planFor(noRoutes{}, p.Tailnet)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(on.LANs) != 2 || !on.HasRoutes() || !buildsLANs(on) {
 		t.Errorf("headscale: %+v", on)
 	}
 	if len(off.LANs) != 0 || off.HasRoutes() || buildsLANs(off) || len(off.Devices) != len(on.Devices) {
-		t.Errorf("Tailscale: %+v", off)
+		t.Errorf("an engine without routes: %+v", off)
 	}
 	if !on.HasRoutes() {
 		t.Error("leaving them out of one plan changed the other")

@@ -161,7 +161,9 @@ references, in the file's own spelling (0014, 0022):
 | `derpMap`, `oneCGNATRoute`, `disableIPv4: false` | Removed: they don't change who reaches what | Rewrite |
 | An ACL's legacy `users` and `ports` | Moved to `src` and `dst` | Rewrite |
 | Role autogroups as tag owners | The lab's admin, `lab-admin@tailsuite.invalid` | Rewrite |
-| Role autogroups in rules and exit node approvers (**amended by 0069**) | The users lab.yaml gives that role (below) | Rewrite, or Change |
+| `autoApprovers.exitNode` (**amended by 0071**) | Removed: only `tofu/` turns an exit node on | Rewrite |
+| A grant to `0.0.0.0/0` or another `/0` (**amended by 0071**) | Removed: headscale rejects the whole policy over it. It takes the same in an ACL, and as a host | Change |
+| Role autogroups in rules and exit node approvers (**amended by 0069**, and by 0071: in rules alone) | The users lab.yaml gives that role (below) | Rewrite, or Change |
 
 - **If removals leave no rule in `acls` and `grants`** that the user had,
   and some were removed because headscale can't do them, the run is
@@ -194,6 +196,9 @@ common policy can't run on headscale without them: headscale rejects
   Otherwise the rule is removed, and its tests are REFUSED. **Amended by
   [0056](0056-names-in-rules.md):** for an unclear name, not for something
   headscale can't do.
+
+  **Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** headscale's copy
+  has no exit node approvers either, so this is about rules alone.
 - **A role no lab user holds** matches no lab device. A rule whose
   source or destination is left empty by that matches nothing in the
   lab, and is removed, exactly.

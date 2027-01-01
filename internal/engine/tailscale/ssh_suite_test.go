@@ -11,6 +11,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/engine/sshlogins"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/runner"
+	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
 // The suite that the login tests run through internal/runner is testdata/logins, as
@@ -55,6 +56,8 @@ func became(r runner.TestResult) string {
 		}
 		if len(refused) > 0 { // one rule can give two reasons
 			s += " for " + strings.Join(slices.Compact(refused), " and ")
+		} else if len(p.Halves) == 0 && p.Cause != "" { // nothing was sent
+			s += ", because " + p.Cause
 		}
 		for _, h := range p.Halves {
 			if h.StoppedAt != "" {
@@ -65,6 +68,9 @@ func became(r runner.TestResult) string {
 			}
 			if h.Control != nil && h.Saw == "blocked" {
 				s += ", by " + h.Control.From
+				if h.Control.OnLAN {
+					s += " on the LAN"
+				}
 				if h.Control.SSHServer != "" {
 					s += ", whose client says " + h.Control.SSHServer
 				}
@@ -75,14 +81,14 @@ func became(r runner.TestResult) string {
 	return strings.Join(out, "; ")
 }
 
-// suiteProblems is where a run isn't as suiteResults has it, and what it warns of, each
-// as clean leaves it.
-func suiteProblems(run *runner.Run, clean func(string) string) []string {
+// suiteProblems is where a run isn't as results has it, and what it warns of, each as
+// clean leaves it.
+func suiteProblems(run *runner.Run, results map[string]string, clean func(string) string) []string {
 	var out []string
 	for _, w := range run.Warnings {
 		out = append(out, clean("a warning: "+w))
 	}
-	left := maps.Clone(suiteResults)
+	left := maps.Clone(results)
 	for _, r := range run.Tests {
 		if got, want := became(r), left[r.Name]; got != want {
 			out = append(out, clean(fmt.Sprintf("%s: %s, want %q (%s)", r.Name, got, want, r.Reason)))
@@ -118,23 +124,24 @@ func TestSuiteProblems(t *testing.T) {
 	run.Tests = append(run.Tests,
 		runner.TestResult{Name: "nobody logs in to the vault", Pairs: []runner.PairResult{{Result: runner.Pass, Halves: []runner.HalfResult{{Saw: "blocked", StoppedAt: "network", Control: control}}}}},
 		runner.TestResult{Name: "phone can't log in as root", Reason: "no answer from 100.64.0.7", Pairs: []runner.PairResult{{Result: runner.Unknown, Halves: []runner.HalfResult{{Saw: "unknown", Cause: "ssh-may-accept"}}}}},
-		runner.TestResult{Name: "one more", Pairs: []runner.PairResult{{Result: runner.Pass}}})
-	got := suiteProblems(run, func(text string) string { return sshlogins.Clean(text, nil) })
-	if want := len(suiteResults) - passes + 1; len(got) != want { // the warning, two too many, and two that ran
+		runner.TestResult{Name: "alice is held up as ops", Pairs: []runner.PairResult{{Result: runner.Refused, Cause: "engine", Refusals: []suite.Refusal{{Capability: engine.SSHCheck}}}}},
+		runner.TestResult{Name: "one more", Pairs: []runner.PairResult{{Result: runner.Unknown, Cause: "route-not-enabled"}}})
+	got := suiteProblems(run, suiteResults, func(text string) string { return sshlogins.Clean(text, nil) })
+	if want := len(suiteResults) - passes; len(got) != want { // the warning, two that are wrong, and those that never ran
 		t.Errorf("%d problems, want %d: %q", len(got), want, got)
 	}
 	all := strings.Join(got, "\n")
 	for _, want := range []string{
 		`phone can't log in as root: UNKNOWN, because ssh-may-accept, want "PASS, stopped at ssh, by phone" (no answer from (a tailnet address))`,
 		"a warning: (hidden) is slow",
-		`one more: PASS, want ""`,
+		`one more: UNKNOWN, because route-not-enabled, want ""`,
 		"kiosk can't log in as root: it never ran",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no %q in\n%s", want, all)
 		}
 	}
-	if strings.Contains(all, "vault") {
-		t.Errorf("the vault is as it should be:\n%s", all)
+	if strings.Contains(all, "vault") || strings.Contains(all, "alice is held up") {
+		t.Errorf("the vault and the login that's held up are as they should be:\n%s", all)
 	}
 }

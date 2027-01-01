@@ -39,6 +39,6 @@ func TestJoinWithASlowSession(t *testing.T) {
 			return err
 		}
 		l := &Lab{sb: sb, client: client, nodes: []engine.Node{{Name: node.Name, Sandbox: node}}}
-		return l.join(ctx, 0, engine.PlanDevice{Name: node.Name, Tags: []string{"tag:db"}})
+		return l.join(ctx, 0, engine.PlanDevice{Name: node.Name, Tags: []string{"tag:db"}}, false)
 	})
 }

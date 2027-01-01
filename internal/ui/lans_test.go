@@ -2,10 +2,12 @@ package ui
 
 import (
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 )
@@ -67,13 +69,64 @@ func TestThePageKnowsOfAnExitNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if NewView(p).Internet {
+	if NewView(p).Internet != nil {
 		t.Error("the internet, with no exit node")
 	}
-	d := p.Lab.Devices["server"]
-	d.ExitNode = true
-	p.Lab.Devices["server"] = d
-	if !NewView(p).Internet {
-		t.Error("no internet, with an exit node")
+	for i := range p.Tailnet.Devices {
+		if d := &p.Tailnet.Devices[i]; d.Name == "server" || d.Name == "depot-router" {
+			d.ExitNode = true
+			if d.Name == "server" { // the one that's on is the way there, and not the first
+				d.Routes.Enabled = []netip.Prefix{model.ExitRoute}
+			}
+		}
+	}
+	if in := NewView(p).Internet; in == nil || in.Router != "server" {
+		t.Errorf("with two exit nodes, and server on: %+v", in)
+	} else if in.On != nil {
+		t.Errorf("one is on, and the page has %q", in.On)
+	}
+	both := *p
+	both.Tailnet.Devices = slices.Clone(p.Tailnet.Devices)
+	for i := range both.Tailnet.Devices {
+		if d := &both.Tailnet.Devices[i]; d.ExitNode {
+			d.Routes.Enabled = []netip.Prefix{model.ExitRoute}
+		}
+	}
+	if in := NewView(&both).Internet; in == nil || !slices.Equal(in.On, []string{"depot-router", "server"}) {
+		t.Errorf("with both on: %+v", in)
+	}
+	// Which rules open the way, and that none is said to name nothing in the lab. An
+	// exit node isn't a source for it.
+	for _, c := range []struct {
+		dst           string
+		paths, unsure []string
+		missing       int
+		blurs         string
+	}{
+		{dst: "autogroup:internet", paths: []string{"guest", "laptop", "office-router"}},
+		{dst: "*", paths: []string{"guest", "laptop", "office-router"}},
+		{dst: "198.51.100.0/24", unsure: []string{"guest", "laptop", "office-router"}, blurs: "whether 198.51.100.0/24 names the internet"},
+		{dst: "10.99.0.0/24", missing: 1},
+	} {
+		f, err := policy.Parse([]byte(fmt.Sprintf(`{"grants": [{"src": ["*"], "dst": [%q], "ip": ["tcp:443"]}]}`, c.dst)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Tailnet.Policy = f
+		v := NewView(p)
+		var paths, unsure []string
+		for _, path := range v.Paths {
+			if path.To == model.Internet {
+				paths = append(paths, path.From)
+			}
+		}
+		for _, r := range v.Reads {
+			if r.To == model.Internet && r.Opens[0].Unsure == UnsureNames {
+				unsure = append(unsure, r.From)
+			}
+		}
+		if !slices.Equal(paths, c.paths) || !slices.Equal(unsure, c.unsure) || len(v.Rules[0].Missing) != c.missing || strings.Join(v.Rules[0].Unclear, "; ") != c.blurs {
+			t.Errorf("%s: paths %q, unsure %q, rule %+v", c.dst, paths, unsure, v.Rules[0])
+		}
 	}
 }

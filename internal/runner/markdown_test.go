@@ -92,7 +92,7 @@ var (
 		`\n\nTests: \d+ passed, \d+ failed, \d+ unknown, \d+ refused, \d+ skipped\.\n(?:Paths: \d+ open, \d+ closed, \d+ unknown, \d+ refused\.\n)?` +
 		`(?:SSH logins: \d+ accepted,(?: \d+ asked for a check,)? \d+ refused by the policy(?: \(\d+ at the SSH rule, \d+ at the network\))?, \d+ not proven\.\n)?` +
 		`(?:Baseline checks: \d+ findings?, \d+ clean, \d+ unknown, \d+ refused, \d+ skipped\.\n)?` +
-		`|(?:what this change opens or closes|this change opens (?:\d+ paths?|\d+ SSH logins?|\d+ paths? and \d+ SSH logins?))\n(?:\nCompared with commit [0-9a-f]{12}\.\n)?)$`)
+		`|(?:what this change opens or closes|this change (?:opens (?:\d+ paths?|\d+ SSH logins?|\d+ paths? and \d+ SSH logins?)(?:, and drops the check on \d+ SSH logins?)?|drops the check on \d+ SSH logins?))\n(?:\nCompared with commit [0-9a-f]{12}\.\n)?)$`)
 	fixedFoot = regexp.MustCompile("^(?:\n\\*\\*This page is cut: \\d+ more lines? (?:is|are) in the job's log\\.\\*\\*\n)?" +
 		"(?:\nOnly the devices (?:and the `listen:` ports in `lab\\.yaml` are checked\\. A change that opens any other port isn't|in `lab\\.yaml`, with their `listen:` ports and SSH servers, are checked\\. A change that opens any other port, or a login on a device without `ssh: true`, isn't) seen here\\.\n)?\n$")
 )
@@ -276,7 +276,7 @@ func hostileDiff(s string) *Diff {
 	unknown := &CellResult{State: CellUnknown, Reason: s}
 	in, out := &LoginResult{State: LoginAccepted}, &LoginResult{State: LoginDenied, StoppedAt: stoppedAtSSH}
 	return &Diff{Title: "1 path opens", Base: DiffBase{Ref: s, Commit: s}, Summary: DiffSummary{Opens: 1}, Warnings: []string{s},
-		Logins: &LoginDiff{Title: "1 SSH login opens", Accounts: []string{"root", s}, Ordinary: s, Summary: &DiffSummary{Opens: 1}, Cells: []DiffLogin{
+		Logins: &LoginDiff{Title: "1 SSH login opens", Accounts: []string{"root", s}, Ordinary: s, Summary: &LoginDiffSummary{DiffSummary: DiffSummary{Opens: 1}}, Cells: []DiffLogin{
 			{From: s, To: s, Login: s, Change: ChangeOpens, Base: out, Now: in},
 			{From: s, To: s, Login: s, Change: ChangeCloses, Base: in, Now: out},
 			{From: s, To: s, Login: s, Change: ChangeNotCompared, Base: &LoginResult{State: LoginState(s), Reason: s}, Now: in},

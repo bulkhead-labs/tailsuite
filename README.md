@@ -317,9 +317,10 @@ it.
 - **A failed test fails the job.** If the comparison couldn't run, the job fails
   too.
 - **A path or a login that opens doesn't fail the job**, unless a test of yours says it
-  shouldn't, or one of tailsuite's own checks finds it and the default profile
-  in `lab.yaml` says `findings: fail`. Without that line, nothing those checks
-  find fails the job.
+  shouldn't. One of tailsuite's own checks can fail it for a path, when the default
+  profile in `lab.yaml` says `findings: fail`. Without that line, nothing those checks
+  find fails the job. None of them looks at SSH logins
+  ([#146](https://github.com/bulkhead-labs/tailsuite/issues/146)).
 - **The comparison covers only the devices in `lab.yaml` and their ports**: those
   under `listen:`, over TCP and UDP, and on `main` also port 22 of a device with
   `ssh: true`. It doesn't say who can ping what, or who reaches a machine behind a

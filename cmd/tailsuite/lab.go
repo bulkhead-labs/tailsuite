@@ -52,7 +52,8 @@ type labState struct {
 	// Tailscale, where it hasn't the credentials.
 	Devices []engine.PlanDevice `json:"devices"`
 	LANs    []model.LAN         `json:"lans,omitempty"`
-	// Internet is nil for a lab without an exit node.
+	// Internet is nil for a lab without a stand-in for the internet: its project has
+	// no exit node, or two that were on, or its engine builds none.
 	Internet *labInternet `json:"internet,omitempty"`
 	// Holder is the process holding the lab: up, in the foreground or
 	// detached. Ready is set once the lab is up.

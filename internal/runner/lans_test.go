@@ -3,11 +3,13 @@ package runner
 import (
 	"bytes"
 	"encoding/json"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
@@ -146,19 +148,33 @@ func TestWarnsOfWhatExitNodesLeaveOut(t *testing.T) {
 	refuses := func(note string) engine.Capabilities {
 		return engine.Capabilities{{Capability: engine.ExitNodes, Support: engine.Refused, Note: note}}
 	}
+	builds := engine.Capabilities{{Capability: engine.ExitNodes, Support: engine.Native}}
 	const left = "The internet, behind an exit node, isn't in the matrix or the baseline yet (#173)."
 	for _, c := range []struct {
 		exits []string
+		on    int // how many of them, from the first
 		caps  engine.Capabilities
 		want  string
 	}{
-		{nil, refuses("#249"), ""},
-		{[]string{"exit-1"}, refuses("#249"), "This engine's lab has exit-1 as an ordinary device, and not as an exit node. Every path to the internet is REFUSED until the engine can build one (#249). " + left},
-		{[]string{"exit-1", "exit-2"}, refuses("#249, if a test shows it"), "This engine's lab has exit-1 and exit-2 as ordinary devices, and not as exit nodes. Every path to the internet is REFUSED until the engine can build one (#249). " + left},
-		{[]string{"exit-1"}, nil, "This engine's lab has exit-1 as an ordinary device, and not as an exit node. Every path to the internet is REFUSED until the engine can build one. " + left},
-		{[]string{"exit-1"}, engine.Capabilities{{Capability: engine.ExitNodes, Support: engine.Native}}, left + " Only your tests check the paths to it."},
+		{nil, 0, refuses("#249"), ""},
+		{[]string{"exit-1"}, 1, refuses("#249"), "This engine's lab has exit-1 as an ordinary device, and not as an exit node. Every path to the internet is REFUSED, since the engine can't build one yet (#249). " + left},
+		{[]string{"exit-1", "exit-2"}, 2, refuses("#249, if a test shows it"), "This engine's lab has exit-1 and exit-2 as ordinary devices, and not as exit nodes. Every path to the internet is REFUSED, since the engine can't build one yet (#249). " + left},
+		{[]string{"exit-1"}, 0, nil, "This engine's lab has exit-1 as an ordinary device, and not as an exit node. Every path to the internet is REFUSED, since the engine can't build one yet. " + left},
+		{nil, 0, builds, ""},
+		{[]string{"exit-1"}, 1, builds, left + " Only your tests check the paths to it."},
+		{[]string{"exit-1", "exit-2"}, 1, builds, left + " Only your tests check the paths to it."},
+		{[]string{"exit-1"}, 0, builds, left + " Your tests can't prove a path to it either: tofu/ doesn't turn on 0.0.0.0/0 for exit-1."},
+		{[]string{"exit-1", "exit-2"}, 2, builds, left + "\nexit-1 and exit-2 are each on as an exit node, and nothing says which one a device uses. So the lab has them as ordinary devices, and every path to the internet is REFUSED."},
 	} {
-		if got := strings.Join(ExitNodeWarnings(withExits(project.Lab{}, c.exits...), c.caps), "\n"); got != c.want {
+		p := &project.Project{Lab: withExits(project.Lab{}, c.exits...)}
+		for i, name := range c.exits {
+			d := model.Device{Name: name, ExitNode: true}
+			if i < c.on {
+				d.Routes.Enabled = []netip.Prefix{model.ExitRoute}
+			}
+			p.Tailnet.Devices = append(p.Tailnet.Devices, d)
+		}
+		if got := strings.Join(ExitNodeWarnings(p, c.caps), "\n"); got != c.want {
 			t.Errorf("%q: %q, want %q", c.exits, got, c.want)
 		}
 	}

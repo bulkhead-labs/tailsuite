@@ -237,10 +237,10 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 	case !samePlan(plan.Devices, st.Devices), !sameLANs(plan.LANs, st.LANs):
 		return nil, fmt.Errorf("lab.yaml or tailnet.auto.tfvars changed a device or a LAN since the lab came up (run %s): a node keeps the user, tags, SSH server and advertised routes it joined with, and a LAN its machines%s", st.Run, again)
 	}
-	if plan, err = onItsBlock(plan, st.Internet); err != nil {
+	if plan, err = onItsBlock(plan, cfg.Project, st.Internet); err != nil {
 		return nil, fmt.Errorf("the lab that's up (run %s) %w%s", st.Run, err, again)
 	}
-	// Checked before Docker is touched: a Tailscale lab's credentials are never on
+	// Checked before the lab is touched: a Tailscale lab's credentials are never on
 	// disk, so a later test can't apply a new policy, nor turn a route on or off,
 	// and must refuse either (decisions 0043, 0070).
 	switch {

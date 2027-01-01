@@ -709,7 +709,7 @@ func (l *lowerer) autoApprovers() {
 		l.remove("/autoApprovers/routes", why)
 	}
 	if at := "/autoApprovers/exitNode"; l.has(at) {
-		const why = "an exit node is on in the lab when tofu/ lists 0.0.0.0/0 for it, so nobody approves one here"
+		const why = "only tofu/ turns on an exit node in the lab, by listing 0.0.0.0/0 for it, so nobody approves one here"
 		l.out.Rewrites = append(l.out.Rewrites, engine.Rewrite{Pointer: l.ptr(at), Was: strings.Join(l.p.AutoApprovers.ExitNode, ", "), Now: "(removed)", Reason: why})
 		l.remove(at, why)
 	}

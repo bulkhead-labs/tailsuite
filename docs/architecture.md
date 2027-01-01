@@ -1287,9 +1287,11 @@ On the Tailscale engine **every path to the internet is REFUSED** until
 - **`up` lists the stand-in under its exit node**, with its address, once the lab is ready,
   and says when `tofu/` doesn't turn the exit node on. `.tailsuite/lab.json` has which
   device it is and the stand-in's block. A later command uses that block, and stops
-  with exit 3 when the project has another exit node now, or when the lab has no stand-in
-  there.
-- **On the page** the internet is a dashed box that says which exit node it's behind.
+  with exit 3 when the project needs the stand-in behind another exit node now, or needs
+  none, or when the lab has no stand-in there.
+- **On the page** the internet is a dashed box that says which exit node it's behind, or how
+  many are on when that's more than one. It doesn't say that the lab has a stand-in, since
+  not every lab does.
 - **The matrix, the headline, the baseline checks and the diff don't have the internet.**
   `up`, `test` and `diff` warn of it, and their sentences say "between devices", as for a
   LAN.

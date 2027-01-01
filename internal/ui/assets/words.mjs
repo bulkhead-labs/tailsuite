@@ -20,7 +20,7 @@ export const CAPABILITY = {
   "autogroup-shared": "autogroup:shared or synced groups", "role-autogroups": "a role autogroup such as autogroup:admin",
   posture: "a device posture condition", "ip-sets": "an IP set",
   "subnet-routes": "subnet routes", "exit-nodes": "exit nodes or autogroup:internet", via: "via, which picks the router to go through",
-  "ipv6-routes": "IPv6 subnet routes", "overlapping-routes": "two routers with a route to the same place",
+  "ipv6-routes": "IPv6 subnet routes", "overlapping-routes": "two routers, or two exit nodes, that lead to the same place",
   ssh: "SSH servers and logins", "ssh-localpart": "SSH logins tied to the user's name", "ssh-check": "SSH check mode",
   "ssh-recording": "SSH session recording", funnel: "Funnel", "node-attrs": "node attributes", "attr-config": "attrConfig",
   services: "services", "external-tailnets": "external tailnets", "app-grants": "app capabilities",

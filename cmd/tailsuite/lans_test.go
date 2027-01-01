@@ -216,7 +216,7 @@ func TestCommandsWarnOfApprovers(t *testing.T) {
 func TestCommandsWarnOfExitNodes(t *testing.T) {
 	const (
 		left       = "The internet, behind an exit node, isn't in the matrix or the baseline yet (#173)."
-		asOrdinary = "This engine's lab has office-router as an ordinary device, and not as an exit node. Every path to the internet is REFUSED until the engine can build one (#249). " + left
+		asOrdinary = "This engine's lab has office-router as an ordinary device, and not as an exit node. Every path to the internet is REFUSED, since the engine can't build one yet (#249). " + left
 		unseen     = "Paths to the internet, behind an exit node, aren't compared yet (#173), so a change that opens or closes one isn't seen here."
 	)
 	withExit := func(dir string) {

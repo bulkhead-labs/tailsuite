@@ -1,8 +1,11 @@
 # The internet, behind an exit node, on the page (#172, decision 0071).
 # internet_page_test.go runs it in the pinned Playwright image, as:
-#   python3 internet.py <link> [screenshots folder]
+#   python3 internet.py <link> <other links, as JSON> [screenshots folder]
+# The other links are to pages of the same project in another state: each with the words
+# under the box's name, and who the box's label says it's behind.
 # /out/run.json is the run to show, and /out/old.json one from before there were
 # exit nodes. Synthetic data only.
+import json
 import os
 import shutil
 import sys
@@ -10,7 +13,7 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
-shots = sys.argv[2] if len(sys.argv) > 2 else ""
+shots = sys.argv[3] if len(sys.argv) > 3 else ""
 failures = []
 
 
@@ -65,7 +68,7 @@ with sync_playwright() as p:
     expect(box).to_have_count(1, timeout=10000)
     check(box.locator(".node-s").text_content() == "behind exit-1", "the box doesn't name its exit node")
     said = box.get_attribute("aria-label")
-    check(said == "internet, the lab's stand-in behind the exit node exit-1: show its intents", "the box's label is %r" % said)
+    check(said == "internet, behind the exit node exit-1: show its intents", "the box's label is %r" % said)
     check(page.locator(".node").count() == 5, "four devices and the internet are %d boxes" % page.locator(".node").count())
     expect(page.locator('.line[data-from="laptop"][data-to="internet"][data-deny="false"]')).to_have_count(1)
     expect(page.locator(".A-map .A-hint")).to_have_text("Pick a line, a device or the internet to see its intents.")
@@ -130,6 +133,25 @@ with sync_playwright() as p:
     expect(box).to_have_count(1)
     proven("once disconnected")
     check(not external, "requests outside the UI: %s" % external)
+
+    # In every state the page says who the internet is behind, and never that the lab has a
+    # stand-in there: on some engines, and with two exit nodes on, it has none.
+    for name, link, under, behind in json.loads(sys.argv[2]):
+        other = browser.new_context(viewport={"width": 1280, "height": 900}).new_page()
+        other.goto(link)
+        if not behind:
+            expect(other.locator(".node").first).to_be_visible(timeout=10000)
+            check(other.locator(".node-internet").count() == 0, "%s: there's a box for the internet" % name)
+        else:
+            box = other.locator('.node-internet[data-node="internet"]')
+            expect(box).to_have_count(1, timeout=10000)
+            check(box.locator(".node-s").text_content() == under, "%s: the box says %r" % (name, box.locator(".node-s").text_content()))
+            check(box.get_attribute("aria-label") == "internet, %s: show its intents" % behind, "%s: the box's label is %r" % (name, box.get_attribute("aria-label")))
+        labels = other.locator("[aria-label]").evaluate_all("es => es.map((e) => e.getAttribute('aria-label'))")
+        said = " ".join(labels) + other.locator(".ui").inner_text()
+        check("stand-in" not in said, "%s: the page speaks of a stand-in: %s" % (name, said))
+        map_says = "The lab: its devices, and a line for every pair a test or a rule names" + (", to the internet too" if behind else "")
+        check(map_says in labels, "%s: the map's label isn't %r: %s" % (name, map_says, labels))
     browser.close()
 
 if failures:

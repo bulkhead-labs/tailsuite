@@ -31,11 +31,7 @@ func readProject(dir string) (*project.Project, error) {
 // together, and what a run on this engine leaves out for its LANs (0066) and its
 // exit nodes (0071).
 func projectWarnings(p *project.Project, e engine.Engine) []string {
-	out := slices.Concat(p.Warnings, runner.LANWarnings(p.Lab, e.Capabilities()), runner.ExitNodeWarnings(p.Lab, e.Capabilities()))
-	if _, on := suite.ExitNode(p.Tailnet); len(on) > 1 && e.Capabilities().Support(engine.ExitNodes) != engine.Refused {
-		out = append(out, fmt.Sprintf("%s are each on as an exit node, and nothing says which one a device uses. So the lab has them as ordinary devices, and every path to the internet is REFUSED.", strings.Join(on, " and ")))
-	}
-	return out
+	return slices.Concat(p.Warnings, runner.LANWarnings(p.Lab, e.Capabilities()), runner.ExitNodeWarnings(p, e.Capabilities()))
 }
 
 // withoutRoutes takes the routes and the LANs out of a plan, for an engine that
@@ -83,7 +79,7 @@ func freeBlock(ctx context.Context, plan engine.LabPlan) (engine.LabPlan, error)
 			return plan, err
 		}
 		plan.Internet = &in
-		lans = append(lans, model.LAN{Name: in.Name, Range: in.Range})
+		lans = append(lans, model.LAN{Range: in.Range}) // with no name: it's no LAN of lab.yaml's
 	}
 	return plan, docker.CheckRanges(ctx, cli, lans)
 }
@@ -108,22 +104,28 @@ func internetOf(plan engine.LabPlan) *labInternet {
 	return &labInternet{ExitNode: plan.Internet.Router, Range: plan.Internet.Range}
 }
 
-func (in *labInternet) String() string {
-	if in == nil {
-		return "no exit node"
-	}
-	return "the exit node " + in.ExitNode
-}
-
-// onItsBlock is a plan with the stand-in where the lab that's up has it. A lab with
-// another exit node than the plan's, or with none, is an error, and so is a block
-// that no stand-in may have.
-func onItsBlock(plan engine.LabPlan, up *labInternet) (engine.LabPlan, error) {
-	if now := internetOf(plan); now.String() != up.String() {
-		return plan, fmt.Errorf("was started with %s, and the project has %s now", up, now)
-	}
-	if up == nil {
+// onItsBlock is the plan of p with the stand-in where the lab that's up has it. A lab
+// whose stand-in is behind another exit node than the plan's is an error, and so is
+// one where only the lab or only the plan has a stand-in, or a block that no stand-in
+// may have. The words are about the stand-in: a lab without one may be of a project
+// with no exit node, or with two that were on.
+func onItsBlock(plan engine.LabPlan, p *project.Project, up *labInternet) (engine.LabPlan, error) {
+	now := internetOf(plan)
+	switch {
+	case up == nil && now == nil:
 		return plan, nil
+	case up == nil:
+		return plan, fmt.Errorf("has no stand-in for the internet, and the project needs one behind %s now", now.ExitNode)
+	case now == nil:
+		why := "the project needs none now"
+		if exit, on := suite.ExitNode(p.Tailnet); exit == "" {
+			why = "the project has no exit node now"
+		} else if len(on) > 1 {
+			why += fmt.Sprintf(": %s are each on as an exit node, and nothing says which one a device uses", strings.Join(on, " and "))
+		}
+		return plan, fmt.Errorf("has its stand-in for the internet behind %s, and %s", up.ExitNode, why)
+	case up.ExitNode != now.ExitNode:
+		return plan, fmt.Errorf("has its stand-in for the internet behind %s, and the project needs it behind %s now", up.ExitNode, now.ExitNode)
 	}
 	in, err := engine.StandInAt(up.ExitNode, up.Range)
 	if err != nil {

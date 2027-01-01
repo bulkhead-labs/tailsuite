@@ -209,6 +209,11 @@ func TestTwoExitNodesAreRefused(t *testing.T) {
 				t.Errorf("%s: %+v", name, pt.Pairs)
 			}
 			for _, pp := range pt.Pairs {
+				// An engine without exit nodes names both too.
+				none := strings.Join(NewPlanner(p.Tailnet, nil, e.low).Needs(Test{Port: 443}, pp.Pair).Refused, "; ")
+				if want := map[bool]string{true: "the internet is behind the exit nodes guest and server", false: "the internet is behind the exit node guest"}[on]; !strings.Contains(none, want) {
+					t.Errorf("%s, both on %v: %q, want %q", name, on, none, want)
+				}
 				if got := slices.Contains(refusedFor(pp.Needs), engine.OverlappingRoutes); got != on || pp.Through.Router != "guest" || on && !strings.Contains(pp.Needs.Refused[0], "guest and server are each an exit node that's on") {
 					t.Errorf("%s, both on %v: %+v", name, on, pp)
 				}

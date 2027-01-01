@@ -139,14 +139,14 @@ func CheckRanges(ctx context.Context, cli *client.Client, lans []model.LAN) erro
 	}
 	v, err := cli.ServerVersion(ctx, client.ServerVersionOptions{})
 	if err != nil {
-		return fmt.Errorf("docker: checking the LANs' ranges: %w", err)
+		return fmt.Errorf("docker: checking the ranges of the lab's networks: %w", err)
 	}
 	if isPodmanEngine(v) {
 		return errPodmanLAN
 	}
 	networks, err := cli.NetworkList(ctx, client.NetworkListOptions{})
 	if err != nil {
-		return fmt.Errorf("docker: checking the LANs' ranges: listing Docker's networks: %w", err)
+		return fmt.Errorf("docker: checking the ranges of the lab's networks: listing Docker's networks: %w", err)
 	}
 	if clashes := Clashes(networks.Items, lans); len(clashes) > 0 {
 		return &RangeError{Clashes: clashes, Before: true}

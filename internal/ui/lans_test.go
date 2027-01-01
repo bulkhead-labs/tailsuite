@@ -82,6 +82,18 @@ func TestThePageKnowsOfAnExitNode(t *testing.T) {
 	}
 	if in := NewView(p).Internet; in == nil || in.Router != "server" {
 		t.Errorf("with two exit nodes, and server on: %+v", in)
+	} else if in.On != nil {
+		t.Errorf("one is on, and the page has %q", in.On)
+	}
+	both := *p
+	both.Tailnet.Devices = slices.Clone(p.Tailnet.Devices)
+	for i := range both.Tailnet.Devices {
+		if d := &both.Tailnet.Devices[i]; d.ExitNode {
+			d.Routes.Enabled = []netip.Prefix{model.ExitRoute}
+		}
+	}
+	if in := NewView(&both).Internet; in == nil || !slices.Equal(in.On, []string{"depot-router", "server"}) {
+		t.Errorf("with both on: %+v", in)
 	}
 	// Which rules open the way, and that none is said to name nothing in the lab. An
 	// exit node isn't a source for it.

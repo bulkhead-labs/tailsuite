@@ -161,7 +161,7 @@ references, in the file's own spelling (0014, 0022):
 | `derpMap`, `oneCGNATRoute`, `disableIPv4: false` | Removed: they don't change who reaches what | Rewrite |
 | An ACL's legacy `users` and `ports` | Moved to `src` and `dst` | Rewrite |
 | Role autogroups as tag owners | The lab's admin, `lab-admin@tailsuite.invalid` | Rewrite |
-| `autoApprovers.exitNode` (**amended by 0071**) | Removed: an exit node is on when `tofu/` says so | Rewrite |
+| `autoApprovers.exitNode` (**amended by 0071**) | Removed: only `tofu/` turns an exit node on | Rewrite |
 | A grant to `0.0.0.0/0` or another `/0` (**amended by 0071**) | Removed: headscale rejects the whole policy over it. It takes the same in an ACL, and as a host | Change |
 | Role autogroups in rules and exit node approvers (**amended by 0069**, and by 0071: in rules alone) | The users lab.yaml gives that role (below) | Rewrite, or Change |
 

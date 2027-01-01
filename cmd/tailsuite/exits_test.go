@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -102,6 +105,10 @@ func TestPlanForAnExitNode(t *testing.T) {
 			rewrite(t, filepath.Join(dir, project.LabFile), plainSpare, exitSpare)
 			rewrite(t, filepath.Join(dir, project.TFVarsFile), spareOff, spareOn)
 		}, headscale.New(headscale.Config{}), "", false},
+		"both are off": {func(dir string) {
+			rewrite(t, filepath.Join(dir, project.LabFile), plainSpare, exitSpare)
+			rewrite(t, filepath.Join(dir, project.TFVarsFile), exitOn, exitOff)
+		}, headscale.New(headscale.Config{}), "exit-1", false},
 		"none": {func(dir string) { rewrite(t, filepath.Join(dir, project.LabFile), ", exit_node: true", "") }, headscale.New(headscale.Config{}), "", false},
 	} {
 		dir := exitProject(t)
@@ -129,9 +136,29 @@ func TestPlanForAnExitNode(t *testing.T) {
 		if got != c.want || plan.ExitNodeOn() != c.on || buildsLANs(plan) != (c.want != "") || len(plan.Devices) != 4 {
 			t.Errorf("%s: the exit node %q, on: %v, want %q, %v", name, got, plan.ExitNodeOn(), c.want, c.on)
 		}
+		// What up and test say of it, in each state.
+		const left = "The internet, behind an exit node, isn't in the matrix or the baseline yet (#173)."
+		says := map[string]string{
+			"Tailscale":    "This engine's lab has exit-1 as an ordinary device, and not as an exit node. Every path to the internet is REFUSED, since the engine can't build one yet (#249). " + left,
+			"off":          left + " Your tests can't prove a path to it either: tofu/ doesn't turn on 0.0.0.0/0 for exit-1.",
+			"both are on":  left,
+			"none":         "",
+			"both are off": left + " Your tests can't prove a path to it either: tofu/ doesn't turn on 0.0.0.0/0 for exit-1.",
+		}
+		want, ok := says[name]
+		if !ok {
+			want = left + " Only your tests check the paths to it."
+		}
+		said := projectWarnings(p, c.engine)
+		if name == "none" { // tofu/ still turns it on, which is a warning of its own
+			said = slices.DeleteFunc(said, func(w string) bool { return strings.Contains(w, "lab.yaml doesn't say that it is one") })
+		}
+		if got := strings.Join(said, "\n"); name != "both are on" && got != want || !strings.HasPrefix(got, want) {
+			t.Errorf("%s: it warns\n%s\nwant\n%s", name, got, want)
+		}
 		// The exit node that the lab has is the one that the tests' paths go by.
 		const refusal = "exit-1 and spare are each on as an exit node, and nothing says which one a device uses. So the lab has them as ordinary devices, and every path to the internet is REFUSED."
-		if said := slices.Contains(projectWarnings(p, c.engine), refusal); said != (name == "both are on") {
+		if said := slices.Contains(said, refusal); said != (name == "both are on") {
 			t.Errorf("%s: it warns of two: %v", name, said)
 		}
 		if name == "none" {
@@ -172,8 +199,69 @@ func TestNoBlockForTheStandIn(t *testing.T) {
 	}
 }
 
+// A lab that starts has its stand-in on a block that none of Docker's networks has, as
+// when another lab is up, or it doesn't start. Docker is a server that lists networks.
+func TestTheStandInsBlockIsFreeInDocker(t *testing.T) {
+	p, err := readProject(exitProject(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planFor(headscale.New(headscale.Config{}), p.Tailnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := plan.Internet.Range
+	for name, c := range map[string]struct {
+		taken []string
+		want  string
+	}{
+		"nothing is taken":          {nil, first.String()},
+		"another lab has the first": {[]string{first.String()}, netip.PrefixFrom(first.Addr(), 27).Masked().String()},
+		"none is free":              {[]string{"198.51.100.0/24", "203.0.113.0/24"}, ""},
+	} {
+		networks := []string{}
+		for i, r := range c.taken {
+			networks = append(networks, fmt.Sprintf(`{"Name": "taken-%d", "Scope": "local", "Driver": "macvlan", "IPAM": {"Driver": "default", "Config": [{"Subnet": %q}]}}`, i, r))
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Api-Version", "1.51")
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/_ping"):
+				_, _ = w.Write([]byte("OK"))
+			case strings.HasSuffix(r.URL.Path, "/version"):
+				_, _ = w.Write([]byte(`{"Version": "28.5.2", "ApiVersion": "1.51", "Os": "linux", "Arch": "amd64"}`))
+			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/networks"):
+				_, _ = w.Write([]byte("[" + strings.Join(networks, ",") + "]"))
+			default:
+				t.Errorf("%s: Docker is asked for %s %s", name, r.Method, r.URL)
+				http.Error(w, "{}", http.StatusInternalServerError)
+			}
+		}))
+		t.Setenv("DOCKER_CONTEXT", "")
+		t.Setenv("DOCKER_HOST", "tcp://"+strings.TrimPrefix(srv.URL, "http://"))
+		got, err := freeBlock(t.Context(), plan)
+		srv.Close()
+		if c.want == "" {
+			if err == nil || !strings.Contains(err.Error(), "the lab needs a free /28") {
+				t.Errorf("%s: on %+v, %v", name, got.Internet, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		in := got.Internet.Range
+		if free := !slices.Contains(c.taken, in.String()); !free || !netip.MustParsePrefix(c.want).Contains(in.Addr()) || got.Internet.Router != "exit-1" || plan.Internet.Range != first {
+			t.Errorf("%s: the stand-in is behind %s on %s, want one in %s", name, got.Internet.Router, in, c.want)
+		}
+	}
+}
+
 // A later command runs on the stand-in that the lab came up with, or not at all. It
-// stops before Docker is asked anything.
+// stops before the lab is touched, and says what the lab has and what the project needs
+// now, whichever exit nodes each had on.
 func TestUpsLabWithAnotherExitNode(t *testing.T) {
 	dir := exitProject(t)
 	p, o, err := load(dir, suite.Options{})
@@ -202,28 +290,63 @@ func TestUpsLabWithAnotherExitNode(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	if got, err := onItsBlock(plan, st.Internet); err != nil || got.Internet.Range != at.Range || plan.Internet.Range == at.Range {
+	if got, err := onItsBlock(plan, p, st.Internet); err != nil || got.Internet.Range != at.Range || plan.Internet.Range == at.Range {
 		t.Errorf("on the lab's block: %+v, %v", got.Internet, err)
 	}
-	bare := plan
-	bare.Internet = nil
+	const onExit1 = `{"exit_node": "exit-1", "range": "203.0.113.16/28"}`
+	same := func(string) {}
+	markSpare := func(dir string) { rewrite(t, filepath.Join(dir, project.LabFile), plainSpare, exitSpare) }
+	spareToo := func(dir string) {
+		markSpare(dir)
+		rewrite(t, filepath.Join(dir, project.TFVarsFile), spareOff, spareOn)
+	}
 	for name, c := range map[string]struct {
-		internet string // what the state file has
-		now      engine.LabPlan
-		want     string
+		internet string           // what the state file has
+		change   func(dir string) // what's done to the project after up
+		want     string           // "" when the lab still fits
 	}{
-		"a state from before there were exit nodes": {`null`, plan, "was started with no exit node, and the project has the exit node exit-1 now"},
-		"no exit node any more":                     {`{"exit_node": "exit-1", "range": "203.0.113.16/28"}`, bare, "was started with the exit node exit-1, and the project has no exit node now"},
-		"another exit node":                         {`{"exit_node": "spare", "range": "203.0.113.16/28"}`, plan, "was started with the exit node spare, and the project has the exit node exit-1 now"},
-		"a real block":                              {`{"exit_node": "exit-1", "range": "8.8.8.0/28"}`, plan, "has a state that can't be right: the lab's stand-in for the internet can't be on 8.8.8.0/28"},
-		"no block":                                  {`{"exit_node": "exit-1"}`, plan, "has a state that can't be right"},
+		"a state from before there were exit nodes": {`null`, same, "has no stand-in for the internet, and the project needs one behind exit-1 now; "},
+		"no exit node any more": {onExit1, func(dir string) {
+			rewrite(t, filepath.Join(dir, project.LabFile), ", exit_node: true", "")
+		}, "has its stand-in for the internet behind exit-1, and the project has no exit node now; "},
+		"a second one on too": {onExit1, spareToo, "has its stand-in for the internet behind exit-1, and the project needs none now: exit-1 and spare are each on as an exit node, and nothing says which one a device uses; "},
+		"the other one on": {onExit1, func(dir string) {
+			spareToo(dir)
+			rewrite(t, filepath.Join(dir, project.TFVarsFile), exitOn, exitOff)
+		}, "has its stand-in for the internet behind exit-1, and the project needs it behind spare now; "},
+		"a second one marked, and off": {onExit1, markSpare, ""},
+		"turned off":                   {onExit1, func(dir string) { rewrite(t, filepath.Join(dir, project.TFVarsFile), exitOn, exitOff) }, ""},
+		"none at up, and two on now":   {`null`, spareToo, ""},
+		"another exit node":            {`{"exit_node": "spare", "range": "203.0.113.16/28"}`, same, "has its stand-in for the internet behind spare, and the project needs it behind exit-1 now; "},
+		"a real block":                 {`{"exit_node": "exit-1", "range": "8.8.8.0/28"}`, same, "has a state that can't be right: the lab's stand-in for the internet can't be on 8.8.8.0/28"},
+		"no block":                     {`{"exit_node": "exit-1"}`, same, "has a state that can't be right"},
 	} {
 		now := st
 		now.Internet = nil
 		if err := json.Unmarshal([]byte(c.internet), &now.Internet); err != nil {
 			t.Fatal(err)
 		}
-		_, err := onUpsLab(context.Background(), dir, now, c.now, engine.Lowering{}, nil, runner.Config{Options: o})
+		dir := exitProject(t)
+		c.change(dir)
+		p, err := readProject(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if now.Dir, err = projectDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := planFor(headscale.New(headscale.Config{}), p.Tailnet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.want == "" {
+			got, err := onItsBlock(plan, p, now.Internet)
+			if err != nil || (got.Internet != nil) != (now.Internet != nil) {
+				t.Errorf("%s: %+v, %v", name, got.Internet, err)
+			}
+			continue
+		}
+		_, err = onUpsLab(context.Background(), dir, now, plan, engine.Lowering{}, nil, runner.Config{Project: p, Options: o})
 		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "tailsuite down, then tailsuite up") {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}

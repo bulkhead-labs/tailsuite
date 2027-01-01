@@ -342,7 +342,7 @@ func TestLowerApprovers(t *testing.T) {
 	}
 	want := []engine.Rewrite{{Pointer: "/autoApprovers/routes", Now: "(removed)", Was: "10.20.0.0/24, 10.30.0.0/24, 10.40.0.0-10.40.0.255, 100.64.0.10-100.64.0.20, fd00:20::1-fd00:20::20",
 		Reason: "the lab turns on the routes that tofu/ lists, and no others, so nobody approves one here"}, {Pointer: "/autoApprovers/exitNode", Now: "(removed)", Was: "autogroup:admin, autogroup:member, tag:router",
-		Reason: "an exit node is on in the lab when tofu/ lists 0.0.0.0/0 for it, so nobody approves one here"}}
+		Reason: "only tofu/ turns on an exit node in the lab, by listing 0.0.0.0/0 for it, so nobody approves one here"}}
 	if !slices.Equal(l.Rewrites, want) {
 		t.Errorf("rewrites %+v", l.Rewrites)
 	}

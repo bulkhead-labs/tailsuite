@@ -8,9 +8,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/tailscale"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/runner"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
@@ -163,5 +167,74 @@ func TestTheInternetOnThePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inBrowser(t, "internet.py", dir, link)
+	others, err := json.Marshal(otherStates(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inBrowser(t, "internet.py", dir, link, string(others))
+}
+
+// otherStates serves the same project's page in each other state of its exit nodes, and on
+// the engine that builds none. Each is a name, the page's link, the words under the
+// box's name and who its label says it's behind, or "" for no box.
+func otherStates(t *testing.T) (out [][4]string) {
+	const exit1 = "the exit node exit-1"
+	on := `exit-1 = { tags = ["tag:exit"], routes = ["0.0.0.0/0", "::/0"] }`
+	off := `exit-1 = { tags = ["tag:exit"] }`
+	spare := "  exit-1: { os: linux, exit_node: true }\n"
+	for _, c := range []struct {
+		name, engine, lab, tofu, under, behind string
+	}{
+		{"none", headscale.Name, "  exit-1: { os: linux }\n", off, "", ""},
+		{"off", headscale.Name, spare, off, "behind exit-1", "behind " + exit1},
+		{"two on", headscale.Name, spare + "  exit-2: { os: linux, exit_node: true }\n", on + "\n  exit-2 = { tags = [\"tag:exit\"], routes = [\"0.0.0.0/0\", \"::/0\"] }", "2 exit nodes", "behind the exit nodes exit-1 and exit-2"},
+		{"Tailscale", tailscale.Name, spare, on, "behind exit-1", "behind " + exit1},
+	} {
+		dir := t.TempDir()
+		for file, text := range internetProject {
+			if text = strings.Replace(strings.Replace(text, spare, c.lab, 1), on, c.tofu, 1); c.behind == "" && strings.HasPrefix(file, "tests") {
+				continue // no test may name the internet then
+			}
+			path := filepath.Join(dir, file)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p, err := project.Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var e engine.Engine = headscale.New(headscale.Config{})
+		if c.engine == tailscale.Name {
+			e = tailscale.New(tailscale.Config{})
+		}
+		low, err := e.Lower(p.Tailnet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tests, err := suite.ReadDir(p.Dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		planned, err := suite.Build(p, tests, e.Capabilities(), low)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := NewView(p)
+		v.WithSuite(planned, nil)
+		s, err := Start(Options{View: v, Results: filepath.Join(dir, "results.json")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		link, _, err := s.NewLink()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, [4]string{c.name, link, c.under, c.behind})
+	}
+	return out
 }

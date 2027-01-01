@@ -251,7 +251,7 @@ func TestProjectWithAnExitNode(t *testing.T) {
 		if err := writeState(dir, old); err != nil {
 			t.Fatal(err)
 		}
-		stops(t, "was started with no exit node")
+		stops(t, "has no stand-in for the internet, and the project needs one behind exit-1 now")
 		moved := st
 		for _, r := range engine.StandInRanges() {
 			if !r.Overlaps(st.Internet.Range) {

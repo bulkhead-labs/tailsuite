@@ -20,8 +20,8 @@ def check(cond, what):
 
 # Each group of unproven rows: its title, and words its text has to have.
 GROUPS = {
-    "headscale doesn't support two routers with a route to the same place":
-        "This lab runs on headscale. It doesn't support two routers with a route to the same place, which this needs.",
+    "headscale doesn't support two routers, or two exit nodes, that lead to the same place":
+        "This lab runs on headscale. It doesn't support two routers, or two exit nodes, that lead to the same place, which this needs.",
     "Nothing shows that office-router was carrying traffic to its LAN": "the router of nas didn't serve the route, or the check that it forwards to its LANs and nowhere else failed",
     "office-router's filter couldn't be read": "but office-router's compiled filter couldn't be read",
     "The route to scale isn't on": "depot-router advertises 10.30.0.0/16, and tofu/ doesn't turn it on, so nobody reaches scale through it.",

@@ -327,8 +327,11 @@ internet alone is UNKNOWN in the wildcard check, since nothing tried it there. T
 page lists a test of the internet, and its map draws no line for one.
 
 **Since #172's last part (2026-12-31):** on headscale the first warning says only that the
-matrix and the baseline don't have the internet, and that your tests alone check the paths
-to it. The page's map has a box for it, and a line for each test and rule that leads there.
+matrix and the baseline don't have the internet, and then what your tests can do: they alone
+check the paths to it, or can't prove one while `tofu/` turns no exit node on, or find each
+REFUSED with two that are on. The page's map has a box for it, and a line for each test and
+rule that leads there. The box says which exit node it's behind, or how many are on, and
+never that the lab has a stand-in, since not every lab does.
 
 ### What the commands do with it
 
@@ -343,10 +346,13 @@ stand-in, when the engine builds exit nodes and the project has one:
   then. With none free nothing is made, and the exit code is 3.
 - **`up` lists the stand-in under its exit node** once the lab is ready. When `tofu/` doesn't
   turn the exit node on, the next line says that nobody reaches it.
-- **`.tailsuite/lab.json` has the exit node's name and the block.** A later command uses that
-  block. It stops with exit 3, before it asks Docker anything, when the project's exit node
-  isn't the lab's. That's so for a state from before this part too, which has none. The
-  engine then checks that the lab has the stand-in, on that block.
+- **`.tailsuite/lab.json` has the exit node's name and the block**, when the lab has a
+  stand-in. A later command uses that block. It stops with exit 3, before it touches the
+  lab, when the project needs the stand-in behind another exit node now, or needs none, or
+  needs one that the lab doesn't have. That's so for a state from before this part too, which
+  has none. The engine then checks that the lab has the stand-in, on that block.
+- **Its words are about the stand-in**, and not about "no exit node": a lab has none for a
+  project with two that are on, too.
 - **A rule that names the internet refuses nothing on headscale any more**, in a project
   without an exit node either. Nothing there leads to the internet, and the paths between
   devices are proven by their own traffic, as ever.

@@ -99,10 +99,15 @@ type Machine struct {
 	Router string `json:"router"`
 }
 
-// Internet is the internet, as the lab has it: a stand-in behind an exit node.
+// Internet is the internet, as the project has it: behind an exit node. Whether the lab
+// has a stand-in there is the engine's to say, and the lab's that's up, so the page
+// says nothing of one here.
 type Internet struct {
-	// Router is the exit node that leads there.
+	// Router is the exit node that leads there: see suite.ExitNode.
 	Router string `json:"router"`
+	// On are the exit nodes that are on, when there's more than one. Nothing then
+	// says which of them leads there.
+	On []string `json:"on,omitempty"`
 }
 
 // Path is one source device reaching one destination, as the policy
@@ -171,8 +176,11 @@ func (v *View) WithSuite(planned []suite.Planned, err error) *View {
 // NewView draws the map from a project.
 func NewView(p *project.Project) View {
 	v := View{Project: filepath.Base(p.Dir), PolicyFile: project.PolicyFile}
-	if exit, _ := suite.ExitNode(p.Tailnet); exit != "" {
+	if exit, on := suite.ExitNode(p.Tailnet); exit != "" {
 		v.Internet = &Internet{Router: exit}
+		if len(on) > 1 {
+			v.Internet.On = on
+		}
 	}
 	for _, d := range p.Tailnet.Devices {
 		v.Devices = append(v.Devices, Device{Name: d.Name, User: d.User, Tags: d.Tags, OS: d.OS})

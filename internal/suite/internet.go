@@ -14,8 +14,7 @@ import (
 // The internet, behind an exit node (decision 0071): who names it, which device
 // pairs with it, and what a path to it needs. It's one destination, model.Internet,
 // and no source. It's there only for a project with an exit node, so that no other
-// project's tests change. The matrix, the baseline and the page don't have it yet
-// (#173, #146, #174).
+// project's tests change. The matrix and the baseline don't have it yet (#173, #146).
 
 // CauseOwnExit is the cause code of a test whose only source is an exit node
 // itself, which can't use another one.
@@ -257,13 +256,17 @@ func (r *Resolver) ApprovesExit(d model.Device) (who Naming, why string) {
 // internetNeeds is what a path to the internet needs, whatever the rules say. The
 // table's note says what building it waits for.
 func (pl *Planner) internetNeeds() map[engine.Capability]string {
-	by, _ := pl.r.throughExit()
+	name, on := ExitNode(pl.t)
+	behind := "the exit node " + name
+	if len(on) > 1 {
+		behind = "the exit nodes " + strings.Join(on, " and ")
+	}
 	note := ""
 	if i := slices.IndexFunc(pl.caps, func(row engine.Entry) bool { return row.Capability == engine.ExitNodes }); i >= 0 {
 		note = " (" + pl.caps[i].Note + ")"
 	}
-	out := map[engine.Capability]string{engine.ExitNodes: fmt.Sprintf("the internet is behind the exit node %s%s", by.Router, note)}
-	if on := exitNodesOn(pl.t); len(on) > 1 {
+	out := map[engine.Capability]string{engine.ExitNodes: fmt.Sprintf("the internet is behind %s%s", behind, note)}
+	if len(on) > 1 {
 		out[engine.OverlappingRoutes] = fmt.Sprintf("%s are each an exit node that's on, a device uses one at a time, and nothing says which", strings.Join(on, " and "))
 	}
 	return out

@@ -23,7 +23,7 @@ cd "$(dirname "$0")/.."
 # two are exact opposites. Whole names only, and no "/", which would split
 # subtests between the two.
 cli='^(TestDiff|TestInitUpTestDown)$'
-runner='^(TestBaselineClean|TestANameTheLabCantReadIsNeverClosed|TestAStoppedAgentIsUnknown|TestAClosedUDPPortIsNeverADeny|TestALiveTCPServiceNeverVouchesForUDP|TestBaselineOverUDP|TestTheStartupMatrix|TestLANsWithAnExitNode)$'
+runner='^(TestBaselineClean|TestANameTheLabCantReadIsNeverClosed|TestAStoppedAgentIsUnknown|TestAClosedUDPPortIsNeverADeny|TestALiveTCPServiceNeverVouchesForUDP|TestBaselineOverUDP|TestTheStartupMatrix|TestLANsWithAnExitNode|TestMembers)$'
 headscale='^(TestNothingGoesPastTheLAN|TestNothingGoesPastTheStandIn|TestPortForms)$'
 
 module=github.com/bulkhead-labs/tailsuite

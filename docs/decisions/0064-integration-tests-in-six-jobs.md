@@ -44,6 +44,12 @@ so that package has two parts now, and a push to a ready pull request starts ten
 - `Integration (headscale-2)` runs every other test of it: 163 s. It's the
   shorter one because new tests run there.
 
+**`TestMembers` is in `runner-1` since 2026-12-31**, by the same rule: in
+[53067911900](https://github.com/bulkhead-labs/tailsuite/actions/runs/53067911900)
+the tests of `runner-2` took 311 s, and those of `runner-1` 263 s. `TestMembers`
+was 24 s of it. Both are near 5 minutes now, so the next slow test there needs a
+third part.
+
 **[`scripts/integration.sh`](../../scripts/integration.sh) says what each one
 runs.** The workflow has only the parts' names and the time limit.
 

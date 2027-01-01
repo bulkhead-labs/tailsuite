@@ -34,6 +34,9 @@ const exitNodePolicy = `{
 	],
 }`
 
+// publicIPv4 is every public IPv4 address, as a rule for "public only" lists them.
+const publicIPv4 = "0.0.0.0/5 8.0.0.0/7 11.0.0.0/8 12.0.0.0/6 16.0.0.0/4 32.0.0.0/3 64.0.0.0/3 96.0.0.0/6 100.0.0.0/10 100.128.0.0/9 101.0.0.0/8 102.0.0.0/7 104.0.0.0/5 112.0.0.0/4 128.0.0.0/3 160.0.0.0/5 168.0.0.0/8 169.0.0.0/9 169.128.0.0/10 169.192.0.0/11 169.224.0.0/12 169.240.0.0/13 169.248.0.0/14 169.252.0.0/15 169.255.0.0/16 170.0.0.0/7 172.0.0.0/12 172.32.0.0/11 172.64.0.0/10 172.128.0.0/9 173.0.0.0/8 174.0.0.0/7 176.0.0.0/4 192.0.0.0/9 192.128.0.0/11 192.160.0.0/13 192.169.0.0/16 192.170.0.0/15 192.172.0.0/14 192.176.0.0/12 192.192.0.0/10 193.0.0.0/8 194.0.0.0/7 196.0.0.0/6 200.0.0.0/5 208.0.0.0/4 224.0.0.0/3"
+
 // An exit node on real headscale, which is the router of a LAN too, beside a subnet
 // router that uses it. The steps share one lab, and run in order.
 func TestExitNodeOnHeadscale(t *testing.T) {
@@ -285,6 +288,37 @@ func TestExitNodeOnHeadscale(t *testing.T) {
 		opens("with a policy for bob", map[string]string{"laptop": "internet camera +server", "phone": "+internet +camera +printer +server", "office-router": "internet"})
 		again(low, annex, internet)
 		opens("with the first one again", map[string]string{"laptop": "+internet", "phone": "internet"})
+	})
+
+	// headscale gives nobody an exit node for a rule that has only a part of its internet,
+	// and the wait mustn't ask for one. Where it does give one, the lab waits for it.
+	// laptop has the way in each, so the lab is one that works.
+	t.Run("most of the internet", func(t *testing.T) {
+		public := strings.Split(publicIPv4, " ")
+		for name, c := range map[string]struct {
+			dst  []string
+			peer bool
+		}{
+			"every public IPv4 address":               {public, false},
+			"those, less 8.0.0.0/7":                   {slices.DeleteFunc(slices.Clone(public), func(p string) bool { return p == "8.0.0.0/7" }), false},
+			"every public IPv4 address, and 2000::/3": {append(slices.Clone(public), "2000::/3"), true},
+			"every public IPv4 address, and 2000::/4": {append(slices.Clone(public), "2000::/4"), false},
+			"all of IPv4 in two halves":               {[]string{"0.0.0.0/1", "128.0.0.0/1"}, true},
+			"one half":                                {[]string{"128.0.0.0/1"}, false},
+		} {
+			lab := again(lower(t, `{
+				"tagOwners": {"tag:prod": [], "tag:router": [], "tag:exit": []},
+				"grants": [{"src": ["alice@example.com"], "dst": ["autogroup:internet"], "ip": ["*"]}, {"src": ["carol@example.com"], "dst": ["`+strings.Join(c.dst, `", "`)+`"], "ip": ["*"]}],
+			}`).Policy, annex, internet)
+			nm, err := lab.Netmap(ctx, l.nodes["desk"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := slices.ContainsFunc(nm.Peers, func(p engine.Peer) bool { return slices.Contains(p.Addrs, exit.IPv4) }); got != c.peer {
+				t.Errorf("%s: desk has exit-1 as a peer: %v, want %v", name, got, c.peer)
+			}
+			opens(name, map[string]string{"laptop": "+internet"})
+		}
 	})
 
 	t.Run("taken out of tofu", func(t *testing.T) {

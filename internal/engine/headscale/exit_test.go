@@ -75,7 +75,7 @@ func (s *exitLab) netmap(node string) string {
 		}
 		to := g.Dst
 		if to[0] == "autogroup:internet" {
-			to = []string{"0.0.0.0-9.255.255.255", "11.0.0.0-100.63.255.255", "100.128.0.0-255.255.255.255"}
+			to = []string{"0.0.0.0-9.255.255.255", "11.0.0.0-100.63.255.255", "100.128.0.0-255.255.255.255", "2000::/3"}
 		}
 		r := rule{SrcIPs: []string{src}, IPProto: []int{6}}
 		for _, d := range to {

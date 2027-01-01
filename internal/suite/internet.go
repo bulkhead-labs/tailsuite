@@ -86,7 +86,7 @@ func addressOnInternet(a string) reading {
 	case slices.ContainsFunc(notInternet, func(n netip.Prefix) bool { return n.Contains(first) && n.Contains(last) }):
 		return surely(false)
 	case first.Is4() && first.IsUnspecified() && last == lastAddr(model.ExitRoute):
-		return cantTell("headscale rejects a policy with a rule for every address, so its lab can't show what one opens, and nobody has tried one on Tailscale's. Tailscale's docs say that it lets its sources use an exit node. " + instead)
+		return cantTell("headscale rejects a policy with a grant to every address, though not with an ACL to it, and nobody has tried either on Tailscale's. Tailscale's docs say that it lets its sources use an exit node. " + instead)
 	}
 	return cantTell("it has only some of the internet's addresses, and the lab has one address in place of them all. " + instead)
 }

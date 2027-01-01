@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
@@ -114,21 +115,97 @@ func StandInNode(plan []LAN, nodes []sandbox.Node) (LANNode, bool, error) {
 	return LANNode{Name: model.Internet, IPv4: ip, Range: in.Range, Router: in.Router, RouterIP: in.RouterIP, Sandbox: nodes[k]}, true, nil
 }
 
-// firstIPv4 and finalIPv4 are the two ends of IPv4. Nobody has either address.
-var firstIPv4, finalIPv4 = netip.MustParseAddr("0.0.0.1"), netip.MustParseAddr("255.255.255.254")
+// A span is the addresses from first to last, both included.
+type span struct{ first, last netip.Addr }
+
+func spanOf(first, last string) span {
+	return span{netip.MustParseAddr(first), netip.MustParseAddr(last)}
+}
+
+var (
+	// everyIPv4 and everyIPv6 are the two /0s.
+	everyIPv4 = spanOf("0.0.0.0", "255.255.255.255")
+	everyIPv6 = spanOf("::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")
+	// publicSpans are headscale 0.29.6's autogroup:internet (util.TheInternet): every
+	// IPv4 address and 2000::/3, less the private ranges, Tailscale's own and the
+	// link-local one.
+	publicSpans = []span{
+		spanOf("0.0.0.0", "9.255.255.255"), spanOf("11.0.0.0", "100.63.255.255"), spanOf("100.128.0.0", "169.253.255.255"),
+		spanOf("169.255.0.0", "172.15.255.255"), spanOf("172.32.0.0", "192.167.255.255"), spanOf("192.169.0.0", "255.255.255.255"),
+		spanOf("2000::", "3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+	}
+)
+
+// spansOf reads a filter's address, prefix, range or "*", and says whether it could.
+func spansOf(s string) ([]span, bool) {
+	if s == "*" {
+		return []span{everyIPv4, everyIPv6}, true
+	}
+	if lo, hi, ok := strings.Cut(s, "-"); ok {
+		first, err1 := netip.ParseAddr(lo)
+		last, err2 := netip.ParseAddr(hi)
+		return []span{{first, last}}, err1 == nil && err2 == nil && first.BitLen() == last.BitLen() && !last.Less(first)
+	}
+	if p, err := netip.ParsePrefix(s); err == nil {
+		last := p.Masked().Addr().AsSlice()
+		for bit := p.Bits(); bit < len(last)*8; bit++ {
+			last[bit/8] |= 0x80 >> (bit % 8)
+		}
+		end, _ := netip.AddrFromSlice(last)
+		return []span{{p.Masked().Addr(), end}}, true
+	}
+	a, err := netip.ParseAddr(s)
+	return []span{{a, a}}, err == nil
+}
+
+// covered says whether the spans, taken together, have every address of s.
+func (s span) covered(by []span) bool {
+	for at := s.first; ; {
+		var end netip.Addr
+		for _, b := range by {
+			if b.first.Compare(at) <= 0 && at.Compare(b.last) <= 0 && (!end.IsValid() || end.Less(b.last)) {
+				end = b.last
+			}
+		}
+		if !end.IsValid() {
+			return false
+		}
+		if end.Compare(s.last) >= 0 {
+			return true
+		}
+		at = end.Next()
+	}
+}
+
+// toInternet says whether a rule is one for the internet as a whole, as headscale
+// 0.29.6 decides it (matcher.DestsIsTheInternet): its destinations, taken together and
+// whatever their ports, have either /0 or all of publicSpans. Like SrcAdmits, it takes
+// a destination that it can't read for a yes.
+func (r FilterRule) toInternet() bool {
+	var to []span
+	for _, d := range r.DstPorts {
+		s, ok := spansOf(d.IP)
+		if !ok {
+			return true
+		}
+		to = append(to, s...)
+	}
+	return everyIPv4.covered(to) || everyIPv6.covered(to) ||
+		!slices.ContainsFunc(publicSpans, func(s span) bool { return !s.covered(to) })
+}
 
 // letsIn says whether a filter, the router's, may let a device in to the machine, so
 // that the lab has to give it the way there. For the stand-in that takes a rule for
-// the internet as a whole, which has both ends of IPv4 in it too. headscale gives
-// nobody an exit node for a rule that has only some addresses, though the stand-in's
-// may be one of them, and a path that such a rule touches is REFUSED (0071).
+// the internet as a whole. headscale gives nobody an exit node for a rule that has
+// only some of it, such as every public IPv4 address and no IPv6 one, though the
+// stand-in's may be among them. Waiting for that would never end, and a path that such
+// a rule touches is REFUSED (0071).
 func (s Served) letsIn(f Filter, from netip.Addr) bool {
 	if s.Route != model.ExitRoute {
 		return f.Admits(from, 0, 0, s.IPv4)
 	}
 	return slices.ContainsFunc(f.Rules, func(r FilterRule) bool {
-		one := Filter{Rules: []FilterRule{r}}
-		return one.Admits(from, 0, 0, s.IPv4) && one.Admits(from, 0, 0, firstIPv4) && one.Admits(from, 0, 0, finalIPv4)
+		return Filter{Rules: []FilterRule{r}}.Admits(from, 0, 0, s.IPv4) && r.toInternet()
 	})
 }
 

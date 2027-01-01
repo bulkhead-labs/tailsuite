@@ -14,9 +14,18 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 )
 
-// theInternet is how headscale writes autogroup:internet's IPv4 in a filter, in
-// short: its private ranges have a hole here, as they do there.
-var theInternet = []string{"0.0.0.0-9.255.255.255", "11.0.0.0-100.63.255.255", "100.128.0.0-255.255.255.255"}
+// publicIPv4 is every public IPv4 address, as a rule may list them: without the
+// private ranges, Tailscale's own and the link-local one. theInternet is what headscale
+// 0.29.6 makes of autogroup:internet, which has IPv6's too.
+var (
+	publicIPv4  = strings.Fields("0.0.0.0/5 8.0.0.0/7 11.0.0.0/8 12.0.0.0/6 16.0.0.0/4 32.0.0.0/3 64.0.0.0/3 96.0.0.0/6 100.0.0.0/10 100.128.0.0/9 101.0.0.0/8 102.0.0.0/7 104.0.0.0/5 112.0.0.0/4 128.0.0.0/3 160.0.0.0/5 168.0.0.0/8 169.0.0.0/9 169.128.0.0/10 169.192.0.0/11 169.224.0.0/12 169.240.0.0/13 169.248.0.0/14 169.252.0.0/15 169.255.0.0/16 170.0.0.0/7 172.0.0.0/12 172.32.0.0/11 172.64.0.0/10 172.128.0.0/9 173.0.0.0/8 174.0.0.0/7 176.0.0.0/4 192.0.0.0/9 192.128.0.0/11 192.160.0.0/13 192.169.0.0/16 192.170.0.0/15 192.172.0.0/14 192.176.0.0/12 192.192.0.0/10 193.0.0.0/8 194.0.0.0/7 196.0.0.0/6 200.0.0.0/5 208.0.0.0/4 224.0.0.0/3")
+	theInternet = append(slices.Clone(publicIPv4), "2000::/3")
+)
+
+// but is a list without one of its entries.
+func but(list []string, one string) []string {
+	return slices.DeleteFunc(slices.Clone(list), func(s string) bool { return s == one })
+}
 
 func to(src string, dsts ...string) FilterRule {
 	r := FilterRule{SrcIPs: []string{src}}
@@ -136,6 +145,14 @@ func TestWaitForAnExitNodesPeers(t *testing.T) {
 		"to another router's LAN":             {rule: to(laptop, "10.30.0.0/24")},
 		"to a range with the stand-in in":     {rule: to(laptop, "198.51.100.0/24")},
 		"to half of the internet":             {rule: to(laptop, "128.0.0.0/1")},
+		"to both halves of IPv4":              {rule: to(laptop, "128.0.0.0/1", "0.0.0.0-127.255.255.255"), peers: true},
+		"to all of IPv4":                      {rule: to(laptop, "0.0.0.0/0"), peers: true},
+		"to all of IPv6 alone":                {rule: to(laptop, "::/0")}, // headscale makes them peers, and the stand-in has no IPv6
+		"to every public IPv4 address":        {rule: to(laptop, publicIPv4...)},
+		"to those, less 8.0.0.0/7":            {rule: to(laptop, but(publicIPv4, "8.0.0.0/7")...)},
+		"to the internet, less 8.0.0.0/7":     {rule: to(laptop, but(theInternet, "8.0.0.0/7")...)},
+		"to the internet, less some IPv6":     {rule: to(laptop, append(slices.Clone(publicIPv4), "2000::/4")...)},
+		"to the internet and more":            {rule: to(laptop, append([]string{"100.64.0.9", "fd00::/8"}, theInternet...)...), peers: true},
 		"from nobody here":                    {rule: to("100.64.0.9", "*")},
 		"to somebody else's, by a router":     {rule: to(laptop, "100.64.0.9"), off: true, peers: true}, // no such rule reaches it there
 		"to a destination that can't be read": {rule: to(laptop, "nowhere"), peers: true},
@@ -170,6 +187,7 @@ func TestWaitForTheWayToTheInternet(t *testing.T) {
 		"all there":                    {dst: theInternet, offered: prefixes("0.0.0.0/0", "::/0")},
 		"no route in its map":          {dst: theInternet, says: "node laptop: it doesn't have exit-1's route to 0.0.0.0/0 yet"},
 		"its kernel sends it nowhere":  {dst: theInternet, offered: prefixes("0.0.0.0/0"), unsent: true, says: "node laptop: it doesn't send 198.51.100.2 to exit-1 yet"},
+		"every public IPv4 address":    {dst: publicIPv4, unsent: true},
 		"only a range with it in":      {dst: []string{"198.51.100.0/24"}, unsent: true},
 		"only somebody else's address": {dst: []string{"100.64.0.9"}, unsent: true},
 	} {

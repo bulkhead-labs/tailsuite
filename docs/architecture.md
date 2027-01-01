@@ -1330,8 +1330,8 @@ The one exception, auto-approved routes, is in
 lab only when `lab.yaml` advertises it and `tofu/` lists exactly that range
 ([0066](decisions/0066-tofus-list-says-which-routes-are-on.md)). When
 `autoApprovers` may turn on one in production that `tofu/` doesn't list, an exit
-node's two included, or tailsuite can't tell whether they may, every command that
-reads the project warns of it, `up` and `test` before their lab starts. The warning
+node's two included, or tailsuite can't tell whether they may, `up`, `test`, `diff`
+and `export tofu` warn of it, `up` and `test` before their lab starts. The warning
 changes no result:
 
 ```

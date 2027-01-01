@@ -442,8 +442,11 @@ three synthetic policies through a throwaway parser and headscale 0.29.5:
   check keeps the two in step (#44, M3).
 
   **Amended by [0066](0066-tofus-list-says-which-routes-are-on.md):** in the lab, only a
-  route that `tofu/` lists is on, whoever approves it. Since #44, a
-  warning says when a project loads that an approver may turn on one it doesn't list.
+  route that `tofu/` lists is on, whoever approves it. Until #44, nothing says
+  when a project loads that an approver may turn on one it doesn't list.
+
+  **Since #44 (2026-12-31)** a warning says so
+  ([0066](0066-tofus-list-says-which-routes-are-on.md#consequences)).
 
 - **A team's own resources in `tofu/`, of any provider, make lab runs
   REFUSED.**

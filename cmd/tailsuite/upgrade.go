@@ -13,8 +13,8 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/tofu"
 )
 
-// refusedTofu is why a project's lab is refused when its tofu/ applies
-// more than tailsuite's module (0014).
+// refusedTofu is why a project's lab is refused when its tofu/ isn't tailsuite's
+// module alone, or its module is missing, edited or too old for it (0014).
 func refusedTofu(problems []string) string {
 	msg := "a lab can't stand in for production: tofu/ must apply only tailsuite's module (decision 0032), and "
 	for i, p := range problems {

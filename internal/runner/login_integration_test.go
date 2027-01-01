@@ -654,6 +654,11 @@ func (f *fixture) aPausedNodeIsNeverADeny(t *testing.T) {
 	if ctx.Err() != nil || time.Since(start) > time.Minute {
 		t.Error("it didn't end by itself in good time")
 	}
+	// Once a stuck client runs again, a path can need several seconds to carry packets,
+	// longer than a login may take. A TSMP ping asks that alone, whatever the rules say.
+	for _, path := range [][2]string{{"laptop", "server"}, {"phone", "server"}, {"kiosk", "server"}, {"server", "db"}} {
+		f.sh(t, path[0], "for i in $(seq 30); do tailscale ping --tsmp --c 1 --timeout 1s "+path[1]+" && exit; sleep 0.2; done; exit 1")
+	}
 	expectAll(t, f.run(t, f.config(), f.only(names...)), map[string]string{
 		rootIn: "PASS", phoneOut: "PASS ssh by phone", kioskOut: "PASS ssh by kiosk", vaultOut: "PASS network by vault's client: on",
 		phoneNotDB: "PASS network by server", serverToDB: "PASS",

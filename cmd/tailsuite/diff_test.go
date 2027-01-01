@@ -101,6 +101,9 @@ type fakeLabs struct {
 	// open are the paths each version's lab finds open, "laptop>db:5432", or
 	// "laptop>db:5432/udp"; the rest are closed.
 	open map[string][]string
+	// in are the logins each version's lab accepts, "laptop>server root"; the rest are
+	// refused at the SSH rule.
+	in map[string][]string
 	// before, if set, runs in place of a version's lab until it returns nil.
 	before func(ctx context.Context, side string) error
 	ran    []diffVersion
@@ -134,7 +137,18 @@ func (f *fakeLabs) lab(ctx context.Context, v diffVersion, _ io.Writer) (*runner
 		}
 		m.Cells = append(m.Cells, runner.CellResult{From: c.From, To: c.To, Protocol: c.Protocol, Port: c.Port, Probe: c.Probe, State: state})
 	}
-	return &runner.Run{Engine: v.engine.Name(), Version: v.engine.Version(), Profile: v.options.Profile, Matrix: m}, nil
+	run := &runner.Run{Engine: v.engine.Name(), Version: v.engine.Version(), Profile: v.options.Profile, Matrix: m}
+	if p := v.logins; p != nil {
+		run.Logins = &runner.Logins{Accounts: p.Accounts, Ordinary: p.Ordinary, NoServer: p.NoServer}
+		for _, c := range p.Cells {
+			l := runner.LoginResult{From: c.From, To: c.To, Login: c.As, State: runner.LoginAccepted}
+			if !slices.Contains(f.in[side], c.From+">"+c.To+" "+c.As) {
+				l.State, l.StoppedAt = runner.LoginDenied, "ssh"
+			}
+			run.Logins.Cells = append(run.Logins.Cells, l)
+		}
+	}
+	return run, nil
 }
 
 // diff runs the command, and checks that the base's copy is gone after it.
@@ -472,20 +486,104 @@ func TestDiffStops(t *testing.T) {
 	}
 }
 
-// A diff that can't see who logs in says so to whoever runs it, and in its JSON
-// (#221).
-func TestDiffWarnsThatLoginsArentCompared(t *testing.T) {
-	const says = "SSH logins aren't compared yet (#173): only who reaches port 22 of a device is."
-	dir := committed(t, "wide-open", nil)
+// withSSH gives the db Tailscale's SSH server, and the policy these ssh rules.
+func withSSH(t *testing.T, dir, rules string) {
+	t.Helper()
 	rewrite(t, filepath.Join(dir, project.LabFile), "  db:\n", "  db:\n    ssh: true\n")
-	f := &fakeLabs{t: t}
-	code, out, errOut := f.diff(t.Context(), dir, "--base", "HEAD", "--json")
-	var d runner.Diff
-	if err := json.Unmarshal([]byte(out), &d); err != nil || code != 0 {
-		t.Fatalf("exit %d, %v\n%s\n%s", code, err, out, errOut)
+	rewrite(t, filepath.Join(dir, project.PolicyFile), "\t\"grants\": [\n", "\t\"ssh\": ["+rules+"],\n\t\"grants\": [\n")
+}
+
+const aliceAs = `{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:db"], "users": ["%s"]}`
+
+// Who may log in is compared apart from who reaches port 22, and both versions are
+// tried as the same accounts: those that either policy names, and this version's
+// tests/. An account that only the new policy names opens, and isn't a login that
+// only this version has.
+func TestDiffComparesLogins(t *testing.T) {
+	dir := committed(t, "wide-open", func(dir string) { withSSH(t, dir, fmt.Sprintf(aliceAs, "deploy")) })
+	rewrite(t, filepath.Join(dir, project.PolicyFile), `"users": ["deploy"]`, `"users": ["admin"]`)
+	if err := os.WriteFile(filepath.Join(dir, "tests", "logins.yaml"), []byte("version: 1\ntests:\n  - { name: no oncall, from: laptop, to: db, ssh: oncall, expect: deny }\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if strings.Count(errOut, "tailsuite: warning: "+says+"\n") != 1 || !slices.Equal(d.Warnings, []string{says}) {
-		t.Errorf("warnings %q\n%s", d.Warnings, errOut)
+	f := &fakeLabs{t: t, in: map[string][]string{"base": {"laptop>db deploy"}, "now": {"laptop>db admin"}}}
+	const want = `None of the 12 paths checked opens, 0 close, 12 unchanged
+
+1 SSH login opens, 1 closes, 13 unchanged
+  OPENS   laptop -> db as admin
+  CLOSES  laptop -> db as deploy
+The accounts of these logins: root, tailsuite-user (the name tailsuite gives to an ordinary account), admin, deploy, oncall.
+They're the lab's own, so this says what the policy did, not that your server has the account.
+`
+	page := filepath.Join(t.TempDir(), "page.md")
+	code, out, errOut := f.diff(t.Context(), dir, "--base", "HEAD", "--markdown", page)
+	if code != 0 || out != want || strings.Contains(errOut, "warning") {
+		t.Errorf("exit %d\n%s\n%s", code, out, errOut)
+	}
+	if b, err := os.ReadFile(page); err != nil || !strings.HasPrefix(string(b), "## tailsuite: this change opens 1 SSH login\n") {
+		t.Errorf("the page is %q, %v", b, err)
+	}
+	for _, v := range f.ran {
+		if got := v.logins.Accounts; !slices.Equal(got, []string{"root", suite.OrdinaryAccount, "admin", "deploy", "oncall"}) {
+			t.Errorf("%s is tried as %q", v.name, got)
+		}
+	}
+
+	// A diff runs no test, so one that can't be read stops nothing. It says what that
+	// costs, and only where there are logins to try.
+	const says = "tests/ couldn't be read, so no SSH login is tried as an account that only tests/ names: "
+	if err := os.WriteFile(filepath.Join(dir, "tests", "broken.yaml"), []byte("nonsense: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = f.diff(t.Context(), dir, "--base", "HEAD", "--json")
+	var d runner.Diff
+	if err := json.Unmarshal([]byte(out), &d); err != nil || code != 0 || len(d.Warnings) != 1 || !strings.HasPrefix(d.Warnings[0], says) || strings.Count(errOut, "tailsuite: warning: "+says) != 1 {
+		t.Errorf("a broken tests/: exit %d, %v, warns %q\n%s", code, err, d.Warnings, errOut)
+	}
+	if d.Logins == nil || !slices.Equal(d.Logins.Accounts, []string{"root", suite.OrdinaryAccount, "admin", "deploy"}) || d.Logins.Summary.Opens != 1 {
+		t.Errorf("a broken tests/: %+v", d.Logins)
+	}
+	plain := committed(t, "wide-open", func(dir string) {
+		if err := os.WriteFile(filepath.Join(dir, "tests", "broken.yaml"), []byte("nonsense: true\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if code, out, errOut := f.diff(t.Context(), plain, "--base", "HEAD"); code != 0 || strings.Contains(out+errOut, "login") || strings.Contains(errOut, "warning") {
+		t.Errorf("a broken tests/ and no SSH server: exit %d\n%s\n%s", code, out, errOut)
+	}
+}
+
+// An ssh rule with no server to try it on is never read as no change, and a version
+// that no lab can stand in for has no login that compares.
+func TestDiffLoginsThatCantBeTried(t *testing.T) {
+	dir := committed(t, "wide-open", func(dir string) { withSSH(t, dir, fmt.Sprintf(aliceAs, "root")) })
+	extra := filepath.Join(dir, "tofu", "extra.tf")
+	if err := os.WriteFile(extra, []byte(`resource "tailscale_dns_nameservers" "x" { nameservers = ["192.0.2.1"] }`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeLabs{t: t, in: map[string][]string{"base": {"laptop>db root"}}}
+	code, out, errOut := f.diff(t.Context(), dir, "--base", "HEAD")
+	if code != 0 || !strings.Contains(out, "\nNone of the 6 SSH logins could be compared\n") || !strings.Contains(out, "          base: accepted\n          now:  REFUSED: ") || strings.Contains(out, "CLOSES") || !slices.Equal(f.sides, []string{"base"}) {
+		t.Errorf("no lab for this version: exit %d, labs %q\n%s\n%s", code, f.sides, out, errOut)
+	}
+
+	rules := committed(t, "wide-open", func(dir string) {
+		withSSH(t, dir, fmt.Sprintf(aliceAs, "deploy"))
+		rewrite(t, filepath.Join(dir, project.LabFile), "    ssh: true\n", "")
+	})
+	rewrite(t, filepath.Join(rules, project.PolicyFile), `"users": ["deploy"]`, `"users": ["root"]`)
+	const says = "None of the 9 paths checked opens, 0 close, 9 unchanged\n\nSSH logins weren't compared: no device has ssh: true in either version's lab.yaml, so a change to the policy's ssh rules isn't seen here\n"
+	if code, out, errOut := f.diff(t.Context(), rules, "--base", "HEAD"); code != 0 || out != says {
+		t.Errorf("no server: exit %d\n%s\n%s", code, out, errOut)
+	}
+
+	// The base's logins were tried. This version takes the server away and lets root in.
+	gone := committed(t, "wide-open", func(dir string) { withSSH(t, dir, fmt.Sprintf(aliceAs, "deploy")) })
+	rewrite(t, filepath.Join(gone, project.LabFile), "    ssh: true\n", "")
+	rewrite(t, filepath.Join(gone, project.PolicyFile), `"users": ["deploy"]`, `"users": ["root"]`)
+	f = &fakeLabs{t: t, in: map[string][]string{"base": {"laptop>db deploy"}}}
+	const untried = "\nNo SSH login is in both versions. 9 were only in the base (1 accepted). This version's ssh rules weren't tried: no device has ssh: true in its lab.yaml\n"
+	if code, out, errOut := f.diff(t.Context(), gone, "--base", "HEAD"); code != 0 || !strings.Contains(out, untried) {
+		t.Errorf("the server is gone: exit %d\n%s\n%s", code, out, errOut)
 	}
 }
 

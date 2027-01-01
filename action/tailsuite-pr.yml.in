@@ -17,7 +17,8 @@ jobs:
   tailsuite:
     name: tailsuite
     runs-on: ubuntu-24.04
-    # Three labs start, one after the other. Raise this for a large one.
+    # Three labs start, one after the other, and each can try SSH logins for five
+    # minutes. Raise this for a large one.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

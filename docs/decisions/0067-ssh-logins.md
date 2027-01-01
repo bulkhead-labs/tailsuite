@@ -283,7 +283,7 @@ test of the network rules on it. **The diff compares who reaches port 22 of a de
 not who may log in**, and says so whenever either version has a server (#173).
 
 **Amended by [0074](0074-every-ssh-login.md):** `test` also reports every login under a
-key of its own, `logins`. The diff doesn't compare them yet (#250).
+key of its own, `logins`, and `diff` compares them, apart from who reaches port 22.
 
 ## Rejected
 

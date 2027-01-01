@@ -143,6 +143,40 @@ func TestActionPassesWhenOnlyTheDiffChanges(t *testing.T) {
 	noLabLeft(t, r)
 }
 
+// A pull request that only lets somebody log in as root: no path opens, and the page
+// names the login, with no new permission.
+func TestActionOnAPRThatOpensALogin(t *testing.T) {
+	install, bin := realInstall(t)
+	template := startup(t, bin)
+	pr := openPR(t, "2", func(dir string) {
+		template(dir)
+		edit(t, filepath.Join(dir, "net", "lab.yaml"), "  server:\n", "  server:\n    ssh: true\n")
+		edit(t, filepath.Join(dir, "net", "policy.hujson"), "\t\"grants\": [\n",
+			"\t\"ssh\": [{\"action\": \"accept\", \"src\": [\"alice@example.com\"], \"dst\": [\"tag:prod\"], \"users\": [\"admin\"]}],\n"+
+				"\t\"grants\": [\n\t\t{\"src\": [\"alice@example.com\"], \"dst\": [\"tag:prod\"], \"ip\": [\"tcp:22\"]},\n")
+	}, func(dir string) {
+		edit(t, filepath.Join(dir, "net", "policy.hujson"), `"users": ["admin"]`, `"users": ["admin", "root"]`)
+	})
+	r := newJob(t, pr, install).run()
+	if !r.passed() {
+		t.Fatalf("%v\n%v", r.outcome, r.log)
+	}
+	text := checkPage(t, r.summary)
+	if !strings.Contains(r.summary, "## tailsuite: this change opens 1 SSH login\n") || !strings.Contains(r.summary, "\nSSH logins: 2 accepted, ") {
+		t.Errorf("the page:\n%s", r.summary)
+	}
+	// Bob's devices can't be judged: a rule of theirs has an IP set.
+	for _, want := range []string{
+		"3 paths couldn't be compared. Of the other 9 checked, none opens, 0 close, 9 unchanged\n",
+		"\n1 SSH login opens, 0 close, 5 unchanged, 3 couldn't be compared\n  OPENS   laptop -> server as root\nThe accounts of these logins: root, tailsuite-user (the name tailsuite gives to an ordinary account), admin.\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the page lacks %q:\n%s", want, text)
+		}
+	}
+	noLabLeft(t, r)
+}
+
 // A project written to do harm. Its page still says what's true, and the
 // engine it names isn't the one that runs.
 func TestActionOnAHostilePR(t *testing.T) {

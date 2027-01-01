@@ -153,7 +153,7 @@ func TestActionFailsWhenDiffCouldNotRun(t *testing.T) {
 		if r.passed() || r.outcome["diff"] != "failure" {
 			t.Errorf("%s: %v", name, r.outcome)
 		}
-		if strings.Contains(r.summary, "DIFF PAGE") || strings.Contains(r.summary, "the reason: ") || !strings.Contains(r.summary, "nothing says which paths it opens") {
+		if strings.Contains(r.summary, "DIFF PAGE") || strings.Contains(r.summary, "the reason: ") || !strings.Contains(r.summary, "nothing says what it opens") {
 			t.Errorf("%s: the page is %q", name, r.summary)
 		}
 		if !strings.Contains(r.log["diff"], "the reason: ") {

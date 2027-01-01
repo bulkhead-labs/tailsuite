@@ -907,7 +907,7 @@ the run tries [every login](#every-login). With one more `ssh` rule, for the kio
 ```
 None of the 30 paths checked opens, 0 close, 30 unchanged
 
-1 SSH login opens, 0 close, 141 unchanged, 2 couldn't be compared
+1 SSH login opens, 0 close, 143 unchanged
   OPENS   kiosk -> server as root
 The accounts of these logins: root, tailsuite-user (the name tailsuite gives to an ordinary account), admin, …
 They're the lab's own, so this says what the policy did, not that your server has the account.
@@ -918,6 +918,12 @@ They're the lab's own, so this says what the policy did, not that your server ha
   refusal was at the network and the other at the SSH rule: the JSON has both, and the
   path to port 22 then opens or closes. `UNKNOWN`, `REFUSED` or a state this version
   doesn't know, on either side, is `not-compared`.
+- **A login that's asked for a check has a way in**
+  ([0075](decisions/0075-ssh-checks.md)). Beside a refusal it opens or closes, and the line
+  says so: `OPENS   laptop -> server as ops (now asks for a check)`. Beside a login that
+  gets in without one it does neither. It's `check-dropped` or `check-added`, with a line
+  (`CHECK DROPPED`, `CHECK ADDED`) and a count of its own. A page that's cut keeps the
+  dropped ones, as it keeps what opens, and its title names them.
 - **Both versions are tried as the same accounts**: `root`, `tailsuite-user`, and each
   plain name in either version's policy or in `tests/` as it is now. The base's own
   `tests/` isn't read. A `tests/` that can't be read costs the accounts that only it
@@ -936,9 +942,10 @@ In the JSON it's `logins`, which isn't there when there's nothing to say:
 
 ```json
 "logins": {
-  "title": "1 SSH login opens, 0 close, 141 unchanged, 2 couldn't be compared",
+  "title": "1 SSH login opens, 0 close, 143 unchanged",
   "accounts": ["root", "tailsuite-user", "…"], "ordinary": "tailsuite-user",
-  "summary": {"opens": 1, "closes": 0, "unchanged": 141, "notCompared": 2, "onlyBase": 0, "onlyNow": 0},
+  "summary": {"opens": 1, "closes": 0, "unchanged": 143, "notCompared": 0, "onlyBase": 0, "onlyNow": 0,
+              "checkDropped": 0, "checkAdded": 0},
   "cells": [
     {"from": "kiosk", "to": "server", "login": "root", "change": "opens",
      "base": {"state": "denied", "stoppedAt": "ssh", "…": "…"}, "now": {"state": "accepted", "…": "…"}}

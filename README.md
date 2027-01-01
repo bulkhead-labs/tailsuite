@@ -162,8 +162,8 @@ not built yet. What isn't proven is said too.
   In v0.2.1: `diff` says which declared paths a change opens or closes
   ([0051](docs/decisions/0051-the-diff.md)). On real Tailscale it has compared
   one change so far, over TCP.
-  On `main`, it also says which SSH logins a change opens or closes, apart from the
-  paths.
+  On `main`, it also says which SSH logins a change opens or closes, and which lose or
+  gain a check, apart from the paths.
 
 - **The `wide-open` template.**
   In v0.2.1: `init --template wide-open`.
@@ -205,13 +205,14 @@ not built yet. What isn't proven is said too.
   Tailscale client's word.
   A run that isn't narrowed to some tests also tries every login: from each device to
   every other one with `ssh: true`, as `root`, as an ordinary account, and as
-  each account that a rule or a test names. It lists which got in, which were asked for a check, which
-  were refused and where, and which it couldn't prove. They're tried last, and never change the exit
-  code ([0074](docs/decisions/0074-every-ssh-login.md)). The page shows none of their
+  each account that a rule or a test names. It lists which got in, which were asked for a
+  check, which were refused and where, and which it couldn't prove. They're tried last,
+  and never change the exit code
+  ([0074](docs/decisions/0074-every-ssh-login.md)). The page shows none of their
   results yet, only the warnings about their accounts
   ([#174](https://github.com/bulkhead-labs/tailsuite/issues/174)).
   `diff` tries every login on both versions, as the same accounts, and says which now
-  get in and which no longer do. One that either lab couldn't prove is never counted
+  get in, which no longer do, and which lose or gain a check. One that either lab couldn't prove is never counted
   as unchanged. That has run on headscale only.
   Still REFUSED: a login that a rule the lab can't show could be about, such as one with
   a `localpart:` login, or on the Tailscale engine one with a check

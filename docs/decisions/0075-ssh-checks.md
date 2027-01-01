@@ -4,7 +4,7 @@ Status: **accepted** (2026-12-31). Built on headscale in
 [#170](https://github.com/bulkhead-labs/tailsuite/issues/170). Amends
 [0015](0015-test-file-labels-profiles.md), [0016](0016-engine-interface-capabilities.md),
 [0026](0026-test-runner.md), [0036](0036-intents-first-verdict-and-map.md),
-[0065](0065-ssh-rules-change-only-logins.md), [0067](0067-ssh-logins.md),
+[0051](0051-the-diff.md), [0065](0065-ssh-rules-change-only-logins.md), [0067](0067-ssh-logins.md),
 [0072](0072-members-and-their-own-devices.md) and [0074](0074-every-ssh-login.md): what a
 demanded check is, and which logins run because of it.
 
@@ -74,6 +74,23 @@ All of this has to hold. Anything less is UNKNOWN, with the cause on the right:
 `check` is a fifth state, with a count and a group of its own. No sentence counts it as
 accepted or as refused. The headline always says when it was asked of `root`.
 
+### In the diff
+
+Whoever is asked for a check may get in once they sign in. So:
+
+| Base | Now | Result |
+|---|---|---|
+| Refused | Check | **Opens**, and the line says that it now asks for a check |
+| Check | Refused | **Closes**, and the line says that it asked for one |
+| Check | Accepted | **Check dropped** |
+| Accepted | Check | **Check added** |
+| Check | Check | Unchanged |
+
+- **A dropped or an added check neither opens nor closes**: there's a way in on both sides.
+  Each has a line and a count of its own, and is in none of the other counts.
+- **A dropped check lets more in, so it's treated as what opens is.** It's in the job page's
+  title, and a page that's cut keeps its line.
+
 ### Which logins still can't run
 
 - **On the Tailscale engine, all of them**: "an SSH access rule from a tagged device cannot
@@ -99,6 +116,8 @@ table tries at once. Devices join with a key, and join as before.
 
 ## Rejected
 
+- **A dropped check as "opens".** The login had a way in before, so the count of what opens
+  would no longer say who gets in that couldn't.
 - **Completing the check in the lab.** headscale's administrator can approve one. That
   shows what headscale does with an approval, and nothing about the user's identity
   provider, which is what the real check asks.
@@ -136,4 +155,8 @@ On headscale 0.29.6 with Tailscale 1.102.5, on synthetic policies.
   check on their own other device, as `deploy` and as `root`, and refused on somebody else's.
 - **Each piece of evidence, broken on its own** on a scripted lab
   (`TestACheckNeedsItsEvidence`): UNKNOWN, whatever the test expects.
+- **A diff on two labs** (`TestDiff/logins`): an account that goes from refused to a check
+  opens, and one whose rule goes from a check to an accept loses its check.
+- **The diff's title never rounds up** (`TestDiffLoginTitleNeverRoundsUp`): 65,792 mixes of
+  logins on two sides, a check among their states, give the right six numbers.
 - **The Tailscale engine refuses each check** (`TestTailscaleRefusesEveryCheck`).

@@ -85,7 +85,7 @@ WHY = {
 # words fit an SSH server: no listener of lab.yaml's, and never a TCP probe.
 CAUSES = {
     "probe-error": ("The SSH server gave no answer that counts",
-        "The probe failed in a way that's neither an answer nor a block, so it proves nothing.",
+        "Nothing that came back shows what the policy does. The technical detail says what happened.",
         "Run the tests again; if it keeps failing, the lab's nodes need a look."),
     "other-peer": ("Something else answered",
         "An answer came back that couldn't be shown to be from the target, so the result can't be trusted.",
@@ -165,6 +165,8 @@ def never(page, when):
             text = r.nth(i).text_content().replace(OWN_WORD, "")  # that one is about the port
             for wrong in ("TCP probe", "TCP 22", "connect to", "grant ", "listener"):
                 check(wrong not in text, "%s: the row of %s says %r: %s" % (when, name, wrong, text))
+    # A login that was asked for a check did neither what an allow says nor its opposite.
+    check("opposite" not in page.locator("#app").text_content(), "%s: the page says that traffic did the opposite" % when)
     for text in page.locator(".A-why").all_text_contents():
         for wrong in ("TCP probe", "no TCP", "#59"):
             check(wrong not in text, "%s: a reason says %r: %s" % (when, wrong, text))

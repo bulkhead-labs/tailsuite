@@ -464,7 +464,7 @@ pair on one port, one device pinging another, or one login, its plain sentence l
 ("laptop should not connect to db on TCP 5432", or "phone should not log in to
 server as root"), and its verdict is "The
 block held" or "The block failed", or "The allow held" or "The allow
-failed". PASS, FAIL, UNKNOWN and REFUSED stay as small grey tags, each
+failed", or the same of a check. PASS, FAIL, UNKNOWN and REFUSED stay as small grey tags, each
 explaining what it means on hover or keyboard focus. Nothing unproven ever
 looks held: UNKNOWN, REFUSED, skipped and not-run rows are dashed amber or
 dotted grey, never green, and a test's result never rounds a pair up. A
@@ -481,7 +481,7 @@ each result means, what each capability is called, the rule sentences and
 the cause table keyed by cause code. The view carries the planned suite,
 its problems and the runnable profiles; each run carries `from`, `to`,
 `comment`, `cause`, `identity`, `side` and `skippedBy` on tests, a `cause`
-on pairs, and a `cause` and `issue` on protocol halves, all additive to
+on pairs, and a `cause` on protocol halves, all additive to
 the JSON. The page explains a cause from those fields and only falls back
 to the runner's free text for an old or unknown one; it never parses
 `reason` with a regular expression. The one block of the page's words that
@@ -523,7 +523,7 @@ A result comes from what one device's traffic did, per protocol: TCP
 (HTTP included), UDP or ICMP
 ([0026](decisions/0026-test-runner.md),
 [0049](decisions/0049-udp-and-icmp-probes.md)). Each protocol of a test is a
-**half**, and ends in one of three ways:
+**half**, and ends in one of three ways, or a fourth for an SSH login:
 
 - **`reached`**: the target answered, by its own name. A ping's reply names
   no one, so the target's own agent has to say that it holds the address
@@ -539,6 +539,8 @@ A result comes from what one device's traffic did, per protocol: TCP
 - **`unknown`**, with a `cause`: anything else. **Silence alone never proves
   a deny.** Nor does "port unreachable": something was reached, but not the
   service.
+- **`check`**, only for an SSH login: the server
+  [asked for a check](#ssh-logins), and nobody completes it.
 
 What follows from that:
 
@@ -558,8 +560,8 @@ What follows from that:
   probe is added or repeated, and what proves a path is the same.
 - **A probe goes through `tailscale0` or isn't sent.** `no_route` means the
   node had no route there, so nothing left it.
-- **A login is let in, or refused in one of two places**, and more has to be ruled
-  out before a refusal counts: [SSH logins](#ssh-logins).
+- **A login is let in, refused in one of two places or, on headscale, asked for a
+  check**, and more has to be ruled out before a refusal or a check counts: [SSH logins](#ssh-logins).
 
 In the JSON, a half says its `protocol`, the `probe` it was sent (absent when
 nothing was), what it `saw`, and its `outcome`. A policy test's UDP half that

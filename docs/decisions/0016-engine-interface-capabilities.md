@@ -153,7 +153,9 @@ UNKNOWN on both:
 - **Per-OS behaviour outside the packet filter**
   ([0009](0009-os-mimicry.md)). Filter-level `node:os` rules are proven,
   and labelled "OS mimicked".
-- **Completing an SSH check**, which needs a person.
+- **Completing an SSH check**, which needs a person. **Amended by
+  [0075](0075-ssh-checks.md):** no test can ask for that, so none is UNKNOWN for it.
+  `expect: check` asks only whether the server demands one.
 - **Traffic from the public internet**, which a Funnel test would need.
 - **Posture attributes the lab can't set:** a third-party integration's,
   or Tailscale's geolocation attributes (`ip:country`,

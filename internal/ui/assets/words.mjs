@@ -574,11 +574,14 @@ export const CAUSE = {
     text: (row) => (row.cell
       ? `tailsuite sends TCP, UDP and pings, so ${up(row.half.protocol)} wasn't probed.`
       : `The test covers ${andList(protocols(row.test).map(up))}. tailsuite sends TCP, UDP and pings, so ${up(row.half.protocol)} wasn't probed and the test isn't proven.`),
-    prove: (row) => (row.half.issue ? `Waits on #${row.half.issue}, the ${up(row.half.protocol)} probe.` : ""),
   },
   "probe-error": {
     title: (row) => (isSSH(row.half) ? "The SSH server gave no answer that counts" : "The probe couldn't run"),
-    text: () => "The probe failed in a way that's neither an answer nor a block, so it proves nothing.",
+    // An SSH server can have answered: with words that are only like a check, or with
+    // one while nobody could say whose address it is.
+    text: (row) => (isSSH(row.half)
+      ? "Nothing that came back shows what the policy does. The technical detail says what happened."
+      : "The probe failed in a way that's neither an answer nor a block, so it proves nothing."),
     prove: () => "Run the tests again; if it keeps failing, the lab's nodes need a look.",
   },
   "other-peer": {

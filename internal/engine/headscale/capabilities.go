@@ -20,7 +20,7 @@ var capabilities = engine.Capabilities{
 	{Capability: engine.IPv6Routes, Support: engine.Refused, Note: "the lab's probes are IPv4"},
 	{Capability: engine.OverlappingRoutes, Support: engine.Refused, Note: "which router carries the traffic can change, and with it whose filter decides (decision 0066)"},
 
-	{Capability: engine.SSH, Support: engine.Native, Note: "logins into the devices that have ssh: true in lab.yaml, let in or refused; a rule that headscale can't take refuses the logins it could be about (decisions 0065 and 0067)"},
+	{Capability: engine.SSH, Support: engine.Native, Note: "logins into the devices that have ssh: true in lab.yaml, let in, refused or asked for a check; a rule that headscale can't take refuses the logins it could be about (decisions 0065 and 0067)"},
 	{Capability: engine.SSHLocalpart, Support: engine.Refused, Note: "headscale 0.29.6 lets these rules in to the source's own devices too, and nobody has shown whether Tailscale does (decision 0067)"},
 	{Capability: engine.SSHCheck, Support: engine.Native, Note: "the lab shows that the server asks for a check, and never completes one (decision 0075)"},
 	{Capability: engine.SSHRecording, Support: engine.Refused, Note: "not planned: headscale has none, and Tailscale has deprecated its own (decision 0059)"},

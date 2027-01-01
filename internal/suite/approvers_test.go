@@ -177,3 +177,153 @@ func TestExitApproverWarnings(t *testing.T) {
 		}
 	}
 }
+
+// A route that lab.yaml advertises and tofu/ doesn't list may be on in production
+// when an approver names its device (#44). Each row of the decision is here: what
+// approves, what doesn't, and what nobody can tell, which is never said to approve.
+func TestApprovedButNotListed(t *testing.T) {
+	const (
+		list = "tofu/tailnet.auto.tfvars doesn't list "
+		fix  = "tailsuite goes by that list, not by approvers. If it should be on in production, add "
+		keep = "'s routes there, with every other route it should keep: once a device has a list, OpenTofu's next apply turns off what isn't in it"
+		no   = ". If not, change autoApprovers so that nothing there approves it for "
+		off  = ", and check in production that it's off: that change alone may not turn it off"
+		cant = ", and tailsuite can't tell whether the policy's autoApprovers let Tailscale turn on "
+	)
+	has := func(device, line, by string) string {
+		return "policy.hujson, line " + line + ": autoApprovers.routes has " + by + ", so Tailscale may turn on " + device + "'s 10.20.0.0/24 without anyone approving it, and " +
+			list + "10.20.0.0/24 for " + device + ". " + fix + `"10.20.0.0/24" to ` + device + keep + no + device + off
+	}
+	unclear := func(device, why string) string {
+		return list + "10.20.0.0/24 for " + device + cant + device + "'s 10.20.0.0/24 without anyone approving it. " + fix + `"10.20.0.0/24" to ` + device + keep + ". Why it can't tell: " + why
+	}
+	exit := func(by string) string {
+		return "policy.hujson, line 5: autoApprovers.exitNode has " + by + ", so Tailscale may turn on tagged as an exit node without anyone approving it, and " +
+			list + "0.0.0.0/0 or ::/0 for tagged. " + fix + `"0.0.0.0/0" and "::/0" to tagged` + keep + no + "tagged" + off
+	}
+	half := func(route string) string {
+		return "policy.hujson, line 5: autoApprovers.exitNode has tag:router, so Tailscale may turn on tagged as an exit node without anyone approving it, and " +
+			list + route + " for tagged. " + fix + `"` + route + `" to tagged` + keep
+	}
+	exitUnclear := func(why string) string {
+		return list + "0.0.0.0/0 or ::/0 for tagged" + cant + "tagged as an exit node without anyone approving it. " + fix + `"0.0.0.0/0" and "::/0" to tagged` + keep + ". Why it can't tell: " + why
+	}
+	const notSaid = " for 0.0.0.0/0, and Tailscale's docs don't say whether that approves an exit node"
+	prefixes := func(in ...string) (out []netip.Prefix) {
+		for _, p := range in {
+			out = append(out, netip.MustParsePrefix(p))
+		}
+		return out
+	}
+	route := func(name, user string, tags ...string) model.Device {
+		return model.Device{Name: name, User: user, Tags: tags, Routes: model.Routes{Advertised: prefixes("10.20.0.0/24")}}
+	}
+	tagged, alices, bobs := route("tagged", "", "tag:router"), route("alices", "alice@example.com"), route("bobs", "bob@example.com")
+	listing := func(d model.Device, routes ...string) model.Device {
+		d.Routes.Enabled = prefixes(routes...)
+		return d
+	}
+	exitNode := func(routes ...string) model.Device {
+		return model.Device{Name: "tagged", Tags: []string{"tag:router"}, ExitNode: true, Routes: model.Routes{Enabled: prefixes(routes...)}}
+	}
+	const wide = `"routes": {"10.20.0.0/16": [`
+	for _, c := range []struct {
+		name, approvers string // on line 5
+		d               model.Device
+		want            string // one warning, or none
+	}{
+		{"a tag it has", wide + `"tag:router"]}`, tagged, has("tagged", "5", "tag:router for 10.20.0.0/16")},
+		{"its user's login", wide + `"alice@example.com"]}`, alices, has("alices", "5", "alice@example.com for 10.20.0.0/16")},
+		{"a group with its user", wide + `"group:eng"]}`, alices, has("alices", "5", "group:eng for 10.20.0.0/16")},
+		{"every member", wide + `"autogroup:member"]}`, alices, has("alices", "5", "autogroup:member for 10.20.0.0/16")},
+		{"every tagged device", wide + `"autogroup:tagged"]}`, tagged, has("tagged", "5", "autogroup:tagged for 10.20.0.0/16")},
+		{"a role its user has", wide + `"autogroup:admin"]}`, alices, has("alices", "5", "autogroup:admin for 10.20.0.0/16")},
+		{"exactly its range", `"routes": {"10.20.0.0/24": ["tag:router"]}`, tagged, has("tagged", "5", "tag:router for 10.20.0.0/24")},
+		{"the second of two, on a line of its own", "\"routes\": {\"10.20.0.0/24\": [\"tag:other\",\n\"tag:router\"]}", tagged, has("tagged", "6", "tag:router for 10.20.0.0/24")},
+		{"one that's unclear, then one that names it", wide + `"group:nobody", "tag:router"]}`, tagged, has("tagged", "5", "tag:router for 10.20.0.0/16")},
+		{"two ranges that cover it", `"routes": {"10.0.0.0/8": ["tag:router"], "10.20.0.0/24": ["tag:router"]}`, tagged, has("tagged", "5", "tag:router for 10.0.0.0/8")},
+		{"keys in another case", `"Routes": {"10.20.0.0/16": ["tag:router"]}`, tagged, has("tagged", "5", "tag:router for 10.20.0.0/16")},
+		{"a wider range is listed", wide + `"tag:router"]}`, listing(tagged, "10.20.0.0/16"), has("tagged", "5", "tag:router for 10.20.0.0/16")},
+		{"a narrower one is", wide + `"tag:router"]}`, listing(tagged, "10.20.0.0/28"), has("tagged", "5", "tag:router for 10.20.0.0/16")},
+
+		{"listed", wide + `"tag:router"]}`, listing(tagged, "10.20.0.0/24"), ""},
+		{"not advertised", wide + `"tag:router"]}`, model.Device{Name: "tagged", Tags: []string{"tag:router"}}, ""},
+		{"another tag", wide + `"tag:other"]}`, tagged, ""},
+		{"another login", wide + `"alice@example.com"]}`, bobs, ""},
+		{"a group without its user", wide + `"group:eng"]}`, bobs, ""},
+		{"a role its user hasn't", wide + `"autogroup:network-admin"]}`, alices, ""},
+		{"a login, for a tagged device", wide + `"alice@example.com", "group:eng", "autogroup:member"]}`, route("tagged", "alice@example.com", "tag:router"), ""},
+		{"no approver", wide + `]}`, tagged, ""},
+		{"no autoApprovers", ``, tagged, ""},
+		{"a narrower range", `"routes": {"10.20.0.0/28": ["tag:router"]}`, tagged, ""},
+		{"another range", `"routes": {"10.30.0.0/16": ["tag:router"]}`, tagged, ""},
+		{"an exit node's approver, for a route", `"exitNode": ["tag:router"]`, tagged, ""},
+
+		{"a role lab.yaml doesn't give", wide + `"autogroup:admin"]}`, bobs, unclear("bobs", "10.20.0.0/16 has autogroup:admin: lab.yaml lists no roles for bob@example.com. List them under users:")},
+		{"a synced group", wide + `"group:eng@example.com"]}`, alices, "10.20.0.0/16 has group:eng@example.com: "},
+		{"an undefined group", wide + `"group:nobody"]}`, alices, "10.20.0.0/16 has group:nobody: "},
+		{"everyone at a domain", wide + `"user:*@example.com"]}`, alices, "10.20.0.0/16 has user:*@example.com: "},
+		{"its tag in another case", wide + `"tag:Router"]}`, tagged, "10.20.0.0/16 has tag:Router: "},
+		{"its user's login in another case", wide + `"Alice@example.com"]}`, alices, "10.20.0.0/16 has Alice@example.com: "},
+		{"a host", wide + `"web"]}`, tagged, "10.20.0.0/16 has web: "},
+		{"an address", wide + `"100.64.0.10"]}`, tagged, "10.20.0.0/16 has 100.64.0.10: "},
+		{"everything", wide + `"*"]}`, tagged, "10.20.0.0/16 has *: "},
+		{"an IP set", wide + `"ipset:x"]}`, tagged, "10.20.0.0/16 has ipset:x: "},
+		{"null as an approver", wide + `null]}`, tagged, `10.20.0.0/16 has "": `},
+		{"null as the list", `"routes": {"10.20.0.0/16": null}`, tagged, "10.20.0.0/16 has null where its approvers belong"},
+		{"a key written twice", `"routes": {"10.20.0.0/16": ["tag:router"], "10.20.0.0/16": ["tag:router"]}`, tagged, "the section has a key written twice, or one tailsuite doesn't know"},
+		{"a range that begins elsewhere", `"routes": {"10.20.0.5/24": ["tag:router"]}`, tagged, "10.20.0.5/24 doesn't begin with its range's first address"},
+		{"a first-last range", `"routes": {"10.20.0.0-10.20.0.255": ["tag:router"]}`, tagged, "10.20.0.0-10.20.0.255 is a range by its first and last address"},
+		{"a host as the range", `"routes": {"web": ["tag:router"]}`, tagged, "web isn't an address range"},
+		{"a bare address", `"routes": {"10.20.0.5": ["tag:router"]}`, tagged, ""}, // it can't cover the route
+
+		{"an exit node", `"exitNode": ["tag:other", "tag:router"]`, exitNode(), exit("tag:router")},
+		{"an exit node with only its IPv4 route", `"exitNode": ["tag:router"]`, exitNode("0.0.0.0/0"), half("::/0")},
+		{"an exit node with only its IPv6 route", `"exitNode": ["tag:router"]`, exitNode("::/0"), half("0.0.0.0/0")},
+		{"an exit node that's listed", `"exitNode": ["tag:router"]`, exitNode("0.0.0.0/0", "::/0"), ""},
+		{"an exit node nobody approves", `"exitNode": ["tag:other"], "routes": {"10.0.0.0/8": ["tag:router"]}`, exitNode(), ""},
+		{"an exit node by an unclear name", `"exitNode": ["group:nobody"]`, exitNode(), "exitNode has group:nobody: "},
+		{"an exit node, null", `"exitNode": null`, exitNode(), exitUnclear("exitNode is null, where its approvers belong")},
+		{"an exit node by the route", `"routes": {"0.0.0.0/0": ["tag:router"]}`, exitNode(), exitUnclear("autoApprovers.routes has tag:router" + notSaid)},
+		{"an exit node by the route, unclear", `"routes": {"0.0.0.0/0": ["*"]}`, exitNode(), "in autoApprovers.routes, 0.0.0.0/0 has *: "},
+		{"an exit node whose IPv4 route is listed, by the route", `"routes": {"0.0.0.0/0": ["tag:router"]}`, exitNode("0.0.0.0/0"), ""},
+	} {
+		section := ""
+		if c.approvers != "" {
+			section = `"AutoApprovers": {` + c.approvers + `}`
+		}
+		f, err := policy.Parse([]byte(`{
+	"tagOwners": {"tag:router": [], "tag:other": []},
+	"hosts": {"web": "100.64.0.10"},
+	"groups": {"group:eng": ["alice@example.com"]},
+	` + section + `
+}`))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		r := NewResolver(model.Tailnet{Policy: f, Devices: []model.Device{c.d}, Users: []model.User{{Login: "alice@example.com", Roles: []string{"admin"}}, {Login: "bob@example.com"}}})
+		got := r.approvedUnlisted()
+		switch {
+		case c.want == "":
+			if len(got) != 0 {
+				t.Errorf("%s: %q, want no warning", c.name, got)
+			}
+		case len(got) != 1:
+			t.Errorf("%s: %q, want one warning", c.name, got)
+		case strings.HasPrefix(c.want, "policy.hujson") || strings.HasPrefix(c.want, list):
+			if got[0] != c.want {
+				t.Errorf("%s:\n%s\nwant\n%s", c.name, got[0], c.want)
+			}
+		default: // the reader's own reason, which its tests have whole
+			if !strings.HasPrefix(got[0], list) || !strings.Contains(got[0], ". Why it can't tell: "+c.want) || strings.Contains(got[0], "may turn on") || strings.Contains(got[0], "If not") {
+				t.Errorf("%s:\n%s\nwant a can't-tell, because %s", c.name, got[0], c.want)
+			}
+		}
+		if all := r.ApproverWarnings(); !slices.Equal(all[len(all)-len(got):], got) {
+			t.Errorf("%s: ApproverWarnings doesn't end with them: %q", c.name, all)
+		}
+	}
+	if got := NewResolver(model.Tailnet{Devices: []model.Device{tagged}}).ApproverWarnings(); got != nil {
+		t.Errorf("no policy: %q", got)
+	}
+}

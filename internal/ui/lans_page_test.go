@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
@@ -94,6 +95,14 @@ func TestLANsOnThePage(t *testing.T) {
 		run.Tests = append(run.Tests, tr)
 	}
 	run.Warnings = runner.LANWarnings(p.Lab, headscale.New(headscale.Config{}).Capabilities())
+	unlisted := p.Tailnet // as if tofu/ didn't list the office's route, which an approver names
+	unlisted.Devices = slices.Clone(unlisted.Devices)
+	for i := range unlisted.Devices {
+		if d := &unlisted.Devices[i]; d.Name == "office-router" {
+			d.Routes.Enabled = nil
+		}
+	}
+	run.Warnings = append(run.Warnings, suite.NewResolver(unlisted).ApproverWarnings()...)
 	b, err := json.Marshal(run)
 	if err != nil {
 		t.Fatal(err)

@@ -395,11 +395,24 @@ const unreadApprovers = "the section has a key written twice, or one tailsuite d
 // device by themselves: whether one names the device, for that range or a wider
 // one. why is the reason when that can't be told.
 func (r *Resolver) Approves(d model.Device, route netip.Prefix) (who Naming, why string) {
+	in, _ := r.approves(d, route)
+	return in.Naming, in.why
+}
+
+// approverAt is an approver's place in autoApprovers.routes: the range as it's
+// written there, and the approver's place in that range's list.
+type approverAt struct {
+	routes string
+	i      int
+}
+
+// approves is Approves, with the approver that names the device when one does.
+func (r *Resolver) approves(d model.Device, route netip.Prefix) (reading, approverAt) {
 	if r.t.Policy == nil {
-		return NamesNot, ""
+		return surely(false), approverAt{}
 	}
 	if r.misread("autoApprovers") {
-		return MayName, unreadApprovers
+		return cantTell(unreadApprovers), approverAt{}
 	}
 	out := surely(false)
 	unclear := func(because reading) {
@@ -420,16 +433,16 @@ func (r *Resolver) Approves(d model.Device, route netip.Prefix) (who Naming, why
 			unclear(cantTell("%s has null where its approvers belong", at))
 			continue
 		}
-		for _, id := range approvers[at] {
+		for i, id := range approvers[at] {
 			switch in := r.approver(id, d); in.Naming {
 			case Names:
-				return Names, ""
+				return in, approverAt{routes: at, i: i}
 			case MayName:
 				unclear(cantTell("%s has %s: %s", at, quoteOdd(id), in.why))
 			}
 		}
 	}
-	return out.Naming, out.why
+	return out, approverAt{}
 }
 
 // approvedRange reads a range in autoApprovers.routes. Tailscale's docs give only

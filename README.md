@@ -228,7 +228,8 @@ not built yet. What isn't proven is said too.
   there and which don't
   ([0069](docs/decisions/0069-what-proves-a-path-behind-a-router.md)). A route that
   `tofu/` doesn't turn on is never read as a deny. A mistyped route approver in the
-  policy is a warning, on both engines.
+  policy is a warning, on both engines. So is a route that an approver may turn on in
+  production and `tofu/` doesn't list.
   The lab's devices accept routes. A real Linux device does only after
   `tailscale set --accept-routes`.
   Docker has to be able to make `macvlan` networks. Docker Desktop and rootless Docker

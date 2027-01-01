@@ -86,6 +86,7 @@ with sync_playwright() as p:
     expect(page.locator(".A-head h1")).to_have_text("Nothing has run yet.")
 
     expect(page.locator(".ui")).to_contain_text("checks every path between devices at the end")
+    expect(page.locator(".A-warnings")).to_have_count(0)  # up has said them in the terminal
 
     # Every machine is a box with its LAN's name, and the devices look as ever.
     for name, lan in (("printer", "office"), ("nas", "office"), ("scale", "depot")):
@@ -129,6 +130,12 @@ with sync_playwright() as p:
     check(page.locator(".ghosts").count() == 0, "a box of the map is said not to be in the lab")
     expect(page.locator(".A-open")).to_contain_text("paths checked between devices")
     expect(page.locator(".A-warnings")).to_contain_text("Machines behind routers aren't in the matrix or the baseline yet (#173)")
+    # A route that an approver may turn on in production and tofu/ doesn't list (#44).
+    expect(page.locator(".A-warnings b")).to_have_text("Warnings from this run")
+    approved = page.locator(".A-warnings li").filter(has_text="autoApprovers")
+    expect(approved).to_have_count(1)
+    expect(approved).to_contain_text("policy.hujson, line 6: autoApprovers.routes has tag:router for 10.0.0.0/8, so Tailscale may turn on office-router's 10.20.0.0/24 "
+                                     "without anyone approving it, and tofu/tailnet.auto.tfvars doesn't list 10.20.0.0/24 for office-router.")
 
     for scheme in ("light", "dark"):
         page.emulate_media(color_scheme=scheme)

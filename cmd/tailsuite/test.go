@@ -44,6 +44,9 @@ func cmdTest(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	f.Only, f.Skip = only, skip
 
 	sr, err := runSuite(ctx, *dir, f, func(ctx context.Context, dir string, p *project.Project, o suite.Options, low engine.Lowering, planned []suite.Planned, pack *suite.Baseline) (*runner.Run, error) {
+		// What the files say goes first: a lab takes a while to start, and the results
+		// have it too.
+		sayWarnings(stderr, p.Warnings)
 		return runOnLab(ctx, dir, p, o, low, planned, pack, stderr)
 	})
 	if err != nil {

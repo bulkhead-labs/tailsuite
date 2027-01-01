@@ -270,8 +270,11 @@ with a LAN, and only for one:
   between two devices is what it was. A test of a LAN is REFUSED, and so is one that
   takes a LAN in with `*`, so they can't pass.
 - `refusals[].capability` no longer says `routing` in the results.
-- Nothing says when a project loads that `autoApprovers` may turn on a route that
-  `tofu/` doesn't list. That's
-  [#44](https://github.com/bulkhead-labs/tailsuite/issues/44).
+- **Amended by [#44](https://github.com/bulkhead-labs/tailsuite/issues/44)
+  (2026-12-31):** when a project loads, a warning names each route that `lab.yaml`
+  advertises, `tofu/` doesn't list and `autoApprovers` may turn on in production, or
+  says that tailsuite can't tell. It never says that the route is on there: by
+  Tailscale's docs an approver acts when a route is first advertised. It's a warning
+  and no error, for the reason under [Rejected](#rejected).
 - The Tailscale engine still refuses a run for an approver its copy can't carry,
   such as `autogroup:admin`. The third part of #171 changes that.

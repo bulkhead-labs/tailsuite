@@ -184,7 +184,7 @@ type PairResult struct {
 	Probe  string `json:"probe"`
 	Result Result `json:"result"`
 	// Cause is why a pair isn't PASS or FAIL: engine, unclear-name, moved, unproved,
-	// needs-ssh, route-not-enabled or halves. moved says that the target's listeners changed, or
+	// route-not-enabled or halves. moved says that the target's listeners changed, or
 	// that nobody could say whether they did (0061). The Reason stays the
 	// runner's own text.
 	Cause  string `json:"cause,omitempty"`
@@ -201,14 +201,15 @@ type HalfResult struct {
 	// empty when nothing was sent, with the cause no-probe, no-listener,
 	// no-ssh-server or no-account.
 	Probe string `json:"probe,omitempty"`
-	// Saw is reached, blocked or unknown.
+	// Saw is reached, blocked, unknown or, for a login, check: the SSH server asked
+	// for an SSH check (0075).
 	Saw    string `json:"saw"`
 	Reason string `json:"reason,omitempty"`
 	// Cause is why an unknown half is unknown: no-probe, no-listener,
 	// probe-error, other-peer, silent, target-refused, filter-may-admit,
 	// filter-unreadable, control-dead or, for a machine behind a router or the
 	// internet, route-down. On an SSH server also no-ssh-server, and
-	// for a login no-account, check-demanded, ssh-may-accept, ssh-unreadable or
+	// for a login no-account, ssh-may-accept, ssh-unreadable or
 	// ssh-rules-differ (#221). Issue is the one that brings what's missing, if one does.
 	Cause   string             `json:"cause,omitempty"`
 	Issue   int                `json:"issue,omitempty"`
@@ -247,6 +248,7 @@ const (
 	sawReached = "reached"
 	sawBlocked = "blocked"
 	sawUnknown = "unknown"
+	sawCheck   = "check" // only a login
 )
 
 type runner struct {
@@ -736,9 +738,6 @@ func (r *runner) pair(ctx context.Context, pt suite.Planned, pp suite.PlannedPai
 		return pr
 	}
 	switch {
-	case pt.Expect == suite.Check:
-		pr.Result, pr.Reason, pr.Cause = Refused, expectsACheck, "needs-ssh"
-		return pr
 	case pt.SSH != "":
 		// Before the route: a machine behind a router has no SSH server for the
 		// login, whether its route is on or not.
@@ -1206,9 +1205,6 @@ func admitsOnly(fr engine.FilterRule, a netip.Addr) bool {
 	return false
 }
 
-// expectsACheck is why a test that expects an SSH check is REFUSED.
-var expectsACheck = fmt.Sprintf("it expects an SSH check, which tailsuite can't judge yet (#%d)", checkIssue)
-
 // judge turns a pair's halves into its result (0015) and its cause. For a
 // test with two protocols, an allow passes when either half got through
 // and fails when both were blocked; a deny passes when both were blocked
@@ -1263,8 +1259,8 @@ func judge(expect string, halves []HalfResult) (Result, string, string) {
 		case blocked == len(halves):
 			return Pass, "", "halves"
 		}
-	default:
-		return Refused, expectsACheck, "needs-ssh"
+	default: // a check is a login's, and no test file can ask for one of anything else
+		return Unknown, "it expects " + expect + ", which only a login can come to", "halves"
 	}
 	return Unknown, reasons(), "halves"
 }

@@ -29,10 +29,10 @@ func (l *lowerer) sshLeftOut(base string, r policy.SSHRule) (c engine.Capability
 	}
 	if l.has(base+"/checkPeriod") && !l.f.IsNull(base+"/checkPeriod") {
 		if strings.TrimSpace(r.Action) != "check" {
-			return engine.SSHCheck, "it has a checkPeriod and its action is accept, and headscale takes one only with a check"
+			return engine.SSH, "it has a checkPeriod and its action is accept, and headscale takes one only with a check"
 		}
 		if _, err := time.ParseDuration(r.CheckPeriod); err != nil && r.CheckPeriod != "always" {
-			return engine.SSHCheck, "headscale can't read its checkPeriod, " + strconv.Quote(r.CheckPeriod)
+			return engine.SSH, "headscale can't read its checkPeriod, " + strconv.Quote(r.CheckPeriod)
 		}
 	}
 	tagged := false // some source is a tagged device, which reaches no user's

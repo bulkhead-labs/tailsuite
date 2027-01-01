@@ -7,7 +7,8 @@ import (
 
 // What a run says of its table of SSH logins (0074). Results can be read long after
 // the run, so it's all in the past tense. A login that wasn't proven has a number of
-// its own, and with even one of them no sentence says "all" or "none".
+// its own, and with even one of them no sentence says "all" or "none". Nor does any
+// sentence count a demanded check as accepted or as refused (0075).
 
 // sentence is the headline's line about logins, or "" when there's nothing to say,
 // which is so for a run saved before the table existed. Its numbers are Summary's.
@@ -22,8 +23,12 @@ func (l *Logins) sentence() string {
 	case l.Summary == nil:
 		return ""
 	}
-	in, denied, unproven := l.Summary.Accepted, l.Summary.denied(), l.Summary.unproven()
-	n := in + denied + unproven
+	in, check, denied, unproven := l.Summary.Accepted, l.Summary.Check, l.Summary.denied(), l.Summary.unproven()
+	n := in + check + denied + unproven
+	checked := "" // said after the rest, or in it
+	if check > 0 {
+		checked = fmt.Sprintf("%d %s asked for a check.", check, were(check))
+	}
 	s := "SSH logins: "
 	switch {
 	case unproven == n && n == 2:
@@ -40,6 +45,12 @@ func (l *Logins) sentence() string {
 		s += fmt.Sprintf("none of the %d tried was accepted.", n)
 	case unproven == 0:
 		s += fmt.Sprintf("%d of the %d tried %s accepted.", in, n, were(in))
+	case in == 0 && check > 0 && denied > 0:
+		s += fmt.Sprintf("%d of %d couldn't be proven, %d %s refused, and %s", unproven, n, denied, were(denied), checked)
+		checked = ""
+	case in == 0 && check > 0:
+		s += fmt.Sprintf("%d of %d couldn't be proven, and %s", unproven, n, checked)
+		checked = ""
 	case in == 0:
 		// It starts with what isn't known, so it can't be read as locked down.
 		s += fmt.Sprintf("%d of %d couldn't be proven. %s", unproven, n, othersRefused("The", denied))
@@ -48,6 +59,9 @@ func (l *Logins) sentence() string {
 	default:
 		s += fmt.Sprintf("%d of %d %s accepted, %d %s refused, and %d couldn't be proven.", in, n, were(in), denied, were(denied), unproven)
 	}
+	if checked != "" {
+		s += " " + checked
+	}
 	if root := l.asRoot(in > 0); root != "" {
 		s += " As root: " + root
 	}
@@ -55,20 +69,28 @@ func (l *Logins) sentence() string {
 }
 
 // asRoot is what came of the logins as root. It's "" when what's said of all of them
-// says that already: any says whether one was accepted at all.
+// says that already: any says whether one was accepted at all. A check is always said.
 func (l *Logins) asRoot(any bool) string {
-	in, denied, unproven, path := 0, 0, 0, ""
+	in, check, denied, unproven, path, checked := 0, 0, 0, 0, "", ""
 	for _, c := range l.Cells {
 		switch {
 		case c.Login != "root":
 		case c.came() == loginIn:
 			in++
 			path = c.From + " → " + c.To
+		case c.came() == loginCheck:
+			check++
+			checked = c.From + " → " + c.To
 		case c.came() == loginUnproven:
 			unproven++
 		default:
 			denied++
 		}
+	}
+	if check == 1 {
+		checked = "1 asked for a check (" + checked + ")"
+	} else {
+		checked = fmt.Sprintf("%d asked for a check", check)
 	}
 	switch {
 	case in > 0:
@@ -76,8 +98,20 @@ func (l *Logins) asRoot(any bool) string {
 		if in == 1 {
 			s += " (" + path + ")"
 		}
+		if check > 0 {
+			s += ", " + checked
+		}
 		if unproven > 0 {
 			s += fmt.Sprintf(", %d not proven", unproven)
+		}
+		return s + "."
+	case check > 0:
+		s := checked
+		if unproven > 0 {
+			s += fmt.Sprintf(", %d not proven", unproven)
+		}
+		if denied > 0 {
+			s += fmt.Sprintf(", %d refused", denied)
 		}
 		return s + "."
 	case unproven > 0 && denied > 0:
@@ -99,10 +133,10 @@ func othersRefused(the string, n int) string {
 
 func were(n int) string { return plural(n, "was", "were") }
 
-// loginGroups are what a server's row says came of its logins, in this order. A
-// demanded check gets its own between the first two (#170).
+// loginGroups are what a server's row says came of its logins, in this order.
 var loginGroups = []struct{ came, words string }{
 	{loginIn, "accepted"},
+	{loginCheck, "check demanded"},
 	{stoppedAtSSH, "refused at the SSH rule"},
 	{stoppedAtNetwork, "refused at the network"},
 	{loginUnproven, "not proven"},
@@ -116,8 +150,12 @@ func writeLogins(b *strings.Builder, l *Logins) {
 		return
 	}
 	s := l.Summary
-	fmt.Fprintf(b, "\nLogins over Tailscale SSH: %d accepted, %d refused at the SSH rule, %d refused at the network, %d not proven\n",
-		s.Accepted, s.DeniedAtSSH, s.DeniedAtNetwork, s.unproven())
+	checks, proven := "", "accepted and refused"
+	if s.Check > 0 {
+		checks, proven = fmt.Sprintf(" %d check demanded,", s.Check), "accepted, check demanded and refused"
+	}
+	fmt.Fprintf(b, "\nLogins over Tailscale SSH: %d accepted,%s %d refused at the SSH rule, %d refused at the network, %d not proven\n",
+		s.Accepted, checks, s.DeniedAtSSH, s.DeniedAtNetwork, s.unproven())
 
 	var rows []string
 	byRow := map[string][]LoginResult{}
@@ -154,8 +192,11 @@ func writeLogins(b *strings.Builder, l *Logins) {
 	if l.Ordinary != "" {
 		fmt.Fprintf(b, "%s is the name tailsuite gives to an ordinary account.\n", OneLine(l.Ordinary))
 	}
-	if s.Accepted+s.denied() > 0 {
-		b.WriteString("The accounts are the lab's own, so accepted and refused say what the policy did, not that your server has the account.\n")
+	if s.Accepted+s.Check+s.denied() > 0 {
+		b.WriteString("The accounts are the lab's own, so " + proven + " say what the policy did, not that your server has the account.\n")
+	}
+	if s.Check > 0 {
+		b.WriteString("A check asks whoever logs in to sign in again. Nobody does that in the lab, so this shows that the server asks, not what comes after.\n")
 	}
 
 	var unproven []unprovenLine
@@ -183,5 +224,9 @@ func (s LoginSummary) markdownLine() string {
 	if s.denied() > 0 {
 		where = fmt.Sprintf(" (%d at the SSH rule, %d at the network)", s.DeniedAtSSH, s.DeniedAtNetwork)
 	}
-	return fmt.Sprintf("SSH logins: %d accepted, %d refused by the policy%s, %d not proven.\n", s.Accepted, s.denied(), where, s.unproven())
+	checks := ""
+	if s.Check > 0 {
+		checks = fmt.Sprintf(" %d asked for a check,", s.Check)
+	}
+	return fmt.Sprintf("SSH logins: %d accepted,%s %d refused by the policy%s, %d not proven.\n", s.Accepted, checks, s.denied(), where, s.unproven())
 }

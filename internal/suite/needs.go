@@ -36,6 +36,9 @@ type Needs struct {
 	// login that gets in with none, and one that's turned down with some: the
 	// engine may read a rule in another way than it's written (0067).
 	SSHRules []string
+	// SSHChecks are those of SSHRules that hold the login up with an SSH check. One is
+	// enough: a check comes before every accept rule, wherever it's written (0075).
+	SSHChecks []string
 }
 
 // Refusal is one reason a pair is REFUSED.
@@ -236,6 +239,9 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 			}
 			if r.section == "ssh" {
 				n.SSHRules = append(n.SSHRules, r.pointer())
+				if r.check {
+					n.SSHChecks = append(n.SSHChecks, r.pointer())
+				}
 			}
 			for c, why := range pl.ruleNeeds(r) {
 				add(c, why, r.pointer())

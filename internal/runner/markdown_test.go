@@ -90,7 +90,7 @@ var (
 		`(?:\d+ tests? failed(?:, and \d+ baseline checks? ha(?:s|ve) findings)?|\d+ baseline checks? ha(?:s|ve) findings(?:, which this profile fails on)?|` +
 		`no baseline check was proven|unproven baseline checks under strict|no findings, and \d+ baseline checks? (?:wasn't|weren't) proven|\d+ baseline checks? (?:is|are) clean|the run failed|no test was proven|unproven results under strict|the run couldn't finish|the tests passed|no test failed, and \d+ (?:wasn't|weren't) proven)` +
 		`\n\nTests: \d+ passed, \d+ failed, \d+ unknown, \d+ refused, \d+ skipped\.\n(?:Paths: \d+ open, \d+ closed, \d+ unknown, \d+ refused\.\n)?` +
-		`(?:SSH logins: \d+ accepted, \d+ refused by the policy(?: \(\d+ at the SSH rule, \d+ at the network\))?, \d+ not proven\.\n)?` +
+		`(?:SSH logins: \d+ accepted,(?: \d+ asked for a check,)? \d+ refused by the policy(?: \(\d+ at the SSH rule, \d+ at the network\))?, \d+ not proven\.\n)?` +
 		`(?:Baseline checks: \d+ findings?, \d+ clean, \d+ unknown, \d+ refused, \d+ skipped\.\n)?` +
 		`|(?:what this change opens or closes|this change opens \d+ paths?)\n(?:\nCompared with commit [0-9a-f]{12}\.\n)?)$`)
 	fixedFoot = regexp.MustCompile("^(?:\n\\*\\*This page is cut: \\d+ more lines? (?:is|are) in the job's log\\.\\*\\*\n)?" +

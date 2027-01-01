@@ -22,7 +22,7 @@ var capabilities = engine.Capabilities{
 
 	{Capability: engine.SSH, Support: engine.Native, Note: "logins into the devices that have ssh: true in lab.yaml, let in or refused; a rule that headscale can't take refuses the logins it could be about (decisions 0065 and 0067)"},
 	{Capability: engine.SSHLocalpart, Support: engine.Refused, Note: "headscale 0.29.6 lets these rules in to the source's own devices too, and nobody has shown whether Tailscale does (decision 0067)"},
-	{Capability: engine.SSHCheck, Support: engine.Refused, Target: engine.Native, Milestone: "M3", Note: "#170: the demand is proven; completing it is UNKNOWN"},
+	{Capability: engine.SSHCheck, Support: engine.Native, Note: "the lab shows that the server asks for a check, and never completes one (decision 0075)"},
 	{Capability: engine.SSHRecording, Support: engine.Refused, Note: "not planned: headscale has none, and Tailscale has deprecated its own (decision 0059)"},
 	{Capability: engine.Funnel, Support: engine.Refused, Note: "the baseline check reads it from the policy file (0053)"},
 	{Capability: engine.NodeAttrs, Support: engine.Refused},

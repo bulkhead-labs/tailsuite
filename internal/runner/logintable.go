@@ -14,16 +14,19 @@ import (
 // LoginState is what became of one login of the table (0074).
 type LoginState string
 
-// The four states. A login of the table has no expectation, so it never passes or
+// The five states. A login of the table has no expectation, so it never passes or
 // fails.
 const (
 	// LoginAccepted: the SSH server let the login in, as an ssh rule says.
 	LoginAccepted LoginState = "accepted"
+	// LoginCheck: the SSH server asked for an SSH check, as an ssh rule says. Nobody
+	// completes it, so it's neither accepted nor denied (0075).
+	LoginCheck LoginState = "check"
 	// LoginDenied: the policy is shown to have refused it, where StoppedAt says, by
 	// what a passing deny test needs. It isn't called refused, which would differ
 	// from REFUSED only by its case.
 	LoginDenied LoginState = "denied"
-	// LoginUnknown: the lab couldn't show either.
+	// LoginUnknown: the lab couldn't show any of these.
 	LoginUnknown LoginState = "UNKNOWN"
 	// LoginRefused: a rule that the lab can't show could be about the login, or the
 	// engine has no SSH logins. It wasn't tried.
@@ -53,6 +56,7 @@ type Logins struct {
 // LoginSummary counts the logins by state, and the denied ones by where.
 type LoginSummary struct {
 	Accepted        int `json:"accepted"`
+	Check           int `json:"check"`
 	DeniedAtSSH     int `json:"deniedAtSSH"`
 	DeniedAtNetwork int `json:"deniedAtNetwork"`
 	Unknown         int `json:"unknown"`
@@ -74,14 +78,12 @@ type LoginResult struct {
 	StoppedAt string `json:"stoppedAt,omitempty"`
 	// Cause is why a login is UNKNOWN or REFUSED: engine, unclear-name, tofu, moved,
 	// unproved, out-of-time, or one of a half's causes.
-	Cause    string          `json:"cause,omitempty"`
-	Reason   string          `json:"reason,omitempty"`
-	Refusals []suite.Refusal `json:"refusals,omitempty"`
-	// Issue is the issue that brings what's missing, with the cause check-demanded.
-	Issue   int                `json:"issue,omitempty"`
-	Outcome *agent.ProbeResult `json:"outcome,omitempty"`
-	// Control is the positive control behind a denied login, or the one that didn't
-	// answer (control-dead).
+	Cause    string             `json:"cause,omitempty"`
+	Reason   string             `json:"reason,omitempty"`
+	Refusals []suite.Refusal    `json:"refusals,omitempty"`
+	Outcome  *agent.ProbeResult `json:"outcome,omitempty"`
+	// Control is the positive control behind a denied login or a check, or the one that
+	// didn't answer (control-dead).
 	Control *Control `json:"control,omitempty"`
 
 	pair suite.PlannedPair
@@ -91,6 +93,7 @@ type LoginResult struct {
 // this, so that none can take an unproven one for anything else.
 const (
 	loginIn       = "in"
+	loginCheck    = "check"
 	loginUnproven = "unproven"
 	// Or stoppedAtSSH, or stoppedAtNetwork.
 )
@@ -101,10 +104,17 @@ func (l LoginResult) came() string {
 	switch {
 	case l.State == LoginAccepted:
 		return loginIn
+	case l.State == LoginCheck:
+		return loginCheck
 	case l.State == LoginDenied && (l.StoppedAt == stoppedAtSSH || l.StoppedAt == stoppedAtNetwork):
 		return l.StoppedAt
 	}
 	return loginUnproven
+}
+
+// proven says whether the login's state says what the server did.
+func (l LoginResult) proven() bool {
+	return l.State == LoginAccepted || l.State == LoginCheck || l.State == LoginDenied
 }
 
 // newLogins is a planned table's result before any login is tried. Those that the
@@ -194,7 +204,7 @@ func (r *runner) loginTable(ctx context.Context, planned *suite.Logins, prog *pr
 		switch why, ok := moved[c.To]; {
 		case ok:
 			c.notProven("moved", why)
-		case c.State != LoginAccepted && c.State != LoginDenied: // it keeps its own reason
+		case !c.proven(): // it keeps its own reason
 		case unchecked != "":
 			c.notProven("out-of-time", unchecked)
 		case replaced != nil:
@@ -236,9 +246,10 @@ func (r *runner) makeTableAccounts(ctx context.Context, cells []LoginResult, tod
 }
 
 // settle turns what came of a login into its state. Denied asks for all of it: the
-// half was blocked, it says where, and its control answered. late, unless it's
-// empty, says that time ran out before the login came back, and what that cut short
-// looks like a failed probe or a dead control. One that has its evidence keeps it.
+// half was blocked, it says where, and its control answered. A check asks for its
+// control too. late, unless it's empty, says that time ran out before the login came
+// back, and what that cut short looks like a failed probe or a dead control. One that
+// has its evidence keeps it.
 func (l *LoginResult) settle(h HalfResult, late string) {
 	l.Outcome = h.Outcome
 	switch {
@@ -246,14 +257,16 @@ func (l *LoginResult) settle(h HalfResult, late string) {
 		l.State = LoginAccepted
 	case h.Saw == sawBlocked && (h.StoppedAt == stoppedAtSSH || h.StoppedAt == stoppedAtNetwork) && h.Control != nil && h.Control.Alive:
 		l.State, l.StoppedAt, l.Control = LoginDenied, h.StoppedAt, h.Control
-	case h.Cause == "check-demanded": // neither yes nor no, until #170 gives it a state
-		l.State, l.Cause, l.Reason, l.Issue = LoginUnknown, h.Cause, h.Reason, h.Issue
+	case h.Saw == sawCheck && h.Control != nil && h.Control.Alive:
+		l.State, l.Control = LoginCheck, h.Control
 	case late != "":
 		l.notProven("out-of-time", late)
 	case h.Saw == sawBlocked:
 		l.State, l.Cause, l.Reason, l.Control = LoginUnknown, "control-dead", "refused, and nothing shows that the policy did it", h.Control
+	case h.Saw == sawCheck:
+		l.State, l.Cause, l.Reason, l.Control = LoginUnknown, "control-dead", "a check was asked for, and nothing shows that this server asked", h.Control
 	default:
-		l.State, l.Cause, l.Reason, l.Issue, l.Control = LoginUnknown, h.Cause, h.Reason, h.Issue, h.Control
+		l.State, l.Cause, l.Reason, l.Control = LoginUnknown, h.Cause, h.Reason, h.Control
 	}
 }
 
@@ -264,13 +277,13 @@ func (l *LoginResult) notProven(cause, reason string) {
 		return
 	}
 	l.State, l.Cause, l.Reason = LoginUnknown, cause, reason
-	l.StoppedAt, l.Issue, l.Control = "", 0, nil
+	l.StoppedAt, l.Control = "", nil
 }
 
-// unprove takes back every login that was accepted or denied, for the reason given.
+// unprove takes back every login that was proven, for the reason given.
 func (l *Logins) unprove(reason string) {
 	for i := range l.Cells {
-		if c := &l.Cells[i]; c.State == LoginAccepted || c.State == LoginDenied {
+		if c := &l.Cells[i]; c.proven() {
 			c.notProven("unproved", reason)
 		}
 	}
@@ -287,6 +300,8 @@ func (l *Logins) count() {
 		switch c.came() {
 		case loginIn:
 			s.Accepted++
+		case loginCheck:
+			s.Check++
 		case stoppedAtSSH:
 			s.DeniedAtSSH++
 		case stoppedAtNetwork:

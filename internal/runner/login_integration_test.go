@@ -4,6 +4,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -58,7 +60,13 @@ func TestLogins(t *testing.T) {
 		login(wrongIn, "phone", "server", "root", suite.Allow),
 		login(wrongOut, "laptop", "server", "root", suite.Deny),
 		login(wrongVault, "laptop", "vault", "root", suite.Allow),
-		login(printerOut, "laptop", "10.20.0.0/24", "root", suite.Deny))
+		login(printerOut, "laptop", "10.20.0.0/24", "root", suite.Deny),
+		login(wrongOpsIn, "laptop", "server", "ops", suite.Allow),
+		login(wrongOpsOut, "laptop", "server", "ops", suite.Deny),
+		login(wrongRootCheck, "laptop", "server", "root", suite.Check),
+		login(wrongAdminCheck, "laptop", "server", "admin", suite.Check),
+		login(wrongPhoneCheck, "phone", "server", "root", suite.Check),
+		login(wrongDBCheck, "laptop", "db", "ops", suite.Check))
 	t.Run("TestTheSSHSuite", f.theSSHSuite)
 	t.Run("TestTheLoginTable", f.theLoginTable)
 	t.Run("TestOneServerTakesManyLoginsAtOnce", f.oneServerTakesManyLoginsAtOnce)
@@ -66,6 +74,9 @@ func TestLogins(t *testing.T) {
 	t.Run("TestAMissingAccountIsNeverADeny", f.aMissingAccountIsNeverADeny)
 	t.Run("TestALocalpartRuleReachesItsSourcesOwnDevices", f.aLocalpartRuleReachesItsSourcesOwnDevices)
 	t.Run("TestAReplacedSSHPolicyProvesNothing", f.aReplacedSSHPolicyProvesNothing)
+	t.Run("TestEachCheckCanFail", f.eachCheckCanFail)
+	t.Run("TestChecksDontPileUp", f.checksDontPileUp)
+	t.Run("TestACheckNeedsTheControlPlane", f.aCheckNeedsTheControlPlane)
 	t.Run("TestAPausedNodeIsNeverADeny", f.aPausedNodeIsNeverADeny)
 	t.Run("TestAStoppedServerIsNeverADeny", f.aStoppedServerIsNeverADeny)
 }
@@ -114,6 +125,13 @@ const (
 	wrongIn    = "phone logs in as root (wrongly expected)"
 	wrongOut   = "laptop can't log in as root (wrongly expected)"
 	wrongVault = "laptop logs in to the vault (wrongly expected)"
+
+	wrongOpsIn      = "laptop logs in as ops (wrongly expected)"
+	wrongOpsOut     = "laptop can't log in as ops (wrongly expected)"
+	wrongRootCheck  = "laptop is held up as root (wrongly expected)"
+	wrongAdminCheck = "laptop is held up as admin (wrongly expected)"
+	wrongPhoneCheck = "phone is held up as root (wrongly expected)"
+	wrongDBCheck    = "laptop is held up at the database (wrongly expected)"
 )
 
 // became is a one-pair test's result on one line, with what it rests on: where the
@@ -180,16 +198,43 @@ func (f *fixture) theSSHSuite(t *testing.T) {
 		phoneNotPort: "PASS by server",
 		deskIn:       "PASS",
 		vaultOut:     "PASS network by vault's client: on",
-		opsHeldUp:    "REFUSED engine",
+		opsHeldUp:    "PASS",
 		printerOut:   "UNKNOWN no-ssh-server",
 		policyIn:     "PASS",
 		policyOut:    "PASS ssh by phone",
 		wrongIn:      "FAIL ssh by phone",
 		wrongOut:     "FAIL",
 		wrongVault:   "FAIL network by vault's client: on",
+		// The same device gets in to the same server as root and as admin, and is asked
+		// for a check only as ops.
+		wrongOpsIn:      "FAIL",
+		wrongOpsOut:     "FAIL",
+		wrongRootCheck:  "FAIL",
+		wrongAdminCheck: "FAIL",
+		wrongPhoneCheck: "FAIL ssh by phone",
+		wrongDBCheck:    "FAIL network by server",
 	})
-	if r := test(t, run, wrongIn).Reason; r != "phone → server: expected allow, and the login as root was refused at the SSH rule" {
-		t.Errorf("%s: %q", wrongIn, r)
+	for name, want := range map[string]string{
+		wrongIn:         "phone → server: expected allow, and the login as root was refused at the SSH rule",
+		wrongOpsIn:      "laptop → server: expected allow, and the server asked for a check before the login as ops",
+		wrongOpsOut:     "laptop → server: expected deny, and the server asked for a check instead of refusing the login as ops",
+		wrongRootCheck:  "laptop → server: expected a check, and the login as root got in without one",
+		wrongPhoneCheck: "phone → server: expected a check, and the login as root was refused at the SSH rule",
+		wrongDBCheck:    "laptop → db: expected a check, and the login as ops was refused at the network",
+	} {
+		if r := test(t, run, name).Reason; r != want {
+			t.Errorf("%s: %q, want %q", name, r, want)
+		}
+	}
+	for _, name := range []string{opsHeldUp, wrongOpsIn, wrongOpsOut} {
+		h := test(t, run, name).Pairs[0].Halves[0]
+		if h.Saw != sawCheck || h.Outcome == nil || h.Outcome.Outcome != agent.Check || h.Control == nil || !h.Control.Alive {
+			t.Errorf("%s: %+v", name, h)
+		}
+		// The link that completes it is kept nowhere.
+		if b, err := json.Marshal(h); err != nil || strings.Contains(string(b), "://") {
+			t.Errorf("%s: %s %v", name, b, err)
+		}
 	}
 	if len(run.Warnings) != 0 || run.Exit != 1 {
 		t.Errorf("exit %d, warnings %q", run.Exit, run.Warnings)
@@ -252,26 +297,35 @@ func (f *fixture) logins(t *testing.T, more ...string) *suite.Logins {
 
 // Every device on every server as every account, against a table written by hand from
 // the policy. Each refusal has its evidence, and the twins that get in are in the
-// same table: the same account from another device, or the same device as another.
+// same table: the same account from another device, or the same device as another. So
+// do the two that are asked for a check. A second run on the same lab, as in up, says
+// the same: nobody completed a check, so the lab has none to remember.
 func (f *fixture) theLoginTable(t *testing.T) {
+	for range 2 {
+		f.loginTable(t)
+	}
+}
+
+func (f *fixture) loginTable(t *testing.T) {
+	t.Helper()
 	cfg := f.config()
 	cfg.Matrix, cfg.Logins = f.matrix(), f.logins(t)
 	cfg.Holds = f.lab.(*headscale.Lab).StillHolds
 	var began time.Time
 	cfg.LoginsStart = func(n int, _ time.Duration) {
-		if began = time.Now(); n != 142 { // all but the two that the check for ops refuses
-			t.Errorf("%d logins are tried, want 142", n)
+		if began = time.Now(); n != 144 {
+			t.Errorf("%d logins are tried, want all 144", n)
 		}
 	}
 	run := f.run(t, cfg, nil)
 	t.Logf("the table took %s", time.Since(began).Round(100*time.Millisecond))
-	for _, problem := range sshlogins.TableProblems(tableOf(run.Logins)) {
+	for _, problem := range sshlogins.TableProblems(tableOf(run.Logins), true) {
 		t.Error(problem)
 	}
-	if want := (LoginSummary{Accepted: 11, DeniedAtSSH: 23, DeniedAtNetwork: 108, Refused: 2}); *run.Logins.Summary != want {
+	if want := (LoginSummary{Accepted: 11, Check: 2, DeniedAtSSH: 23, DeniedAtNetwork: 108}); *run.Logins.Summary != want {
 		t.Errorf("%+v, want %+v", *run.Logins.Summary, want)
 	}
-	if want := "SSH logins: 11 of 144 were accepted, 131 were refused, and 2 couldn't be proven. As root: 3 accepted."; run.Headline.Logins != want {
+	if want := "SSH logins: 11 of the 144 tried were accepted. 2 were asked for a check. As root: 3 accepted."; run.Headline.Logins != want {
 		t.Errorf("%q, want %q", run.Headline.Logins, want)
 	}
 	if len(run.Warnings) != 0 {
@@ -279,15 +333,9 @@ func (f *fixture) theLoginTable(t *testing.T) {
 	}
 	for _, l := range run.Logins.Cells {
 		at := l.From + ">" + l.To + " " + l.Login
-		if l.State == LoginRefused {
-			if l.Outcome != nil || len(l.Refusals) == 0 || l.Refusals[0].Capability != engine.SSHCheck {
-				t.Errorf("%s: %+v", at, l)
-			}
-			continue
-		}
 		port := cellAt(t, run, l.From+">"+l.To+":22").State
 		switch l.came() {
-		case loginIn, stoppedAtSSH: // the server answered it
+		case loginIn, loginCheck, stoppedAtSSH: // the server answered it
 			if !l.Outcome.Connected || port != CellOpen {
 				t.Errorf("%s: %s, with the outcome %+v, and its port 22 is %s", at, l.State, l.Outcome, port)
 			}
@@ -296,8 +344,8 @@ func (f *fixture) theLoginTable(t *testing.T) {
 				t.Errorf("%s: %s, with the outcome %+v, and its port 22 is %s", at, l.State, l.Outcome, port)
 			}
 		}
-		if l.State == LoginDenied && (l.Control == nil || !l.Control.Alive) {
-			t.Errorf("%s is denied, and its control is %+v", at, l.Control)
+		if (l.State == LoginDenied || l.State == LoginCheck) && (l.Control == nil || !l.Control.Alive) {
+			t.Errorf("%s is %s, and its control is %+v", at, l.State, l.Control)
 		}
 	}
 	if t.Failed() {
@@ -316,15 +364,16 @@ func tableOf(l *Logins) map[string]string {
 	return out
 }
 
-// nothingProven checks that a table accepted and denied no login.
+// nothingProven checks that a table has no login that was accepted, denied or asked
+// for a check.
 func nothingProven(t *testing.T, what string, l *Logins) {
 	t.Helper()
 	for at, got := range tableOf(l) {
-		if got != "UNKNOWN" && got != "REFUSED" {
+		if got != "UNKNOWN" {
 			t.Errorf("%s: %s is %s", what, at, got)
 		}
 	}
-	if want := (LoginSummary{Unknown: 142, Refused: 2}); *l.Summary != want {
+	if want := (LoginSummary{Unknown: 144}); *l.Summary != want {
 		t.Errorf("%s: %+v, want %+v", what, *l.Summary, want)
 	}
 }
@@ -425,7 +474,7 @@ func (f *fixture) aMissingAccountIsNeverADeny(t *testing.T) {
 	cfg.Logins = f.logins(t)
 	run := f.run(t, cfg, wrong(f.only(names...)))
 	// In the table too, none that a rule lets in as an account that's gone is refused.
-	for at, want := range sshlogins.Table() {
+	for at, want := range sshlogins.Table(true) {
 		if got := tableOf(run.Logins)[at]; want == "accepted" && strings.Contains(at, ">server ") && (strings.HasSuffix(at, " admin") || strings.HasSuffix(at, " deploy")) {
 			if got != "UNKNOWN" {
 				t.Errorf("%s, without the account: %s", at, got)
@@ -546,7 +595,7 @@ func (f *fixture) aLocalpartRuleReachesItsSourcesOwnDevices(t *testing.T) {
 // Another process that applies its own SSH policy during the run takes back every
 // login, refused and accepted. This one lets phone in as root, and nobody else.
 func (f *fixture) aReplacedSSHPolicyProvesNothing(t *testing.T) {
-	names := []string{rootIn, phoneOut, laptopNotDB, vaultOut}
+	names := []string{rootIn, phoneOut, laptopNotDB, vaultOut, opsHeldUp}
 	cfg := f.config()
 	cfg.Holds = f.lab.(*headscale.Lab).StillHolds
 	replace := func() {
@@ -612,14 +661,160 @@ func (f *fixture) aReplacedSSHPolicyProvesNothing(t *testing.T) {
 	// The project's own policy again.
 	restore()
 	expectAll(t, f.run(t, f.config(), f.only(names...)), map[string]string{
-		rootIn: "PASS", phoneOut: "PASS ssh by phone", laptopNotDB: "PASS network by server", vaultOut: "PASS network by vault's client: on",
+		rootIn: "PASS", phoneOut: "PASS ssh by phone", laptopNotDB: "PASS network by server", vaultOut: "PASS network by vault's client: on", opsHeldUp: "PASS",
 	})
+}
+
+// opsPolicy is the project's policy with another action in its one rule for ops.
+func (f *fixture) opsPolicy(t *testing.T, action string) (policy.File, engine.Lowering) {
+	t.Helper()
+	was := string(f.project.Tailnet.Policy.Raw)
+	if strings.Count(was, `{"action": "check"`) != 1 {
+		t.Fatal("the policy should have one rule with a check")
+	}
+	pol, err := policy.Parse([]byte(strings.Replace(was, `{"action": "check"`, `{"action": "`+action+`"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tailnet := f.project.Tailnet
+	tailnet.Policy = pol
+	low, err := headscale.Lower(tailnet)
+	if err != nil || low.Refused() {
+		t.Fatal(err, low.Err())
+	}
+	return *pol, low
+}
+
+// A check counts only when the policy has the rule for it. Where the lab lets ops in
+// and the plan demands a check, or the other way round, nothing passes or fails.
+func (f *fixture) eachCheckCanFail(t *testing.T) {
+	names := []string{opsHeldUp, wrongOpsIn, wrongOpsOut, rootIn}
+	differs := map[string]string{
+		opsHeldUp: "UNKNOWN ssh-rules-differ", wrongOpsIn: "UNKNOWN ssh-rules-differ", wrongOpsOut: "UNKNOWN ssh-rules-differ", rootIn: "PASS",
+	}
+	answered := func(run *Run, want agent.Outcome) {
+		t.Helper()
+		if o := test(t, run, opsHeldUp).Pairs[0].Halves[0].Outcome; o == nil || o.Outcome != want {
+			t.Errorf("the server's answer to ops is %+v, want %s", o, want)
+		}
+	}
+	accepts, low := f.opsPolicy(t, "accept")
+
+	// The lab lets ops in, and the plan has the check.
+	f.apply(t, low.Policy)
+	defer f.putBack(t)
+	run := f.run(t, f.config(), f.only(names...))
+	expectAll(t, run, differs)
+	answered(run, agent.Success)
+
+	// The plan knows of it: then the check that was expected isn't there.
+	p := *f.project
+	p.Tailnet.Policy = &accepts
+	var tests []suite.Test
+	for _, pt := range f.only(names...) {
+		tests = append(tests, pt.Test)
+	}
+	planned, err := suite.Build(&p, tests, headscale.New(headscale.Config{}).Capabilities(), low)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectAll(t, f.run(t, f.config(), planned), map[string]string{opsHeldUp: "FAIL", wrongOpsIn: "PASS", wrongOpsOut: "FAIL", rootIn: "PASS"})
+
+	// The lab asks for the check, and the plan lets ops in.
+	f.putBack(t)
+	run = f.run(t, f.config(), planned)
+	expectAll(t, run, differs)
+	answered(run, agent.Check)
+}
+
+// A server keeps a check that it asked for, for up to 30 minutes, though the probe
+// hangs up at once. The lab's headscale ends the oldest over 128, so they don't add up
+// on a lab that stays up, and the server goes on answering. Without that limit, all
+// 300 were held here (0075).
+func (f *fixture) checksDontPileUp(t *testing.T) {
+	const logins, atOnce, most = 300, 100, 128
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	expectAll(t, f.run(t, f.config(), f.only(opsHeldUp)), map[string]string{opsHeldUp: "PASS"}) // which makes the account
+	r := newRunner(f.config())
+	defer r.end()
+	if err := r.declare(ctx); err != nil {
+		t.Fatal(err)
+	}
+	came := make([]string, logins)
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, atOnce)
+	for i := range came {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			res, err := r.tryLogin(ctx, "laptop", "server", "ops")
+			if came[i] = string(res.Outcome); err != nil {
+				came[i] = err.Error()
+			}
+		}()
+	}
+	wg.Wait()
+	for i, got := range came {
+		if got != string(agent.Check) {
+			t.Errorf("login %d of %d: %s", i+1, logins, got)
+		}
+	}
+	held := func() int {
+		t.Helper()
+		var out strings.Builder
+		if code, err := f.sb.Exec(ctx, node(t, f, "server").Sandbox, sandbox.ExecSpec{Cmd: []string{"tailscale", "debug", "daemon-goroutines"}, Stdout: &out}); err != nil || code != 0 {
+			t.Fatalf("the client's goroutines: %d %v", code, err)
+		}
+		n := 0
+		for _, g := range strings.Split(out.String(), "\n\n") {
+			if strings.Contains(g, "fetchSSHAction") {
+				n++
+			}
+		}
+		return n
+	}
+	n := held()
+	for deadline := time.Now().Add(10 * time.Second); n > most && time.Now().Before(deadline); n = held() {
+		time.Sleep(200 * time.Millisecond)
+	}
+	// With none held, the count would show nothing.
+	if n == 0 || n > most {
+		t.Errorf("the server holds %d checks, want some, and at most %d", n, most)
+	}
+	t.Logf("after %d checks, the server holds %d", logins, n)
+	expectAll(t, f.run(t, f.config(), f.only(opsHeldUp, rootIn)), map[string]string{opsHeldUp: "PASS", rootIn: "PASS"})
+}
+
+// The server asks the control plane for the text of a check. Without an answer it says
+// nothing, which is no check, no deny and no login. One that needs no check still gets
+// in.
+func (f *fixture) aCheckNeedsTheControlPlane(t *testing.T) {
+	names := []string{opsHeldUp, wrongOpsIn, wrongOpsOut, rootIn}
+	paused := false
+	resume := func() {
+		if paused {
+			paused = false
+			f.docker(t, "unpause", headscale.ControlName)
+		}
+	}
+	defer resume()
+	cfg := f.config()
+	cfg.afterDeclare = func() {
+		f.docker(t, "pause", headscale.ControlName)
+		paused = true
+	}
+	run := f.run(t, cfg, f.only(names...))
+	resume()
+	expectAll(t, run, map[string]string{opsHeldUp: "UNKNOWN silent", wrongOpsIn: "UNKNOWN silent", wrongOpsOut: "UNKNOWN silent", rootIn: "PASS"})
+	expectAll(t, f.run(t, f.config(), f.only(opsHeldUp, rootIn)), map[string]string{opsHeldUp: "PASS", rootIn: "PASS"})
 }
 
 // A server whose Tailscale client is stuck refuses nobody, and costs no other
 // server a result.
 func (f *fixture) aPausedNodeIsNeverADeny(t *testing.T) {
-	names := []string{rootIn, phoneOut, kioskOut, vaultOut, phoneNotDB, serverToDB, deskIn}
+	names := []string{rootIn, phoneOut, kioskOut, vaultOut, phoneNotDB, serverToDB, deskIn, opsHeldUp}
 	cfg := f.config()
 	cfg.afterDeclare = func() {
 		for _, name := range []string{"server", "vault"} {
@@ -646,8 +841,8 @@ func (f *fixture) aPausedNodeIsNeverADeny(t *testing.T) {
 		}
 	}
 	for at, got := range tableOf(run.Logins) {
-		want := sshlogins.Table()[at]
-		if stuck := strings.Contains(at, ">server ") || strings.Contains(at, ">vault "); stuck && got != "UNKNOWN" && want != "REFUSED" || got != "UNKNOWN" && got != want {
+		want := sshlogins.Table(true)[at]
+		if stuck := strings.Contains(at, ">server ") || strings.Contains(at, ">vault "); stuck && got != "UNKNOWN" || got != "UNKNOWN" && got != want {
 			t.Errorf("with server and vault stuck, %s: %s, want %s", at, got, want)
 		}
 	}
@@ -656,14 +851,14 @@ func (f *fixture) aPausedNodeIsNeverADeny(t *testing.T) {
 	}
 	expectAll(t, f.run(t, f.config(), f.only(names...)), map[string]string{
 		rootIn: "PASS", phoneOut: "PASS ssh by phone", kioskOut: "PASS ssh by kiosk", vaultOut: "PASS network by vault's client: on",
-		phoneNotDB: "PASS network by server", serverToDB: "PASS",
+		phoneNotDB: "PASS network by server", serverToDB: "PASS", opsHeldUp: "PASS",
 	})
 }
 
 // A server that's off, or gone, is never a deny: not for who reaches its port, and
 // not for who doesn't, when it's off for everybody.
 func (f *fixture) aStoppedServerIsNeverADeny(t *testing.T) {
-	names := []string{rootIn, phoneOut, laptopNotDB, vaultOut, deskIn}
+	names := []string{rootIn, phoneOut, laptopNotDB, vaultOut, deskIn, opsHeldUp}
 	cfg := f.config()
 	cfg.afterDeclare = func() {
 		for _, name := range []string{"server", "db", "vault"} {
@@ -673,8 +868,8 @@ func (f *fixture) aStoppedServerIsNeverADeny(t *testing.T) {
 	cfg.Logins = f.logins(t)
 	run := f.run(t, cfg, f.only(names...))
 	for at, got := range tableOf(run.Logins) {
-		want := sshlogins.Table()[at]
-		if off := !strings.Contains(at, ">desk "); off && want != "REFUSED" {
+		want := sshlogins.Table(true)[at]
+		if off := !strings.Contains(at, ">desk "); off {
 			want = "UNKNOWN"
 		}
 		if got != want {
@@ -687,6 +882,7 @@ func (f *fixture) aStoppedServerIsNeverADeny(t *testing.T) {
 		laptopNotDB: "UNKNOWN control-dead", // server reaches db, and gets no answer
 		vaultOut:    "UNKNOWN control-dead", // nobody reaches vault, and its client says it's off
 		deskIn:      "PASS",
+		opsHeldUp:   "UNKNOWN target-refused",
 	})
 	if c := test(t, run, vaultOut).Pairs[0].Halves[0].Control; c == nil || c.Alive || c.SSHServer != "off" {
 		t.Errorf("vault's control: %+v", c)

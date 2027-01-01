@@ -122,7 +122,7 @@ func TestWhichLoginsEachEngineTries(t *testing.T) {
 		{rule("accept", "*", "deploy"), "", ""}, // no copy has it, and it isn't about root
 		{sshforms.Default, "", ""},              // it says nothing of a tagged server
 		{rule("accept", "*", "root"), engine.SSH, ""},
-		{rule("check", "alice@example.com", "root"), engine.SSHCheck, ""},
+		{rule("check", "alice@example.com", "root"), engine.SSHCheck, tailscale.Name},
 		{rule("accept", "alice@example.com", "localpart:*@example.com"), engine.SSHLocalpart, ""},
 		{rule("accept", "autogroup:member", "root"), engine.AutogroupMember, tailscale.Name},
 	} {
@@ -147,6 +147,65 @@ func TestWhichLoginsEachEngineTries(t *testing.T) {
 			if n := pl.Needs(Test{Port: 22, Protocols: []string{"tcp"}, Expect: Allow}, pair); len(n.Refused) != 0 || !n.OpenProvable {
 				t.Errorf("%s on %s: port 22 of the server: %+v", c.rule, e, n)
 			}
+		}
+	}
+}
+
+// A tagged device can't be in check mode, and the Tailscale engine has no others. So
+// there a check is REFUSED twice over, for what the test expects and for the rule, and
+// so are both logins that Tailscale's default rule is about (0075). On headscale
+// neither is.
+func TestTailscaleRefusesEveryCheck(t *testing.T) {
+	const check = `{"action": "check", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"]}`
+	own, theirs := Pair{From: "laptop", To: "desk"}, Pair{From: "laptop", To: "studio"}
+	refusals := func(e, rule, login, expect string, pair Pair) []string {
+		p, caps, low := sshLab(t, e, sshforms.Policy(rule))
+		if rule == sshforms.Default {
+			m, err := project.Load("testdata/members")
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.Tailnet.Policy, err = policy.Parse([]byte(`{"tagOwners": {"tag:kiosk": [], "tag:prod": []}, "ssh": [` + rule + `]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			lower := headscale.Lower
+			if e == tailscale.Name {
+				lower = tailscale.Lower
+			}
+			if low, err = lower(m.Tailnet); err != nil || low.Refused() {
+				t.Fatal(err, low.Err())
+			}
+			p = m
+		}
+		var out []string
+		for _, r := range NewPlanner(p.Tailnet, caps, low).Needs(Test{SSH: login, Port: 22, Expect: expect}, pair).Refusals {
+			if r.Capability == engine.SSHCheck {
+				out = append(out, r.Rule)
+			}
+		}
+		slices.Sort(out)
+		return slices.Compact(out)
+	}
+	for _, c := range []struct {
+		name, rule, login, expect string
+		pair                      Pair
+		want                      []string // where the Tailscale engine's refusals for a check are from: "" is the test
+	}{
+		{"the rule alone", check, "root", Allow, Pair{From: "laptop", To: "server"}, []string{"/ssh/0"}},
+		{"the test alone", check, "deploy", Check, Pair{From: "laptop", To: "server"}, []string{""}},
+		{"both", check, "root", Check, Pair{From: "laptop", To: "server"}, []string{"", "/ssh/0"}},
+		{"neither", check, "deploy", Allow, Pair{From: "laptop", To: "server"}, nil},
+		{"the default rule", sshforms.Default, "root", Allow, own, []string{"/ssh/0"}},
+		{"the default rule, expected", sshforms.Default, "deploy", Check, own, []string{"", "/ssh/0"}},
+		// Its copy leaves the rule out, so there autogroup:self is everybody's device (0072).
+		{"the default rule, to another's", sshforms.Default, "deploy", Check, theirs, []string{"", "/ssh/0"}},
+	} {
+		if got := refusals(tailscale.Name, c.rule, c.login, c.expect, c.pair); !slices.Equal(got, c.want) {
+			t.Errorf("%s: refused for a check by %q, want %q", c.name, got, c.want)
+		}
+		if got := refusals(headscale.Name, c.rule, c.login, c.expect, c.pair); len(got) != 0 {
+			t.Errorf("%s on headscale: refused for a check by %q", c.name, got)
 		}
 	}
 }

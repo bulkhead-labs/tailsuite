@@ -55,6 +55,9 @@ from paths and with counts of its own, and no longer says that it doesn't. No ba
 check looks at logins (#146), so one that opens fails a pull request only by a failed
 test.
 
+**Amended by [0075](0075-ssh-checks.md#in-the-diff):** an SSH login can also lose or gain a
+check, which neither opens nor closes it.
+
 | Base | Now | Result |
 |---|---|---|
 | closed | open | **opens** |

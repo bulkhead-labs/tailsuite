@@ -95,16 +95,19 @@ func TestLoginTableAccounts(t *testing.T) {
 	}
 }
 
-// Each login has the needs that a test of it has: the rules that let it in, and why
-// it's REFUSED.
+// Each login has the needs that a test of it has: the rules that let it in, and
+// those that demand a check.
 func TestLoginTableNeeds(t *testing.T) {
 	l := loginsOf(t, Options{}, nil)
-	refused, ruled := []string{}, map[string]string{}
+	checks, ruled := []string{}, map[string]string{}
 	for _, c := range l.Cells {
 		at := c.From + ">" + c.To + " " + c.As
 		if len(c.Needs.Refused) > 0 {
-			refused = append(refused, at)
-			if r := c.Needs.Refusals[0]; r.Capability != engine.SSHCheck || c.Needs.Cause() != CauseEngine {
+			t.Errorf("%s is REFUSED: %+v", at, c.Needs)
+		}
+		if len(c.Needs.SSHChecks) > 0 {
+			checks = append(checks, at)
+			if !slices.Equal(c.Needs.SSHChecks, []string{"/ssh/4"}) {
 				t.Errorf("%s: %+v", at, c.Needs)
 			}
 		}
@@ -112,8 +115,8 @@ func TestLoginTableNeeds(t *testing.T) {
 			ruled[at] = strings.Join(c.Needs.SSHRules, " ")
 		}
 	}
-	if want := []string{"desk>server ops", "laptop>server ops"}; !slices.Equal(refused, want) {
-		t.Errorf("REFUSED: %q, want %q", refused, want)
+	if want := []string{"desk>server ops", "laptop>server ops"}; !slices.Equal(checks, want) {
+		t.Errorf("a check is demanded of %q, want %q", checks, want)
 	}
 	// Seven rules of a source, a destination and an account: autogroup:nonroot lets
 	// in the account that nobody named too.

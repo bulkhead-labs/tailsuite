@@ -41,14 +41,14 @@ func loginLab(n int) project.Lab {
 	return lab
 }
 
-// Every pair of states, one that this version doesn't know and a demanded check
-// included. Only an accepted login and a proven refusal compare, and a refusal that
-// moved from the network to the SSH rule is still one.
+// Every pair of states, one that this version doesn't know included. Only an accepted
+// login, a demanded check and a proven refusal compare, and a refusal that moved from
+// the network to the SSH rule is still one.
 func TestLoginChange(t *testing.T) {
 	type state struct {
 		name string
 		l    *LoginResult
-		kind string // in, out, or "" for not proven
+		kind string // in, check, out, or "" for not proven
 	}
 	control := &Control{From: "a", Alive: true}
 	states := []state{
@@ -59,8 +59,9 @@ func TestLoginChange(t *testing.T) {
 		{"denied nowhere", &LoginResult{State: LoginDenied}, ""},
 		{"denied somewhere new", &LoginResult{State: LoginDenied, StoppedAt: "moon"}, ""},
 		{"UNKNOWN", &LoginResult{State: LoginUnknown}, ""},
-		{"a check", &LoginResult{State: LoginUnknown, Cause: "check-demanded"}, ""},
-		{"a check as a state", &LoginResult{State: "check"}, ""},
+		{"a check", &LoginResult{State: LoginCheck, Control: control}, "check"},
+		{"a check from before there were any", &LoginResult{State: LoginUnknown, Cause: "check-demanded"}, ""},
+		{"a state from later on", &LoginResult{State: "moon"}, ""},
 		{"REFUSED", &LoginResult{State: LoginRefused}, ""},
 	}
 	for _, base := range states {
@@ -75,7 +76,11 @@ func TestLoginChange(t *testing.T) {
 			case base.kind == "" || now.kind == "":
 			case base.kind == now.kind:
 				want = ChangeNone
-			case now.kind == "in":
+			case base.kind == "check" && now.kind == "in":
+				want = ChangeCheckDropped
+			case base.kind == "in" && now.kind == "check":
+				want = ChangeCheckAdded
+			case base.kind == "out":
 				want = ChangeOpens
 			default:
 				want = ChangeCloses
@@ -102,6 +107,13 @@ func TestDiffLoginTitle(t *testing.T) {
 		{"s", "a", "sa", "au", "Neither of the 2 SSH logins checked in both versions opens, 0 close, 2 unchanged. 2 more are only in this version (1 accepted, 1 not proven)"},
 		{"ssa", "aau", "sa", "aa", "1 SSH login opens, 0 close, 3 unchanged. 2 more were only in the base (1 accepted, 1 not proven)"},
 		{"", "", "s", "a", "No SSH login is in both versions. 2 are only in this version (1 accepted)"},
+		{"ssc", "aca", "ccs", "acc", "2 SSH logins newly open, 1 closes, 1 gains a check, 2 unchanged"},
+		{"cca", "sss", "aaa", "sss", "None of the 6 SSH logins checked opens, 0 close, 2 lose their check, 4 unchanged"},
+		{"caa", "aau", "acc", "ccs", "1 SSH login couldn't be compared. Of the other 5 checked, none opens, 0 close, 1 loses its check, 4 gain a check, 0 unchanged"},
+		{"c", "u", "a", "a", "1 SSH login couldn't be compared. The other one checked loses its check"},
+		{"a", "u", "c", "a", "1 SSH login couldn't be compared. The other one checked gains a check"},
+		{"c", "u", "c", "a", "1 SSH login couldn't be compared. The other one checked is unchanged"},
+		{"", "", "ca", "cu", "No SSH login is in both versions. 4 are only in this version (1 accepted, 2 asked for a check, 1 not proven)"},
 		{"r", "s", "", "", "No SSH login is in both versions. 2 were only in the base (0 accepted, 1 not proven)"},
 	} {
 		d := diff(t, loginSide(c.baseRoot, c.baseDeploy), loginSide(c.nowRoot, c.nowDeploy))
@@ -117,30 +129,36 @@ func TestDiffLoginTitle(t *testing.T) {
 	}
 }
 
-// Every mix of up to four logins on two sides, each accepted, refused or not proven:
+// Every mix of up to four logins on two sides, each accepted, asked for a
+// check, refused or not proven:
 // the title's numbers are the cells', each in its own place, and with one not proven
 // it never says that none opens, or that all is unchanged, of more than it compared.
 func TestDiffLoginTitleNeverRoundsUp(t *testing.T) {
-	opens := regexp.MustCompile(`^(\d+) SSH logins? (?:opens|newly open), (\d+) closes?, (\d+) unchanged(?:, (\d+) couldn't be compared)?$`)
-	none := regexp.MustCompile(`^(?:None|Neither) of the (\d+) SSH logins checked opens, (\d+) closes?, (\d+) unchanged$`)
-	some := regexp.MustCompile(`^(\d+) SSH logins? couldn't be compared\. (?:Of the other (\d+) checked, none opens, (\d+) closes?, (\d+) unchanged|The other one checked (closes|is unchanged))$`)
+	const checks = `(?: (\d+) loses? (?:its|their) check,)?(?: (\d+) gains? a check,)?`
+	opens := regexp.MustCompile(`^(\d+) SSH logins? (?:opens|newly open), (\d+) closes?,` + checks + ` (\d+) unchanged(?:, (\d+) couldn't be compared)?$`)
+	none := regexp.MustCompile(`^(?:None|Neither) of the (\d+) SSH logins checked opens, (\d+) closes?,` + checks + ` (\d+) unchanged$`)
+	some := regexp.MustCompile(`^(\d+) SSH logins? couldn't be compared\. (?:Of the other (\d+) checked, none opens, (\d+) closes?,` + checks + ` (\d+) unchanged|The other one checked (closes|is unchanged|loses its check|gains a check))$`)
 	nothing := regexp.MustCompile(`^(?:None|Neither) of the (\d+) SSH logins could be compared$`)
 	mixes := 0
 	for _, n := range []int{2, 4} {
-		for i := range pow(9, n) {
+		for i := range pow(16, n) {
 			base, now := "", ""
-			for x := i; len(base) < n; x /= 9 {
-				base, now = base+string("asu"[x%3]), now+string("asu"[x/3%3])
+			for x := i; len(base) < n; x /= 16 {
+				base, now = base+string("ascu"[x%4]), now+string("ascu"[x/4%4])
 			}
 			mixes++
-			var want DiffSummary
+			var want LoginDiffSummary
 			for k := range n {
 				switch b, a := base[k], now[k]; {
 				case b == 'u' || a == 'u':
 					want.NotCompared++
 				case b == a:
 					want.Unchanged++
-				case a == 'a':
+				case b == 'c' && a == 'a':
+					want.CheckDropped++
+				case b == 'a' && a == 'c':
+					want.CheckAdded++
+				case b == 's':
 					want.Opens++
 				default:
 					want.Closes++
@@ -152,21 +170,28 @@ func TestDiffLoginTitleNeverRoundsUp(t *testing.T) {
 				t.Fatalf("%s: %+v, want %+v", at, *l.Summary, want)
 			}
 			num := func(s string) int { v, _ := strconv.Atoi(s); return v }
-			got := DiffSummary{}
+			sum := func(opens, closes, dropped, added, unchanged, not string) LoginDiffSummary {
+				return LoginDiffSummary{DiffSummary{Opens: num(opens), Closes: num(closes), Unchanged: num(unchanged), NotCompared: num(not)}, num(dropped), num(added)}
+			}
+			got := LoginDiffSummary{}
 			if m := opens.FindStringSubmatch(l.Title); m != nil {
-				got = DiffSummary{Opens: num(m[1]), Closes: num(m[2]), Unchanged: num(m[3]), NotCompared: num(m[4])}
+				got = sum(m[1], m[2], m[3], m[4], m[5], m[6])
 			} else if m := none.FindStringSubmatch(l.Title); m != nil {
-				got = DiffSummary{Closes: num(m[2]), Unchanged: num(m[3])}
+				got = sum("", m[2], m[3], m[4], m[5], "")
 				if num(m[1]) != n {
 					t.Errorf("%s doesn't count them all", at)
 				}
 			} else if m := some.FindStringSubmatch(l.Title); m != nil {
-				got = DiffSummary{NotCompared: num(m[1]), Closes: num(m[3]), Unchanged: num(m[4])}
-				switch m[5] {
+				got = sum("", m[3], m[4], m[5], m[6], m[1])
+				switch m[7] {
 				case "closes":
 					got.Closes = 1
 				case "is unchanged":
 					got.Unchanged = 1
+				case "loses its check":
+					got.CheckDropped = 1
+				case "gains a check":
+					got.CheckAdded = 1
 				}
 				if m[2] != "" && num(m[2]) != n-got.NotCompared {
 					t.Errorf("%s: the others aren't %d", at, n-got.NotCompared)
@@ -182,7 +207,7 @@ func TestDiffLoginTitleNeverRoundsUp(t *testing.T) {
 			}
 		}
 	}
-	if mixes != 81+6561 {
+	if mixes != 256+65536 {
 		t.Errorf("%d mixes", mixes)
 	}
 }
@@ -266,10 +291,38 @@ SSH logins only in this version, so there's nothing to compare with:
 		t.Errorf("nothing proven:\n%s", got)
 	}
 	// A state that says nothing of why, or that this version doesn't know.
-	for want, l := range map[string]*LoginResult{"UNKNOWN": {State: LoginDenied}, "UNKNOWN: x": {State: "check", Reason: "x"}, "REFUSED": {State: LoginRefused}} {
+	for want, l := range map[string]*LoginResult{"UNKNOWN": {State: LoginDenied}, "UNKNOWN: x": {State: "moon", Reason: "x"}, "check demanded": {State: LoginCheck, Reason: "x"}, "REFUSED": {State: LoginRefused}} {
 		if got := saidLogin(l); got != want {
 			t.Errorf("%+v: %q, want %q", l, got, want)
 		}
+	}
+}
+
+// A check beside a refusal opens or closes, and the line says that it's asked for.
+// Beside an accepted login it does neither, and has lines of its own.
+func TestWriteDiffTextChecks(t *testing.T) {
+	got := diffText(t, diff(t, loginSide("sccac", "aanuc"), loginSide("csacc", "aanca")))
+	_, got, _ = strings.Cut(got, "\n\n")
+	const text = `1 SSH login opens, 1 closes, 2 lose their check, 1 gains a check, 4 unchanged, 1 couldn't be compared
+  OPENS   n0 -> server as root (now asks for a check)
+  CHECK DROPPED  n2 -> server as root
+  CHECK DROPPED  n4 -> server as deploy
+  CLOSES  n1 -> server as root (asked for a check)
+  CHECK ADDED  n3 -> server as root
+The accounts of these logins: root, deploy.
+They're the lab's own, so this says what the policy did, not that your server has the account.
+
+SSH logins that couldn't be compared (never counted as unchanged):
+  n3 -> server as deploy
+          base: UNKNOWN: why
+          now:  check demanded
+`
+	if got != text {
+		t.Errorf("\n%s\nwant\n%s", got, text)
+	}
+	got = diffText(t, diff(t, loginSide("", ""), loginSide("as", "cs")))
+	if want := "  n0 -> server as root\n          accepted\n  n0 -> server as deploy\n          check demanded\n  n1 -> server as root\n"; !strings.Contains(got, want) {
+		t.Errorf("only now:\n%s\nwant\n%s", got, want)
 	}
 }
 
@@ -409,7 +462,7 @@ func TestDiffLoginsJSON(t *testing.T) {
 	}
 	const want = `{"title":"1 SSH login opens, 0 close, 0 unchanged, 1 couldn't be compared",
 "accounts":["root","deploy"],"ordinary":"deploy",
-"summary":{"opens":1,"closes":0,"unchanged":0,"notCompared":1,"onlyBase":0,"onlyNow":0},
+"summary":{"opens":1,"closes":0,"unchanged":0,"notCompared":1,"onlyBase":0,"onlyNow":0,"checkDropped":0,"checkAdded":0},
 "cells":[
 {"from":"n0","to":"server","login":"root","change":"opens",
 "base":{"from":"n0","to":"server","login":"root","state":"denied","stoppedAt":"ssh","reason":"why"},
@@ -445,6 +498,10 @@ func TestMarkdownDiffLogins(t *testing.T) {
 		{with(opened, "s", "s"), with(opened, "a", "s"), "this change opens 1 SSH login"},
 		{with(opened, "s", "s"), with(opened, "aa", "sa"), "this change opens 1 SSH login"}, // and two that only it has
 		{with(closed, "s", "s"), with(opened, "s", "s"), "this change opens 1 path"},
+		{with(opened, "s", "s"), with(opened, "c", "s"), "this change opens 1 SSH login"},
+		{with(opened, "c", "s"), with(opened, "a", "s"), "this change drops the check on 1 SSH login"},
+		{with(closed, "cc", "ss"), with(opened, "aa", "as"), "this change opens 1 path and 1 SSH login, and drops the check on 2 SSH logins"},
+		{with(opened, "a", "s"), with(opened, "c", "s"), "what this change opens or closes"}, // it only gains one
 		{with(opened, "s", "a"), with(opened, "u", "s"), "what this change opens or closes"},
 		{with(opened, "", ""), with(opened, "a", "a"), "what this change opens or closes"}, // only in one version
 	} {
@@ -493,7 +550,7 @@ func TestALongDiffKeepsWhatOpensAndItsWarnings(t *testing.T) {
 		"logins that open, more than fit":    {[]DiffPath{onePath}, append([]DiffLogin{oneLogin}, logins(ChangeOpens, out, in)...), true},
 	} {
 		d := &Diff{Title: "TITLE OF THE PATHS", Paths: c.paths, Summary: DiffSummary{Opens: 1}, Warnings: []string{lansNotCompared, exitsNotCompared},
-			Logins: &LoginDiff{Title: "TITLE OF THE LOGINS", Accounts: []string{"root"}, Summary: &DiffSummary{Opens: 1}, Cells: c.logins}}
+			Logins: &LoginDiff{Title: "TITLE OF THE LOGINS", Accounts: []string{"root"}, Summary: &LoginDiffSummary{DiffSummary: DiffSummary{Opens: 1}}, Cells: c.logins}}
 		page := diffPage(t, d)
 		if len(page) > markdownLimit || len(page) < markdownLimit*9/10 {
 			t.Errorf("%s: %d bytes", name, len(page))
@@ -532,7 +589,7 @@ func TestAPlannedTableIsWhole(t *testing.T) {
 	planned := suite.BuildLogins(p, caps, low, suite.Options{}, []string{"admin"})
 	s := DiffSide{Lab: p.Lab, Run: RefuseAll("headscale", "0", suite.Options{}, nil, suite.BuildMatrix(p, caps, low, suite.Options{}), planned, nil, "synthetic")}
 	d := diff(t, s, s)
-	if want := (DiffSummary{NotCompared: 18}); *d.Logins.Summary != want || !slices.Equal(d.Logins.Accounts, []string{"root", suite.OrdinaryAccount, "admin"}) {
+	if want := (LoginDiffSummary{DiffSummary: DiffSummary{NotCompared: 18}}); *d.Logins.Summary != want || !slices.Equal(d.Logins.Accounts, []string{"root", suite.OrdinaryAccount, "admin"}) {
 		t.Errorf("%+v, as %q", *d.Logins.Summary, d.Logins.Accounts)
 	}
 }

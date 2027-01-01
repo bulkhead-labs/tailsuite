@@ -102,8 +102,8 @@ const Cli = ({ w }) => w
     </span>`
   : null;
 
-// Say is the intent in a plain sentence. Allow or block is said in words,
-// never in color.
+// Say is the intent in a plain sentence. Allow, block or check is
+// said in words, never in color.
 function Say({ r }) {
   return html`<span class="say"><code class="nm">${r.from}</code> should ${r.deny ? html`<b class="not">not</b> ` : ""}${r.verb} <code class="nm">${r.to}</code>${r.tail}</span>`;
 }
@@ -243,7 +243,7 @@ function Section({ v, title, sub, count, children }) {
 function Legend() {
   return html`<dl class="legend">
     <div><dt><${Stamp} v="held" /></dt><dd>Real traffic did what the intent says. A block also needs proof the target was up. <${Cli} w="PASS" /></dd></div>
-    <div><dt><${Stamp} v="failed" /></dt><dd>Real traffic did the opposite. <${Cli} w="FAIL" /></dd></div>
+    <div><dt><${Stamp} v="failed" /></dt><dd>Real traffic did something else. <${Cli} w="FAIL" /></dd></div>
     <div><dt><${Stamp} v="untested" /></dt><dd>Never counts as held: the lab couldn't set it up or prove it (<${Cli} w="UNKNOWN" />), the lab can't do it or a name in it isn't clear (<${Cli} w="REFUSED" />), or a filter left it out (<${Cli} w="skipped" />).</dd></div>
   </dl>`;
 }
@@ -464,7 +464,7 @@ function App() {
             <span>Showing ${n(list.length + bare.length, "intent", "intents")}: <b>${picked(sel, list)}</b>.
               ${pickedRules.length > 0 && html`<span class="A-pick-rules">Rules: ${pickedRules.map((r) => ruleRef(r)).join(", ")}</span>`}</span>
             <button type="button" onClick=${() => setSel(null)}>Show all ${all.length}</button></p>`}
-          ${failed.length > 0 && html`<${Section} v="failed" title="Failed" count=${failed.length} sub="The traffic did the opposite of what these say.">
+          ${failed.length > 0 && html`<${Section} v="failed" title="Failed" count=${failed.length} sub="The traffic didn't do what these say.">
             ${failed.map((r) => html`<${Row} key=${r.id} r=${r} onHot=${setHot} canRun=${canRun} disabled=${locked} onRunTest=${onRunTest} />`)}
           <//>`}
           <${Matrix} view=${view} run=${run} all=${all} older=${older} offline=${offline} cell=${cell} onPick=${setCell} />

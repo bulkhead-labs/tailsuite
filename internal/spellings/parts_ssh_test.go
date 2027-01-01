@@ -40,8 +40,10 @@ var sshParts = []part{
 		policy: `{"ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["§"]}], ` + everyoneReaches + `}`},
 	{at: "ssh.users", needs: engine.SSHLocalpart,
 		policy: `{"ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["localpart:*@example.com"]}]}`},
-	{at: "ssh.checkPeriod", needs: engine.SSHCheck,
-		policy: `{"ssh": [{"action": "check", "checkPeriod": "20h", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"]}]}`},
+	// How long a sign-in counts changes nothing in a lab, where nobody signs in (0075).
+	{at: "ssh.checkPeriod", loginsOnly: sshPaths, unseen: true, values: []value{{kind: word, plain: "always", gone: "20h", needs: engine.SSHCheck}},
+		same:   map[string]string{"null": "Tailscale's API saves a null checkPeriod, and headscale 0.29.6 takes it for none (0065)"},
+		policy: `{"ssh": [{"action": "check", "checkPeriod": "§", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"]}], ` + everyoneReaches + `}`},
 	{at: "ssh.recorder", needs: engine.SSHRecording,
 		policy: `{"ssh": [{"action": "accept", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["root"], "recorder": ["tag:db"]}]}`},
 	{at: "ssh.enforceRecorder", needs: engine.SSHRecording,

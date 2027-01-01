@@ -159,9 +159,10 @@ func (f *fixture) putBack(t *testing.T) {
 	f.apply(t, low.Policy)
 }
 
-// With the ssh rule Tailscale gives a new tailnet, a login to one's own device waits
-// for a check, which isn't built yet (#170). One to somebody else's is refused, and
-// that's proven.
+// With the ssh rule Tailscale gives a new tailnet, a login to one's own device is asked
+// for a check, as any account, root too. One to somebody else's is refused. The control
+// is TestTheMembersSuite, on this lab just before: laptop got in to the desk as deploy
+// with no check.
 func (f *fixture) tailscalesDefaultSSHRule(t *testing.T) {
 	p := *f.project
 	was := string(f.project.Tailnet.Policy.Raw)
@@ -178,16 +179,43 @@ func (f *fixture) tailscalesDefaultSSHRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Everybody's login to their own other device, for each thing a test may expect.
+	for _, way := range [][2]string{{"laptop", "desk"}, {"phone", "studio"}} {
+		for _, as := range []string{"deploy", "root"} {
+			for _, expect := range []string{suite.Check, suite.Allow, suite.Deny} {
+				tests = append(tests, suite.Test{Name: strings.Join([]string{way[0], way[1], as, expect}, " "), From: way[0], To: way[1], Port: 22, SSH: as, Expect: expect, Source: suite.SourceTests, Where: "test", Protocols: []string{"tcp"}})
+			}
+		}
+	}
 	planned, err := suite.Build(&p, tests, headscale.New(headscale.Config{}).Capabilities(), low)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.apply(t, low.Policy)
 	defer f.putBack(t)
-	expectAll(t, f.run(t, f.config(), planned), map[string]string{
-		"laptop logs in to the desk":              "REFUSED engine",
-		"laptop can't log in to the desk as root": "REFUSED engine",
-		"phone logs in to the studio":             "REFUSED engine",
+	run := f.run(t, f.config(), planned)
+	for _, tr := range run.Tests {
+		for _, way := range []string{"laptop desk ", "phone studio "} {
+			if !strings.HasPrefix(tr.Name, way) {
+				continue
+			}
+			want := Fail
+			if strings.HasSuffix(tr.Name, " "+suite.Check) {
+				want = Pass
+			}
+			if h := tr.Pairs[0].Halves; tr.Result != want || len(h) != 1 || h[0].Saw != sawCheck {
+				t.Errorf("%s: %s (%s) %+v, want %s", tr.Name, tr.Result, tr.Reason, h, want)
+			}
+		}
+	}
+	expectAll(t, run, map[string]string{
+		"laptop desk deploy check":                "PASS",
+		"laptop desk root check":                  "PASS",
+		"phone studio deploy check":               "PASS",
+		"phone studio root check":                 "PASS",
+		"laptop logs in to the desk":              "FAIL",
+		"laptop can't log in to the desk as root": "FAIL",
+		"phone logs in to the studio":             "FAIL",
 		"laptop can't log in to the studio":       "PASS ssh by laptop",
 		"phone can't log in to the desk":          "PASS ssh by phone",
 		"kiosk can't log in to the desk":          "PASS ssh by kiosk",

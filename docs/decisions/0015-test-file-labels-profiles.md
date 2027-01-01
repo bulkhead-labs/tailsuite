@@ -130,6 +130,10 @@ tests:
   ruled out first. Nor is it enough alone for a login that gets in: an `ssh` rule has
   to let it in as it's written.
 
+  **Amended by [0075](0075-ssh-checks.md):** on headscale a demanded check is proven now.
+  It passes `expect: check` and fails the other two. A test that expects one is still
+  REFUSED on the Tailscale engine.
+
 - **Every deny gets a positive control automatically** (0001).
 - **Conditions are tested both ways.** When a rule on the test's path
   depends on a device condition (posture, OS, client version), tailsuite

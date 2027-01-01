@@ -162,7 +162,10 @@ func TestSSHHalf(t *testing.T) {
 		// Neither accepted nor refused, whatever the policy.
 		"a check": {atTheRule, func(s *scripted) {
 			answerLogins(s, "phone", agent.ProbeResult{Outcome: agent.Check, Connected: true, Detail: "the server asks for an SSH check"})
-		}, want{"check-demanded", "#170"}},
+		}, want{"ssh-rules-differ", "the SSH server asked for a check, but no ssh rule in the policy demands one of phone on server as root"}},
+		"a check in other words": {atTheRule, func(s *scripted) {
+			answerLogins(s, "phone", agent.ProbeResult{Outcome: agent.Error, Connected: true, Detail: "the SSH server asks for something like an SSH check"})
+		}, want{"probe-error", "something like an SSH check"}},
 		"a refused connection": {atTheRule, func(s *scripted) {
 			answerLogins(s, "phone", agent.ProbeResult{Outcome: agent.Refused, Detail: "connection refused"})
 		}, want{"target-refused", ""}},
@@ -203,9 +206,6 @@ func TestSSHHalf(t *testing.T) {
 			}
 			if run.Exit != 2 || run.Tests[0].SSH != "root" {
 				t.Errorf("%s, %s: exit %d, login %q", name, expect, run.Exit, run.Tests[0].SSH)
-			}
-			if (h.Cause == "check-demanded") != (h.Issue == 170) {
-				t.Errorf("%s: waits on #%d", name, h.Issue)
 			}
 		}
 	}
@@ -293,6 +293,21 @@ func TestALoginTheRulesDontExplain(t *testing.T) {
 			}
 		}
 	}
+	// And with a rule that demands a check: whoever it lets in or turns down without
+	// one wasn't treated as it says, whatever else lets them in (0075).
+	for name, c := range map[string]struct{ login, reason string }{
+		"let in without the check":   {letsIn, "the SSH server let the login in without a check, but SSH rule /ssh/4 in the policy demands one"},
+		"turned down, and not asked": {saysNo, "the SSH server refused the login, but SSH rule /ssh/4 in the policy demands a check of phone on server as root"},
+	} {
+		for _, expect := range []string{suite.Deny, suite.Allow, suite.Check} {
+			pt := loginTest(c.login, expect)
+			pt.Pairs[0].Needs = demandsACheck
+			p := onlyPair(t, execute(t, sshScript().config(), pt))
+			if h := p.Halves[0]; p.Result != Unknown || h.Cause != "ssh-rules-differ" || h.Saw != sawUnknown || !strings.Contains(p.Reason, c.reason) {
+				t.Errorf("%s, %s: %s (%s) %+v", name, expect, p.Result, p.Reason, h)
+			}
+		}
+	}
 	// What the server's own policy says of a refusal comes first: it says more.
 	s := sshScript()
 	ownPolicy(s, func(got *engine.SSHServer) { got.Policy.Unreadable = errScripted })
@@ -313,6 +328,117 @@ func TestARefusalWithNoPlaceIsNotOne(t *testing.T) {
 			}
 			if got, reason, _ := judgeLogin(expect, "root", HalfResult{Saw: sawBlocked, StoppedAt: place, Reason: "why"}); got != want || got == Unknown && reason != "why" {
 				t.Errorf("%s, refused at %q: %s (%s), want %s", expect, place, got, reason, want)
+			}
+		}
+	}
+}
+
+// demandsACheck are the needs of a login that one rule accepts and another holds up.
+var demandsACheck = suite.Needs{SSHRules: []string{"/ssh/0", "/ssh/4"}, SSHChecks: []string{"/ssh/4"}}
+
+// checked makes the server ask for a check of every login from phone.
+func checked(s *scripted) {
+	answerLogins(s, "phone", agent.ProbeResult{Outcome: agent.Check, Connected: true, Detail: "the server asks for an SSH check"})
+}
+
+// A demanded check is the policy's only when all of its evidence holds (0075). Here
+// each piece is broken on its own, on a check that would otherwise count: whatever
+// the test expects, it then proves nothing.
+func TestACheckNeedsItsEvidence(t *testing.T) {
+	results := map[string]Result{suite.Check: Pass, suite.Allow: Fail, suite.Deny: Fail}
+	for name, c := range map[string]struct {
+		edit   func(*scripted, *Config, *suite.Needs)
+		cause  string // the half's, or the pair's when the run takes it back
+		reason string
+	}{
+		"other words": {func(s *scripted, _ *Config, _ *suite.Needs) {
+			answerLogins(s, "phone", agent.ProbeResult{Outcome: agent.Error, Connected: true, Detail: "the SSH server asks for something like an SSH check"})
+		}, "probe-error", "something like an SSH check"},
+		"no words at all": {func(s *scripted, _ *Config, _ *suite.Needs) {
+			answerLogins(s, "phone", agent.ProbeResult{Outcome: agent.Timeout, Connected: true, Detail: "connected, but the SSH server said nothing after its first line"})
+		}, "silent", "the connection opened, then nothing answered"},
+		"another device has the address": {func(s *scripted, _ *Config, _ *suite.Needs) { s.holds = map[string]string{"server": "100.64.0.99"} },
+			"other-peer", "the SSH server asked for a check, but server doesn't hold the address that was tried, so the demand may not be the policy's"},
+		"nobody says who has the address": {func(s *scripted, _ *Config, _ *suite.Needs) { s.holds = map[string]string{"server": ""} }, "probe-error", "the SSH server asked for a check, but server's agent couldn't say"},
+		"the policy can't be read": {func(s *scripted, _ *Config, _ *suite.Needs) {
+			s.server = func(string) (*engine.SSHServer, error) { return nil, errScripted }
+		}, "ssh-unreadable", "the SSH server asked for a check, but the SSH policy that server holds couldn't be read"},
+		"the policy isn't this run's": {func(s *scripted, _ *Config, _ *suite.Needs) {
+			ownPolicy(s, func(got *engine.SSHServer) { got.Current = false })
+		}, "ssh-unreadable", "the SSH server asked for a check, but the SSH policy that server holds isn't this run's"},
+		"only accept rules": {func(_ *scripted, _ *Config, n *suite.Needs) { n.SSHChecks = nil },
+			"ssh-rules-differ", "the SSH server asked for a check, but no ssh rule in the policy demands one of phone on server as root"},
+		"no rule":    {func(_ *scripted, _ *Config, n *suite.Needs) { *n = suite.Needs{} }, "ssh-rules-differ", "no ssh rule in the policy demands one"},
+		"no account": {func(s *scripted, _ *Config, _ *suite.Needs) { s.unmade = []string{"server root"} }, "no-account", "couldn't make the account"},
+		"the policy was replaced": {func(_ *scripted, cfg *Config, _ *suite.Needs) {
+			cfg.Holds = func(context.Context) error { return errScripted }
+		}, "unproved", ""},
+		"the server's listeners changed": {func(s *scripted, cfg *Config, _ *suite.Needs) {
+			cfg.afterDeclare = func() { s.moveListeners("server") }
+		}, "moved", ""},
+	} {
+		for expect, want := range results {
+			try := func(edit func(*scripted, *Config, *suite.Needs)) *Run {
+				s := sshScript()
+				checked(s)
+				pt := loginTest("phone>server root", expect)
+				pt.Pairs[0].Needs = demandsACheck
+				cfg := s.config()
+				if edit != nil {
+					edit(s, &cfg, &pt.Pairs[0].Needs)
+				}
+				return execute(t, cfg, pt)
+			}
+			p := onlyPair(t, try(nil))
+			h := p.Halves[0]
+			if p.Result != want || p.Cause != "halves" || h.Saw != sawCheck || h.Cause != "" || h.StoppedAt != "" || h.Control == nil || *h.Control != (Control{From: "phone", Alive: true}) {
+				t.Fatalf("%s, %s, before the edit: %+v", name, expect, p)
+			}
+			run := try(c.edit)
+			p = onlyPair(t, run)
+			cause := p.Cause
+			if cause == "halves" {
+				cause = p.Halves[0].Cause
+				if saw := p.Halves[0].Saw; saw != sawUnknown {
+					t.Errorf("%s, %s: it saw %s", name, expect, saw)
+				}
+			}
+			if p.Result != Unknown || cause != c.cause || !strings.Contains(p.Reason, c.reason) || p.Reason == "" || run.Exit != 2 {
+				t.Errorf("%s, %s: %s for %s (%s), exit %d; want UNKNOWN for %s", name, expect, p.Result, cause, p.Reason, run.Exit, c.cause)
+			}
+		}
+	}
+}
+
+// Every end of a login against every expectation. An unproven one never passes or
+// fails, and a check is neither accepted nor refused.
+func TestJudgeLogin(t *testing.T) {
+	ends := map[string]HalfResult{
+		"accepted":             {Saw: sawReached},
+		"a check":              {Saw: sawCheck},
+		"refused, ssh":         {Saw: sawBlocked, StoppedAt: stoppedAtSSH},
+		"refused, network":     {Saw: sawBlocked, StoppedAt: stoppedAtNetwork},
+		"refused, nobody says": {Saw: sawBlocked, Reason: "why"},
+		"unproven":             {Saw: sawUnknown, Reason: "why"},
+		"a new word":           {Saw: "postponed", Reason: "why"},
+	}
+	want := map[string]map[string]string{
+		suite.Allow: {"accepted": "PASS", "a check": "FAIL expected allow, and the server asked for a check before the login as ops",
+			"refused, ssh": "FAIL expected allow, and the login as ops was refused at the SSH rule", "refused, network": "FAIL expected allow, and the login as ops was refused at the network"},
+		suite.Check: {"accepted": "FAIL expected a check, and the login as ops got in without one", "a check": "PASS",
+			"refused, ssh": "FAIL expected a check, and the login as ops was refused at the SSH rule", "refused, network": "FAIL expected a check, and the login as ops was refused at the network"},
+		suite.Deny: {"accepted": "FAIL expected deny, and the login as ops got in", "a check": "FAIL expected deny, and the server asked for a check instead of refusing the login as ops",
+			"refused, ssh": "PASS", "refused, network": "PASS"},
+	}
+	for expect, row := range want {
+		for end, h := range ends {
+			w, decided := row[end]
+			if !decided {
+				w = "UNKNOWN why"
+			}
+			result, reason, cause := judgeLogin(expect, "ops", h)
+			if got := strings.TrimSpace(string(result) + " " + reason); got != w || cause != "halves" {
+				t.Errorf("expect %s, %s: %q (%s), want %q", expect, end, got, cause, w)
 			}
 		}
 	}
@@ -490,12 +616,21 @@ func TestSSHAccounts(t *testing.T) {
 	// A login that won't be tried needs none.
 	refused := loginTest("phone>server root", suite.Deny)
 	refused.Pairs[0].Needs = suite.Needs{Refused: []string{"refused"}, Refusals: []suite.Refusal{{Engine: "headscale", Capability: engine.SSH}}}
+	refusedCheck := loginTest("kiosk>server root", suite.Check)
+	refusedCheck.Pairs[0].Needs = suite.Needs{Refused: []string{"refused"}, Refusals: []suite.Refusal{{Engine: "tailscale", Capability: engine.SSHCheck}}}
 	skipped := loginTest("laptop>server root", suite.Allow)
 	skipped.Skipped = "skip slow"
 	s = sshScript()
-	run = execute(t, s.config(), refused, skipped, loginTest("kiosk>server root", suite.Check))
+	run = execute(t, s.config(), refused, skipped, refusedCheck)
 	if s.count("accounts") != 0 || len(s.probes()) != 0 || run.Tests[0].Result != Refused || run.Tests[2].Result != Refused {
 		t.Errorf("logins that aren't tried: %q %+v", s.log, run.Summary)
+	}
+
+	// The control: a test that expects a check is tried like any other.
+	s = sshScript()
+	execute(t, s.config(), loginTest("phone>server root", suite.Check))
+	if s.count("accounts server") != 1 || len(s.probes()) != 1 {
+		t.Errorf("a check that's expected: %q", s.log)
 	}
 
 	// An agent that doesn't say stops the run, as when it won't say what it

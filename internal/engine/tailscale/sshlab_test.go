@@ -260,7 +260,7 @@ func (s *sshSteps) theSuite(ctx context.Context, t *testing.T, p *project.Projec
 			t.Log(clean(at + ": " + l.Cause + ": " + l.Reason))
 		}
 	}
-	for _, problem := range sshlogins.TableProblems(table) {
+	for _, problem := range sshlogins.TableProblems(table, false) {
 		t.Error(problem)
 	}
 	t.Log(run.Headline.Logins)

@@ -163,7 +163,6 @@ function causeOfCell(cell, view) {
       protocol,
       probe: cell.probe,
       cause: cell.cause,
-      issue: cell.issue,
       reason: cell.reason,
       outcome: cell.outcome,
       control: cell.control,

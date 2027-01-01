@@ -17,7 +17,7 @@ import (
 // 0051).
 type Change string
 
-// The six changes. Only the first three compare two proven states.
+// The changes. The first three, and the two about a check, compare two proven states.
 const (
 	// ChangeOpens: proven closed in the base, and proven open now.
 	ChangeOpens Change = "opens"
@@ -33,6 +33,10 @@ const (
 	// so it neither opens nor closes.
 	ChangeOnlyBase Change = "only-base"
 	ChangeOnlyNow  Change = "only-now"
+	// ChangeCheckDropped and ChangeCheckAdded: an SSH login with a way in in both
+	// versions, which one of them holds up with a check (0075). No path has them.
+	ChangeCheckDropped Change = "check-dropped"
+	ChangeCheckAdded   Change = "check-added"
 )
 
 // DiffSide is one version of the project: what lab.yaml declares, and the
@@ -73,7 +77,7 @@ type DiffBase struct {
 	Commit string `json:"commit"`
 }
 
-// DiffSummary counts the paths, or the SSH logins, by what they did.
+// DiffSummary counts the paths by what they did, and is most of a LoginDiffSummary.
 type DiffSummary struct {
 	Opens       int `json:"opens"`
 	Closes      int `json:"closes"`
@@ -298,6 +302,9 @@ type diffWords struct {
 	declared, between string
 	// oneSided says what came of those that one version alone has.
 	oneSided func(Change) string
+	// dropped and added count the SSH logins that lose or gain a check. They're
+	// compared, and are in none of DiffSummary's own counts.
+	dropped, added int
 }
 
 // title is a summary as a sentence. It leads with what isn't known when nothing
@@ -306,9 +313,26 @@ type diffWords struct {
 // path opens": a change can open a port that lab.yaml doesn't declare, and
 // nobody checked that one. So those forms count what was checked.
 func (s DiffSummary) title(w diffWords) string {
-	compared := s.Opens + s.Closes + s.Unchanged
+	compared := s.Opens + s.Closes + s.Unchanged + w.dropped + w.added
 	both, one := compared+s.NotCompared, s.OnlyBase+s.OnlyNow
-	rest := fmt.Sprintf("%d %s, %d unchanged", s.Closes, plural(s.Closes, "closes", "close"), s.Unchanged)
+	rest := fmt.Sprintf("%d %s, ", s.Closes, plural(s.Closes, "closes", "close"))
+	if w.dropped > 0 {
+		rest += fmt.Sprintf("%d %s, ", w.dropped, plural(w.dropped, "loses its check", "lose their check"))
+	}
+	if w.added > 0 {
+		rest += fmt.Sprintf("%d %s, ", w.added, plural(w.added, "gains a check", "gain a check"))
+	}
+	rest += fmt.Sprintf("%d unchanged", s.Unchanged)
+	// What the only one compared did, when it didn't open.
+	sole := "is unchanged"
+	switch {
+	case s.Closes > 0:
+		sole = "closes"
+	case w.dropped > 0:
+		sole = "loses its check"
+	case w.added > 0:
+		sole = "gains a check"
+	}
 	t := ""
 	switch {
 	case both == 0:
@@ -319,18 +343,13 @@ func (s DiffSummary) title(w diffWords) string {
 		t = noneOf(both) + " " + w.declared + w.many + w.between + inBoth(one) + " could be compared"
 	case s.Opens == 0 && s.NotCompared > 0:
 		t = fmt.Sprintf("%d %s%s couldn't be compared. ", s.NotCompared, plural(s.NotCompared, w.one, w.many), w.between)
-		switch {
-		case compared == 1 && s.Closes == 1:
-			t += "The other one checked closes"
-		case compared == 1:
-			t += "The other one checked is unchanged"
-		default:
+		if compared == 1 {
+			t += "The other one checked " + sole
+		} else {
 			t += fmt.Sprintf("Of the other %d checked, none opens, %s", compared, rest)
 		}
-	case s.Closes == 1 && compared == 1:
-		t = "The only " + w.one + " checked" + w.between + inBoth(one) + " closes"
-	case s.Unchanged == 1 && compared == 1:
-		t = "The only " + w.one + " checked" + w.between + inBoth(one) + " is unchanged"
+	case s.Opens == 0 && compared == 1:
+		t = "The only " + w.one + " checked" + w.between + inBoth(one) + " " + sole
 	case s.Opens == 0:
 		t = noneOf(compared) + " " + w.many + " checked" + w.between + inBoth(one) + " opens, " + rest
 	default:
@@ -465,19 +484,30 @@ func (d *Diff) lines() []pageLine {
 // hasName is a path or a login, with its name for a person.
 type hasName interface{ name() string }
 
-// changeLines has a line for each that opens, and then for each that closes, however
-// many there are.
+// changeLines has a line for each that opens, for each that loses its check, for each
+// that closes and for each that gains a check, however many there are. A page that's cut
+// keeps the first two kinds, which let more in.
 func changeLines[T hasName](all []T, did func(T) Change) []pageLine {
-	var opens, closes []pageLine
-	for _, p := range all {
-		switch did(p) {
-		case ChangeOpens:
-			opens = append(opens, pageLine{"  OPENS   " + p.name(), len(opens) + 1})
-		case ChangeCloses:
-			closes = append(closes, pageLine{"  CLOSES  " + p.name(), rankRest})
+	var out []pageLine
+	kept := 0
+	for _, kind := range []struct {
+		change Change
+		lead   string
+		keep   bool
+	}{{ChangeOpens, "  OPENS   ", true}, {ChangeCheckDropped, "  CHECK DROPPED  ", true}, {ChangeCloses, "  CLOSES  ", false}, {ChangeCheckAdded, "  CHECK ADDED  ", false}} {
+		for _, p := range all {
+			if did(p) != kind.change {
+				continue
+			}
+			rank := rankRest
+			if kind.keep {
+				kept++
+				rank = kept
+			}
+			out = append(out, pageLine{kind.lead + p.name(), rank})
 		}
 	}
-	return append(opens, closes...)
+	return out
 }
 
 // writeNotCompared writes those that couldn't be compared, by what each version said.

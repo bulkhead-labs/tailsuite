@@ -72,7 +72,7 @@ export function runAnnounce(job) {
 }
 
 export function verdictWords(row) {
-  const word = row.deny ? "block" : "allow";
+  const word = row.word;
   switch (row.state) {
     case "held": return `The ${word} held.`;
     case "failed": return `The ${word} failed.`;
@@ -227,7 +227,11 @@ function blockText(row, halves) {
 function loginText(row, pair) {
   const h = (pair.halves || [])[0] || {};
   const did = (got) => `${row.from} ${got ? "logged in" : "couldn't log in"} to ${row.to}${row.tail}.`;
+  if (h.saw === "check") {
+    return `${row.to}'s SSH server asked ${row.from} for a check before the login${row.tail}. The lab never completes one.`;
+  }
   if (h.saw === "reached") {
+    if (row.test.expect === "check") return did(true) + " No check was asked for.";
     return did(true) + (row.deny ? " The page doesn't list the policy's ssh rules yet, so it can't say which one lets it in." : "");
   }
   if (h.stoppedAt === "ssh") {
@@ -324,7 +328,7 @@ function causeKey(row, code) {
   if (code === "no-listener" && row.half) return `no-listener:${row.to}:${row.half.protocol}:${row.port}`;
   if (code === "no-account") return `no-account:${row.to}:${row.test.ssh}`;
   if (code === "no-ssh-server") return `no-ssh-server:${row.half ? row.to : row.detail}`;
-  if (code === "no-probe") return `no-probe:${row.half.protocol}:${row.half.issue || ""}:${protocols(row.test).join("+")}`;
+  if (code === "no-probe") return `no-probe:${row.half.protocol}:${protocols(row.test).join("+")}`;
   if (row.half) return `${code}:${isSSH(row.half) ? "ssh" : row.half.protocol}:${routerOf(row)}`;
   if (code === "unproved" || code === "moved" || code === "two-spellings" || code === "incomplete" || code === "own-lan" || code === "own-exit" || code === "route-not-enabled") return `${code}:${row.detail || ""}`;
   return code;
@@ -409,7 +413,6 @@ function causeOf(row, view) {
         }
         case "moved": code = "moved"; break;
         case "unproved": code = "unproved"; break;
-        case "needs-ssh": code = "needs-ssh"; break;
         case "route-not-enabled": code = "route-not-enabled"; break;
         case "halves": {
           const hs = pair.halves || [];
@@ -495,7 +498,7 @@ export function rows(view, run) {
         test: t,
         from, to, loose,
         deny: t.expect === "deny",
-        word: t.expect === "deny" ? "block" : "allow",
+        word: { deny: "block", check: "check" }[t.expect] || "allow",
         verb: verb(t),
         tail: tail(t),
         port: t.port,

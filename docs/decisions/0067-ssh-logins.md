@@ -71,7 +71,7 @@ refusal.
 | It's let in | **Accepted**, once the device's own agent says that the address is its own, and only when an `ssh` rule lets it in as it's written. Else UNKNOWN: `other-peer`, `probe-error` or `ssh-rules-differ` |
 | One of the two refusals | **Refused at the SSH rule**, if all of the below holds |
 | No answer, or no route | **Refused at the network**, if all of the below holds |
-| It asks for a check | UNKNOWN, `check-demanded`. The link is never opened, kept or shown. #170 judges these |
+| It asks for a check (**amended by 0075**) | **Check demanded**, on headscale, by [evidence of its own](0075-ssh-checks.md#what-a-demanded-check-takes). The link is never opened, kept or shown |
 | No such account | UNKNOWN, `no-account` |
 | `connection refused`, silence after connecting, or anything else | UNKNOWN: `target-refused`, `silent` or `probe-error` |
 
@@ -119,6 +119,9 @@ same.** When they don't, it's UNKNOWN, `ssh-rules-differ`, whichever way round:
 
 The rules' text only ever takes a result away. It never makes a PASS or a FAIL.
 
+**Amended by [0075](0075-ssh-checks.md):** a login that gets in also needs that no rule
+demands a check of it, and a demanded check passes `expect: check` and fails the other two.
+
 **What headscale 0.29.6 makes of an `ssh` rule**, against its text and Tailscale's
 docs ([Tailscale SSH][1], [policy file][2], checked 2026-12-30). All of its compiler
 was read (`compileSSHPolicy`, `hscontrol/policy/v2/filter.go`):
@@ -130,7 +133,7 @@ was read (`compileSSHPolicy`, `hscontrol/policy/v2/filter.go`):
 | Another `localpart:`, such as `localpart:alice` | An account with that whole name | No such form | REFUSED |
 | `autogroup:self` as a destination | The source's own devices, none of them tagged | The same | Tried on headscale (**amended by 0072**), and REFUSED on the Tailscale engine |
 | `autogroup:member`, `autogroup:tagged` | Every device without a tag, or with one | The same | Tried on headscale for `autogroup:member` as a source, and REFUSED as a destination (**amended by 0072**). REFUSED on the Tailscale engine. `autogroup:tagged` is REFUSED until M4 |
-| A check | Comes before every accept rule, wherever it's written | The same | REFUSED until #170 |
+| A check (**amended by 0075**) | Comes before every accept rule, wherever it's written | The same | Tried on headscale, and REFUSED on the Tailscale engine |
 | `root`, `autogroup:nonroot` and plain names | `root` only when it's named, `autogroup:nonroot` for every other account, a name for itself | The same | Tried |
 | A user or a group with several devices | Each device counts | The same | Tried |
 | A tagged device | Nobody's, whoever added it | The same | Tried |
@@ -245,6 +248,11 @@ devices refuses their logins too, and what refuses the path to a machine behind 
 router (0066) refuses a login there. So is every test with `expect: check` REFUSED,
 until #170.
 
+**Amended by [0075](0075-ssh-checks.md):** on headscale a check, with or without a
+`checkPeriod`, refuses nothing any more, and nor does `expect: check`. A `checkPeriod` that
+headscale's copy leaves out still refuses. On the Tailscale engine all of it stands,
+but an `accept` rule with a `checkPeriod` is refused there as an `ssh` rule, not for a check.
+
 ### On the Tailscale engine
 
 The rest of this record holds there too. What's different comes from users being
@@ -281,6 +289,9 @@ The terminal and the page say where a refused login stopped. **The page doesn't 
 `ssh` rules yet** (#174), so a login's row names none, and a login never counts as a
 test of the network rules on it. **The diff compares who reaches port 22 of a device,
 not who may log in**, and says so whenever either version has a server (#173).
+
+**Amended by [0075](0075-ssh-checks.md):** `saw` can also be `check`, and the cause
+`check-demanded` is gone.
 
 **Amended by [0074](0074-every-ssh-login.md):** `test` also reports every login under a
 key of its own, `logins`, and `diff` compares them, apart from who reaches port 22.

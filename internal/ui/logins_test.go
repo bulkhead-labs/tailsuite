@@ -103,7 +103,10 @@ func loginRun(p *project.Project, planned []suite.Planned, matrix *suite.Matrix)
 		return h
 	}
 	reached := runner.HalfResult{Saw: "reached", Outcome: &agent.ProbeResult{Outcome: agent.Success, Connected: true}}
-	stopped := map[string]runner.HalfResult{
+	check := runner.HalfResult{Saw: "check", Reason: "the SSH server asked for a check",
+		Outcome: &agent.ProbeResult{Outcome: agent.Check, Connected: true}, Control: &runner.Control{From: "laptop", Alive: true}}
+	other := map[string]runner.HalfResult{ // what didn't simply get through
+		"alice is held up as ops":                                check,
 		"phone can't log in as root":                             ssh("phone"),
 		"kiosk can't log in as root":                             ssh("kiosk"),
 		"policy sshTests[0]: bob@example.com → tag:prod as root": ssh("phone"),
@@ -118,7 +121,7 @@ func loginRun(p *project.Project, planned []suite.Planned, matrix *suite.Matrix)
 		tr := &run.Tests[i]
 		tr.Result, tr.Reason, tr.Cause = runner.Pass, "", ""
 		for _, pp := range pt.Pairs {
-			h, ok := stopped[pt.Name]
+			h, ok := other[pt.Name]
 			if !ok {
 				h = reached
 			}

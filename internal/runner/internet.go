@@ -26,7 +26,7 @@ func (r *runner) isStandIn(name string) bool { return r.exits != nil && name == 
 
 // probesInternet says whether the run will send a probe to the internet for a pair.
 func probesInternet(pt suite.Planned, pp suite.PlannedPair) bool {
-	return pp.Through != nil && pp.Through.Internet && pt.Skipped == "" && pt.Unknown == "" && pt.SSH == "" && pt.Expect != suite.Check &&
+	return pp.Through != nil && pp.Through.Internet && pt.Skipped == "" && pt.Unknown == "" && pt.SSH == "" &&
 		len(pp.Needs.Refused) == 0 && pp.NoRoute == ""
 }
 

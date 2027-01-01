@@ -61,6 +61,9 @@ keeps there under `testdata/`, by status code. "The docs" are Tailscale's
   (#170, 0067). So with Tailscale's default SSH rule, a login to one's own device is
   REFUSED, and one to somebody else's is refused by the policy, and proven.
 
+  **Amended by [0075](0075-ssh-checks.md):** a check no longer refuses them. With that
+  rule, a login to one's own device is shown to be asked for a check.
+
 ### `autogroup:self` is read for the pair
 
 **The planner read a rule's destination for one device**, so `autogroup:self` was every

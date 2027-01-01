@@ -26,7 +26,7 @@ func (l *lowerer) sshLeftOut(base string, r policy.SSHRule) (c engine.Capability
 	case strings.Trim(r.Action, " ") != "accept":
 		return engine.SSH, "its action is " + strconv.Quote(r.Action) + ", and nobody has checked that Tailscale reads it as accept"
 	case l.has(base+"/checkPeriod") && !l.f.IsNull(base+"/checkPeriod"):
-		return engine.SSHCheck, "it has a checkPeriod and its action is accept, and Tailscale's docs give one only to a check"
+		return engine.SSH, "it has a checkPeriod and its action is accept, and Tailscale's docs give one only to a check"
 	}
 	for _, u := range r.Users {
 		if strings.Contains(u, "localpart:") || strings.Contains(u, "@") {

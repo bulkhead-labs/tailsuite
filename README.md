@@ -162,8 +162,8 @@ not built yet. What isn't proven is said too.
   In v0.2.1: `diff` says which declared paths a change opens or closes
   ([0051](docs/decisions/0051-the-diff.md)). On real Tailscale it has compared
   one change so far, over TCP.
-  On `main`, it also says which SSH logins a change opens or closes, apart from the
-  paths.
+  On `main`, it also says which SSH logins a change opens or closes, and which lose or
+  gain a check, apart from the paths.
 
 - **The `wide-open` template.**
   In v0.2.1: `init --template wide-open`.
@@ -184,10 +184,8 @@ not built yet. What isn't proven is said too.
   real traffic and real logins. A person reaches their own devices and not another's,
   and a tagged device is nobody's
   ([0072](docs/decisions/0072-members-and-their-own-devices.md)).
-  With the `ssh` rule that Tailscale gives a new tailnet, a login to one's own device is
-  still REFUSED, since it asks for a check
-  ([#170](https://github.com/bulkhead-labs/tailsuite/issues/170)); that nobody gets in to
-  somebody else's is proven.
+  With the `ssh` rule that Tailscale gives a new tailnet, it's proven that a login to
+  one's own device is asked for a check, and that nobody gets in to somebody else's.
   Still REFUSED: an `ssh` rule into `autogroup:member`, and both autogroups on the
   Tailscale engine, whose throwaway tailnets have no human users. A source of
   `autogroup:self` that isn't a user, a group, a role or `autogroup:member` refuses the
@@ -199,22 +197,25 @@ not built yet. What isn't proven is said too.
   On `main`, on both engines: `ssh: true` on a device in `lab.yaml` gives it Tailscale's
   own SSH server, and `test` logs in to it. A login is let in, refused by the network
   rules or refused by the `ssh` rules, and the result says which
-  ([0067](docs/decisions/0067-ssh-logins.md)). The policy's `sshTests` run the same
+  ([0067](docs/decisions/0067-ssh-logins.md)). On headscale it can also be asked for a
+  check, which `expect: check` tests. Nobody signs in again in the lab, so that shows that
+  the server asks, and not what comes after
+  ([0075](docs/decisions/0075-ssh-checks.md)). The policy's `sshTests` run the same
   way. When nobody may reach a server at all, that it was running is only its own
   Tailscale client's word.
   A run that isn't narrowed to some tests also tries every login: from each device to
   every other one with `ssh: true`, as `root`, as an ordinary account, and as
-  each account that a rule or a test names. It lists which got in, which were refused
-  and where, and which it couldn't prove. They're tried last, and never change the exit
-  code ([0074](docs/decisions/0074-every-ssh-login.md)). The page shows none of their
+  each account that a rule or a test names. It lists which got in, which were asked for a
+  check, which were refused and where, and which it couldn't prove. They're tried last,
+  and never change the exit code
+  ([0074](docs/decisions/0074-every-ssh-login.md)). The page shows none of their
   results yet, only the warnings about their accounts
   ([#174](https://github.com/bulkhead-labs/tailsuite/issues/174)).
   `diff` tries every login on both versions, as the same accounts, and says which now
-  get in and which no longer do. One that either lab couldn't prove is never counted
+  get in, which no longer do, and which lose or gain a check. One that either lab couldn't prove is never counted
   as unchanged. That has run on headscale only.
   Still REFUSED: a login that a rule the lab can't show could be about, such as one with
-  a check ([#170](https://github.com/bulkhead-labs/tailsuite/issues/170)) or a
-  `localpart:` login
+  a `localpart:` login, or on the Tailscale engine one with a check
   ([which logins](docs/decisions/0067-ssh-logins.md#which-logins-are-refused)).
   On real Tailscale, only the engine's own tests have tried logins so far, not
   `tailsuite test`

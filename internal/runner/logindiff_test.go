@@ -324,6 +324,51 @@ func TestDiffLoginsWithNoServer(t *testing.T) {
 	}
 }
 
+// When one version's logins were tried and the other's weren't, its ssh rules were tried
+// on nothing, and the diff says so: a change that takes the last ssh: true away can
+// let root in too. It says nothing of a version with no ssh rule and no server.
+func TestDiffSaysWhoseRulesNothingTried(t *testing.T) {
+	const noServer, alone = " ssh rules weren't tried: no device has ssh: true in its lab.yaml", ": that takes two devices, and its lab.yaml has one"
+	tried := func() DiffSide { return loginSide("as", "ss") }
+	plain := func() DiffSide { return loginSide("", "") }
+	rules := func() DiffSide {
+		s := plain()
+		s.Run.Logins = &Logins{NoServer: true}
+		return s
+	}
+	lone := func() DiffSide {
+		s := plain()
+		s.Lab = loginLab(0)
+		return s
+	}
+	const now, was = "No SSH login is in both versions. 4 are only in this version (1 accepted)", "No SSH login is in both versions. 4 were only in the base (1 accepted)"
+	for name, c := range map[string]struct {
+		base, now DiffSide
+		want      string
+	}{
+		"this version's server is gone":     {tried(), rules(), was + ". This version's" + noServer},
+		"the base had none":                 {rules(), tried(), now + ". The base's" + noServer},
+		"this version has one device":       {tried(), lone(), was + ". No login was tried on this version" + alone},
+		"the base had one device":           {lone(), tried(), now + ". No login was tried on the base" + alone},
+		"no server and no rules now":        {tried(), plain(), was},
+		"no server and no rules in base":    {plain(), tried(), now},
+		"both tried, whatever one may lack": {tried(), tried(), "None of the 4 SSH logins checked opens, 0 close, 4 unchanged"},
+	} {
+		d := diff(t, c.base, c.now)
+		if d.Logins == nil || d.Logins.Title != c.want || d.Logins.NoServer {
+			t.Errorf("%s: %+v, want %q", name, d.Logins, c.want)
+			continue
+		}
+		page := diffPage(t, d)
+		if in := checkPage(t, page); !strings.Contains(diffText(t, d), "\n\n"+c.want+"\n") || !strings.Contains(in, "\n\n"+strings.ReplaceAll(c.want, "'", "&#39;")+"\n") {
+			t.Errorf("%s:\n%s", name, page)
+		}
+		if !strings.Contains(page, "or a login on a device without `ssh: true`, isn't seen here.\n") {
+			t.Errorf("%s: the page doesn't say what it doesn't see:\n%s", name, page)
+		}
+	}
+}
+
 // A version whose logins aren't all there, or that tried others than its twin, makes
 // no diff. It never reads as no change.
 func TestDiffNeedsBothLoginTables(t *testing.T) {
@@ -409,7 +454,7 @@ func TestMarkdownDiffLogins(t *testing.T) {
 			t.Errorf("the page starts %.90q, want %q", page, c.heading)
 		}
 		if !strings.Contains(in, "The accounts of these logins: root, deploy.\n") ||
-			!strings.Contains(page, "with their `listen:` ports and SSH servers, are checked. A change that opens any other port isn't seen here.\n") || strings.Contains(page, "#173") {
+			!strings.Contains(page, "with their `listen:` ports and SSH servers, are checked. A change that opens any other port, or a login on a device without `ssh: true`, isn't seen here.\n") || strings.Contains(page, "#173") {
 			t.Errorf("%s:\n%s", c.heading, page)
 		}
 	}

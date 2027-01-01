@@ -14,7 +14,8 @@ import (
 // tables (0074) of two versions of a project, compared login by login. A login is
 // never a path, so nothing here is in the diff's own summary.
 type LoginDiff struct {
-	// Title is Summary as a sentence, or says why no login was compared.
+	// Title is Summary as a sentence, and says when one version's ssh rules were tried
+	// on nothing. With no Summary, it says why no login was compared.
 	Title string `json:"title"`
 	// Accounts and Ordinary are as on Logins, and the same for both versions.
 	Accounts []string `json:"accounts,omitempty"`
@@ -59,11 +60,10 @@ func diffLogins(base, now DiffSide) (*LoginDiff, error) {
 	}
 	d := &LoginDiff{Cells: []DiffLogin{}}
 	if len(tables) == 0 {
-		noServer := func(s DiffSide) bool { return s.Run.Logins != nil && s.Run.Logins.NoServer }
 		switch {
 		case servers(base.Lab)+servers(now.Lab) > 0:
 			d.Title = "No SSH login to compare: that takes two devices, and ssh: true on one of them in lab.yaml"
-		case noServer(base) || noServer(now):
+		case base.noServer() || now.noServer():
 			d.NoServer = true
 			d.Title = "SSH logins weren't compared: no device has ssh: true in either version's lab.yaml, so a change to the policy's ssh rules isn't seen here"
 		default:
@@ -111,8 +111,25 @@ func diffLogins(base, now DiffSide) (*LoginDiff, error) {
 	slices.SortFunc(d.Cells, func(a, b DiffLogin) int {
 		return cmp.Or(cmp.Compare(a.To, b.To), cmp.Compare(slices.Index(d.Accounts, a.Login), slices.Index(d.Accounts, b.Login)), cmp.Compare(a.From, b.From))
 	})
-	d.Title = d.Summary.title(diffWords{one: "SSH login", many: "SSH logins", oneSided: d.oneSided})
+	d.Title = d.Summary.title(diffWords{one: "SSH login", many: "SSH logins", oneSided: d.oneSided}) +
+		untried("The base's ssh rules", "the base", base) + untried("This version's ssh rules", "this version", now)
 	return d, nil
+}
+
+// noServer says that a version has ssh rules, and no SSH server to try them on.
+func (s DiffSide) noServer() bool { return s.Run.Logins != nil && s.Run.Logins.NoServer }
+
+// untried ends the title when the other version's logins were tried and none was on
+// this one, though its policy may let somebody in. Without it, a change that takes the
+// last ssh: true away and opens the ssh rules would say nothing of those rules.
+func untried(rules, version string, s DiffSide) string {
+	switch {
+	case s.noServer():
+		return ". " + rules + " weren't tried: no device has ssh: true in its lab.yaml"
+	case servers(s.Lab) > 0 && len(s.Lab.Devices) == 1:
+		return ". No login was tried on " + version + ": that takes two devices, and its lab.yaml has one"
+	}
+	return ""
 }
 
 // wholeTable is an error unless a version's run has a login for each server, each

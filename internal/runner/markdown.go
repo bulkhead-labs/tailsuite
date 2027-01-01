@@ -145,7 +145,7 @@ func WriteDiffMarkdown(w io.Writer, d *Diff) error {
 	foot := "Only the devices and the `listen:` ports in `lab.yaml` are checked. A change that opens any other port isn't seen here."
 	switch {
 	case d.Logins != nil && !d.Logins.NoServer:
-		foot = "Only the devices in `lab.yaml`, with their `listen:` ports and SSH servers, are checked. A change that opens any other port isn't seen here."
+		foot = "Only the devices in `lab.yaml`, with their `listen:` ports and SSH servers, are checked. A change that opens any other port, or a login on a device without `ssh: true`, isn't seen here."
 	case d.beyond():
 		foot = "Only the devices in `lab.yaml`, and the `listen:` ports on them, are checked. A change that opens any other port isn't seen here."
 	}

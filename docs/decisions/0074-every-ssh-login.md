@@ -74,8 +74,10 @@ other one with `ssh: true` in `lab.yaml`, as each account.
   policy, so `tailsuite-user` stands for it.
 - **A `tests/` that can't be read doesn't stop a diff**, which runs no test. It's a
   warning.
-- **When `ssh` rules have no server to try them on**, the diff says that logins weren't
-  compared.
+- **When `ssh` rules have no server to try them on**, the diff says so: that logins
+  weren't compared, or, when the other version's were tried, which version's rules
+  weren't. A change can take the last `ssh: true` away and let `root` in at once. The job
+  page also says that a login on a device without `ssh: true` isn't seen.
 - **A job page that's cut keeps what opens.** The titles stay, then the paths and logins
   that open, in turn, then the rest in order. What the diff doesn't see is below the
   text, and is never cut. Before, a long list of paths that close would have taken a new

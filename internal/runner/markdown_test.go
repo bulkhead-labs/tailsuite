@@ -94,7 +94,7 @@ var (
 		`(?:Baseline checks: \d+ findings?, \d+ clean, \d+ unknown, \d+ refused, \d+ skipped\.\n)?` +
 		`|(?:what this change opens or closes|this change opens (?:\d+ paths?|\d+ SSH logins?|\d+ paths? and \d+ SSH logins?))\n(?:\nCompared with commit [0-9a-f]{12}\.\n)?)$`)
 	fixedFoot = regexp.MustCompile("^(?:\n\\*\\*This page is cut: \\d+ more lines? (?:is|are) in the job's log\\.\\*\\*\n)?" +
-		"(?:\nOnly the devices (?:and the `listen:` ports in `lab\\.yaml`|in `lab\\.yaml`, with their `listen:` ports and SSH servers,) are checked\\. A change that opens any other port isn't seen here\\.\n)?\n$")
+		"(?:\nOnly the devices (?:and the `listen:` ports in `lab\\.yaml` are checked\\. A change that opens any other port isn't|in `lab\\.yaml`, with their `listen:` ports and SSH servers, are checked\\. A change that opens any other port, or a login on a device without `ssh: true`, isn't) seen here\\.\n)?\n$")
 )
 
 func TestMarkdownTest(t *testing.T) {

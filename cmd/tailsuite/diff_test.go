@@ -575,6 +575,16 @@ func TestDiffLoginsThatCantBeTried(t *testing.T) {
 	if code, out, errOut := f.diff(t.Context(), rules, "--base", "HEAD"); code != 0 || out != says {
 		t.Errorf("no server: exit %d\n%s\n%s", code, out, errOut)
 	}
+
+	// The base's logins were tried. This version takes the server away and lets root in.
+	gone := committed(t, "wide-open", func(dir string) { withSSH(t, dir, fmt.Sprintf(aliceAs, "deploy")) })
+	rewrite(t, filepath.Join(gone, project.LabFile), "    ssh: true\n", "")
+	rewrite(t, filepath.Join(gone, project.PolicyFile), `"users": ["deploy"]`, `"users": ["root"]`)
+	f = &fakeLabs{t: t, in: map[string][]string{"base": {"laptop>db deploy"}}}
+	const untried = "\nNo SSH login is in both versions. 9 were only in the base (1 accepted). This version's ssh rules weren't tried: no device has ssh: true in its lab.yaml\n"
+	if code, out, errOut := f.diff(t.Context(), gone, "--base", "HEAD"); code != 0 || !strings.Contains(out, untried) {
+		t.Errorf("the server is gone: exit %d\n%s\n%s", code, out, errOut)
+	}
 }
 
 // A lab that didn't check its paths makes no diff, and what a lab warns of

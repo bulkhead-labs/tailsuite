@@ -831,9 +831,8 @@ that commit has it, then on the project as it is now, uncommitted changes
 included, and compares the two results path by path. It never compares rules
 on paper. **Only the devices in `lab.yaml`, with their `listen:` ports and SSH
 servers, are checked**, so a change that opens any other port isn't seen, nor is
-a ping, and when nothing opens the first line says "None of the 9 paths checked
-opens". One port over
-TCP and UDP is two paths, each with its own change. For Alice's laptop newly
+a login on a device without `ssh: true`, nor a ping, and when nothing opens the first
+line says "None of the 9 paths checked opens". One port over TCP and UDP is two paths, each with its own change. For Alice's laptop newly
 allowed to the database, on `startup`:
 
 ```
@@ -928,6 +927,9 @@ They're the lab's own, so this says what the policy did, not that your server ha
   gone, is `only-now` or `only-base`, as a path is.
 - **When no device has `ssh: true` in either version**, and one has `ssh` rules, it says
   that logins weren't compared. With neither, it says nothing of them.
+- **When only one version's logins were tried**, the title says that the other's `ssh`
+  rules weren't, if it has rules and no device with `ssh: true`, or that no login was
+  tried on it, if its one device is the server.
 - **A version whose logins aren't all there is an error**, as a missing matrix is, and so
   are two lists of accounts that differ.
 

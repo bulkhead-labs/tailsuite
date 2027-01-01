@@ -75,7 +75,7 @@ Exit codes: 0 fine, 1 a test failed, 2 no test proven (or unproven tests under
 The check of every device against every declared port never changes the code,
 and nor does the table of SSH logins. It tries every device on every other one
 with ssh: true, as root, as an ordinary account and as each account that the
-policy or a test names.
+policy or a test gives by its plain name.
 The baseline checks change it in two cases only:
   - --run or --only (or the profile's only:) picks baseline checks and no test.
     Then it's 0 if any check ended as a finding or clean, else 2. So findings

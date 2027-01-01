@@ -4,10 +4,10 @@
 // parsed out of the runner's prose.
 
 export const MEANING = {
-  PASS: "Passed: the traffic did what the test expects, whether that's getting through or being blocked.",
+  PASS: "Passed: the traffic did what the test expects, whether that's getting through, being blocked or being asked for a check.",
   FAIL: "Failed: the traffic didn't do what the test expects. The policy and the test disagree.",
   UNKNOWN: "Unknown: the lab couldn't set up something the test depends on, such as a device it names, so the result can't be trusted either way.",
-  REFUSED: "Not run, because a result here could be wrong: the lab can't do something this depends on, such as copy a rule of the policy or run an SSH check, or tailsuite can't tell who a name in the policy or the test means. It's neither a pass nor a fail.",
+  REFUSED: "Not run, because a result here could be wrong: the lab can't do something this depends on, such as copy a rule of the policy, or tailsuite can't tell who a name in the policy or the test means. It's neither a pass nor a fail.",
   skipped: "Skipped: a profile or flag left this test out of the run. It's still counted, so nothing goes missing.",
   unverified: "From the policy only: its rules allow this, but no test has sent traffic to prove it.",
 };
@@ -55,8 +55,9 @@ export const isLogin = (t) => !!t.ssh || (t.source === "policy" && /^\/sshTests\
 // a login was tried on it or only its first line was read.
 export const isSSH = (h) => !!h && h.probe === "ssh";
 
-// verb is what the test's source does to its destination.
-export const verb = (t) => (isLogin(t) ? "log in to" : isPing(t) ? "ping" : "connect to");
+// verb is what the test's source does to its destination. A login that's to be held
+// up by a check isn't one that should get in (0075).
+export const verb = (t) => (t.expect === "check" ? "need a check to log in to" : isLogin(t) ? "log in to" : isPing(t) ? "ping" : "connect to");
 
 // verbs is verb for every row of one map line: a line can hold pings,
 // connections and logins, and then it says each.
@@ -259,9 +260,6 @@ const unclearSays = ({ refusal, rule }) => {
 };
 
 const FIX_NAME = "Do what it says about the name, then run the tests again.";
-
-// CHECKS is what a login that needs an SSH check waits for.
-const CHECKS = "Waits on #170, SSH checks.";
 
 // NEW_LAB is how a device that needs another SSH setting gets it: a node joins
 // with its server or without.
@@ -511,14 +509,12 @@ export const CAUSE = {
     prove: (row) => {
       const es = engineRefusals(row), fix = es.length < refusalList(row).length ? FIX_NAME : "";
       const r = (es[0] && es[0].refusal) || row.refusal || {};
-      // No engine judges a check yet, so none is worth looking for.
-      const checks = es.some((e) => e.refusal.capability === "ssh-check") ? CHECKS : "";
       const odd = unique(es.filter(oddlyWritten).map((e) => e.rule.id));
       const rewrite = odd.length ? `Write ${andList(odd)} another way: the technical detail says what the engine's copy can't have.` : "";
-      const caps = unique(es.filter((e) => e.refusal.capability !== "ssh-check" && !oddlyWritten(e))
+      const caps = unique(es.filter((e) => !oddlyWritten(e))
         .map((e) => CAPABILITY[e.refusal.capability] || e.refusal.capability).filter(Boolean));
-      const what = caps.length ? andList(caps) : checks || rewrite ? "" : CAPABILITY[r.capability] || r.capability;
-      return [what && `This needs an engine that takes ${what}. tailsuite capabilities lists what each one takes.`, rewrite, checks, fix]
+      const what = caps.length ? andList(caps) : rewrite ? "" : CAPABILITY[r.capability] || r.capability;
+      return [what && `This needs an engine that takes ${what}. tailsuite capabilities lists what each one takes.`, rewrite, fix]
         .filter(Boolean).join(" ");
     },
   },
@@ -533,11 +529,6 @@ export const CAUSE = {
     title: () => "There was no time left for this path",
     text: (row) => (row.detail ? capFirst(stop(row.detail)) + "." : "There was no time left for this path."),
     prove: () => "Run the tests again.",
-  },
-  "needs-ssh": {
-    title: () => "tailsuite can't judge an SSH check yet",
-    text: () => "This test expects the server to ask for an SSH check, and tailsuite can't say yet whether it does.",
-    prove: () => CHECKS,
   },
   // The rest of what can stop a login (#221). None says whether the policy lets
   // it in: the server's words can be the same either way.
@@ -563,11 +554,6 @@ export const CAUSE = {
     text: () => "A server without the account can refuse a login that the policy allows, in the policy's own words. So nothing here shows what the policy does.",
     prove: () => "Run the tests again: each run makes the accounts its logins need. If this one can't be made, the technical detail says why.",
   },
-  "check-demanded": {
-    title: () => "The server asked for an SSH check",
-    text: () => "A check holds a login up until its user signs in again. That's neither yes nor no, and tailsuite never completes one.",
-    prove: () => CHECKS,
-  },
   "ssh-may-accept": {
     title: () => "The server's SSH rules may let this login in",
     text: () => "The SSH server refused the login, but the rules it holds have one that might let it in. So the refusal may be the lab's fault rather than the policy's.",
@@ -575,12 +561,12 @@ export const CAUSE = {
   },
   "ssh-unreadable": {
     title: () => "The server's SSH rules can't be vouched for",
-    text: () => "The SSH server refused the login, but nothing shows that the rules it holds are this policy's: they couldn't be read, or they're another run's.",
+    text: () => "The SSH server answered, but nothing shows that the rules it holds are this policy's: they couldn't be read, or they're another run's.",
     prove: () => "Run the tests again, with nothing else changing the lab's policy.",
   },
   "ssh-rules-differ": {
     title: () => "The server's answer isn't what the SSH rules say",
-    text: () => "The SSH server let in a login that no ssh rule in the policy lets in, or refused one that a rule does, as tailsuite reads them. So the lab may not hold what the policy says, and neither answer is proven.",
+    text: () => "The SSH server let the login in, refused it or asked for a check, and the policy's ssh rules, as tailsuite reads them, say something else. So the lab may not hold what the policy says, and the answer isn't proven.",
     prove: () => "Run the tests again. If the answer stays, the lab's engine takes one of those rules for more or less than it says, and only a change to tailsuite can prove this.",
   },
   "no-probe": {

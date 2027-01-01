@@ -194,9 +194,9 @@ that's sent no SSH policy keeps its last one (*read*, `tailcfg.go`).
   UNKNOWN, `no-account`, never a deny.
 
   **Amended by [0074](0074-every-ssh-login.md):** a run also tries every login, as
-  `root`, as `tailsuite-user` and as each of those names. The accounts that no test needs
-  are made after the tests, and when the lab can't say whether it has one, that costs
-  only the table its logins.
+  `root`, as `tailsuite-user` and as each of those names. An account that only this table
+  needs is made after everything else in the run, before the first login as it. When the
+  lab can't say whether it has one, that costs only the table its logins.
 
 **A result says what the policy allows.** The lab makes the account, so a pass
 doesn't say that your real server has it.

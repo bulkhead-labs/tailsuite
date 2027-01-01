@@ -54,8 +54,8 @@ type Config struct {
 	Parallel int
 	// Progress, if set, is told (0, total) once the listeners are declared
 	// and after each pair completes, never with a result: the tests' pairs,
-	// then the matrix's cells, the login table's logins and the baseline pack's
-	// paths, as one total. It is for the page's count while a run is on.
+	// then the matrix's cells, the baseline pack's paths and the login table's
+	// logins, as one total. It is for the page's count while a run is on.
 	Progress func(done, total int)
 	// Matrix is what to check after the tests: every device pair on every
 	// declared port (0048). Nil checks nothing, and leaves Run.Matrix nil.
@@ -64,26 +64,26 @@ type Config struct {
 	// they get at most, just before the first is probed. It isn't called
 	// when none will be.
 	MatrixStarts func(cells int, limit time.Duration)
-	// Logins is which SSH logins to try after the matrix, whatever the tests try
-	// (0074). Nil tries none, and leaves Run.Logins nil.
+	// Logins is which SSH logins to try, whatever the tests try, after everything
+	// else (0074). Nil tries none, and leaves Run.Logins nil.
 	Logins *suite.Logins
 	// LoginsStart is MatrixStarts for the logins that will be tried.
 	LoginsStart func(logins int, limit time.Duration)
-	// Baseline is tailsuite's own checks, run after the logins (0053). Nil
+	// Baseline is tailsuite's own checks, run after the matrix (0053). Nil
 	// runs none, and leaves Run.Baseline nil.
 	Baseline *suite.Baseline
 	// BaselineStarts is MatrixStarts for the pack's paths.
 	BaselineStarts func(paths int, limit time.Duration)
 	// Holds, if set, says whether the lab still holds this run's policy. A
 	// lab other processes can reach sets it (0030). It's asked after the
-	// tests, again after the matrix, after the logins, and before and after the baseline pack,
-	// for a minute at most each time (0061). It must return when its context
+	// tests, again after the matrix, before and after the baseline pack, and after
+	// the logins, for a minute at most each time (0061). It must return when its context
 	// ends.
 	Holds func(context.Context) error
 
 	// afterDeclare, for tests, runs once the listeners are declared, and
 	// afterTests once the tests' results are settled, before the matrix, and
-	// afterMatrix once the matrix's are, before the logins.
+	// afterMatrix once the matrix's are, before the baseline pack.
 	afterDeclare func()
 	afterTests   func()
 	afterMatrix  func()
@@ -257,8 +257,8 @@ type runner struct {
 	gens     map[string]uint64
 	silent   map[string]bool // nodes that never said what they opened for the pack
 	// accounts are what each SSH server's agent said of the accounts it was asked
-	// for, by device and name. They're made before the first login: see
-	// makeAccounts.
+	// for, by device and name. Each is made before the first login as it: see
+	// makeAccounts and makeTableAccounts.
 	accounts map[string]map[string]agent.Account
 	// unsaid is why an SSH server's agent didn't say whether it has the accounts that
 	// only the login table asks for, by device.
@@ -277,8 +277,8 @@ type runner struct {
 	addrs    map[string]map[string][]netip.Addr // see addrsOf
 	busy     map[string]chan struct{}           // see turn
 	tunnels  map[[2]string]*tunnel              // by the two devices' names, in order: see oneEndFirst
-	// replaced is why the matrix's checks found the lab no longer holds this
-	// run's policy, or "".
+	// replaced is why the checks of the matrix or of the baseline pack found that the
+	// lab no longer holds this run's policy, or "".
 	replaced string
 }
 
@@ -300,9 +300,10 @@ func newRunner(cfg Config) *runner {
 // names are the lab's nodes, sorted, and not the machines behind them.
 func (r *runner) names() []string { return slices.Sorted(maps.Keys(r.nodes)) }
 
-// Execute runs the planned tests, then the matrix, the SSH logins and the baseline
-// pack. None can change the tests' results or the summary, and only the pack can
-// change the exit code, when the options say so. A lab that can't be driven
+// Execute runs the planned tests, then the matrix, the baseline pack and the SSH
+// logins. None can change the tests' results or the summary, and only the pack can
+// change the exit code, when the options say so. The logins come last, so that
+// nothing they do, and no time they take, can change what the rest says (0074). A lab that can't be driven
 // (a session that won't open, listeners that can't be declared, an agent that
 // says nothing of its accounts) is an error: exit 3.
 //
@@ -361,11 +362,11 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	if cfg.Matrix != nil {
 		total += len(cfg.Matrix.Cells)
 	}
-	if cfg.Logins != nil {
-		total += len(cfg.Logins.Cells)
-	}
 	if cfg.Baseline != nil {
 		total += len(cfg.Baseline.Paths)
+	}
+	if cfg.Logins != nil {
+		total += len(cfg.Logins.Cells)
 	}
 	prog.start(total)
 	sem := make(chan struct{}, cfg.Parallel)
@@ -441,16 +442,18 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	if unproved == "" {
 		unproved = r.replaced
 	}
-	if cfg.Logins != nil {
-		var warnings []string
-		run.Logins, warnings = r.loginTable(ctx, cfg.Logins, prog, unproved)
-		run.Warnings = append(run.Warnings, warnings...)
-	}
 	if cfg.Baseline != nil {
+		run.Baseline = r.baseline(ctx, cfg.Baseline, run.allowAll, prog, unproved)
+	}
+	// Last: an agent that stops answering a login, or a login that takes all the time
+	// there is, would otherwise cost the pack its findings, and the run its exit code.
+	if cfg.Logins != nil {
 		if unproved == "" {
 			unproved = r.replaced
 		}
-		run.Baseline = r.baseline(ctx, cfg.Baseline, run.allowAll, prog, unproved)
+		var warnings []string
+		run.Logins, warnings = r.loginTable(ctx, cfg.Logins, prog, unproved)
+		run.Warnings = append(run.Warnings, warnings...)
 	}
 	run.sumUp()
 	return run, nil
@@ -708,7 +711,7 @@ func (r *runner) moved(ctx context.Context) map[string]string {
 			case err != nil:
 				why = fmt.Sprintf("lost the session with %s's agent, so its listeners can't be vouched for: %v", name, err)
 			case gen != r.gens[name] && r.silent[name]:
-				why = fmt.Sprintf("%s's agent didn't answer when tailsuite opened its own listeners there, so its listeners can't be vouched for", name)
+				why = fmt.Sprintf("%s's agent didn't answer when tailsuite opened or closed its own listeners there, so its listeners can't be vouched for", name)
 			case gen != r.gens[name]:
 				why = fmt.Sprintf("%s's listeners changed during the run (another tailsuite process declared a different set)", name)
 			default:

@@ -55,7 +55,7 @@ func TestLoginTableWithoutALab(t *testing.T) {
 func TestSayLoginsStart(t *testing.T) {
 	var b bytes.Buffer
 	sayLoginsStart(&b)(12, 5*time.Minute)
-	if want := "Trying SSH logins: 12 logins, 5m0s at most.\n"; b.String() != want {
+	if want := "Trying SSH logins: 12 in all, 5m0s at most.\n"; b.String() != want {
 		t.Errorf("%q, want %q", b.String(), want)
 	}
 }

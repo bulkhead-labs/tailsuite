@@ -709,9 +709,10 @@ box with a sticky device column, and sits after Failed and before "Couldn't
 be tested here".
 
 A cell on an SSH server says that the server answered, and that this doesn't say who may
-log in. The page shows nothing yet of [the table of logins](#ssh-logins). It doesn't
-list `ssh` rules yet either, so a login's row names none, and
-a login never counts as a test of a network rule
+log in. Of [the table of logins](#every-login), the page shows no result yet: only the
+warnings about accounts that the lab couldn't make or tell of, and, while a run is on,
+the logins in its count. It doesn't list `ssh` rules yet either, so a login's row names
+none, and a login never counts as a test of a network rule
 ([#174](https://github.com/bulkhead-labs/tailsuite/issues/174)).
 
 **Which rules allow a path is read in Go, once.** `policy.GrantPorts` and
@@ -1116,8 +1117,8 @@ away.
 
 <a id="every-login"></a>
 **Then the run tries every login** ([0074](decisions/0074-every-ssh-login.md)), after the
-matrix and before the baseline checks: from each device, on every other one with
-`ssh: true`, as each of these accounts:
+matrix and the baseline checks: from each device, on every other one with `ssh: true`,
+as each of these accounts:
 
 - `root`;
 - `tailsuite-user`, which stands for every account that nobody named. It shows what
@@ -1128,9 +1129,14 @@ matrix and before the baseline checks: from each device, on every other one with
 - **Each one is tried and judged as a test's login is**, so "refused" has the evidence
   above. What the lab can't show is REFUSED, and isn't tried.
 - **They have no expectation, and never change the exit code.** They aren't paths, and
-  the matrix doesn't count them.
-- **The agents make the accounts that only this table needs after the tests are done.**
-  When one can't, the logins as that account are UNKNOWN, with a warning.
+  the matrix doesn't count them. They're the run's last phase, so an agent that stops
+  answering one, a policy replaced meanwhile or the time they take changes no test, no
+  cell and no baseline check.
+- **They have five minutes**, or less in a page run, which has its own 15 minutes: what
+  the rest left of those, less a minute and a half to check and save the run. What
+  isn't settled by then is UNKNOWN (`out-of-time`).
+- **The agents make the accounts that only this table needs just before it.** When one
+  can't, or doesn't say, the logins as that account are UNKNOWN, with a warning.
 - **`--run`, `--only` and a profile's `only:` leave the table out**, as they do the
   matrix, and the headline says so. When the policy has `ssh` rules and no device has
   `ssh: true`, the headline says that no login was tried. With neither, or with a
@@ -1359,17 +1365,19 @@ a lab of its own.
 
 Then checks every device pair on every declared port
 ([0048](decisions/0048-matrix-run.md)), unless `--run` or `--only` (or the
-profile's `only:`) narrows the run. After that, tries
-[every SSH login](#every-login) ([0074](decisions/0074-every-ssh-login.md)), under the
-same condition.
+profile's `only:`) narrows the run.
 
 Says first how many paths are open, which reach an admin port, how many SSH logins
-got in, and whether the policy is allow-all, or after the tests when one failed
+were accepted, and whether the policy is allow-all, or after the tests when one failed
 ([0050](decisions/0050-the-headline.md)).
 
-Last, runs [the baseline checks](#baseline-checks)
+After the matrix, runs [the baseline checks](#baseline-checks)
 ([0053](decisions/0053-the-baseline-pack.md)), unless
 `--skip source:baseline`, or a run narrowed to other tests, leaves them out.
+
+Last, tries [every SSH login](#every-login)
+([0074](decisions/0074-every-ssh-login.md)), unless the run is narrowed, as for the
+matrix.
 
 The profile picks the engine, the tests, the strictness and whether findings
 fail (`findings: report | fail`), and flags override it.

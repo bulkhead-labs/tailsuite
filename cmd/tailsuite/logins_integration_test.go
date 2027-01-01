@@ -27,7 +27,7 @@ func TestSSHLoginsFromTheCommand(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, errOut, out)
 	}
-	if n := strings.Count(errOut, "Trying SSH logins: 142 logins, 5m0s at most.\n"); n != 1 {
+	if n := strings.Count(errOut, "Trying SSH logins: 142 in all, 5m0s at most.\n"); n != 1 {
 		t.Errorf("says %d times that the logins start:\n%s", n, errOut)
 	}
 	r := results(t, out)

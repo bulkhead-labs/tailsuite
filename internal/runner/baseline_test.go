@@ -795,7 +795,7 @@ func TestBaselineAgentAnswersLate(t *testing.T) {
 	r.cfg.BaselineStarts = func(int, time.Duration) { r.lab.muteListeners("") }
 	admin := checkOf(t, r.run(t), "admin-ports")
 	if p := pathOf(t, admin, "laptop>db:5432"); p.State != CellUnknown || p.Cause != "moved" ||
-		!strings.Contains(p.Reason, "db's agent didn't answer when tailsuite opened its own listeners there") {
+		!strings.Contains(p.Reason, "db's agent didn't answer when tailsuite opened or closed its own listeners there") {
 		t.Errorf("a declared port: %s %q (%s)", p.State, p.Cause, p.Reason)
 	}
 	if p := pathOf(t, admin, "laptop>db:6379"); p.State != CellUnknown || p.Cause != "no-stand-in" {

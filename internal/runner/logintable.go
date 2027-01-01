@@ -122,8 +122,8 @@ func newLogins(planned *suite.Logins) *Logins {
 }
 
 // loginTable tries every login that the lab can show, and takes back what it can't
-// vouch for afterwards. Like the matrix, it has no error of its own and touches
-// nothing else in the run. A lab already unproved, for the reason given, is sent
+// vouch for afterwards. Like the matrix, it has no error of its own. It's the run's
+// last phase, so nothing else in the run can be touched by it. A lab already unproved, for the reason given, is sent
 // nothing.
 func (r *runner) loginTable(ctx context.Context, planned *suite.Logins, prog *progress, unproved string) (l *Logins, warnings []string) {
 	l = newLogins(planned)
@@ -131,8 +131,8 @@ func (r *runner) loginTable(ctx context.Context, planned *suite.Logins, prog *pr
 		return l, nil
 	}
 	defer l.count()
-	// One account at a time, in the table's order, so that root is tried on every
-	// server before the time can run out.
+	// They start in the accounts' order, so that root is tried on every server before
+	// the time can run out.
 	var todo []int
 	for _, as := range l.Accounts {
 		for i, c := range l.Cells {
@@ -189,9 +189,6 @@ func (r *runner) loginTable(ctx context.Context, planned *suite.Logins, prog *pr
 	wg.Wait()
 
 	moved, unchecked, replaced := r.recheck(ctx, what, "logins")
-	if replaced != nil {
-		r.replaced = notUnderThisPolicy(replaced)
-	}
 	for i := range l.Cells {
 		c := &l.Cells[i]
 		switch why, ok := moved[c.To]; {
@@ -201,15 +198,14 @@ func (r *runner) loginTable(ctx context.Context, planned *suite.Logins, prog *pr
 		case unchecked != "":
 			c.notProven("out-of-time", unchecked)
 		case replaced != nil:
-			c.notProven("unproved", r.replaced)
+			c.notProven("unproved", notUnderThisPolicy(replaced))
 		}
 	}
 	return l, warnings
 }
 
 // makeTableAccounts has each server's agent make the accounts that the table needs
-// and the tests didn't. It comes after the tests, and what goes wrong costs only the
-// logins as those accounts: a run that needs none of them for a test must not fail
+// and the tests didn't. What goes wrong costs only the logins as those accounts: a run that needs none of them for a test must not fail
 // for want of one.
 func (r *runner) makeTableAccounts(ctx context.Context, cells []LoginResult, todo []int) (warnings []string) {
 	need := map[string][]string{}
@@ -231,7 +227,9 @@ func (r *runner) makeTableAccounts(ctx context.Context, cells []LoginResult, tod
 	}
 	for _, name := range servers {
 		if err := r.unsaid[name]; err != nil {
-			warnings = append(warnings, fmt.Sprintf("the lab couldn't say whether %s has the accounts %s, so the table has no login as them there: %v", name, strings.Join(need[name], ", "), err))
+			n := len(need[name])
+			warnings = append(warnings, fmt.Sprintf("the lab couldn't say whether %s has the %s %s, so no login as %s is tried there: %v",
+				name, plural(n, "account", "accounts"), strings.Join(need[name], ", "), plural(n, "it", "them"), err))
 		}
 	}
 	return warnings

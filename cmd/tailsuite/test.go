@@ -151,8 +151,8 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 	}
 	cfg := runner.Config{Engine: e.Name(), Version: e.Version(), Project: p, Options: o,
 		Matrix: suite.BuildMatrix(p, e.Capabilities(), low, o), MatrixStarts: sayMatrixStarts(stderr, "The tests are done. Checking every device against every declared port before the results"),
-		Logins: loginsFor(p, e, low, o, planned), LoginsStart: sayLoginsStart(stderr),
-		Baseline: pack, BaselineStarts: sayMatrixStarts(stderr, "Running tailsuite's baseline checks, on its own listeners where lab.yaml declares none")}
+		Baseline: pack, BaselineStarts: sayMatrixStarts(stderr, "Running tailsuite's baseline checks, on its own listeners where lab.yaml declares none"),
+		Logins: loginsFor(p, e, low, o, planned), LoginsStart: sayLoginsStart(stderr)}
 	plan := planFor(e, p.Tailnet)
 
 	st, up, err := readState(dir)
@@ -207,7 +207,7 @@ func sayMatrixStarts(stderr io.Writer, doing string) func(paths int, limit time.
 // sayLoginsStart is sayMatrixStarts for the SSH logins.
 func sayLoginsStart(stderr io.Writer) func(logins int, limit time.Duration) {
 	return func(logins int, limit time.Duration) {
-		_, _ = fmt.Fprintf(stderr, "Trying SSH logins: %d logins, %s at most.\n", logins, limit)
+		_, _ = fmt.Fprintf(stderr, "Trying SSH logins: %d in all, %s at most.\n", logins, limit)
 	}
 }
 
@@ -286,7 +286,7 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 		return nil, fmt.Errorf("applying the policy to the lab: %w", err)
 	}
 	// Another process may apply its own policy while this one probes: the
-	// run asks after its tests, and again after its matrix.
+	// run asks after its tests, and around each phase that follows them.
 	cfg.Sandbox, cfg.Lab, cfg.Holds = sb, lab, hl.StillHolds
 	return runner.Execute(ctx, cfg, planned)
 }

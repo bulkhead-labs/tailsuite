@@ -117,6 +117,11 @@ picking it again closes it.
   says that the server answered, and that who may log in is for a test to say.
   Where nobody may reach it, the panel says that the control was the target's own
   Tailscale client.
+
+  **Amended by [0074](0074-every-ssh-login.md):** on an open path to an SSH server, the
+  panel now says "This doesn't say who may log in." A test isn't all that says it any
+  more.
+
 - **Not tested**: the lab can't say whether the path is open or closed, then
   the cause's title, text and what would prove it. A path isn't a test, so
   these never speak of one.

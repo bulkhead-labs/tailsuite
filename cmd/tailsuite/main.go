@@ -47,8 +47,8 @@ Usage:
                  [--junit <file>] [--markdown <file>]
                                                     run the suite, then every device
                                                     against every declared port,
-                                                    then SSH logins, then
-                                                    tailsuite's own baseline checks
+                                                    then tailsuite's own baseline
+                                                    checks, then SSH logins
   tailsuite diff --base <git ref> [--profile <name>] [--engine <name>] [--json]
                  [--markdown <file>]
                                                     which paths to declared ports this
@@ -67,13 +67,14 @@ up, test, diff, down and export tofu work on the project in the current folder,
 or the one --dir names. test uses the lab up holds, or starts one for the
 run. --run and --only leave out the check of every device against every
 declared port, the table of SSH logins, and each baseline check they don't
-pick. --skip source:baseline leaves out all the baseline checks. diff needs git, and never fetches.
+pick. --skip source:baseline leaves out all the baseline checks. diff needs
+git, and never fetches.
 
 Exit codes: 0 fine, 1 a test failed, 2 no test proven (or unproven tests under
 --strict), 3 tailsuite couldn't run. diff exits 0 whatever changed.
 The check of every device against every declared port never changes the code,
-and nor does the table of SSH logins. It tries every device on every device
-with ssh: true, as root, as an ordinary account and as each login that the
+and nor does the table of SSH logins. It tries every device on every other one
+with ssh: true, as root, as an ordinary account and as each account that the
 policy or a test names.
 The baseline checks change it in two cases only:
   - --run or --only (or the profile's only:) picks baseline checks and no test.

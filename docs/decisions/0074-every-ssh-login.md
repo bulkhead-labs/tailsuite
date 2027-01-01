@@ -2,7 +2,10 @@
 
 Status: **accepted** (2026-12-31). Built for `tailsuite test` in
 [#271](https://github.com/bulkhead-labs/tailsuite/issues/271). The diff's half is still
-to come ([#250](https://github.com/bulkhead-labs/tailsuite/issues/250)).
+to come ([#250](https://github.com/bulkhead-labs/tailsuite/issues/250)). Amends
+[0030](0030-the-cli.md), [0050](0050-the-headline.md),
+[0054](0054-the-matrix-on-the-page.md),
+[0061](0061-a-silent-node-never-holds-a-run.md) and [0067](0067-ssh-logins.md).
 
 ## Context
 
@@ -13,7 +16,7 @@ everybody in as `root` looked the same in the headline as one that lets in nobod
 
 ## Decision
 
-**After the matrix, `tailsuite test` tries every login**: from each device, on every
+**As its last phase, `tailsuite test` tries every login**: from each device, on every
 other one with `ssh: true` in `lab.yaml`, as each account.
 
 ### Which accounts
@@ -31,7 +34,7 @@ other one with `ssh: true` in `lab.yaml`, as each account.
 |---|---|
 | `accepted` | The server let the login in, by all that 0067 asks of an accepted one |
 | `denied` | 0067's proof of a refusal holds, and the login says where it stopped (`stoppedAt`: `ssh` or `network`) and what its control was |
-| `REFUSED` | A rule that the lab can't show could be about the login (0067). It isn't tried |
+| `REFUSED` | A rule that the lab can't show could be about the login (0067), the engine has no SSH logins, or no lab can stand in for the project (0032). It isn't tried |
 | `UNKNOWN` | Everything else, with its cause |
 
 - **It's the same code as a test's login**, and no state has weaker evidence. A state or
@@ -45,28 +48,42 @@ other one with `ssh: true` in `lab.yaml`, as each account.
 
 - **A login is never a path.** The matrix and its counts don't change.
 - **The headline gets one more line**, after the count of paths. With even one login not
-  proven, it doesn't say "all", and when none got in, it starts with those. It counts
-  the logins as `root` again, since that's the account that matters most.
-- **The table never changes the exit code**, like the matrix, and it can't change a
-  test's result.
+  proven, it doesn't say "all", and when none is proven accepted, it starts with those.
+  It counts the logins as `root` again, where that adds something, since that's the
+  account that matters most.
+- **The table never changes the exit code**, nor any test, path or baseline check.
 - **A run narrowed by `--run`, `--only` or a profile's `only:` leaves it out**, and says
   so.
 - **When the policy has `ssh` rules and no device has a server**, the headline says that
-  nothing was tried. Saying nothing could read as nobody getting in.
+  none was tried. Saying nothing could read as nobody getting in.
 
 ### What it may cost the rest of the run
 
-- **It's after the tests and the matrix**, with a time limit of its own. What isn't
-  done by then is UNKNOWN, `out-of-time`. Logins go one account at a time, `root` first.
-- **The accounts that only the table needs are made after the tests**, in a request of
+- **It's the last phase, after the baseline checks**, which can change the exit code
+  under `findings: fail` (0053). Before them, it could take their time in a page run,
+  which has 15 minutes in all (0038), or find an agent silent, which isn't asked again
+  in that run (0061). Either could make a finding UNKNOWN, and turn exit 1 into 0.
+- **So nothing that happens during the table changes what the run has concluded.** It
+  does make the run longer. One that's stopped meanwhile, by Ctrl-C, the page's Stop or a
+  CI job's own limit, has no results at all, as during any other phase.
+- **It has five minutes**, or less in a page run: what's left of its time, less what the
+  checks and saving need. What isn't settled by then is UNKNOWN, `out-of-time`. Logins
+  start account by account, `root` first.
+- **The accounts that only the table needs are made just before it**, in a request of
   their own. An agent that's slow or says nothing then costs the table its logins there,
-  and the tests nothing. An agent that can't say which accounts a *test* needs still
-  ends the run.
-- **Once they're all in, the lab's policy and the servers' addresses are checked again.**
-  If the lab no longer holds this run's policy, every login is UNKNOWN.
+  and nothing else. An agent that doesn't say whether it has an account that a *test*
+  needs still ends the run.
+- **Once they're all in, the lab's policy and the nodes' listeners are checked again**,
+  as after the matrix. If the lab no longer holds this run's policy, or the checks don't
+  finish, no login stays `accepted` or `denied`. If a server's listeners changed, or its
+  agent no longer says, every login on it that was tried is UNKNOWN.
+- **In the text it comes after the baseline checks too**, so a job page that's cut for
+  its length never loses a check to a long table.
 
 ## Rejected
 
+- **Trying the logins before the baseline checks, and keeping time back for those.** How
+  long they take isn't known beforehand, and a silent agent would still cost them.
 - **Taking "refused at the network" from the matrix's cell for port 22.** It would save
   most of the logins on a strict policy. But then a login that was never tried would
   read as refused.
@@ -85,7 +102,7 @@ other one with `ssh: true` in `lab.yaml`, as each account.
 - **One name stands for all that nobody named.** A rule that the engine wrongly read as
   naming some other account wouldn't show.
 - **The accounts are the lab's.** The table says what the policy does, not that your
-  server has the account. The text says so under it.
+  server has the account. The text says so under it, when a login was proven.
 - **`tailsuite test` hasn't tried the table on real Tailscale.** The engine's own test
   has it now (`TestSSHLogins`), and hasn't run there since.
 
@@ -101,7 +118,12 @@ Nothing here ran on real Tailscale.
   (`TestSSHLoginsFromTheCommand`) and of the Tailscale engine's copy of the policy on a
   headscale lab (`TestTailscaleCopyOnHeadscale`).
 - **It took 3.4 s** for the 142 that were tried, with the checks after them, on a small
-  virtual machine. The limit is 5 minutes.
+  virtual machine.
+- **A run with the table and one without say the same of everything else**
+  (`TestLoginTableNeverChangesTheBaseline`, on a scripted lab under `findings: fail`),
+  when the logins take all the time there is, when an agent stops answering, and when
+  another process replaces the policy or moves the listeners. With the table before the
+  baseline checks, the test fails.
 - **Many logins at once on one server** get the same answers as a few
   (`TestOneServerTakesManyLoginsAtOnce`: 120 logins, up to 64 at a time).
 - **What must never read as refused**, on that lab: an account deleted during the run, a

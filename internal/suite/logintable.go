@@ -12,7 +12,7 @@ import (
 // them shows it (0074).
 const OrdinaryAccount = "tailsuite-user"
 
-// Logins is what a run tries after the matrix: every device, on every SSH server,
+// Logins is what a run tries after its other checks: every device, on every SSH server,
 // as each account (0074).
 type Logins struct {
 	// Accounts are the ones tried: root, Ordinary, and then the named ones by name.

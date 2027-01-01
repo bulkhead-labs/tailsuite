@@ -20,9 +20,10 @@ func WriteJSON(w io.Writer, r *Run) error {
 
 // WriteText writes the run for a person: every test with its result, then
 // the unproven ones listed apart, so they're never read as passes (0015),
-// then what reaches what, with the unproven paths apart too (0048), then the SSH
-// logins in the same way (0074), then the baseline checks (0053). The headline goes first, or after the tests when
-// one failed or no path was counted (0050). A project's own words are each
+// then what reaches what, with the unproven paths apart too (0048), then the
+// baseline checks (0053), then the SSH logins (0074): a job page that's cut at its
+// end then never loses a check to a long table. The headline goes first, or after
+// the tests when one failed or no path was counted (0050). A project's own words are each
 // kept to one printable line (OneLine), so none can pass for a line of
 // tailsuite's.
 func WriteText(w io.Writer, r *Run) error {
@@ -69,11 +70,11 @@ func WriteText(w io.Writer, r *Run) error {
 	if r.Matrix != nil {
 		writeMatrix(&b, r.Matrix)
 	}
-	if r.Logins != nil {
-		writeLogins(&b, r.Logins)
-	}
 	if r.Baseline != nil {
 		writeBaseline(&b, r.Baseline)
+	}
+	if r.Logins != nil {
+		writeLogins(&b, r.Logins)
 	}
 	if (r.Matrix != nil || r.Baseline != nil) && (len(r.Warnings) > 0 || r.Exit == 1 || r.Exit == 2) {
 		b.WriteString("\n")

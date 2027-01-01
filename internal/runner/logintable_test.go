@@ -10,12 +10,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
@@ -214,6 +216,128 @@ func TestLoginTableNeverChangesTheRun(t *testing.T) {
 	}
 }
 
+// Nor does what goes wrong while the logins are tried, or the time they take, with the
+// baseline checks deciding the exit code: they're all done by then (0074).
+func TestLoginTableNeverChangesTheBaseline(t *testing.T) {
+	p := loadTemplate(t, "wide-open", nil)
+	var logins []string
+	for i := range 30 {
+		logins = append(logins, fmt.Sprintf("laptop>server user%d", i), fmt.Sprintf("db>server user%d", i))
+	}
+	for name, c := range map[string]struct {
+		limit  time.Duration // the run's own, as a page run has
+		breaks func(*packRun)
+	}{
+		"nothing": {},
+		"logins that take all the time there is": {6 * time.Minute, func(r *packRun) {
+			var trying atomic.Bool
+			r.cfg.matrixParallel = 1
+			r.cfg.LoginsStart = func(int, time.Duration) { trying.Store(true) }
+			r.cfg.BaselineStarts = func(int, time.Duration) { trying.Store(false) }
+			r.lab.slow = func(_, op string) time.Duration {
+				if trying.Load() && op == agent.OpProbe {
+					return 12 * time.Second
+				}
+				return 0
+			}
+		}},
+		"an agent that stops answering": {0, func(r *packRun) {
+			r.lab.accounts = func(node string, _ []string) ([]agent.Account, string) { r.lab.stop(node); return nil, "" }
+		}},
+		"a policy replaced meanwhile": {0, func(r *packRun) {
+			replaced := false
+			r.cfg.LoginsStart = func(int, time.Duration) { replaced = true }
+			r.cfg.Holds = func(context.Context) error {
+				if replaced {
+					return errors.New("another process applied its policy")
+				}
+				return nil
+			}
+		}},
+		"listeners moved meanwhile": {0, func(r *packRun) {
+			r.cfg.LoginsStart = func(int, time.Duration) { r.lab.moveListeners("server") }
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				runs := map[bool]*Run{}
+				for _, with := range []bool{false, true} {
+					r := newPackRun(t, p, headscale.Name, suite.Options{Findings: "fail"}, everything)
+					r.lab.ssh = []string{"server"}
+					if c.breaks != nil {
+						c.breaks(r)
+					}
+					if with {
+						r.cfg.Logins = table(logins...)
+					}
+					ctx := t.Context()
+					if c.limit > 0 {
+						var cancel context.CancelFunc
+						ctx, cancel = context.WithTimeout(ctx, c.limit)
+						defer cancel()
+					}
+					run, err := Execute(ctx, r.cfg, r.planned)
+					if err != nil || ctx.Err() != nil {
+						t.Fatalf("%s: %v %v", name, err, ctx.Err())
+					}
+					if run.Exit != 1 || run.Baseline.Summary.Findings != 2 {
+						t.Errorf("%s, with the table %v: exit %d, %+v", name, with, run.Exit, run.Baseline.Summary)
+					}
+					if with != (run.Logins != nil) {
+						t.Fatalf("%s: %+v", name, run.Logins)
+					}
+					if with && (run.Logins.Summary.Unknown > 0) != (name != "nothing") {
+						t.Errorf("%s: %+v", name, *run.Logins.Summary)
+					}
+					// What the table says itself, its warnings included.
+					run.Logins, run.Headline.Logins, run.Warnings = nil, "", nil
+					runs[with] = run
+				}
+				if diffs := Compare(runs[false], runs[true]); diffs != nil {
+					t.Errorf("%s: the table changes the run:\n%s", name, strings.Join(diffs, "\n"))
+				}
+			})
+		})
+	}
+}
+
+// The pack closes its own listeners before the logins, and a server isn't taken for
+// one that another process changed.
+func TestLoginsAfterTheBaselinesOwnListeners(t *testing.T) {
+	r := newPackRun(t, loadTemplate(t, "wide-open", nil), headscale.Name, suite.Options{}, everything)
+	r.lab.ssh, r.lab.logins = []string{"server"}, []string{"laptop>server root"}
+	r.cfg.Logins = table("laptop>server root")
+	r.cfg.LoginsStart = func(int, time.Duration) {
+		if sets := r.lab.sets["server"]; len(sets) != 3 || !slices.Equal(sets[0], sets[2]) {
+			t.Errorf("when the logins start, server was given %+v", sets)
+		}
+	}
+	expectTable(t, "after the pack", r.run(t).Logins, "laptop>server root: accepted")
+
+	// A policy that the pack found replaced proves no login, and none is tried.
+	r = newPackRun(t, loadTemplate(t, "wide-open", nil), headscale.Name, suite.Options{}, everything)
+	r.lab.ssh, r.lab.logins = []string{"server"}, []string{"laptop>server root"}
+	r.cfg.Logins = table("laptop>server root")
+	r.cfg.LoginsStart = func(int, time.Duration) { t.Error("logins are tried under another policy") }
+	r.failHolds(4)
+	expectTable(t, "replaced under the pack", r.run(t).Logins, "laptop>server root: UNKNOWN unproved")
+}
+
+// A table too long for a job's page costs it no baseline check.
+func TestALongLoginTableLeavesThePageItsChecks(t *testing.T) {
+	r := newPackRun(t, loadTemplate(t, "wide-open", nil), headscale.Name, suite.Options{}, everything)
+	run := r.run(t)
+	run.Logins = &Logins{Accounts: []string{"root"}}
+	for i := range 9000 {
+		run.Logins.Cells = append(run.Logins.Cells, LoginResult{From: "laptop", To: fmt.Sprintf("server-%d", i), Login: "root", State: LoginAccepted})
+	}
+	run.Logins.count()
+	page := runPage(t, run)
+	if !strings.Contains(page, "**This page is cut: ") || !strings.Contains(page, "Funnel (read from the policy file, no traffic)") {
+		t.Errorf("cut: %v, and the last check is there: %v", strings.Contains(page, "**This page is cut: "), strings.Contains(page, "Funnel (read"))
+	}
+}
+
 // The accounts are made after the tests, and only those the tests didn't need. What
 // goes wrong then costs the logins as those accounts, and never the run.
 func TestLoginTableAccountsAtStart(t *testing.T) {
@@ -243,7 +367,7 @@ func TestLoginTableAccountsAtStart(t *testing.T) {
 	if *run.Logins.Summary != (LoginSummary{Unknown: 6}) || run.Exit != 0 || run.Summary.Pass != 1 {
 		t.Errorf("%v, exit %d %+v", cameTo(run.Logins), run.Exit, run.Summary)
 	}
-	if len(run.Warnings) != 1 || !strings.HasPrefix(run.Warnings[0], "the lab couldn't say whether server has the accounts root, tailsuite-user, so the table has no login as them there: ") {
+	if len(run.Warnings) != 1 || !strings.HasPrefix(run.Warnings[0], "the lab couldn't say whether server has the accounts root, tailsuite-user, so no login as them is tried there: ") {
 		t.Errorf("warnings %q", run.Warnings)
 	}
 	if r := run.Logins.Cells[0].Reason; !strings.HasPrefix(r, "the lab couldn't say whether server has the account root, so no login as it was tried: ") {
@@ -253,6 +377,18 @@ func TestLoginTableAccountsAtStart(t *testing.T) {
 		if p.spec.User != "" {
 			t.Errorf("tried %+v", p)
 		}
+	}
+	// One account alone, since a test needed the other.
+	one := sshScript()
+	one.accounts = func(_ string, names []string) ([]agent.Account, string) {
+		if slices.Contains(names, suite.OrdinaryAccount) {
+			return nil, "a scripted failure"
+		}
+		return []agent.Account{{Name: "root", Exists: true}}, ""
+	}
+	run = execute(t, withTable(one, sshTable()), test)
+	if len(run.Warnings) != 1 || !strings.HasPrefix(run.Warnings[0], "the lab couldn't say whether server has the account tailsuite-user, so no login as it is tried there: ") {
+		t.Errorf("warnings %q", run.Warnings)
 	}
 	// The control: with a test that needs one, it's an error, as it was.
 	if _, err := Execute(t.Context(), withTable(s, sshTable()), []suite.Planned{test}); err == nil {

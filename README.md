@@ -130,8 +130,8 @@ not built yet. What isn't proven is said too.
   In v0.2.1: `test` starts with how many of those paths are open
   ([0050](docs/decisions/0050-the-headline.md)). On real Tailscale, only the two
   templates' headlines are checked, and they have no UDP paths.
-  On `main`, a line of its own counts the SSH logins, apart from the paths, when a
-  device has `ssh: true` or the policy has an `ssh` rule.
+  On `main`, a line of its own counts the SSH logins, apart from the paths, when there
+  are any to try.
 
 - **The matrix on the page.**
   In v0.2.1: a table, with each cell's evidence and rules
@@ -201,10 +201,11 @@ not built yet. What isn't proven is said too.
   way. When nobody may reach a server at all, that it was running is only its own
   Tailscale client's word.
   A run that isn't narrowed to some tests also tries every login: from each device to
-  every other one with `ssh: true`, as `root`, as an account that no rule names, and as
+  every other one with `ssh: true`, as `root`, as an ordinary account, and as
   each account that a rule or a test names. It lists which got in, which were refused
-  and where, and which it couldn't prove. They never change the exit code
-  ([0074](docs/decisions/0074-every-ssh-login.md)). The page doesn't show them yet
+  and where, and which it couldn't prove. They're tried last, and never change the exit
+  code ([0074](docs/decisions/0074-every-ssh-login.md)). The page shows none of their
+  results yet, only the warnings about their accounts
   ([#174](https://github.com/bulkhead-labs/tailsuite/issues/174)), and the diff doesn't
   compare them ([#250](https://github.com/bulkhead-labs/tailsuite/issues/250)).
   Still REFUSED: a login that a rule the lab can't show could be about, such as one with

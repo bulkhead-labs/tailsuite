@@ -158,7 +158,7 @@ func (r *runner) login(ctx context.Context, pp suite.PlannedPair, user string) H
 		h.Issue = checkIssue
 		return unknown("check-demanded", fmt.Sprintf("the SSH server asks for a check before it lets %s in, which is neither yes nor no, and tailsuite can't judge one yet (#%d)", user, checkIssue))
 	case agent.NoAccount:
-		return unknown("no-account", fmt.Sprintf("the SSH server found no account %s on %s, though the lab had one before the tests, so nothing shows what the policy does", user, pp.To))
+		return unknown("no-account", fmt.Sprintf("the SSH server found no account %s on %s, though the lab had said that it was there, so nothing shows what the policy does", user, pp.To))
 	}
 	h.Saw, h.Reason, h.Cause = r.saw(ctx, h.Probe, res, pp.To)
 	switch {

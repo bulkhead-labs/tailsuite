@@ -123,6 +123,8 @@ func TestWhichLoginsEachEngineTries(t *testing.T) {
 		{sshforms.Default, "", ""},              // it says nothing of a tagged server
 		{rule("accept", "*", "root"), engine.SSH, ""},
 		{rule("check", "alice@example.com", "root"), engine.SSHCheck, tailscale.Name},
+		// It asks for no check, and neither copy has it as it's written.
+		{strings.TrimSuffix(rule("accept", "alice@example.com", "root"), "}") + `, "checkPeriod": "1h"}`, engine.SSH, ""},
 		{rule("accept", "alice@example.com", "localpart:*@example.com"), engine.SSHLocalpart, ""},
 		{rule("accept", "autogroup:member", "root"), engine.AutogroupMember, tailscale.Name},
 	} {

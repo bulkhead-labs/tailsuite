@@ -250,7 +250,8 @@ until #170.
 
 **Amended by [0075](0075-ssh-checks.md):** on headscale a check, with or without a
 `checkPeriod`, refuses nothing any more, and nor does `expect: check`. A `checkPeriod` that
-headscale's copy leaves out still refuses. On the Tailscale engine all of it stands.
+headscale's copy leaves out still refuses. On the Tailscale engine all of it stands,
+but an `accept` rule with a `checkPeriod` is refused there as an `ssh` rule, not for a check.
 
 ### On the Tailscale engine
 

@@ -441,7 +441,9 @@ func (pl *Planner) ruleNeeds(r rule) map[engine.Capability]string {
 	if r.section == "ssh" {
 		out[engine.SSH] = "SSH rule " + where
 	}
-	if r.check {
+	// An accept rule with a checkPeriod asks for none: each engine's copy leaves it out,
+	// for the way it's written.
+	if r.check && strings.TrimSpace(pl.t.Policy.Policy.SSH[r.index].Action) != "accept" {
 		out[engine.SSHCheck] = "SSH rule " + where + " asks for a check"
 	}
 	need := func(names []string, side Side) {

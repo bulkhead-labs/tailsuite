@@ -214,7 +214,7 @@ func Forms() []Form {
 		unknown("an empty checkPeriod", rule("action", `"check"`, "checkPeriod", `""`), engine.SSH, sshCheck),
 		unknown("a checkPeriod with a space", rule("action", `"check"`, "checkPeriod", `" 1h"`), engine.SSH, sshCheck),
 		unknown("a checkPeriod in another case", rule("action", `"check"`, "checkPeriod", `"Always"`), engine.SSH, sshCheck),
-		unknown("a checkPeriod without a check", rule("checkPeriod", `"1h"`), engine.SSH, sshCheck),
+		unknown("a checkPeriod without a check", rule("checkPeriod", `"1h"`), engine.SSH, engine.SSH),
 		unknown("acceptEnv with a space", rule("acceptEnv", `[" "]`), "", engine.SSH),
 		unknown("everybody", rule("src", `["*"]`), engine.SSH, engine.SSH),
 		unknown("everybody, outsiders too", rule("src", `["autogroup:danger-all"]`), engine.SSH, engine.SSH),

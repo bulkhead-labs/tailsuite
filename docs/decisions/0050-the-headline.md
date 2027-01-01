@@ -68,6 +68,12 @@ On `startup`:
   entry or ssh: true in lab.yaml", since a device's SSH server is a path too. The
   headline counts who reaches it, and says nothing of logins (#173).
 
+  **Amended by [0074](0074-every-ssh-login.md):** the headline has one more line, which
+  counts the SSH logins, in a run that has something to say of them. The first two still
+  count only paths. The terminal, the JSON and the job page have it, and the page doesn't
+  yet (#174). It can hold what the user wrote too: a device's name, or what narrowed the
+  run.
+
 ### The third line reads the policy file
 
 It reads the user's own file, never the engine's copy, which leaves rules out

@@ -193,6 +193,11 @@ that's sent no SSH policy keeps its last one (*read*, `tailcfg.go`).
 - **An account it can't make** is a warning, and logins as it aren't tried:
   UNKNOWN, `no-account`, never a deny.
 
+  **Amended by [0074](0074-every-ssh-login.md):** a run also tries every login, as
+  `root`, as `tailsuite-user` and as each of those names. The accounts that no test needs
+  are made after the tests, and when the lab can't say whether it has one, that costs
+  only the table its logins.
+
 **A result says what the policy allows.** The lab makes the account, so a pass
 doesn't say that your real server has it.
 
@@ -276,6 +281,9 @@ The terminal and the page say where a refused login stopped. **The page doesn't 
 `ssh` rules yet** (#174), so a login's row names none, and a login never counts as a
 test of the network rules on it. **The diff compares who reaches port 22 of a device,
 not who may log in**, and says so whenever either version has a server (#173).
+
+**Amended by [0074](0074-every-ssh-login.md):** `test` also reports every login under a
+key of its own, `logins`. The diff doesn't compare them yet (#250).
 
 ## Rejected
 

@@ -51,10 +51,10 @@ Usage:
                                                     checks, then SSH logins
   tailsuite diff --base <git ref> [--profile <name>] [--engine <name>] [--json]
                  [--markdown <file>]
-                                                    which paths to declared ports this
-                                                    version opens or closes, compared
-                                                    with a commit: each is checked on a
-                                                    lab of its own
+                                                    which paths to declared ports, and
+                                                    which SSH logins, this version opens
+                                                    or closes, compared with a commit:
+                                                    each is checked on a lab of its own
   tailsuite down [--run <id> | --all]                tear down the lab, a run, or every run
   tailsuite upgrade tofu [--force]                   put this release's tofu/tailsuite.tf in
                                                     place, keeping tailnet.auto.tfvars
@@ -75,7 +75,8 @@ Exit codes: 0 fine, 1 a test failed, 2 no test proven (or unproven tests under
 The check of every device against every declared port never changes the code,
 and nor does the table of SSH logins. It tries every device on every other one
 with ssh: true, as root, as an ordinary account and as each account that the
-policy or a test gives by its plain name.
+policy or a test gives by its plain name. diff tries them on both versions, as
+the accounts that either version's policy or this version's tests name.
 The baseline checks change it in two cases only:
   - --run or --only (or the profile's only:) picks baseline checks and no test.
     Then it's 0 if any check ended as a finding or clean, else 2. So findings

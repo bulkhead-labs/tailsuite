@@ -6,16 +6,20 @@ import (
 	"context"
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/agentbin"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/sshlogins"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/runner"
 )
@@ -100,8 +104,24 @@ func diffJSON(t *testing.T, out string) runner.Diff {
 			if c == nil {
 				continue
 			}
-			if c.State == runner.CellOpen && (c.Outcome == nil || c.Outcome.Peer != c.To) || c.State == runner.CellClosed && (c.Control == nil || !c.Control.Alive) {
+			// A listener of the lab's gives its device's name. Tailscale's SSH server
+			// has none to give, and is shown by its first line.
+			answered := c.Outcome != nil && c.Outcome.Outcome == agent.Success && (c.Outcome.Peer == c.To || c.Probe == agent.ProtoSSH && c.Outcome.Connected)
+			if c.State == runner.CellOpen && !answered || c.State == runner.CellClosed && (c.Control == nil || !c.Control.Alive) {
 				t.Errorf("%s to %s:%d is %s without its evidence: %+v", c.From, c.To, c.Port, c.State, c)
+			}
+		}
+	}
+	if d.Logins == nil {
+		return d
+	}
+	for _, l := range d.Logins.Cells {
+		for _, r := range []*runner.LoginResult{l.Base, l.Now} {
+			switch {
+			case r == nil || r.State != runner.LoginAccepted && r.State != runner.LoginDenied:
+			case r.State == runner.LoginAccepted && (r.Outcome == nil || !r.Outcome.Connected),
+				r.State == runner.LoginDenied && (r.Outcome == nil || r.Outcome.Connected != (r.StoppedAt == "ssh") || r.Control == nil || !r.Control.Alive):
+				t.Errorf("%s to %s as %s is %s %s without its evidence: %+v", r.From, r.To, r.Login, r.State, r.StoppedAt, r)
 			}
 		}
 	}
@@ -247,6 +267,100 @@ Declared only in this version, so there's nothing to compare with (new port: db 
 				if c.Probe != p.Protocol || seen == nil || seen.Connected != (p.Protocol == "tcp") {
 					t.Errorf("%s to %s:%d over %s: %+v, answered as %+v", p.From, p.To, p.Port, p.Protocol, c, seen)
 				}
+			}
+		}
+	})
+
+	// Who may log in changes, and no path does. The kiosk gets in as root, and as an
+	// account that only the new policy names; the server loses its login to the
+	// database. Both sides of every one of the 168 logins are checked against a table
+	// written by hand.
+	t.Run("logins", func(t *testing.T) {
+		const (
+			lost   = `		{"action": "accept", "src": ["tag:prod"], "dst": ["tag:db"], "users": ["root"]},` + "\n"
+			gained = `		{"action": "accept", "src": ["tag:kiosk"], "dst": ["tag:prod"], "users": ["root", "oncall"]},` + "\n"
+		)
+		dir := committedIn(t, func(dir string) {
+			if err := os.CopyFS(dir, os.DirFS("../../internal/suite/testdata/logins")); err != nil {
+				t.Fatal(err)
+			}
+			if code, _, errOut := runCmd(t, "upgrade", "tofu", "--dir", dir); code != 0 {
+				t.Fatalf("upgrade tofu: exit %d: %s", code, errOut)
+			}
+		}, nil)
+		rewrite(t, filepath.Join(dir, project.PolicyFile), lost, gained)
+		errOut, page := &syncBuf{}, filepath.Join(t.TempDir(), "page.md")
+		code, out := realDiff(t.Context(), t, dir, errOut, 2, "--base", "HEAD", "--json", "--markdown", page)
+		if code != 0 {
+			t.Fatalf("exit %d\n%s", code, errOut.String())
+		}
+		d := diffJSON(t, out)
+		if d.Title != "None of the 30 paths checked opens, 0 close, 30 unchanged" || len(d.Warnings) != 0 {
+			t.Errorf("%q, warns %q", d.Title, d.Warnings)
+		}
+		const title = "2 SSH logins newly open, 1 closes, 163 unchanged, 2 couldn't be compared"
+		if want := (runner.DiffSummary{Opens: 2, Closes: 1, Unchanged: 163, NotCompared: 2}); *d.Logins.Summary != want || d.Logins.Title != title {
+			t.Errorf("%q %+v, want %+v", d.Logins.Title, *d.Logins.Summary, want)
+		}
+
+		// Nobody names oncall in the base, so there it's let in where the ordinary
+		// account is.
+		base := sshlogins.Table()
+		for at, state := range sshlogins.Table() {
+			if way, ok := strings.CutSuffix(at, " tailsuite-user"); ok {
+				base[way+" oncall"] = state
+			}
+		}
+		now := maps.Clone(base)
+		now["kiosk>server root"], now["kiosk>server oncall"], now["server>db root"] = "accepted", "accepted", "denied ssh"
+		seen := 0
+		for _, l := range d.Logins.Cells {
+			at := l.From + ">" + l.To + " " + l.Login
+			for side, c := range map[string]struct {
+				got  *runner.LoginResult
+				want map[string]string
+			}{"base": {l.Base, base}, "now": {l.Now, now}} {
+				if c.got == nil {
+					t.Errorf("%s has no %s", at, side)
+				} else if got := strings.TrimSpace(string(c.got.State) + " " + c.got.StoppedAt); got != c.want[at] {
+					t.Errorf("%s, %s: %s, want %q (%s)", at, side, got, c.want[at], c.got.Reason)
+				}
+			}
+			seen++
+			want := runner.ChangeNone
+			switch {
+			case base[at] == "REFUSED":
+				want = runner.ChangeNotCompared
+			case at == "server>db root":
+				want = runner.ChangeCloses
+			case base[at] != now[at]:
+				want = runner.ChangeOpens
+			}
+			if l.Change != want {
+				t.Errorf("%s: %s, want %s", at, l.Change, want)
+			}
+		}
+		if seen != len(base) || seen != 168 {
+			t.Errorf("%d logins, want %d", seen, len(base))
+		}
+
+		// On each lab the logins come after the paths, so they can't change them.
+		said := regexp.MustCompile(`(?m)^(Starting a lab|Checking every device|Trying SSH logins: 166 in all)`).FindAllString(errOut.String(), -1)
+		one := []string{"Starting a lab", "Checking every device", "Trying SSH logins: 166 in all"}
+		if !slices.Equal(said, slices.Concat(one, one)) {
+			t.Errorf("stderr says %q:\n%s", said, errOut.String())
+		}
+		b, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"## tailsuite: this change opens 2 SSH logins\n",
+			"\n" + strings.ReplaceAll(title, "'", "&#39;") + "\n  OPENS   kiosk -&gt; server as root\n  OPENS   kiosk -&gt; server as oncall\n  CLOSES  server -&gt; db as root\n",
+			"\n  desk -&gt; server as ops\n  laptop -&gt; server as ops\n          base: REFUSED: ",
+		} {
+			if !strings.Contains(string(b), want) {
+				t.Errorf("the page lacks %q:\n%s", want, b)
 			}
 		}
 	})

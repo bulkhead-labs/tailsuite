@@ -10,7 +10,6 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/login"
-	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
@@ -303,18 +302,4 @@ func (p PairResult) stoppedAt() string {
 		}
 	}
 	return ""
-}
-
-// loginsNotCompared is what a diff says when either version has an SSH server:
-// a change that lets somebody in as root would otherwise read as none.
-const loginsNotCompared = "SSH logins aren't compared yet (#173): only who reaches port 22 of a device is."
-
-// hasSSHServer says whether lab.yaml gives any device Tailscale's SSH server.
-func hasSSHServer(lab project.Lab) bool {
-	for _, d := range lab.Devices {
-		if d.SSH {
-			return true
-		}
-	}
-	return false
 }

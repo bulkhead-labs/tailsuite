@@ -1,9 +1,11 @@
 package runner
 
 import (
+	"cmp"
 	"fmt"
 	"html"
 	"io"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -74,7 +76,7 @@ func WriteMarkdown(w io.Writer, r *Run) error {
 		b := r.Baseline.Summary
 		fmt.Fprintf(&head, "Baseline checks: %d %s, %d clean, %d unknown, %d refused, %d skipped.\n", b.Findings, plural(b.Findings, "finding", "findings"), b.Clean, b.Unknown, b.Refused, b.Skipped)
 	}
-	return writePage(w, head.String(), text.String(), "")
+	return writePage(w, head.String(), plainLines(text.String()), "")
 }
 
 // runTitle says what made the exit code, in fixed words and numbers. The
@@ -124,57 +126,96 @@ var hexID = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 
 // WriteDiffMarkdown writes the diff as Markdown, as WriteMarkdown does a run.
 func WriteDiffMarkdown(w io.Writer, d *Diff) error {
-	var text strings.Builder
-	if err := WriteDiffText(&text, d); err != nil {
-		return err
-	}
-	// The title claims something only when a path was proven to open.
-	head := "## tailsuite: what this change opens or closes\n"
+	// The title claims something only when a path or a login was proven to open.
+	var opens []string
 	if n := d.Summary.Opens; n > 0 {
-		head = fmt.Sprintf("## tailsuite: this change opens %d %s\n", n, plural(n, "path", "paths"))
+		opens = append(opens, fmt.Sprintf("%d %s", n, plural(n, "path", "paths")))
+	}
+	if d.Logins != nil && d.Logins.Summary != nil && d.Logins.Summary.Opens > 0 {
+		n := d.Logins.Summary.Opens
+		opens = append(opens, fmt.Sprintf("%d SSH %s", n, plural(n, "login", "logins")))
+	}
+	head := "## tailsuite: what this change opens or closes\n"
+	if len(opens) > 0 {
+		head = "## tailsuite: this change opens " + strings.Join(opens, " and ") + "\n"
 	}
 	if hexID.MatchString(d.Base.Commit) {
 		head += "\nCompared with commit " + d.Base.Commit[:12] + ".\n"
 	}
 	foot := "Only the devices and the `listen:` ports in `lab.yaml` are checked. A change that opens any other port isn't seen here."
-	logins := slices.Contains(d.Warnings, loginsNotCompared)
 	switch {
-	case logins:
+	case d.Logins != nil && !d.Logins.NoServer:
 		foot = "Only the devices in `lab.yaml`, with their `listen:` ports and SSH servers, are checked. A change that opens any other port isn't seen here."
 	case d.beyond():
 		foot = "Only the devices in `lab.yaml`, and the `listen:` ports on them, are checked. A change that opens any other port isn't seen here."
 	}
 	// The page has no other place for a warning, and its reader decides whether
 	// the change is let in.
-	for _, w := range []string{lansNotCompared, exitsNotCompared, loginsNotCompared} {
+	for _, w := range []string{lansNotCompared, exitsNotCompared} {
 		if slices.Contains(d.Warnings, w) {
 			foot += " " + w
 		}
 	}
-	return writePage(w, head, text.String(), foot+"\n")
+	return writePage(w, head, d.lines(), foot+"\n")
 }
 
-// writePage puts text in a <pre> between two pieces of Markdown. A page that
-// would be too long is cut at the end of a line, and says so.
-func writePage(w io.Writer, head, text, foot string) error {
-	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	var body strings.Builder
-	left := markdownLimit - len(head) - len(foot) - 1024 // for what's around it
-	cut := 0
-	for i, line := range lines {
-		line = OneLine(line)
+// pageLine is a line of text, with its place when a page can't show them all: the
+// lowest rank stays first, and of one rank, the first lines.
+type pageLine struct {
+	text string
+	rank int
+}
+
+// rankRest is a line that nothing says to keep.
+const rankRest = math.MaxInt
+
+// plainLines are a text's lines, none of them before another.
+func plainLines(text string) []pageLine {
+	var out []pageLine
+	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		out = append(out, pageLine{line, rankRest})
+	}
+	return out
+}
+
+// writePage puts lines in a <pre> between two pieces of Markdown. On a page that
+// would be too long, it leaves out whole lines, the last ones of the highest rank
+// first, and says so: at the end, and where lines that stay follow.
+func writePage(w io.Writer, head string, lines []pageLine, foot string) error {
+	shown, order := make([]string, len(lines)), make([]int, len(lines))
+	for i, l := range lines {
+		line := OneLine(l.text)
 		if utf8.RuneCountInString(line) > markdownLine {
 			line = string([]rune(line)[:markdownLine]) + " (the rest of this line is cut)"
 		}
-		line = html.EscapeString(line) + "\n"
-		if body.Len()+len(line) > left {
-			cut = len(lines) - i
+		shown[i], order[i] = html.EscapeString(line)+"\n", i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(lines[a].rank, lines[b].rank) })
+	left := markdownLimit - len(head) - len(foot) - 1024 // for what's around it
+	keep, kept := make([]bool, len(lines)), 0
+	for _, i := range order {
+		if left -= len(shown[i]); left < 0 {
 			break
+		}
+		keep[i] = true
+		kept++
+	}
+
+	var body strings.Builder
+	gap := 0
+	for i, line := range shown {
+		if !keep[i] {
+			gap++
+			continue
+		}
+		if gap > 0 {
+			fmt.Fprintf(&body, "  (%d %s cut here)\n", gap, plural(gap, "line is", "lines are"))
+			gap = 0
 		}
 		body.WriteString(line)
 	}
 	page := head + "\n<pre>\n" + body.String() + "</pre>\n"
-	if cut > 0 {
+	if cut := len(lines) - kept; cut > 0 {
 		page += fmt.Sprintf("\n**This page is cut: %d more %s in the job's log.**\n", cut, plural(cut, "line is", "lines are"))
 	}
 	if foot != "" {

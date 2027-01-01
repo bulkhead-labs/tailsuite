@@ -242,8 +242,8 @@ func TestDiffSaysLANsArentCompared(t *testing.T) {
 	if err := WriteDiffMarkdown(&page, d); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(d.Warnings, []string{lansNotCompared, loginsNotCompared}) ||
-		!strings.HasSuffix(strings.TrimSpace(page.String()), "with their `listen:` ports and SSH servers, are checked. A change that opens any other port isn't seen here. "+lansNotCompared+" "+loginsNotCompared) {
+	if !slices.Equal(d.Warnings, []string{lansNotCompared}) ||
+		!strings.HasSuffix(strings.TrimSpace(page.String()), "with their `listen:` ports and SSH servers, are checked. A change that opens any other port isn't seen here. "+lansNotCompared) {
 		t.Errorf("with a LAN and an SSH server: %q\n%s", d.Warnings, page.String())
 	}
 	if d.Title != "The only path checked between devices is unchanged" {

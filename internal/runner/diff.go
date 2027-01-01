@@ -43,14 +43,16 @@ type DiffSide struct {
 }
 
 // Diff is what a change to a project opens and closes: the proven matrices
-// (0048) of two versions of it, compared path by path. Only a path that
-// lab.yaml declares is in it: nobody checked any other.
+// (0048) of two versions of it, compared path by path, and their SSH logins
+// (0074), login by login. Only a path that lab.yaml declares is in it: nobody
+// checked any other.
 type Diff struct {
 	Engine  string   `json:"engine"`
 	Version string   `json:"version"`
 	Profile string   `json:"profile"`
 	Base    DiffBase `json:"base"`
-	// Title is Summary as a sentence. The terminal's first line is the same.
+	// Title is Summary as a sentence, about paths alone. The terminal's first line is
+	// the same.
 	Title   string      `json:"title"`
 	Summary DiffSummary `json:"summary"`
 	// Devices and Ports are what only one version's lab.yaml has, with or
@@ -58,7 +60,10 @@ type Diff struct {
 	Devices DiffDevices `json:"devices"`
 	Ports   DiffPorts   `json:"ports"`
 	// Paths is every path either version declares, sorted as the matrix is.
-	Paths    []DiffPath `json:"paths"`
+	Paths []DiffPath `json:"paths"`
+	// Logins are the SSH logins, which are never counted as paths. It's nil when
+	// neither version has an SSH server or an ssh rule.
+	Logins   *LoginDiff `json:"logins,omitempty"`
 	Warnings []string   `json:"warnings"`
 }
 
@@ -68,7 +73,7 @@ type DiffBase struct {
 	Commit string `json:"commit"`
 }
 
-// DiffSummary counts the paths by what they did.
+// DiffSummary counts the paths, or the SSH logins, by what they did.
 type DiffSummary struct {
 	Opens       int `json:"opens"`
 	Closes      int `json:"closes"`
@@ -76,6 +81,23 @@ type DiffSummary struct {
 	NotCompared int `json:"notCompared"`
 	OnlyBase    int `json:"onlyBase"`
 	OnlyNow     int `json:"onlyNow"`
+}
+
+func (s *DiffSummary) count(c Change) {
+	switch c {
+	case ChangeOpens:
+		s.Opens++
+	case ChangeCloses:
+		s.Closes++
+	case ChangeNone:
+		s.Unchanged++
+	case ChangeOnlyBase:
+		s.OnlyBase++
+	case ChangeOnlyNow:
+		s.OnlyNow++
+	default:
+		s.NotCompared++
+	}
 }
 
 // DiffDevices are the devices only one version has, by name.
@@ -118,8 +140,8 @@ type DiffPath struct {
 
 // NewDiff compares the matrices of two finished runs. A run that has none, or
 // left it out, has nothing to compare, which is an error: it must never read
-// as no change. So is a pair of runs on different engines, whose differences
-// could be the engines'.
+// as no change. So is one whose SSH logins aren't all there, and a pair of runs on
+// different engines, whose differences could be the engines'.
 func NewDiff(base, now DiffSide) (*Diff, error) {
 	for _, s := range []struct {
 		name string
@@ -165,20 +187,7 @@ func NewDiff(base, now DiffSide) (*Diff, error) {
 	for _, p := range paths {
 		p.Change = change(p.Base, p.Now)
 		d.Paths = append(d.Paths, *p)
-		switch p.Change {
-		case ChangeOpens:
-			d.Summary.Opens++
-		case ChangeCloses:
-			d.Summary.Closes++
-		case ChangeNone:
-			d.Summary.Unchanged++
-		case ChangeOnlyBase:
-			d.Summary.OnlyBase++
-		case ChangeOnlyNow:
-			d.Summary.OnlyNow++
-		default:
-			d.Summary.NotCompared++
-		}
+		d.Summary.count(p.Change)
 	}
 	slices.SortFunc(d.Paths, func(a, b DiffPath) int {
 		return cmp.Or(cmp.Compare(a.To, b.To), cmp.Compare(a.Port, b.Port), cmp.Compare(a.Protocol, b.Protocol), cmp.Compare(a.From, b.From))
@@ -192,10 +201,11 @@ func NewDiff(base, now DiffSide) (*Diff, error) {
 	if len(base.Lab.ExitNodes())+len(now.Lab.ExitNodes()) > 0 {
 		d.Warnings = append(d.Warnings, exitsNotCompared)
 	}
-	if hasSSHServer(base.Lab) || hasSSHServer(now.Lab) {
-		d.Warnings = append(d.Warnings, loginsNotCompared)
-	}
 	d.Title = d.title()
+	var err error
+	if d.Logins, err = diffLogins(base, now); err != nil {
+		return nil, err
+	}
 	return d, nil
 }
 
@@ -203,8 +213,14 @@ func NewDiff(base, now DiffSide) (*Diff, error) {
 // one this version has never heard of included, shows nothing (0001).
 func proven(c *CellResult) bool { return c.State == CellOpen || c.State == CellClosed }
 
-// change is the one place that says what a path did.
+// change says what a path did.
 func change(base, now *CellResult) Change {
+	return changeOf(base, now, proven, func(c *CellResult) bool { return c.State == CellOpen })
+}
+
+// changeOf is the one place that says what a path or an SSH login did, from whether
+// each version's result is proven, and whether it's open.
+func changeOf[T any](base, now *T, proven, open func(*T) bool) Change {
 	switch {
 	case base == nil && now == nil:
 		return ChangeNotCompared
@@ -214,9 +230,9 @@ func change(base, now *CellResult) Change {
 		return ChangeOnlyBase
 	case !proven(base) || !proven(now):
 		return ChangeNotCompared
-	case base.State == now.State:
+	case open(base) == open(now):
 		return ChangeNone
-	case now.State == CellOpen:
+	case open(now):
 		return ChangeOpens
 	}
 	return ChangeCloses
@@ -262,33 +278,47 @@ func WriteDiffJSON(w io.Writer, d *Diff) error {
 	return enc.Encode(d)
 }
 
-// title is the first line. It leads with what isn't known when no path
-// opens, so it can't be read as nothing having opened, and it never says "0
-// paths open", which would read as nothing being open. Nor does it say "no
-// path opens": a change can open a port that lab.yaml doesn't declare, and
-// nobody checked that one. So those forms count the paths checked.
+// title is the first line.
 func (d *Diff) title() string {
-	s := d.Summary
-	compared := s.Opens + s.Closes + s.Unchanged
-	both, one := compared+s.NotCompared, s.OnlyBase+s.OnlyNow
-	between := between(d.beyond())
-	if both+one == 0 {
+	s, between := d.Summary, between(d.beyond())
+	if s == (DiffSummary{}) {
 		if between != "" {
 			return "No path between devices to compare: that takes two devices, and one with a listen: entry or ssh: true in lab.yaml"
 		}
 		return "No path to compare: that takes two devices, and a listen: entry or ssh: true in lab.yaml"
 	}
+	return s.title(diffWords{one: "path", many: "paths", declared: "declared ", between: between, oneSided: d.oneSided})
+}
+
+// diffWords are what a title calls the things it counts.
+type diffWords struct {
+	one, many string
+	// declared goes before them, and before "only in this version", where they're
+	// all those of lab.yaml, and between after them.
+	declared, between string
+	// oneSided says what came of those that one version alone has.
+	oneSided func(Change) string
+}
+
+// title is a summary as a sentence. It leads with what isn't known when nothing
+// opens, so it can't be read as nothing having opened, and it never says "0
+// paths open", which would read as nothing being open. Nor does it say "no
+// path opens": a change can open a port that lab.yaml doesn't declare, and
+// nobody checked that one. So those forms count what was checked.
+func (s DiffSummary) title(w diffWords) string {
+	compared := s.Opens + s.Closes + s.Unchanged
+	both, one := compared+s.NotCompared, s.OnlyBase+s.OnlyNow
 	rest := fmt.Sprintf("%d %s, %d unchanged", s.Closes, plural(s.Closes, "closes", "close"), s.Unchanged)
 	t := ""
 	switch {
 	case both == 0:
-		t = "No declared path" + between + " is in both versions"
+		t = "No " + w.declared + w.one + w.between + " is in both versions"
 	case compared == 0 && both == 1:
-		t = "The only declared path" + between + inBoth(one) + " couldn't be compared"
+		t = "The only " + w.declared + w.one + w.between + inBoth(one) + " couldn't be compared"
 	case compared == 0:
-		t = noneOf(both) + " declared paths" + between + inBoth(one) + " could be compared"
+		t = noneOf(both) + " " + w.declared + w.many + w.between + inBoth(one) + " could be compared"
 	case s.Opens == 0 && s.NotCompared > 0:
-		t = fmt.Sprintf("%d %s%s couldn't be compared. ", s.NotCompared, plural(s.NotCompared, "path", "paths"), between)
+		t = fmt.Sprintf("%d %s%s couldn't be compared. ", s.NotCompared, plural(s.NotCompared, w.one, w.many), w.between)
 		switch {
 		case compared == 1 && s.Closes == 1:
 			t += "The other one checked closes"
@@ -298,23 +328,23 @@ func (d *Diff) title() string {
 			t += fmt.Sprintf("Of the other %d checked, none opens, %s", compared, rest)
 		}
 	case s.Closes == 1 && compared == 1:
-		t = "The only path checked" + between + inBoth(one) + " closes"
+		t = "The only " + w.one + " checked" + w.between + inBoth(one) + " closes"
 	case s.Unchanged == 1 && compared == 1:
-		t = "The only path checked" + between + inBoth(one) + " is unchanged"
+		t = "The only " + w.one + " checked" + w.between + inBoth(one) + " is unchanged"
 	case s.Opens == 0:
-		t = noneOf(compared) + " paths checked" + between + inBoth(one) + " opens, " + rest
+		t = noneOf(compared) + " " + w.many + " checked" + w.between + inBoth(one) + " opens, " + rest
 	default:
-		t = fmt.Sprintf("%d %s%s %s, %s", s.Opens, plural(s.Opens, "path", "paths"), between, plural(s.Opens, "opens", "newly open"), rest)
+		t = fmt.Sprintf("%d %s%s %s, %s", s.Opens, plural(s.Opens, w.one, w.many), w.between, plural(s.Opens, "opens", "newly open"), rest)
 		if s.NotCompared > 0 {
 			t += fmt.Sprintf(", %d couldn't be compared", s.NotCompared)
 		}
 	}
 	var only []string
 	if s.OnlyNow > 0 {
-		only = append(only, fmt.Sprintf("%d%s %s declared only in this version (%s)", s.OnlyNow, more(both), are(s.OnlyNow), d.oneSided(ChangeOnlyNow)))
+		only = append(only, fmt.Sprintf("%d%s %s %sonly in this version (%s)", s.OnlyNow, more(both), are(s.OnlyNow), w.declared, w.oneSided(ChangeOnlyNow)))
 	}
 	if s.OnlyBase > 0 {
-		only = append(only, fmt.Sprintf("%d%s %s declared only in the base (%s)", s.OnlyBase, more(both), plural(s.OnlyBase, "was", "were"), d.oneSided(ChangeOnlyBase)))
+		only = append(only, fmt.Sprintf("%d%s %s %sonly in the base (%s)", s.OnlyBase, more(both), were(s.OnlyBase), w.declared, w.oneSided(ChangeOnlyBase)))
 	}
 	if len(only) > 0 {
 		t += ". " + strings.Join(only, ", and ")
@@ -392,35 +422,73 @@ func said(c *CellResult) string {
 }
 
 // WriteDiffText writes the diff for a person: the title, and every path that
-// opens or closes. Then, apart, the paths that couldn't be compared, by
-// reason, and those that only one version has. As in WriteText, a project's
-// own words are each kept to one printable line.
+// opens or closes, then the same of the SSH logins. Then, apart, the paths and the
+// logins that couldn't be compared, by reason, and those that only one version has.
+// As in WriteText, a project's own words are each kept to one printable line.
 func WriteDiffText(w io.Writer, d *Diff) error {
 	var b strings.Builder
-	b.WriteString(OneLine(d.Title) + "\n")
+	for _, l := range d.lines() {
+		b.WriteString(l.text + "\n")
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// lines is WriteDiffText's text. A page too long to show it all keeps the titles
+// first, then what opens, the paths and the logins in turn.
+func (d *Diff) lines() []pageLine {
+	out := []pageLine{{OneLine(d.Title), 0}}
+	out = append(out, changeLines(d.Paths, func(p DiffPath) Change { return p.Change })...)
+	if d.Logins != nil {
+		out = append(out, d.Logins.lines()...)
+	}
+
+	var b strings.Builder
 	of := func(c Change) []DiffPath {
 		return slices.DeleteFunc(slices.Clone(d.Paths), func(p DiffPath) bool { return p.Change != c })
 	}
-	for _, p := range of(ChangeOpens) {
-		b.WriteString("  OPENS   " + p.name() + "\n")
-	}
-	for _, p := range of(ChangeCloses) {
-		b.WriteString("  CLOSES  " + p.name() + "\n")
-	}
-
 	if paths := of(ChangeNotCompared); len(paths) > 0 {
-		b.WriteString("\nCouldn't be compared (never counted as unchanged):\n")
-		for _, g := range grouped(paths, func(p DiffPath) string {
-			return "          base: " + said(p.Base) + "\n          now:  " + said(p.Now) + "\n"
-		}) {
-			capped(&b, g.paths, "  ")
-			b.WriteString(g.why)
-		}
+		b.WriteString("\nPaths that couldn't be compared (never counted as unchanged):\n")
+		writeNotCompared(&b, paths, func(p DiffPath) (base, now string) { return said(p.Base), said(p.Now) })
 	}
 	d.writeOnly(&b, of(ChangeOnlyNow), "Declared only in this version", "new", d.Devices.OnlyNow, d.Ports.OnlyNow)
 	d.writeOnly(&b, of(ChangeOnlyBase), "Declared only in the base", "removed", d.Devices.OnlyBase, d.Ports.OnlyBase)
-	_, err := io.WriteString(w, b.String())
-	return err
+	if d.Logins != nil {
+		d.Logins.writeRest(&b)
+	}
+	if b.Len() > 0 {
+		out = append(out, plainLines(b.String())...)
+	}
+	return out
+}
+
+// hasName is a path or a login, with its name for a person.
+type hasName interface{ name() string }
+
+// changeLines has a line for each that opens, and then for each that closes, however
+// many there are.
+func changeLines[T hasName](all []T, did func(T) Change) []pageLine {
+	var opens, closes []pageLine
+	for _, p := range all {
+		switch did(p) {
+		case ChangeOpens:
+			opens = append(opens, pageLine{"  OPENS   " + p.name(), len(opens) + 1})
+		case ChangeCloses:
+			closes = append(closes, pageLine{"  CLOSES  " + p.name(), rankRest})
+		}
+	}
+	return append(opens, closes...)
+}
+
+// writeNotCompared writes those that couldn't be compared, by what each version said.
+func writeNotCompared[T hasName](b *strings.Builder, all []T, says func(T) (base, now string)) {
+	for _, g := range grouped(all, func(p T) string {
+		base, now := says(p)
+		return "          base: " + base + "\n          now:  " + now + "\n"
+	}) {
+		capped(b, g.paths, "  ")
+		b.WriteString(g.why)
+	}
 }
 
 // writeOnly writes the paths that one version alone has, open ones first, and
@@ -453,7 +521,7 @@ func (d *Diff) writeOnly(b *strings.Builder, paths []DiffPath, where, what strin
 	b.WriteString("\n" + where + ", so there's nothing to compare with" + because + ":\n")
 	groups := grouped(paths, func(p DiffPath) string { return said(p.only()) })
 	rank := map[CellState]int{CellOpen: -2, CellClosed: -1}
-	slices.SortStableFunc(groups, func(x, y group) int {
+	slices.SortStableFunc(groups, func(x, y group[DiffPath]) int {
 		return cmp.Compare(rank[x.paths[0].only().State], rank[y.paths[0].only().State])
 	})
 	for _, g := range groups {
@@ -465,32 +533,32 @@ func (d *Diff) writeOnly(b *strings.Builder, paths []DiffPath, where, what strin
 	}
 }
 
-// group is the paths that share a reason.
-type group struct {
+// group is the paths, or the logins, that share a reason.
+type group[T any] struct {
 	why   string
-	paths []DiffPath
+	paths []T
 }
 
-// grouped puts the paths that share a reason together, in the order each
+// grouped puts those that share a reason together, in the order each
 // reason is first met.
-func grouped(paths []DiffPath, why func(DiffPath) string) []group {
-	var out []group
+func grouped[T any](paths []T, why func(T) string) []group[T] {
+	var out []group[T]
 	at := map[string]int{}
 	for _, p := range paths {
 		w := why(p)
 		i, ok := at[w]
 		if !ok {
 			i = len(out)
-			at[w], out = i, append(out, group{why: w})
+			at[w], out = i, append(out, group[T]{why: w})
 		}
 		out[i].paths = append(out[i].paths, p)
 	}
 	return out
 }
 
-// capped writes a line for each path, up to maxNames of them. The JSON has
+// capped writes a line for each, up to maxNames of them. The JSON has
 // them all.
-func capped(b *strings.Builder, paths []DiffPath, lead string) {
+func capped[T hasName](b *strings.Builder, paths []T, lead string) {
 	for _, p := range paths[:min(len(paths), maxNames)] {
 		b.WriteString(lead + p.name() + "\n")
 	}

@@ -398,6 +398,7 @@ func TestMarkdownDiffLogins(t *testing.T) {
 	}{
 		{with(closed, "s", "s"), with(opened, "a", "a"), "this change opens 1 path and 2 SSH logins"},
 		{with(opened, "s", "s"), with(opened, "a", "s"), "this change opens 1 SSH login"},
+		{with(opened, "s", "s"), with(opened, "aa", "sa"), "this change opens 1 SSH login"}, // and two that only it has
 		{with(closed, "s", "s"), with(opened, "s", "s"), "this change opens 1 path"},
 		{with(opened, "s", "a"), with(opened, "u", "s"), "what this change opens or closes"},
 		{with(opened, "", ""), with(opened, "a", "a"), "what this change opens or closes"}, // only in one version

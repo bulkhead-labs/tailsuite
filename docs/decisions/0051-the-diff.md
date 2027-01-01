@@ -50,6 +50,9 @@ a change that lets somebody in as root moves nothing. Until #173 compares logins
 diff where either version has such a device says so, on the terminal, in the JSON's
 warnings and on the job page.
 
+**Amended by [0074](0074-every-ssh-login.md):** it compares who may log in too, apart
+from paths and with counts of its own, and no longer says that it doesn't.
+
 | Base | Now | Result |
 |---|---|---|
 | closed | open | **opens** |

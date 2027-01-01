@@ -1,9 +1,10 @@
 # 0074: Every SSH login is tried, and counted apart from paths
 
 Status: **accepted** (2026-12-31). Built for `tailsuite test` in
-[#271](https://github.com/bulkhead-labs/tailsuite/issues/271). The diff's half is still
-to come ([#250](https://github.com/bulkhead-labs/tailsuite/issues/250)). Amends
-[0030](0030-the-cli.md), [0050](0050-the-headline.md),
+[#271](https://github.com/bulkhead-labs/tailsuite/issues/271), and for `tailsuite diff`
+in [#250](https://github.com/bulkhead-labs/tailsuite/issues/250). Amends
+[0030](0030-the-cli.md), [0050](0050-the-headline.md), [0051](0051-the-diff.md),
+[0052](0052-the-github-action.md),
 [0054](0054-the-matrix-on-the-page.md),
 [0061](0061-a-silent-node-never-holds-a-run.md) and [0067](0067-ssh-logins.md).
 
@@ -57,6 +58,29 @@ other one with `ssh: true` in `lab.yaml`, as each account.
 - **When the policy has `ssh` rules and no device has a server**, the headline says that
   none was tried. Saying nothing could read as nobody getting in.
 
+### In the diff
+
+- **`tailsuite diff` tries every login on both versions**, each on its own lab, after
+  the matrix, and compares them login by login. They have a title, counts and sections
+  of their own, and never change what the diff says of paths, or its exit code.
+- **A login opens or closes only between an accepted one and a proven refusal.** A
+  refusal that moved between the network and the SSH rule is unchanged: nobody got in
+  either time. Anything else, a demanded check included, is "couldn't be compared".
+- **Both versions are tried as one list of accounts**: `root`, `tailsuite-user`, and the
+  names in either policy and in `tests/` as it is now. With a list for each, a policy
+  that first names `admin` would give logins that only this version has, when what it
+  does is open them.
+- **The base's `tests/` isn't copied from git.** A name that only it has is in neither
+  policy, so `tailsuite-user` stands for it.
+- **A `tests/` that can't be read doesn't stop a diff**, which runs no test. It's a
+  warning.
+- **When `ssh` rules have no server to try them on**, the diff says that logins weren't
+  compared.
+- **A job page that's cut keeps what opens.** The titles stay, then the paths and logins
+  that open, in turn, then the rest in order. What the diff doesn't see is below the
+  text, and is never cut. Before, a long list of paths that close would have taken a new
+  `root` login off the page.
+
 ### What it may cost the rest of the run
 
 - **It's the last phase, after the baseline checks**, which can change the exit code
@@ -93,12 +117,14 @@ other one with `ssh: true` in `lab.yaml`, as each account.
 - **Trying a named account only where its rule points.** That would miss a rule that
   the engine reads too widely, which happened (#238).
 - **A grid in the terminal.** It has three sides, and each account doubles its width.
+- **Saying on the job page that a login as any other account isn't seen.** It isn't
+  quite so: `tailsuite-user` stands for those. The page names the accounts instead.
 - **Making every account at the start**, with the tests'. One silent agent would end a
   run in which no test needs an account.
 
 ## Given up
 
-- **Time**, in proportion to servers × devices × accounts.
+- **Time**, in proportion to servers × devices × accounts, and twice that in a diff.
 - **One name stands for all that nobody named.** A rule that the engine wrongly read as
   naming some other account wouldn't show.
 - **The accounts are the lab's.** The table says what the policy does, not that your
@@ -134,3 +160,20 @@ Nothing here ran on real Tailscale.
   dead one taken, no `stoppedAt` asked for, a demanded check read as accepted, a replaced
   policy, a moved server and checks that didn't finish each ignored, and denied logins
   kept when a run's results are taken back.
+- **The diff, through the command on two real labs** (`TestDiff/logins`, 2027-01-01): a
+  change takes one `ssh` rule away and adds another. Of 168 logins, 2 open, 1 closes, 163
+  are unchanged and 2 couldn't be compared, for the rule with a check. None of the 30
+  paths changes. Each login's state on both sides matches a table written by hand, and
+  each accepted or refused one has its evidence.
+- **On a pull request's page** (`TestActionOnAPRThatOpensALogin`, on headscale): a change
+  that only lets somebody in as `root` opens no path, passes its tests, and is the page's
+  title.
+- **The diff's title never rounds up** (`TestDiffLoginTitleNeverRoundsUp`): 6,642 mixes of
+  logins on two sides, each accepted, refused or not proven, give the right four numbers.
+- **Faults planted in the diff's code, one at a time.** Eleven, each now caught by a unit
+  test: an unproven login taken for a refused one, one not compared counted as unchanged,
+  each version given its own accounts, two lists of accounts let pass, a missing login let
+  pass, the two sides swapped, a demanded check read as accepted, a page cut from the
+  end, logins that one version alone has counted in the page's title, and no word of `ssh`
+  rules without a server or of a `tests/` that can't be read. The one about the title got
+  through at first, and has a case of its own since.

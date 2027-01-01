@@ -152,8 +152,8 @@ func TestWarnsOfWhatExitNodesLeaveOut(t *testing.T) {
 		caps  engine.Capabilities
 		want  string
 	}{
-		{nil, refuses("#172"), ""},
-		{[]string{"exit-1"}, refuses("#172"), "This engine's lab has exit-1 as an ordinary device, and not as an exit node. Every path to the internet is REFUSED until the engine can build one (#172). " + left},
+		{nil, refuses("#249"), ""},
+		{[]string{"exit-1"}, refuses("#249"), "This engine's lab has exit-1 as an ordinary device, and not as an exit node. Every path to the internet is REFUSED until the engine can build one (#249). " + left},
 		{[]string{"exit-1", "exit-2"}, refuses("#249, if a test shows it"), "This engine's lab has exit-1 and exit-2 as ordinary devices, and not as exit nodes. Every path to the internet is REFUSED until the engine can build one (#249). " + left},
 		{[]string{"exit-1"}, nil, "This engine's lab has exit-1 as an ordinary device, and not as an exit node. Every path to the internet is REFUSED until the engine can build one. " + left},
 		{[]string{"exit-1"}, engine.Capabilities{{Capability: engine.ExitNodes, Support: engine.Native}}, left + " Only your tests check the paths to it."},

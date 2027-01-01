@@ -52,6 +52,8 @@ type labState struct {
 	// Tailscale, where it hasn't the credentials.
 	Devices []engine.PlanDevice `json:"devices"`
 	LANs    []model.LAN         `json:"lans,omitempty"`
+	// Internet is nil for a lab without an exit node.
+	Internet *labInternet `json:"internet,omitempty"`
 	// Holder is the process holding the lab: up, in the foreground or
 	// detached. Ready is set once the lab is up.
 	Holder int  `json:"holder,omitempty"`
@@ -355,8 +357,11 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return fail(stderr, fmt.Errorf("this project's lab is already up (run %s): tailsuite down tears it down, or up --clean replaces it", st.Run))
 		}
 	}
-	plan := planFor(e, p.Tailnet)
-	if err := checkRanges(ctx, plan); err != nil {
+	plan, err := planFor(e, p.Tailnet)
+	if err == nil {
+		plan, err = freeBlock(ctx, plan) // a holder chooses its own block again
+	}
+	if err != nil {
 		return fail(stderr, err)
 	}
 	if *detach && !holder {
@@ -369,7 +374,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	defer func() { _ = sb.Close() }()
 	warning := gatewayWarning(sb, plan)
 	warnLabStart(warning, holder, stderr)
-	st := labState{Run: sb.RunID(), Dir: abs, Engine: o.Engine, Build: buildOf(agent), Devices: plan.Devices, LANs: plan.LANs, Holder: os.Getpid(), Token: *token, Warning: warning, Policy: policyHash(low.Policy)}
+	st := labState{Run: sb.RunID(), Dir: abs, Engine: o.Engine, Build: buildOf(agent), Devices: plan.Devices, LANs: plan.LANs, Internet: internetOf(plan), Holder: os.Getpid(), Token: *token, Warning: warning, Policy: policyHash(low.Policy)}
 	// Written first, so a crash while starting still leaves the run ID
 	// for down.
 	if err := writeState(*dir, st); err != nil {
@@ -401,11 +406,7 @@ func cmdUp(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(&b, "The lab is up: run %s, %s, %d nodes.\n", sb.RunID(), e.Version(), len(lab.Nodes()))
 	for _, n := range lab.Nodes() {
 		fmt.Fprintf(&b, "  %-16s %s\n", n.Name, n.IPv4)
-		for _, m := range lab.Machines() {
-			if m.Router == n.Name {
-				fmt.Fprintf(&b, "    %-14s %s, on the LAN %s behind it\n", m.Name, m.IPv4, m.LAN)
-			}
-		}
+		b.WriteString(behind(lab, plan, n.Name))
 	}
 	for _, c := range low.Changes {
 		fmt.Fprintf(&b, "Changed for %s: %s (%s)\n", e.Name(), c.Pointer, c.Reason)

@@ -574,7 +574,10 @@ func savedPlan(t *testing.T, dir string) engine.LabPlan {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := planFor(headscale.New(headscale.Config{}), p.Tailnet)
+	plan, err := planFor(headscale.New(headscale.Config{}), p.Tailnet)
+	if err != nil {
+		t.Fatal(err)
+	}
 	b, err := json.Marshal(labState{Devices: plan.Devices, LANs: plan.LANs})
 	if err != nil {
 		t.Fatal(err)

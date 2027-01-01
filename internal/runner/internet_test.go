@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
+	"github.com/bulkhead-labs/tailsuite/internal/agent/control"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
 	"github.com/bulkhead-labs/tailsuite/internal/model"
@@ -181,7 +182,7 @@ func TestInternetSendsNothingElsewhere(t *testing.T) {
 	}
 	// A path that isn't probed needs no stand-in, as on every engine today.
 	refused, off := out("laptop", suite.Allow, "tcp"), out("laptop", suite.Deny, "tcp")
-	refused.Name, refused.Pairs[0].Needs = "refused", suite.Needs{Refused: []string{"#172"}}
+	refused.Name, refused.Pairs[0].Needs = "refused", suite.Needs{Refused: []string{"#249"}}
 	off.Name, off.Pairs[0].NoRoute = "off", "exit-1's route is off"
 	s = exitLab()
 	s.machines = nil
@@ -510,6 +511,27 @@ func TestInternetRefused(t *testing.T) {
 	}
 	if h := onlyPair(t, execute(t, s.config(), out("laptop", suite.Allow, "udp"))).Halves[0]; h.Cause != "target-refused" || strings.Contains(h.Reason, "lab.yaml") {
 		t.Errorf("%+v", h)
+	}
+}
+
+// A router without an interface on the network that it's asked to send on sends nothing,
+// and the error says which network that is. The stand-in's has no LAN's name.
+func TestSendNamesTheNetworkItLacks(t *testing.T) {
+	s := exitLab()
+	s.machines = append(s.machines, officeLab().machines[0])
+	r := &runner{cfg: s.config(), exits: s, busy: map[string]chan struct{}{}, machines: map[string]engine.LANNode{},
+		sessions: map[string]*control.Session{"exit-1": {}, "office-router": {}},
+		addrs:    map[string]map[string][]netip.Addr{"exit-1": {"eth0": {netip.MustParseAddr("172.18.0.4")}}, "office-router": {"eth0": {netip.MustParseAddr("172.18.0.5")}}}}
+	for _, m := range s.machines {
+		r.machines[m.Name] = m
+	}
+	for to, want := range map[string]string{
+		"internet": "exit-1 has no interface on 203.0.113.0/28, the network of the lab's stand-in for the internet",
+		"printer":  "office-router has no interface on the LAN office",
+	} {
+		if _, err := r.send(t.Context(), r.machines[to].Router, to, agent.ProbeSpec{Proto: "tcp", Port: 443}); err == nil || err.Error() != want {
+			t.Errorf("%s: %v, want %q", to, err, want)
+		}
 	}
 }
 

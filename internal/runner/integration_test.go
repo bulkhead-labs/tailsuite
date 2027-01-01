@@ -100,7 +100,7 @@ func startLabFor(t *testing.T, p *project.Project, extra ...suite.Test) *fixture
 	})
 	e := headscale.New(headscale.Config{Sandbox: sb, Agent: agentBinary})
 	plan := engine.PlanEveryDevice(p.Tailnet)
-	// No command builds an exit node yet, so a test asks for it itself.
+	// As a command does it (planFor and freeBlock in cmd/tailsuite).
 	if exits := p.Lab.ExitNodes(); len(exits) > 0 {
 		cli, err := docker.Connect(ctx)
 		if err != nil {

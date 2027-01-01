@@ -152,7 +152,10 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 	cfg := runner.Config{Engine: e.Name(), Version: e.Version(), Project: p, Options: o,
 		Matrix: suite.BuildMatrix(p, e.Capabilities(), low, o), MatrixStarts: sayMatrixStarts(stderr, "The tests are done. Checking every device against every declared port before the results"),
 		Baseline: pack, BaselineStarts: sayMatrixStarts(stderr, "Running tailsuite's baseline checks, on its own listeners where lab.yaml declares none")}
-	plan := planFor(e, p.Tailnet)
+	plan, err := planFor(e, p.Tailnet)
+	if err != nil {
+		return nil, err
+	}
 
 	st, up, err := readState(dir)
 	if err != nil {
@@ -219,6 +222,9 @@ func onUpsLab(ctx context.Context, dir string, st labState, plan engine.LabPlan,
 		return nil, fmt.Errorf("the lab that's up (run %s) runs %s, and this run asks for %s%s, or choose --engine %s", st.Run, st.Engine, cfg.Options.Engine, again, st.Engine)
 	case !samePlan(plan.Devices, st.Devices), !sameLANs(plan.LANs, st.LANs):
 		return nil, fmt.Errorf("lab.yaml or tailnet.auto.tfvars changed a device or a LAN since the lab came up (run %s): a node keeps the user, tags, SSH server and advertised routes it joined with, and a LAN its machines%s", st.Run, again)
+	}
+	if plan, err = onItsBlock(plan, st.Internet); err != nil {
+		return nil, fmt.Errorf("the lab that's up (run %s) %w%s", st.Run, err, again)
 	}
 	// Checked before Docker is touched: a Tailscale lab's credentials are never on
 	// disk, so a later test can't apply a new policy, nor turn a route on or off,
@@ -297,7 +303,8 @@ func onOwnLab(ctx context.Context, abs, project string, plan engine.LabPlan, low
 			return nil, err
 		}
 	}
-	if err := checkRanges(ctx, plan); err != nil {
+	plan, err = freeBlock(ctx, plan)
+	if err != nil {
 		return nil, err
 	}
 	sb, agent, err := newSandbox(ctx, project)

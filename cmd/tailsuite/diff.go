@@ -136,7 +136,11 @@ func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr i
 	var plans []engine.LabPlan
 	for _, v := range []diffVersion{base, now} {
 		if len(v.refused) == 0 {
-			plans = append(plans, planFor(v.engine, v.loaded.Tailnet))
+			plan, err := planFor(v.engine, v.loaded.Tailnet)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", v.name, err)
+			}
+			plans = append(plans, plan)
 		}
 	}
 	if err := ranges(ctx, plans...); err != nil {
@@ -254,5 +258,9 @@ func onDiffsLab(ctx context.Context, v diffVersion, stderr io.Writer) (*runner.R
 	starting := func(run string) string {
 		return fmt.Sprintf("Starting a lab for %s (run %s).", v.name, run)
 	}
-	return onOwnLab(ctx, v.dir, projectID(v.owner), planFor(v.engine, v.loaded.Tailnet), v.low, nil, cfg, starting, stderr)
+	plan, err := planFor(v.engine, v.loaded.Tailnet)
+	if err != nil {
+		return nil, err
+	}
+	return onOwnLab(ctx, v.dir, projectID(v.owner), plan, v.low, nil, cfg, starting, stderr)
 }

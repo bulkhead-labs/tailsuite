@@ -14,10 +14,10 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
 )
 
-// errPodmanLAN is why a lab on Podman has no LANs. On its bridges the host has an
+// errPodmanLAN is why a lab on Podman has no LANs, and no stand-in for the internet. On its bridges the host has an
 // address of the range (0042). And a macvlan network without a parent, which
 // Docker keeps to itself, is put on the host's own network card.
-var errPodmanLAN = errors.New("LANs behind subnet routers need Docker: Podman can't make a network that this computer isn't on")
+var errPodmanLAN = errors.New("LANs behind subnet routers and the lab's stand-in for the internet need Docker: Podman can't make a network that this computer isn't on")
 
 // A Clash is one reason why this computer can't hold a LAN with its real range.
 type Clash struct {

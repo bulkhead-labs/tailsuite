@@ -45,7 +45,11 @@ func runOnHeld(ctx context.Context, dir, runID string, p *project.Project, o sui
 		Matrix:   suite.BuildMatrix(p, e.Capabilities(), low, o),
 		Baseline: pack,
 	}
-	return onUpsLab(ctx, dir, st, planFor(e, p.Tailnet), low, planned, cfg)
+	plan, err := planFor(e, p.Tailnet)
+	if err != nil {
+		return nil, err
+	}
+	return onUpsLab(ctx, dir, st, plan, low, planned, cfg)
 }
 
 // runFromPage runs the suite for the page through the CLI's own path,

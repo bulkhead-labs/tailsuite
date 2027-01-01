@@ -15,18 +15,13 @@ import (
 // pairs with it, and what a path to it needs. It's one destination, model.Internet,
 // and no source. It's there only for a project with an exit node, so that no other
 // project's tests change. The matrix, the baseline and the page don't have it yet
-// (#173, #146, #172).
+// (#173, #146, #174).
 
 // CauseOwnExit is the cause code of a test whose only source is an exit node
 // itself, which can't use another one.
 const CauseOwnExit = "own-exit"
 
 const autogroupInternet = "autogroup:internet"
-
-// exitNodes are the devices that lab.yaml says are exit nodes, by name.
-func (r *Resolver) exitNodes() []model.Device {
-	return slices.DeleteFunc(slices.Clone(r.t.Devices), func(d model.Device) bool { return !d.ExitNode })
-}
 
 // isInternet says whether the end of a path is the internet. No device or machine has
 // its name in a project with an exit node.
@@ -45,6 +40,45 @@ func exitNodesOn(t model.Tailnet) []string {
 	for _, d := range t.Devices {
 		if d.ExitNodeOn() {
 			out = append(out, d.Name)
+		}
+	}
+	return out
+}
+
+// ExitNode is the exit node that every path to the internet goes by: the one that's on
+// or, when none is, the first there is. Two that are on are both in on, and then nothing
+// says which a device uses. It's "" for a project without one.
+func ExitNode(t model.Tailnet) (name string, on []string) {
+	if on = exitNodesOn(t); len(on) > 0 {
+		return on[0], on
+	}
+	if i := slices.IndexFunc(t.Devices, func(d model.Device) bool { return d.ExitNode }); i >= 0 {
+		name = t.Devices[i].Name
+	}
+	return name, nil
+}
+
+// NamingInternet says whether a rule's destination names the internet, in a project
+// where something leads there.
+func (r *Resolver) NamingInternet(id string) Naming {
+	if !r.hasExitNode() {
+		return NamesNot
+	}
+	return r.namesInternet(id, AsDestination).Naming
+}
+
+// JoinsInternet lists the devices that a rule's source and destination join with the
+// internet, or may join, as JoinsMachines does for a machine. An exit node isn't one
+// of them.
+func (r *Resolver) JoinsInternet(src, dst string) []Joined {
+	to := r.NamingInternet(dst)
+	if to == NamesNot {
+		return nil
+	}
+	var out []Joined
+	for i, from := range r.Naming(src, AsSource) {
+		if d := r.t.Devices[i]; from != NamesNot && !d.ExitNode {
+			out = append(out, Joined{Pair: Pair{From: d.Name, To: model.Internet}, Sure: from == Names && to == Names})
 		}
 	}
 	return out
@@ -179,10 +213,11 @@ func (r *Resolver) InternetPairs(from, to Match) (out []Joined, ownExit string) 
 // throughExit is through for the internet: by the exit node that's on, or when none
 // is, by the first there is, with the line for tofu/ that would turn it on.
 func (r *Resolver) throughExit() (by *Through, noRoute string) {
-	if on := exitNodesOn(r.t); len(on) > 0 {
-		return &Through{Router: on[0], Internet: true, Route: model.ExitRoute.String()}, ""
+	name, on := ExitNode(r.t)
+	if len(on) > 0 {
+		return &Through{Router: name, Internet: true, Route: model.ExitRoute.String()}, ""
 	}
-	d := r.exitNodes()[0]
+	d, _ := r.t.Device(name)
 	list := []string{`"0.0.0.0/0"`, `"::/0"`}
 	for _, p := range d.Routes.Enabled {
 		if p.Bits() > 0 {

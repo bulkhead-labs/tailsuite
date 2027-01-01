@@ -570,12 +570,20 @@ func TestViaStaysRefused(t *testing.T) {
 }
 
 // autogroup:internet is what an exit node leads to. It never names a machine
-// with a private address, and nobody can say of a public one.
-func TestInternetStaysRefused(t *testing.T) {
+// with a private address, and nobody can say of a public one, on either engine.
+func TestInternetNamesNoMachine(t *testing.T) {
 	p := withPolicy(t, office(t), `{"grants": [{"src": ["*"], "dst": ["autogroup:internet"], "ip": ["*"]}]}`)
 	i := slices.IndexFunc(p.Tailnet.LANs, func(l model.LAN) bool { return l.Name == "depot" })
 	p.Tailnet.LANs[i].Machines[0].IP = netip.MustParseAddr("198.51.100.7")
-	stays(t, p, engine.ExitNodes, Pair{From: "laptop", To: "scale"}, Pair{From: "laptop", To: "printer"})
+	for name, e := range both(t, p) {
+		pl := NewPlanner(p.Tailnet, building(e.caps), e.low)
+		if n := pl.Needs(Test{Port: 9100}, Pair{From: "laptop", To: "scale"}); n.OpenProvable || n.Cause() != CauseUnclearName {
+			t.Errorf("%s: a machine with a public address: %+v", name, n)
+		}
+		if n := pl.Needs(Test{Port: 9100}, Pair{From: "laptop", To: "printer"}); len(n.Refused) != 0 {
+			t.Errorf("%s: one with a private address: %q", name, n.Refused)
+		}
+	}
 	for name, e := range both(t, p) {
 		planned, err := Build(p, []Test{{Name: "x", From: "laptop", To: "autogroup:internet", Port: 443, Expect: Allow, Source: SourcePolicy, Protocols: []string{"tcp"}}}, e.caps, e.low)
 		if err != nil || planned[0].Unknown == "" || planned[0].Identity != ResolveUnbuildable || len(planned[0].Pairs) != 0 {

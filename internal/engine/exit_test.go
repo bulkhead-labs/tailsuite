@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
@@ -152,7 +153,10 @@ func TestStartTheStandIn(t *testing.T) {
 // exitKernel is the kernel of exit-1: a device with the stand-in behind it on eth7,
 // as the guard finds it and as it leaves it. It has joined.
 type exitKernel struct {
+	// narrow says that its address there is a /32. Its container sees to that, once
+	// Guard has looked late times, and has no address for the last of them.
 	narrow bool
+	late   int
 	// without is a line it doesn't list, more one it lists beside the guard's, and
 	// more6 the same for IPv6.
 	without, more, more6 string
@@ -203,9 +207,17 @@ func (k *exitKernel) say(command string) (string, string, int) {
 		}
 	}
 	switch {
+	case command == "ip -batch -" && !k.narrow:
+		return "", "a rule before the address is there goes with it", 9
 	case command == "ip -batch -":
-		k.narrow = true
 		return "", "", 0
+	case command == "ip -o -4 addr show" && k.late > 0:
+		k.late--
+		k.narrow = k.late == 0
+		if k.narrow {
+			return laptopAddrs, "", 0
+		}
+		return exitAddrs, "", 0
 	case command == "ip -6 -batch - set":
 		return "", "", 0
 	case command == "ip -4 -batch -":
@@ -234,14 +246,12 @@ func exitNode() sandbox.Node {
 
 func TestGuardOfAnExitNode(t *testing.T) {
 	ctx, plan := context.Background(), []LAN{standIn(t)}
-	k := &exitKernel{}
+	k := &exitKernel{late: 3}
 	sb := &ipSandbox{say: k.say}
 	if err := errors.Join(Guard(ctx, sb, exitNode(), plan), CheckGuard(ctx, sb, exitNode(), plan)); err != nil {
 		t.Fatal(err)
 	}
-	if want := `addr del 198.51.100.14/28 dev eth7
-addr add 198.51.100.14/32 dev eth7
-route add 198.51.100.0/28 dev eth7 src 198.51.100.14 table 171
+	if want := `route add 198.51.100.0/28 dev eth7 src 198.51.100.14 table 171
 rule add pref 101 to 198.51.100.0/28 lookup 171
 route add unreachable default table 171
 rule add pref 100 iif tailscale0 lookup 171
@@ -258,7 +268,7 @@ route replace throw 100.64.0.0/10 metric 4096
 	// Another device keeps what it sends to the stand-in out of its own way out, and
 	// has nothing for IPv6.
 	other := guardRules("laptop", plan, nil, onLab)
-	if got := lines(other); !strings.Contains(got, "throw 198.51.100.0/28") || strings.Contains(got, "eth") || narrowed("laptop", plan, onLab) != "" {
+	if got := lines(other); !strings.Contains(got, "throw 198.51.100.0/28") || strings.Contains(got, "eth") {
 		t.Errorf("laptop is given:\n%s", got)
 	}
 	// An exit node can be a subnet router too, and has the lines of both.
@@ -323,8 +333,7 @@ local 198.51.100.254 dev eth9 table local proto kernel scope host src 198.51.100
 		}
 	}
 	for name, plan := range map[string][]LAN{"the stand-in last": append(slices.Clone(lans), in), "the stand-in first": append([]LAN{in}, lans...)} {
-		k := &exitKernel{}
-		sb := &ipSandbox{say: says(k, "")}
+		sb := &ipSandbox{say: says(&exitKernel{narrow: true}, "")}
 		if err := Guard(ctx, sb, node, plan); err != nil {
 			t.Errorf("%s: Guard: %v", name, err)
 		}
@@ -458,22 +467,25 @@ func TestCheckGuardOfAnExitNodeFails(t *testing.T) {
 }
 
 // A line that the kernel doesn't take, for either family, stops the lab before the
-// device joins. So does an address that didn't change.
+// device joins. So does an address that its container never changed.
 func TestGuardOfAnExitNodeNotSet(t *testing.T) {
 	for name, broken := range map[string]func(k *exitKernel, command string) bool{
 		"IPv4":        func(_ *exitKernel, command string) bool { return command == "ip -batch -" },
 		"IPv6":        func(_ *exitKernel, command string) bool { return command == "ip -6 -batch - set" },
 		"its address": func(k *exitKernel, _ string) bool { k.narrow = false; return false },
 	} {
-		k := &exitKernel{}
+		k := &exitKernel{narrow: true}
 		sb := &ipSandbox{say: func(command string) (string, string, int) {
 			if broken(k, command) {
 				return "", "RTNETLINK answers: Operation not permitted\nCommand failed -:1", 2
 			}
 			return k.say(command)
 		}}
-		if err := Guard(context.Background(), sb, exitNode(), []LAN{standIn(t)}); err == nil {
-			t.Errorf("%s: no error", name)
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		err := Guard(ctx, sb, exitNode(), []LAN{standIn(t)})
+		cancel()
+		if want := map[bool]string{true: "didn't make its address", false: "not permitted"}[name == "its address"]; err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", name, err, want)
 		}
 	}
 }

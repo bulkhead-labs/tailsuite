@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bulkhead-labs/tailsuite/internal/model"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
@@ -256,11 +257,13 @@ func standInOf(plan []LAN, device string) (LAN, bool) {
 	return plan[i], true
 }
 
-// narrowFirst is an exit node's command, which does what narrowed's lines do before
-// it starts anything. tailscaled takes a change of an address for a change of
-// network, and closes its connections about a second later. Where Guard made that
-// change right before the device joined, the client registered a second time with a
-// key that was spent, and never joined.
+// narrowFirst is an exit node's command, which makes its address on the stand-in's
+// network a /32 before it starts anything. Tailscale's client doesn't forward to a
+// network that its device is on, so with the address as Docker gives it, nobody would
+// get through. And tailscaled takes a change of an address for a change of network, and
+// closes its connections about a second later. Where that change came right before the
+// device joined, the client registered a second time with a key that was spent, and
+// never joined.
 func narrowFirst(in LAN, command []string) []string {
 	if len(command) == 0 {
 		return command
@@ -269,22 +272,41 @@ func narrowFirst(in LAN, command []string) []string {
 	return append([]string{"sh", "-c", script, "sh", in.RouterIP.String(), strconv.Itoa(in.Range.Bits())}, command...)
 }
 
-// narrowed are the lines that make an exit node's address on the stand-in's network
-// a /32. Tailscale's client doesn't forward to a network that its device is on, so
-// with the address as Docker gives it, nobody would get through. They come before
-// the guard's own, since a route goes with the address it has.
-func narrowed(device string, plan []LAN, addrs []nodeAddr) string {
-	in, ok := standInOf(plan, device)
+const (
+	// narrowBound is how long an exit node's container has for narrowFirst, which took
+	// less than 0.1 s, and narrowPoll how often Guard looks.
+	narrowBound = 15 * time.Second
+	narrowPoll  = 50 * time.Millisecond
+)
+
+// narrowed are a device's addresses, for an exit node once narrowFirst is done with
+// them. A container counts as started before its command has done anything, and what
+// the guard sets on an interface goes when its address does.
+func narrowed(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LAN) ([]nodeAddr, error) {
+	in, ok := standInOf(plan, node.Name)
 	if !ok {
-		return ""
+		return addrsOf(ctx, sb, node)
 	}
-	var out string
-	for _, a := range addrs {
-		if a.own.Addr() == in.RouterIP && !a.own.IsSingleIP() {
-			out += fmt.Sprintf("addr del %s dev %s\naddr add %s/32 dev %s\n", a.own, a.iface, in.RouterIP, a.iface)
+	ctx, cancel := context.WithTimeout(ctx, narrowBound)
+	defer cancel()
+	for has := "none"; ; {
+		addrs, err := addrsOf(ctx, sb, node)
+		if err != nil {
+			return nil, err
+		}
+		// Between its two steps there's no such address.
+		if at, err := find(node, addrs, in.RouterIP); err == nil {
+			if at.own.IsSingleIP() {
+				return addrs, nil
+			}
+			has = at.own.String()
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("node %s: its container didn't make its address on %s a /32, and it has %s: %w", node.Name, in, has, ctx.Err())
+		case <-time.After(narrowPoll):
 		}
 	}
-	return out
 }
 
 var (

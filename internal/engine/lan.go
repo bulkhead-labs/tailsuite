@@ -199,13 +199,13 @@ var (
 //     takes has that range in it: the lab's name lookups go that way.
 //
 // The stand-in for the internet is one more LAN here, whose router is the exit
-// node. That one gets more: see exit.go.
+// node. That one gets more, and Join has to have made its container: see exit.go.
 //
 // Without it, the first two would go out of the default route that nodes with
 // internet have, to whatever real network has these addresses. It's routing rules
 // in the device's own network namespace, set with the NET_ADMIN it already has.
 func Guard(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LAN) error {
-	addrs, err := addrsOf(ctx, sb, node)
+	addrs, err := narrowed(ctx, sb, node, plan)
 	if err != nil {
 		return err
 	}
@@ -214,15 +214,11 @@ func Guard(ctx context.Context, sb sandbox.Sandbox, node sandbox.Node, plan []LA
 		return err
 	}
 	rules := guardRules(node.Name, plan, ifaces, lab)
-	if err := setRules(ctx, sb, node, narrowed(node.Name, plan, addrs)+lines(rules)); err != nil {
+	if err := setRules(ctx, sb, node, lines(rules)); err != nil {
 		return err
 	}
 	if _, isExit := standInOf(plan, node.Name); isExit {
 		if err := setRules(ctx, sb, node, lines(guardRulesIPv6), "-6"); err != nil {
-			return err
-		}
-		// It has another one now.
-		if addrs, err = addrsOf(ctx, sb, node); err != nil {
 			return err
 		}
 	}

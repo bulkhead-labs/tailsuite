@@ -25,10 +25,31 @@ type LoginDiff struct {
 	NoServer bool `json:"noServer,omitempty"`
 	// Summary is nil when neither version has a login to try, so it can't read as
 	// nothing having changed.
-	Summary *DiffSummary `json:"summary,omitempty"`
+	Summary *LoginDiffSummary `json:"summary,omitempty"`
 	// Cells is every login either version has: by server, account in Accounts'
 	// order, and source.
 	Cells []DiffLogin `json:"cells"`
+}
+
+// LoginDiffSummary counts the SSH logins by what they did.
+type LoginDiffSummary struct {
+	DiffSummary
+	// CheckDropped and CheckAdded are those that got in with a check in one version,
+	// and without one in the other. They neither open nor close: there's a way in on
+	// both sides.
+	CheckDropped int `json:"checkDropped"`
+	CheckAdded   int `json:"checkAdded"`
+}
+
+func (s *LoginDiffSummary) count(c Change) {
+	switch c {
+	case ChangeCheckDropped:
+		s.CheckDropped++
+	case ChangeCheckAdded:
+		s.CheckAdded++
+	default:
+		s.DiffSummary.count(c)
+	}
 }
 
 // DiffLogin is one login, and what it did. From, To and Login are its key.
@@ -75,7 +96,7 @@ func diffLogins(base, now DiffSide) (*LoginDiff, error) {
 	if !slices.Equal(first.Accounts, last.Accounts) || first.Ordinary != last.Ordinary {
 		return nil, fmt.Errorf("the base's SSH logins were as %s and this version's as %s, so they can't be compared", listed(first.Accounts), listed(last.Accounts))
 	}
-	d.Accounts, d.Ordinary, d.Summary = last.Accounts, last.Ordinary, &DiffSummary{}
+	d.Accounts, d.Ordinary, d.Summary = last.Accounts, last.Ordinary, &LoginDiffSummary{}
 
 	type key struct{ from, to, login string }
 	logins := map[key]*DiffLogin{}
@@ -111,7 +132,7 @@ func diffLogins(base, now DiffSide) (*LoginDiff, error) {
 	slices.SortFunc(d.Cells, func(a, b DiffLogin) int {
 		return cmp.Or(cmp.Compare(a.To, b.To), cmp.Compare(slices.Index(d.Accounts, a.Login), slices.Index(d.Accounts, b.Login)), cmp.Compare(a.From, b.From))
 	})
-	d.Title = d.Summary.title(diffWords{one: "SSH login", many: "SSH logins", oneSided: d.oneSided}) +
+	d.Title = d.Summary.title(diffWords{one: "SSH login", many: "SSH logins", oneSided: d.oneSided, dropped: d.Summary.CheckDropped, added: d.Summary.CheckAdded}) +
 		untried("The base's ssh rules", "the base", base) + untried("This version's ssh rules", "this version", now)
 	return d, nil
 }
@@ -159,17 +180,28 @@ func servers(lab project.Lab) int {
 	return n
 }
 
-// loginChange says what a login did. Only one that got in, or that the policy is
-// shown to have refused, compares. Any other, one that this version has never heard
-// of included, doesn't: a demanded check (#170) is neither.
+// loginChange says what a login did. Only one that got in, that was asked for a check
+// or that the policy is shown to have refused compares. Any other, one that this version
+// has never heard of included, doesn't. Whoever is asked for a check may get in, so
+// beside a refusal it opens or closes (0075).
 func loginChange(base, now *LoginResult) Change {
-	return changeOf(base, now, (*LoginResult).proven, func(l *LoginResult) bool { return l.came() == loginIn })
+	c := changeOf(base, now, (*LoginResult).proven, func(l *LoginResult) bool { return l.came() == loginIn || l.came() == loginCheck })
+	if c != ChangeNone {
+		return c
+	}
+	switch was, is := base.came() == loginCheck, now.came() == loginCheck; {
+	case was && !is && now.came() == loginIn:
+		return ChangeCheckDropped
+	case is && !was && base.came() == loginIn:
+		return ChangeCheckAdded
+	}
+	return ChangeNone
 }
 
 // proven says whether the login shows what the policy does.
 func (l *LoginResult) proven() bool {
 	switch l.came() {
-	case loginIn, stoppedAtSSH, stoppedAtNetwork:
+	case loginIn, loginCheck, stoppedAtSSH, stoppedAtNetwork:
 		return true
 	}
 	return false
@@ -193,18 +225,23 @@ func (d *LoginDiff) of(c Change) []DiffLogin {
 }
 
 // oneSided counts the accepted logins that only one version has, and says how many
-// weren't proven, so that none of those can pass for refused.
+// were asked for a check or weren't proven, so that none of those can pass for refused.
 func (d *LoginDiff) oneSided(c Change) string {
-	in, unproven := 0, 0
+	in, check, unproven := 0, 0, 0
 	for _, l := range d.of(c) {
 		switch {
 		case !l.only().proven():
 			unproven++
 		case l.only().came() == loginIn:
 			in++
+		case l.only().came() == loginCheck:
+			check++
 		}
 	}
 	out := fmt.Sprintf("%d accepted", in)
+	if check > 0 {
+		out += fmt.Sprintf(", %d asked for a check", check)
+	}
 	if unproven > 0 {
 		out += fmt.Sprintf(", %d not proven", unproven)
 	}
@@ -228,15 +265,32 @@ func saidLogin(l *LoginResult) string {
 	return string(state) + ": " + OneLine(l.Reason)
 }
 
+// changed is a login under its change, which says where the way in has a check.
+type changed struct{ DiffLogin }
+
+func (l changed) name() string {
+	switch {
+	case l.Change == ChangeOpens && l.Now.came() == loginCheck:
+		return l.DiffLogin.name() + " (now asks for a check)"
+	case l.Change == ChangeCloses && l.Base.came() == loginCheck:
+		return l.DiffLogin.name() + " (asked for a check)"
+	}
+	return l.DiffLogin.name()
+}
+
 // lines are what a diff says of the logins right after its paths: the title, each that
-// opens or closes, and which accounts were tried. A cut page keeps all but those that
-// close.
+// opens, closes, or loses or gains a check, and which accounts were tried. A cut page
+// keeps all but those that close or gain a check.
 func (d *LoginDiff) lines() []pageLine {
 	out := []pageLine{{"", 0}, {OneLine(d.Title), 0}}
 	if d.Summary == nil {
 		return out
 	}
-	out = append(out, changeLines(d.Cells, func(l DiffLogin) Change { return l.Change })...)
+	all := make([]changed, len(d.Cells))
+	for i, l := range d.Cells {
+		all[i] = changed{l}
+	}
+	out = append(out, changeLines(all, func(l changed) Change { return l.Change })...)
 	accounts := slices.Clone(d.Accounts)
 	for i, a := range accounts {
 		if a == d.Ordinary {

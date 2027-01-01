@@ -151,7 +151,7 @@ name nobody can tell has the cause `unclear-name`, not `engine`.
   | Agent outcome | Read as |
   |---|---|
   | `denied` | blocked, once the account, the address, the SSH policy that the server holds and the `ssh` rules as they're written rule everything else out. Else UNKNOWN |
-  | `check` | UNKNOWN: neither yes nor no, until #170 |
+  | `check` (**amended by 0075**) | a demanded check, once the address, the SSH policy that the server holds and the `ssh` rules as they're written bear it out. Else UNKNOWN |
   | `no-account` | UNKNOWN: nothing shows what the policy does |
 
 - **A block the target's filter contradicts isn't a deny.** If the

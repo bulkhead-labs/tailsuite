@@ -45,6 +45,9 @@ other one with `ssh: true` in `lab.yaml`, as each account.
 - **A demanded check is neither yes nor no.** [#170](https://github.com/bulkhead-labs/tailsuite/issues/170)
   gives it a state and a group of its own.
 
+  **Amended by [0075](0075-ssh-checks.md):** it did. The fifth state is `check`: the server
+  asked for one, by all that 0075 asks of a demanded check.
+
 ### Counted apart
 
 - **A login is never a path.** The matrix and its counts don't change.
@@ -66,6 +69,9 @@ other one with `ssh: true` in `lab.yaml`, as each account.
 - **A login opens or closes only between an accepted one and a proven refusal.** A
   refusal that moved between the network and the SSH rule is unchanged: nobody got in
   either time. Anything else, a demanded check included, is "couldn't be compared".
+
+  **Amended by [0075](0075-ssh-checks.md#in-the-diff):** a demanded check compares too.
+
 - **Both versions are tried as one list of accounts**: `root`, `tailsuite-user`, and the
   names in either policy and in `tests/` as it is now. With a list for each, a policy
   that first names `admin` would give logins that only this version has, when what it

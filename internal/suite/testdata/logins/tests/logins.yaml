@@ -14,4 +14,4 @@ tests:
   - { name: phone can't reach the database's SSH server, from: phone, to: db, port: 22, expect: deny }
   - { name: laptop logs in to its owner's desk, from: laptop, to: desk, ssh: alice, expect: allow }
   - { name: nobody logs in to the vault, from: laptop, to: vault, ssh: root, expect: deny }
-  - { name: alice is held up as ops, from: laptop, to: server, ssh: ops, expect: allow }
+  - { name: alice is held up as ops, from: laptop, to: server, ssh: ops, expect: check }

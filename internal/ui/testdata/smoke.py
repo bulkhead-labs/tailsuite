@@ -357,7 +357,7 @@ with sync_playwright() as p:
     # hover and focus.
     pass_tag = page.locator('.row .cli[tabindex="0"]').filter(has_text="PASS").first
     check(pass_tag.get_attribute("tabindex") == "0", "PASS tag isn't focusable")
-    expect(pass_tag).to_have_attribute("aria-label", "PASS: " + "Passed: the traffic did what the test expects, whether that's getting through or being blocked.")
+    expect(pass_tag).to_have_attribute("aria-label", "PASS: " + "Passed: the traffic did what the test expects, whether that's getting through, being blocked or being asked for a check.")
     pass_tag.scroll_into_view_if_needed()
     pass_tag.hover()
     pass_tip = pass_tag.locator("xpath=following-sibling::*[contains(@class,'tip')]")

@@ -36,6 +36,9 @@ type Needs struct {
 	// login that gets in with none, and one that's turned down with some: the
 	// engine may read a rule in another way than it's written (0067).
 	SSHRules []string
+	// SSHChecks are those of SSHRules that hold the login up with an SSH check. One is
+	// enough: a check comes before every accept rule, wherever it's written (0075).
+	SSHChecks []string
 }
 
 // Refusal is one reason a pair is REFUSED.
@@ -236,6 +239,9 @@ func (pl *Planner) Needs(t Test, p Pair) Needs {
 			}
 			if r.section == "ssh" {
 				n.SSHRules = append(n.SSHRules, r.pointer())
+				if r.check {
+					n.SSHChecks = append(n.SSHChecks, r.pointer())
+				}
 			}
 			for c, why := range pl.ruleNeeds(r) {
 				add(c, why, r.pointer())
@@ -435,7 +441,9 @@ func (pl *Planner) ruleNeeds(r rule) map[engine.Capability]string {
 	if r.section == "ssh" {
 		out[engine.SSH] = "SSH rule " + where
 	}
-	if r.check {
+	// An accept rule with a checkPeriod asks for none: each engine's copy leaves it out,
+	// for the way it's written.
+	if r.check && strings.TrimSpace(pl.t.Policy.Policy.SSH[r.index].Action) != "accept" {
 		out[engine.SSHCheck] = "SSH rule " + where + " asks for a check"
 	}
 	need := func(names []string, side Side) {

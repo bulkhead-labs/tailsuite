@@ -13,8 +13,8 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
-// SSH logins (#221). A login is accepted, refused by the policy, or not proven.
-// One refusal text covers a rule that turns the login down, a policy that hasn't
+// SSH logins (#221). A login is accepted, held up by an SSH check (0075), refused by
+// the policy, or not proven. One refusal text covers a rule that turns the login down, a policy that hasn't
 // come yet and, under autogroup:nonroot, an account that isn't there. So a
 // refusal counts only once everything but the policy is ruled out.
 
@@ -35,12 +35,9 @@ const (
 // devices included (0072).
 const causeRulesDiffer = "ssh-rules-differ"
 
-// checkIssue is the issue that brings SSH checks.
-const checkIssue = 170
-
 // tried says whether the run will try a planned login on a pair.
 func (r *runner) tried(pt suite.Planned, pp suite.PlannedPair) bool {
-	return pt.SSH != "" && pt.Expect != suite.Check && pt.Skipped == "" && pt.Unknown == "" && len(pp.Needs.Refused) == 0 && r.nodes[pp.To].SSH
+	return pt.SSH != "" && pt.Skipped == "" && pt.Unknown == "" && len(pp.Needs.Refused) == 0 && r.nodes[pp.To].SSH
 }
 
 // makeAccounts asks each SSH server's agent, all at once, to make sure it has the
@@ -113,10 +110,10 @@ func (r *runner) tryLogin(ctx context.Context, from, to, user string) (agent.Pro
 }
 
 // login tries a pair's login, and says what came of it. It's reached when the
-// server let it in, and blocked, with where, when the policy is shown to have
-// refused it. Either way, what the server did has to be what the policy's ssh rules
-// say. No answer needs no such check: that's the network rules' doing, and the
-// server's own filter is read for them.
+// server let it in, check when the server asked for an SSH check, and blocked, with
+// where, when the policy is shown to have refused it. Each time, what the server did
+// has to be what the policy's ssh rules say. No answer needs no such look: that's the
+// network rules' doing, and the server's own filter is read for them.
 func (r *runner) login(ctx context.Context, pp suite.PlannedPair, user string) HalfResult {
 	h := HalfResult{Protocol: "tcp"}
 	unknown := func(cause, reason string) HalfResult {
@@ -145,6 +142,9 @@ func (r *runner) login(ctx context.Context, pp suite.PlannedPair, user string) H
 		if cause, why := r.refusalInDoubt(ctx, pp.From, pp.To, user); why != "" {
 			return unknown(cause, "the SSH server refused the login, but "+why+", so the refusal may not be the policy's")
 		}
+		if checks := pp.Needs.SSHChecks; len(checks) > 0 {
+			return unknown(causeRulesDiffer, fmt.Sprintf("the SSH server refused the login, but SSH rule %s in the policy demands a check of %s on %s as %s, as tailsuite reads it, so the lab may not hold what the policy says", checks[0], pp.From, pp.To, user))
+		}
 		if rules := pp.Needs.SSHRules; len(rules) > 0 {
 			return unknown(causeRulesDiffer, fmt.Sprintf("the SSH server refused the login, but SSH rule %s in the policy lets %s in to %s as %s, as tailsuite reads it, so the lab may not hold what the policy says", rules[0], pp.From, pp.To, user))
 		}
@@ -154,8 +154,16 @@ func (r *runner) login(ctx context.Context, pp suite.PlannedPair, user string) H
 		h.Control = &Control{From: pp.From, Alive: true}
 		return h
 	case agent.Check:
-		h.Issue = checkIssue
-		return unknown("check-demanded", fmt.Sprintf("the SSH server asks for a check before it lets %s in, which is neither yes nor no, and tailsuite can't judge one yet (#%d)", user, checkIssue))
+		if cause, why, _ := r.serverInDoubt(ctx, pp.To); why != "" {
+			return unknown(cause, "the SSH server asked for a check, but "+why+", so the demand may not be the policy's")
+		}
+		if len(pp.Needs.SSHChecks) == 0 {
+			return unknown(causeRulesDiffer, fmt.Sprintf("the SSH server asked for a check, but no ssh rule in the policy demands one of %s on %s as %s, as tailsuite reads them, so the lab may not hold what the policy says", pp.From, pp.To, user))
+		}
+		// Its own positive control, as a refusal at the SSH rule is.
+		h.Saw, h.Reason = sawCheck, "the SSH server asked for a check"
+		h.Control = &Control{From: pp.From, Alive: true}
+		return h
 	case agent.NoAccount:
 		return unknown("no-account", fmt.Sprintf("the SSH server found no account %s on %s, though the lab had said that it was there, so nothing shows what the policy does", user, pp.To))
 	}
@@ -163,6 +171,8 @@ func (r *runner) login(ctx context.Context, pp suite.PlannedPair, user string) H
 	switch {
 	case h.Saw == sawReached && len(pp.Needs.SSHRules) == 0:
 		return unknown(causeRulesDiffer, fmt.Sprintf("the SSH server let the login in, but no ssh rule in the policy lets %s in to %s as %s, as tailsuite reads them, so the lab may not hold what the policy says", pp.From, pp.To, user))
+	case h.Saw == sawReached && len(pp.Needs.SSHChecks) > 0:
+		return unknown(causeRulesDiffer, fmt.Sprintf("the SSH server let the login in without a check, but SSH rule %s in the policy demands one, as tailsuite reads it, so the lab may not hold what the policy says", pp.Needs.SSHChecks[0]))
 	case h.Saw == sawBlocked:
 		if r.block(ctx, pp, sshPort, &h); h.Saw == sawBlocked {
 			h.StoppedAt = stoppedAtNetwork
@@ -177,21 +187,31 @@ func (r *runner) login(ctx context.Context, pp suite.PlannedPair, user string) H
 // nothing that may let the source in as that login. The caller has seen that the
 // account exists.
 func (r *runner) refusalInDoubt(ctx context.Context, from, to, user string) (cause, why string) {
-	switch holds, err := r.holdsItsAddress(ctx, to); {
-	case err != nil:
-		return "probe-error", fmt.Sprintf("%s's agent couldn't say whether the address is its own (%v)", to, err)
-	case !holds:
-		return "other-peer", to + " doesn't hold the address that was tried"
-	}
-	switch s, err := r.sshServer(ctx, to); {
-	case err != nil:
-		return "ssh-unreadable", fmt.Sprintf("the SSH policy that %s holds couldn't be read (%v)", to, err)
-	case !s.Current:
-		return "ssh-unreadable", "the SSH policy that " + to + " holds isn't this run's"
-	case s.Policy.MayAccept([]netip.Addr{r.nodes[from].IPv4, r.nodes[from].IPv6}, user):
+	cause, why, s := r.serverInDoubt(ctx, to)
+	if why == "" && s.Policy.MayAccept([]netip.Addr{r.nodes[from].IPv4, r.nodes[from].IPv6}, user) {
 		return "ssh-may-accept", fmt.Sprintf("the SSH policy that %s holds may let %s in as %s", to, from, user)
 	}
-	return "", ""
+	return cause, why
+}
+
+// serverInDoubt says why an SSH server's answer may not come from the target under
+// this run's policy, or "", with what its client says of it: the target holds the
+// address that was tried, and the SSH policy it holds is this run's.
+func (r *runner) serverInDoubt(ctx context.Context, to string) (cause, why string, s engine.SSHServer) {
+	switch holds, err := r.holdsItsAddress(ctx, to); {
+	case err != nil:
+		return "probe-error", fmt.Sprintf("%s's agent couldn't say whether the address is its own (%v)", to, err), s
+	case !holds:
+		return "other-peer", to + " doesn't hold the address that was tried", s
+	}
+	s, err := r.sshServer(ctx, to)
+	switch {
+	case err != nil:
+		return "ssh-unreadable", fmt.Sprintf("the SSH policy that %s holds couldn't be read (%v)", to, err), s
+	case !s.Current:
+		return "ssh-unreadable", "the SSH policy that " + to + " holds isn't this run's", s
+	}
+	return "", "", s
 }
 
 // sshServer is what a node's own Tailscale client says of its SSH server, asked
@@ -254,12 +274,21 @@ func noSSHServer(pp suite.PlannedPair) string {
 }
 
 // judgeLogin turns what came of a login into its pair's result, and the cause.
-// Only a refusal that says where it happened is one.
+// Only a refusal that says where it happened is one. A demanded check is neither
+// accepted nor refused, so it passes expect: check and nothing else (0075).
 func judgeLogin(expect, user string, h HalfResult) (Result, string, string) {
 	refused := map[string]string{stoppedAtNetwork: "at the network", stoppedAtSSH: "at the SSH rule"}[h.StoppedAt]
 	switch {
-	case expect == suite.Allow && h.Saw == sawReached, expect == suite.Deny && h.Saw == sawBlocked && refused != "":
+	case expect == suite.Allow && h.Saw == sawReached, expect == suite.Deny && h.Saw == sawBlocked && refused != "", expect == suite.Check && h.Saw == sawCheck:
 		return Pass, "", "halves"
+	case expect == suite.Allow && h.Saw == sawCheck:
+		return Fail, "expected allow, and the server asked for a check before the login as " + user, "halves"
+	case expect == suite.Deny && h.Saw == sawCheck:
+		return Fail, "expected deny, and the server asked for a check instead of refusing the login as " + user, "halves"
+	case expect == suite.Check && h.Saw == sawReached:
+		return Fail, "expected a check, and the login as " + user + " got in without one", "halves"
+	case expect == suite.Check && h.Saw == sawBlocked && refused != "":
+		return Fail, "expected a check, and the login as " + user + " was refused " + refused, "halves"
 	case expect == suite.Deny && h.Saw == sawReached:
 		return Fail, "expected deny, and the login as " + user + " got in", "halves"
 	case expect == suite.Allow && h.Saw == sawBlocked && refused != "":

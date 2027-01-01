@@ -120,8 +120,8 @@ func TestJudge(t *testing.T) {
 	if _, reason, _ := judge(suite.Deny, []HalfResult{half("icmp", R)}); reason != "expected deny, and the ping got through" {
 		t.Errorf("a ping that got through: %q", reason)
 	}
-	if got, _, cause := judge(suite.Check, []HalfResult{half("tcp", U)}); got != Refused || cause != "needs-ssh" {
-		t.Errorf("an expected check: %s %q", got, cause)
+	if got, _, cause := judge(suite.Check, []HalfResult{half("tcp", U)}); got != Unknown || cause != "halves" {
+		t.Errorf("an expected check of something that isn't a login: %s %q", got, cause)
 	}
 }
 
@@ -140,21 +140,20 @@ func TestPairAndHalfCauses(t *testing.T) {
 	if pr := r.pair(t.Context(), pt, unclear); pr.Cause != "unclear-name" || pr.Result != Refused {
 		t.Errorf("a pair with an unclear name: %+v", pr)
 	}
-	// A test that expects an SSH check is needs-ssh, waits on #170, and sends
-	// nothing.
+	// A test that expects an SSH check is refused only for what the engine can't do.
 	pt.Expect, pt.SSH = suite.Check, "root"
-	pp.Needs = suite.Needs{}
+	pp.Needs = suite.Needs{Refused: []string{"refused"}, Refusals: []suite.Refusal{{Engine: "tailscale", Capability: engine.SSHCheck}}}
 	pp.Probe = "ssh"
-	pr := r.pair(t.Context(), pt, pp)
-	if pr.Cause != "needs-ssh" || pr.Result != Refused || len(pr.Halves) != 0 || !strings.Contains(pr.Reason, "#170") {
-		t.Errorf("an expected check: %+v", pr)
+	if pr := r.pair(t.Context(), pt, pp); pr.Cause != "engine" || pr.Result != Refused || len(pr.Halves) != 0 {
+		t.Errorf("a check on an engine without them: %+v", pr)
 	}
+	pp.Needs = suite.Needs{}
 	// A protocol tailsuite has no probe for is no-probe, and waits on no
 	// issue.
 	pp.Probe = ""
 	for proto, want := range map[string]string{"sctp": "has no probe for sctp", "gre": "has no probe for gre", "16": "has no probe for protocol 16"} {
 		h := r.half(t.Context(), pt.Test, pp, proto)
-		if h.Saw != sawUnknown || h.Cause != "no-probe" || h.Issue != 0 || h.Probe != "" || !strings.HasSuffix(h.Reason, want) {
+		if h.Saw != sawUnknown || h.Cause != "no-probe" || h.Probe != "" || !strings.HasSuffix(h.Reason, want) {
 			t.Errorf("%s half: %+v", proto, h)
 		}
 		// So the test is UNKNOWN whatever it expects.
@@ -180,7 +179,7 @@ func TestPairAndHalfCauses(t *testing.T) {
 	} {
 		pp.Probe, pp.NoListener = c.probe, []string{c.missing}
 		h := r.half(t.Context(), c.pt, pp, c.missing)
-		if h.Saw != sawUnknown || h.Cause != "no-listener" || h.Issue != 0 || h.Probe != "" || h.Outcome != nil || h.Reason != c.want {
+		if h.Saw != sawUnknown || h.Cause != "no-listener" || h.Probe != "" || h.Outcome != nil || h.Reason != c.want {
 			t.Errorf("no %s listener: %+v, want %q", c.missing, h, c.want)
 		}
 	}

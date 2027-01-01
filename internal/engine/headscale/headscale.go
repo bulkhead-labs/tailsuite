@@ -433,6 +433,10 @@ derp:
   paths: []
   auto_update_enabled: false
 disable_check_updates: true
+# An SSH server holds on to each check it asked for until headscale forgets it, and
+# the lab completes none. So headscale keeps few (decision 0075).
+tuning:
+  register_cache_max_entries: 128
 database:
   type: sqlite
   sqlite:

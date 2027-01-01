@@ -65,9 +65,9 @@ func TestNeedsByLogin(t *testing.T) {
 	}{
 		"a plain rule":                {rule("accept", `"root"`), "", ""},
 		"every account but root":      {rule("accept", `"autogroup:nonroot"`), "", ""},
-		"a check for root":            {rule("check", `"root"`), "ssh-check /ssh/1", ""},
-		"a check for the others":      {rule("check", `"autogroup:nonroot"`), "", "ssh-check /ssh/1"},
-		"a check for both":            {rule("check", `"deploy", "root"`), "ssh-check /ssh/1", "ssh-check /ssh/1"},
+		"a check for root":            {rule("check", `"root"`), "", ""},
+		"a check for the others":      {rule("check", `"autogroup:nonroot"`), "", ""},
+		"a check for both":            {rule("check", `"deploy", "root"`), "", ""},
 		"a check for somebody else":   {rule("check", `"ops"`), "", ""},
 		"a login tied to its source":  {rule("accept", `"localpart:*@example.com"`), "ssh-localpart /ssh/1", "ssh-localpart /ssh/1"},
 		"a domain nobody has":         {rule("accept", `"localpart:*@elsewhere.example"`), "ssh-localpart /ssh/1", "ssh-localpart /ssh/1"},
@@ -77,7 +77,7 @@ func TestNeedsByLogin(t *testing.T) {
 		"an unknown autogroup":        {rule("accept", `"autogroup:member"`), "unclear-name /ssh/1", "unclear-name /ssh/1"},
 		"a tag":                       {rule("accept", `"tag:prod"`), "unclear-name /ssh/1", "unclear-name /ssh/1"},
 		"a local part of no form":     {rule("accept", `"localpart:alice"`), "unclear-name /ssh/1", "unclear-name /ssh/1"},
-		"a check and an odd name":     {rule("check", `"Root"`), "ssh-check /ssh/1 unclear-name /ssh/1", "ssh-check /ssh/1 unclear-name /ssh/1"},
+		"a check and an odd name":     {rule("check", `"Root"`), "unclear-name /ssh/1", "unclear-name /ssh/1"},
 		"a recorder for root":         {`{"action": "accept", ` + alices + `"users": ["root"], "recorder": ["tag:db"]}`, "ssh-recording /ssh/1/recorder", ""},
 		"a posture for the others":    {`{"action": "accept", ` + alices + `"users": ["autogroup:nonroot"], "srcPosture": ["posture:a"]}`, "", "posture /ssh/1 posture /ssh/1/srcPosture"},
 		"members, as root":            {`{"action": "accept", "src": ["autogroup:member"], "dst": ["tag:prod"], "users": ["root"]}`, "", ""},
@@ -113,7 +113,7 @@ func TestNeedsByLogin(t *testing.T) {
 	// A login that isn't one account could be any, so every rule counts.
 	p, caps, low := sshLab(t, "headscale", sshforms.Policy(accept, rule("check", `"ops"`)))
 	n := NewPlanner(p.Tailnet, withSSH(caps), low).Needs(Test{SSH: "localpart:*@example.com", Port: 22, Expect: Allow}, Pair{From: "laptop", To: "server"})
-	if got := fmt.Sprint(n.Refusals); !strings.Contains(got, "ssh-check /ssh/1") || !strings.Contains(got, "ssh-localpart") {
+	if got := fmt.Sprint(n.Refusals); !strings.Contains(got, "ssh-localpart") || !slices.Equal(n.SSHChecks, []string{"/ssh/1"}) {
 		t.Errorf("a login tied to its source: %s", got)
 	}
 }
@@ -219,7 +219,8 @@ func TestLocalpartRulesReachTheSourcesOwnDevices(t *testing.T) {
 // ones that let it in as they're written. And where headscale 0.29.6 compiles one into
 // more than that, no login is tried. gives is the only such difference: all of its
 // compileSSHPolicy was compared with the rules' text over 43,920 policies like
-// these (2026-12-30).
+// these (2026-12-30). Each is tried as an accept rule and as a check, which is the
+// only thing that says whether a login is held up (0075).
 func TestTheRulesOfALoginThatRunsLetItIn(t *testing.T) {
 	p, err := project.Load("testdata/logins")
 	if err != nil {
@@ -257,44 +258,49 @@ func TestTheRulesOfALoginThatRunsLetItIn(t *testing.T) {
 	for _, src := range choices("alice@example.com", "group:eng", "tag:kiosk", "autogroup:member", "autogroup:tagged") {
 		for _, dst := range choices("tag:prod", "tag:db", "alice@example.com", "autogroup:self", "autogroup:member") {
 			for _, users := range choices("root", "deploy", "autogroup:nonroot", "localpart:*@example.com") {
-				rule, err := json.Marshal(map[string]any{"action": "accept", "src": src, "dst": dst, "users": users})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if p.Tailnet.Policy, err = policy.Parse(fmt.Appendf(nil, `{"tagOwners": {"tag:prod": [], "tag:db": [], "tag:kiosk": []}, "groups": {"group:eng": ["alice@example.com", "bob@example.com"]},
+				for _, action := range []string{"accept", "check"} {
+					rule, err := json.Marshal(map[string]any{"action": action, "src": src, "dst": dst, "users": users})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if p.Tailnet.Policy, err = policy.Parse(fmt.Appendf(nil, `{"tagOwners": {"tag:prod": [], "tag:db": [], "tag:kiosk": []}, "groups": {"group:eng": ["alice@example.com", "bob@example.com"]},
 					"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}], "ssh": [%s]}`, rule)); err != nil {
-					t.Fatal(err)
-				}
-				low, err := headscale.Lower(p.Tailnet)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if low.Refused() {
-					continue
-				}
-				pl := NewPlanner(p.Tailnet, caps, low)
-				for _, from := range devices {
-					for _, to := range devices {
-						if from.Name == to.Name {
-							continue
-						}
-						for _, login := range []string{"root", "deploy", "alice"} {
-							n := pl.Needs(Test{SSH: login, Port: 22}, Pair{From: from.Name, To: to.Name})
-							said := names(src, from) && asLogin(users, from, login)
-							written := said && (names(dst, to) || slices.Contains(dst, "autogroup:self") && mine(from, to))
-							gives := said && names(src, to) && mine(from, to) && slices.Contains(users, "localpart:*@example.com") && !slices.Equal(dst, []string{"autogroup:self"})
-							if gives && !written {
-								more++
-							}
-							if len(n.Refused) > 0 {
+						t.Fatal(err)
+					}
+					low, err := headscale.Lower(p.Tailnet)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if low.Refused() {
+						continue
+					}
+					pl := NewPlanner(p.Tailnet, caps, low)
+					for _, from := range devices {
+						for _, to := range devices {
+							if from.Name == to.Name {
 								continue
 							}
-							tried++
-							if written {
-								letIn++
-							}
-							if gives && !written || written != (len(n.SSHRules) > 0) {
-								t.Errorf("%s: %s to %s as %s runs; written %v, compiled %v, and the rules that let it in are %q", rule, from.Name, to.Name, login, written, gives, n.SSHRules)
+							for _, login := range []string{"root", "deploy", "alice"} {
+								n := pl.Needs(Test{SSH: login, Port: 22}, Pair{From: from.Name, To: to.Name})
+								said := names(src, from) && asLogin(users, from, login)
+								written := said && (names(dst, to) || slices.Contains(dst, "autogroup:self") && mine(from, to))
+								gives := said && names(src, to) && mine(from, to) && slices.Contains(users, "localpart:*@example.com") && !slices.Equal(dst, []string{"autogroup:self"})
+								if gives && !written {
+									more++
+								}
+								if len(n.Refused) > 0 {
+									continue
+								}
+								tried++
+								if written {
+									letIn++
+								}
+								if held := written && action == "check"; held != (len(n.SSHChecks) > 0) || held && !slices.Equal(n.SSHChecks, n.SSHRules) {
+									t.Errorf("%s: %s to %s as %s: a check is demanded: %v, and by %q", rule, from.Name, to.Name, login, held, n.SSHChecks)
+								}
+								if gives && !written || written != (len(n.SSHRules) > 0) {
+									t.Errorf("%s: %s to %s as %s runs; written %v, compiled %v, and the rules that let it in are %q", rule, from.Name, to.Name, login, written, gives, n.SSHRules)
+								}
 							}
 						}
 					}
@@ -326,18 +332,22 @@ func TestSSHRulesOfALogin(t *testing.T) {
 	))
 	for _, c := range []struct {
 		login, from, to, want string
+		checks                string
 	}{
-		{"root", "laptop", "server", "[/ssh/0 /ssh/2 /ssh/3]"},
-		{"deploy", "laptop", "server", "[/ssh/1 /ssh/3 /ssh/7]"}, // nobody can tell who "alice " is
-		{"root", "bobs-laptop", "server", "[/ssh/4]"},
-		{"root", "laptop", "db", "[/ssh/5]"},
-		{"root", "server", "db", "[]"},
-		{"", "laptop", "server", "[]"},
+		{"root", "laptop", "server", "[/ssh/0 /ssh/2 /ssh/3]", "[/ssh/2]"},
+		{"deploy", "laptop", "server", "[/ssh/1 /ssh/3 /ssh/7]", "[]"}, // nobody can tell who "alice " is
+		{"root", "bobs-laptop", "server", "[/ssh/4]", "[]"},
+		{"root", "laptop", "db", "[/ssh/5]", "[]"},
+		{"root", "server", "db", "[]", "[]"},
+		{"", "laptop", "server", "[]", "[]"},
 	} {
 		for _, caps := range []engine.Capabilities{withSSH(caps), withoutSSH(caps)} {
 			n := NewPlanner(p.Tailnet, caps, low).Needs(Test{SSH: c.login, Port: 22}, Pair{From: c.from, To: c.to})
 			if got := fmt.Sprint(n.SSHRules); got != c.want {
 				t.Errorf("%s to %s as %q: %s, want %s", c.from, c.to, c.login, got, c.want)
+			}
+			if got := fmt.Sprint(n.SSHChecks); got != c.checks {
+				t.Errorf("%s to %s as %q: the checks are %s, want %s", c.from, c.to, c.login, got, c.checks)
 			}
 		}
 	}
@@ -503,7 +513,7 @@ func TestSSHTestNeedsAServer(t *testing.T) {
 }
 
 // testdata/logins is the project that the runner's lab tests run. An engine with
-// SSH tries everything in it but the login that asks for a check. One without
+// SSH tries everything in it, the login that waits for a check too. One without
 // refuses each path to an SSH server.
 func TestTheLoginsProjectLoads(t *testing.T) {
 	p, err := project.Load("testdata/logins")
@@ -534,7 +544,7 @@ func TestTheLoginsProjectLoads(t *testing.T) {
 			t.Errorf("%s: %+v", pt.Name, pt)
 			continue
 		}
-		if got := len(pt.Pairs[0].Needs.Refused) > 0; got != (pt.SSH == "ops") {
+		if got := len(pt.Pairs[0].Needs.Refused) > 0; got || (len(pt.Pairs[0].Needs.SSHChecks) > 0) != (pt.SSH == "ops") {
 			t.Errorf("%s: refused %v: %q", pt.Name, got, pt.Pairs[0].Needs.Refused)
 		}
 		if len(unable[i].Pairs[0].Needs.Refused) == 0 {
@@ -565,8 +575,8 @@ func TestAccountsARunNeeds(t *testing.T) {
 }
 
 // Tailscale's default ssh rule lets members in to their own devices, with a check.
-// So the lab can't show a login to one's own device yet (#170), and it can show that
-// nobody gets in to somebody else's.
+// So every login to one's own device is asked for one (0075), and nobody gets in to
+// somebody else's. Nothing is REFUSED.
 func TestTheDefaultSSHRule(t *testing.T) {
 	p, err := project.Load("testdata/members")
 	if err != nil {
@@ -593,12 +603,12 @@ func TestTheDefaultSSHRule(t *testing.T) {
 				for _, r := range n.Refusals {
 					why = append(why, string(r.Capability)+" "+r.Rule)
 				}
-				want, rules := "", 0
+				var want []string
 				if slices.Contains(own, at) {
-					want, rules = "ssh-check /ssh/0", 1
+					want = []string{"/ssh/0"}
 				}
-				if got := strings.Join(why, " "); got != want || len(n.SSHRules) != rules {
-					t.Errorf("%s as %s: refused for %q by the rules %q, want %q", at, login, got, n.SSHRules, want)
+				if len(why) != 0 || !slices.Equal(n.SSHRules, want) || !slices.Equal(n.SSHChecks, want) {
+					t.Errorf("%s as %s: refused for %q, the rules %q and the checks %q, want %q", at, login, why, n.SSHRules, n.SSHChecks, want)
 				}
 			}
 		}

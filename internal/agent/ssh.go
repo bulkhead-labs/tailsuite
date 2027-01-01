@@ -30,9 +30,14 @@ const (
 	sshDeniedNode = "tailscale: tailnet policy does not permit you to SSH to this node\n"
 	// sshNoAccount has a space before its line's end.
 	sshNoAccount = "tailscale: failed to look up local user %q \n"
-	// sshCheck is in the text that asks for an SSH check. The rest of it is the
-	// control plane's, with a link that would complete the check.
-	sshCheck = "requires an additional check"
+	// sshCheck is the first line of the text that asks for an SSH check, as headscale
+	// 0.29.6 writes it. The rest has a link that would complete the check, and is
+	// never kept. Only this line is a Check: the control plane writes the text, and a
+	// demanded check can pass a test (0075).
+	sshCheck = "# Headscale SSH requires an additional check.\n"
+	// sshLikeACheck is in any text that may ask for one. The probe hangs up on it,
+	// since the server would wait for 30 minutes.
+	sshLikeACheck = "requires an additional check"
 )
 
 // maxDetail bounds what a result or an account quotes. A response has to fit in
@@ -78,17 +83,18 @@ func probeSSH(ctx context.Context, spec ProbeSpec) ProbeResult {
 	}
 
 	var said string // before the login was decided
-	var check bool
+	var held bool   // by what may be an SSH check
 	c, chans, reqs, err := ssh.NewClientConn(replayed{conn, io.MultiReader(strings.NewReader(sshFirstLine), r)}, target(spec), &ssh.ClientConfig{
 		User: spec.User, // and no Auth: the client then offers no credential
 		// The address says who answers, and WireGuard ties it to the peer.
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(), //nolint:gosec // G106: see above
 		BannerCallback: func(text string) error {
-			if check = strings.Contains(said+text, sshCheck); check {
-				return errors.New("an SSH check") // hang up: the server would wait for 30 minutes
-			}
+			held = strings.Contains(said+text, sshLikeACheck)
 			if len(said) <= maxDetail { // longer than any text above already
 				said += text
+			}
+			if held {
+				return errors.New("an SSH check") // hang up
 			}
 			return nil
 		},
@@ -97,8 +103,10 @@ func probeSSH(ctx context.Context, spec ProbeSpec) ProbeResult {
 	case err == nil:
 		_ = ssh.NewClient(c, chans, reqs).Close()
 		return end(Success, "")
-	case check:
+	case held && strings.HasPrefix(said, sshCheck):
 		return end(Check, "the server asks for an SSH check")
+	case held: // its text may have a link, so it isn't quoted
+		return end(Error, "the SSH server asks for something like an SSH check, in words that tailsuite doesn't know")
 	case said == fmt.Sprintf(sshDeniedLogin, spec.User), said == sshDeniedNode:
 		return end(Denied, said)
 	case said == fmt.Sprintf(sshNoAccount, spec.User):

@@ -104,7 +104,7 @@ func TestLoginState(t *testing.T) {
 		"nobody says who has it":         {atTheRule, func(s *scripted) { s.holds = map[string]string{"server": ""} }, "probe-error"},
 		"the account can't be made":      {atTheRule, func(s *scripted) { s.unmade = []string{"server root"} }, "no-account"},
 		"the account is gone":            {atTheRule, reply("phone", agent.ProbeResult{Outcome: agent.NoAccount, Connected: true}), "no-account"},
-		"a check is demanded":            {atTheRule, reply("phone", agent.ProbeResult{Outcome: agent.Check, Connected: true}), "check-demanded"},
+		"a check, and no rule says so":   {atTheRule, reply("phone", agent.ProbeResult{Outcome: agent.Check, Connected: true}), "ssh-rules-differ"},
 		"let in, and no rule says so":    {atTheRule, reply("phone", agent.ProbeResult{Outcome: agent.Success, Connected: true}), "ssh-rules-differ"},
 		"the server says nothing":        {atTheRule, reply("phone", agent.ProbeResult{Outcome: agent.Timeout, Connected: true}), "silent"},
 		"an answer nobody knows":         {atTheRule, reply("phone", agent.ProbeResult{Outcome: "postponed", Connected: true}), "probe-error"},
@@ -125,10 +125,41 @@ func TestLoginState(t *testing.T) {
 		c.edit(s)
 		run := execute(t, withTable(s, table(c.login)))
 		expectTable(t, name, run.Logins, c.login+": UNKNOWN "+c.cause)
-		if l := run.Logins.Cells[0]; l.Reason == "" || (l.Issue == checkIssue) != (l.Cause == "check-demanded") {
+		if l := run.Logins.Cells[0]; l.Reason == "" {
 			t.Errorf("%s: %+v", name, l)
 		}
 		if *run.Logins.Summary != (LoginSummary{Unknown: 1}) {
+			t.Errorf("%s: %+v", name, *run.Logins.Summary)
+		}
+	}
+
+	// A check with its rule, and the same with a piece of its evidence gone.
+	for name, c := range map[string]struct {
+		edit func(*scripted)
+		want string
+	}{
+		"a check": {func(*scripted) {}, "check"},
+		"a check, and the policy isn't this run's":     {func(s *scripted) { ownPolicy(s, func(got *engine.SSHServer) { got.Current = false }) }, "UNKNOWN ssh-unreadable"},
+		"a check, and another device has the address":  {func(s *scripted) { s.holds = map[string]string{"server": "100.64.0.99"} }, "UNKNOWN other-peer"},
+		"no check, where a rule demands one: let in":   {reply("phone", agent.ProbeResult{Outcome: agent.Success, Connected: true}), "UNKNOWN ssh-rules-differ"},
+		"no check, where a rule demands one: refused":  {reply("phone", agent.ProbeResult{Outcome: agent.Denied, Connected: true}), "UNKNOWN ssh-rules-differ"},
+		"no check, where a rule demands one: no words": {reply("phone", agent.ProbeResult{Outcome: agent.Timeout, Connected: true}), "UNKNOWN silent"},
+	} {
+		s := sshScript()
+		checked(s)
+		c.edit(s)
+		l := table(atTheRule)
+		l.Cells[0].Needs = demandsACheck
+		run := execute(t, withTable(s, l))
+		expectTable(t, name, run.Logins, atTheRule+": "+c.want)
+		want := LoginSummary{Unknown: 1}
+		if c.want == "check" {
+			want = LoginSummary{Check: 1}
+			if got := run.Logins.Cells[0]; got.Control == nil || *got.Control != (Control{From: "phone", Alive: true}) || got.Outcome.Outcome != agent.Check || got.Reason != "" {
+				t.Errorf("%s: %+v", name, got)
+			}
+		}
+		if *run.Logins.Summary != want {
 			t.Errorf("%s: %+v", name, *run.Logins.Summary)
 		}
 	}
@@ -168,7 +199,9 @@ func TestALoginIsDeniedOnlyWithItsEvidence(t *testing.T) {
 		"no control":              {HalfResult{Saw: sawBlocked, StoppedAt: stoppedAtSSH}, "", "UNKNOWN control-dead"},
 		"a dead control":          {HalfResult{Saw: sawBlocked, StoppedAt: stoppedAtNetwork, Control: &Control{}}, "", "UNKNOWN control-dead"},
 		"a dead control, late":    {HalfResult{Saw: sawUnknown, Cause: "control-dead", Control: &Control{}}, "late", "UNKNOWN out-of-time"},
-		"a check":                 {HalfResult{Saw: sawUnknown, Cause: "check-demanded", Issue: 170}, "late", "UNKNOWN check-demanded"},
+		"a check":                 {HalfResult{Saw: sawCheck, Control: alive}, "", "check"},
+		"a check, late":           {HalfResult{Saw: sawCheck, Control: alive}, "late", "check"},
+		"a check, no control":     {HalfResult{Saw: sawCheck}, "", "UNKNOWN control-dead"},
 		"nothing":                 {HalfResult{}, "", "UNKNOWN"},
 	} {
 		l := LoginResult{From: "a", To: "b", Login: "c"}
@@ -179,8 +212,8 @@ func TestALoginIsDeniedOnlyWithItsEvidence(t *testing.T) {
 	}
 	// Nor does a count, of a state this version doesn't know or one that says too
 	// little.
-	l := &Logins{Cells: []LoginResult{{State: "postponed"}, {State: LoginDenied}, {State: LoginDenied, StoppedAt: "x"}, {State: LoginRefused}, {}}}
-	if l.count(); *l.Summary != (LoginSummary{Unknown: 4, Refused: 1}) {
+	l := &Logins{Cells: []LoginResult{{State: "postponed"}, {State: LoginDenied}, {State: LoginDenied, StoppedAt: "x"}, {State: LoginRefused}, {}, {State: LoginCheck}}}
+	if l.count(); *l.Summary != (LoginSummary{Check: 1, Unknown: 4, Refused: 1}) {
 		t.Errorf("%+v", *l.Summary)
 	}
 }
@@ -474,6 +507,37 @@ func TestLoginTableIsTakenBack(t *testing.T) {
 		}
 	}
 
+	// A check goes with the rest, for each way that a run can lose its proof.
+	for want, edit := range map[string]func(*scripted, *Config){
+		"check": func(*scripted, *Config) {},
+		"UNKNOWN unproved": func(s *scripted, cfg *Config) {
+			cfg.Holds = func(context.Context) error {
+				if s.count("probe") == 0 {
+					return nil
+				}
+				return other
+			}
+		},
+		"UNKNOWN moved": func(s *scripted, cfg *Config) {
+			cfg.LoginsStart = func(int, time.Duration) { s.moveListeners("server") }
+		},
+	} {
+		s := sshScript()
+		checked(s)
+		l := table("phone>server root")
+		l.Cells[0].Needs = demandsACheck
+		cfg := withTable(s, l)
+		edit(s, &cfg)
+		run := execute(t, cfg)
+		expectTable(t, "a check that's "+want, run.Logins, "phone>server root: "+want)
+		if got := run.Logins.Cells[0]; want != "check" && (got.Control != nil || run.Logins.Summary.Check != 0 || strings.Contains(run.Headline.Logins, "check")) {
+			t.Errorf("%s: %+v %q", want, got, run.Headline.Logins)
+		}
+		if run.Unprove("the policy changed"); run.Logins.Cells[0].State != LoginUnknown || run.Logins.Summary.Check != 0 {
+			t.Errorf("Unprove after %s: %+v", want, run.Logins.Cells[0])
+		}
+	}
+
 	// Another process on the server takes back its logins, and only those.
 	s := sshScript()
 	s.ssh, s.open = []string{"server", "laptop"}, append(s.open, "server>laptop:22")
@@ -510,6 +574,16 @@ func TestLoginTableOutOfTime(t *testing.T) {
 		if !slices.Equal(told, []string{"3 in 1s"}) || run.Exit != 0 {
 			t.Errorf("told %q, exit %d", told, run.Exit)
 		}
+
+		// A check that was shown by then stays.
+		s = sshScript()
+		s.hang = []string{"laptop>server:22"}
+		checked(s)
+		l := table("phone>server root", "laptop>server root")
+		l.Cells[0].Needs = demandsACheck
+		cfg = withTable(s, l)
+		cfg.matrixTimeout, cfg.matrixParallel = time.Second, 2
+		expectTable(t, "one hangs, beside a check", execute(t, cfg).Logins, "phone>server root: check", "laptop>server root: UNKNOWN out-of-time")
 
 		// One at a time, the first takes all of it: root on every server comes first.
 		s = sshScript()
@@ -581,7 +655,7 @@ func TestLoginTableProgress(t *testing.T) {
 	}
 }
 
-// loginsAs is a finished table: a login for each letter, "a" accepted, "s" refused at
+// loginsAs is a finished table: a login for each letter, "a" accepted, "c" a check, "s" refused at
 // the SSH rule, "n" at the network, "u" UNKNOWN and "r" REFUSED, as root and then as
 // deploy.
 func loginsAs(root, deploy string) *Logins {
@@ -593,6 +667,8 @@ func loginsAs(root, deploy string) *Logins {
 			switch s {
 			case 'a':
 				c.State = LoginAccepted
+			case 'c':
+				c.State = LoginCheck
 			case 's':
 				c.State, c.StoppedAt = LoginDenied, stoppedAtSSH
 			case 'n':
@@ -627,6 +703,15 @@ func TestLoginHeadline(t *testing.T) {
 		{"uu", "au", "1 of 4 was accepted, and 3 couldn't be proven. As root: 2 not proven."},
 		{"aas", "asu", "3 of 6 were accepted, 2 were refused, and 1 couldn't be proven. As root: 2 accepted."},
 		{"ss", "au", "1 of 4 was accepted, 2 were refused, and 1 couldn't be proven. As root: none accepted."},
+		{"ass", "ccs", "1 of the 6 tried was accepted. 2 were asked for a check. As root: 1 accepted (n0 → server)."},
+		{"acs", "sss", "1 of the 6 tried was accepted. 1 was asked for a check. As root: 1 accepted (n0 → server), 1 asked for a check (n1 → server)."},
+		{"acu", "aas", "3 of 6 were accepted, 1 was refused, and 1 couldn't be proven. 1 was asked for a check. As root: 1 accepted (n0 → server), 1 asked for a check (n1 → server), 1 not proven."},
+		{"cc", "cc", "none of the 4 tried was accepted. 4 were asked for a check. As root: 2 asked for a check."},
+		{"c", "s", "neither of the 2 tried was accepted. 1 was asked for a check. As root: 1 asked for a check (n0 → server)."},
+		{"csu", "asa", "2 of 6 were accepted, 2 were refused, and 1 couldn't be proven. 1 was asked for a check. As root: 1 asked for a check (n0 → server), 1 not proven, 1 refused."},
+		{"ssss", "uuucc", "3 of 9 couldn't be proven, 4 were refused, and 2 were asked for a check."},
+		{"uu", "cu", "3 of 4 couldn't be proven, and 1 was asked for a check. As root: 2 not proven."},
+		{"uc", "a", "1 of 3 was accepted, and 1 couldn't be proven. 1 was asked for a check. As root: 1 asked for a check (n1 → server), 1 not proven."},
 	} {
 		if got := loginsAs(c.root, c.deploy).sentence(); got != "SSH logins: "+c.want {
 			t.Errorf("%s %s: %q, want %q", c.root, c.deploy, got, "SSH logins: "+c.want)
@@ -653,10 +738,11 @@ func TestLoginHeadline(t *testing.T) {
 // Every mix of up to six logins: no sentence rounds up what wasn't proven, and each
 // number is that of the logins.
 func TestLoginHeadlineNeverRoundsUp(t *testing.T) {
-	number := regexp.MustCompile(`\d+`)
+	number, brackets := regexp.MustCompile(`\d+`), regexp.MustCompile(`\(.*?\)`)
+	disagrees := regexp.MustCompile(`\b1( of (the )?\d+( tried)?)? were\b|[^f] [2-9] (of (the )?\d+( tried)? )?was\b`)
 	roundsUp := regexp.MustCompile(`(?i)\b(all|both|every|each|only|none accepted|tried)\b`)
 	numbers := func(s string) (out []int) {
-		for _, d := range number.FindAllString(regexp.MustCompile(`\(.*?\)`).ReplaceAllString(s, ""), -1) {
+		for _, d := range number.FindAllString(brackets.ReplaceAllString(s, ""), -1) {
 			v, _ := strconv.Atoi(d)
 			out = append(out, v)
 		}
@@ -664,16 +750,17 @@ func TestLoginHeadlineNeverRoundsUp(t *testing.T) {
 	}
 	mixes := 0
 	for n := 2; n <= 6; n++ {
-		for i := range pow(3, n) {
+		for i := range pow(4, n) {
 			states := ""
-			for x := i; len(states) < n; x /= 3 {
-				states += string("asu"[x%3])
+			for x := i; len(states) < n; x /= 4 {
+				states += string("asuc"[x%4])
 			}
 			for roots := 1; roots < n; roots++ {
 				mixes++
 				l := loginsAs(states[:roots], states[roots:])
 				said := l.sentence()
 				all, root, _ := strings.Cut(said, " As root: ")
+				checks, rchecks := strings.Count(states, "c"), strings.Count(states[:roots], "c")
 				in, denied, unproven := strings.Count(states, "a"), strings.Count(states, "s"), strings.Count(states, "u")
 				rin, rdenied, runproven := strings.Count(states[:roots], "a"), strings.Count(states[:roots], "s"), strings.Count(states[:roots], "u")
 				at := states[:roots] + "/" + states[roots:] + ": " + strconv.Quote(said)
@@ -691,6 +778,10 @@ func TestLoginHeadlineNeverRoundsUp(t *testing.T) {
 					}
 				case unproven == 0:
 					want = []int{in, n}
+				case in == 0 && checks > 0 && denied > 0:
+					want = []int{unproven, n, denied}
+				case in == 0 && checks > 0:
+					want = []int{unproven, n}
 				case in == 0 && denied == 1:
 					want = []int{unproven, n} // "The other one was refused."
 				case in == 0:
@@ -700,16 +791,24 @@ func TestLoginHeadlineNeverRoundsUp(t *testing.T) {
 				default:
 					want = []int{in, n, denied, unproven}
 				}
+				if checks > 0 {
+					want = append(want, checks)
+				}
+				if checks > 0 && strings.Contains(all, "other") {
+					t.Errorf("%s calls a check one of the others", at)
+				}
 				if got := numbers(all); !slices.Equal(got, want) {
 					t.Errorf("%s has %v, want %v", at, got, want)
 				}
 				want = nil
 				switch {
 				case unproven == n: // said of all of them
-				case rin > 0 && runproven > 0:
-					want = []int{rin, runproven}
-				case rin > 0:
-					want = []int{rin}
+				case rin > 0 || rchecks > 0:
+					for i, of := range []int{rin, rchecks, runproven, rdenied} {
+						if of > 0 && (i < 3 || rin == 0) { // with one accepted, the refused aren't counted again
+							want = append(want, of)
+						}
+					}
 				case runproven > 0 && rdenied > 1:
 					want = []int{runproven, rdenied}
 				case runproven > 0:
@@ -722,16 +821,20 @@ func TestLoginHeadlineNeverRoundsUp(t *testing.T) {
 				if got := numbers(root); !slices.Equal(got, want) {
 					t.Errorf("%s: as root it has %v, want %v", at, got, want)
 				}
-				if regexp.MustCompile(`\b1( of (the )?\d+( tried)?)? were\b|[^f] [2-9] (of (the )?\d+( tried)? )?was\b`).MatchString(said) {
+				if disagrees.MatchString(said) {
 					t.Errorf("%s doesn't agree in number", at)
 				}
 				// The table and the job page have the same counts.
 				var text strings.Builder
 				writeLogins(&text, l)
-				if want := fmt.Sprintf("\nLogins over Tailscale SSH: %d accepted, %d refused at the SSH rule, 0 refused at the network, %d not proven\n", in, denied, unproven); !strings.HasPrefix(text.String(), want) {
+				demanded, counts := "", []int{in, denied, unproven}
+				if checks > 0 {
+					demanded, counts = fmt.Sprintf(" %d check demanded,", checks), []int{in, checks, denied, unproven}
+				}
+				if want := fmt.Sprintf("\nLogins over Tailscale SSH: %d accepted,%s %d refused at the SSH rule, 0 refused at the network, %d not proven\n", in, demanded, denied, unproven); !strings.HasPrefix(text.String(), want) {
 					t.Errorf("%s, and the table %q", at, text.String())
 				}
-				if want := []int{in, denied, unproven}; !slices.Equal(numbers(l.Summary.markdownLine()), want) {
+				if !slices.Equal(numbers(l.Summary.markdownLine()), counts) {
 					t.Errorf("%s, and the page %q", at, l.Summary.markdownLine())
 				}
 			}
@@ -753,10 +856,11 @@ func textOf(t *testing.T, r *Run) string {
 
 func TestWriteTextLoginTable(t *testing.T) {
 	l := sshTable()
-	l.Cells[3].Needs = suite.Needs{Refused: []string{"SSH rule /ssh/1 asks for a check"}}
+	l.Cells[3].Needs = suite.Needs{Refused: []string{"SSH rule /ssh/1 has a recorder"}}
+	l.Cells[5].Needs = demandsACheck
 	s := sshScript()
 	s.reply = func(from, _ string, spec agent.ProbeSpec) *agent.ProbeResult {
-		if from == "phone" && spec.User == "tailsuite-user" {
+		if from != "kiosk" && spec.User == "tailsuite-user" {
 			return &agent.ProbeResult{Outcome: agent.Check, Connected: true}
 		}
 		return nil
@@ -764,17 +868,18 @@ func TestWriteTextLoginTable(t *testing.T) {
 	run := execute(t, withTable(s, l, path("laptop>server:22")))
 	out := textOf(t, run)
 	const want = `
-Logins over Tailscale SSH: 1 accepted, 2 refused at the SSH rule, 1 refused at the network, 2 not proven
+Logins over Tailscale SSH: 1 accepted, 1 check demanded, 1 refused at the SSH rule, 1 refused at the network, 2 not proven
   server as root            accepted from laptop; refused at the SSH rule from phone; refused at the network from kiosk (control: laptop)
-  server as tailsuite-user  refused at the SSH rule from laptop; not proven from kiosk, phone
+  server as tailsuite-user  check demanded from phone; not proven from kiosk, laptop
 tailsuite-user is the name tailsuite gives to an ordinary account.
-The accounts are the lab's own, so accepted and refused say what the policy did, not that your server has the account.
+The accounts are the lab's own, so accepted, check demanded and refused say what the policy did, not that your server has the account.
+A check asks whoever logs in to sign in again. Nobody does that in the lab, so this shows that the server asks, not what comes after.
 
 SSH logins not proven in this lab (not counted as accepted or refused):
   REFUSED kiosk → server as tailsuite-user
-          SSH rule /ssh/1 asks for a check
-  UNKNOWN phone → server as tailsuite-user
-          the SSH server asks for a check before it lets tailsuite-user in, which is neither yes nor no, and tailsuite can't judge one yet (#170)
+          SSH rule /ssh/1 has a recorder
+  UNKNOWN laptop → server as tailsuite-user
+          the SSH server asked for a check, but no ssh rule in the policy demands one of laptop on server as tailsuite-user, as tailsuite reads them, so the lab may not hold what the policy says
 `
 	if !strings.HasSuffix(out, want+"no test was proven\n") && !strings.Contains(out, want) {
 		t.Errorf("the text is\n%s\nwant in it\n%s", out, want)
@@ -847,7 +952,7 @@ func TestLoginTableJSON(t *testing.T) {
 		`"logins":{"accounts":["root","tailsuite-user"],"ordinary":"tailsuite-user","cells":[{"from":"kiosk","to":"server","login":"root","state":"denied","stoppedAt":"network",`,
 		`{"from":"laptop","to":"server","login":"root","state":"accepted","outcome":{`,
 		`"control":{"from":"phone","alive":true}}`,
-		`"summary":{"accepted":1,"deniedAtSSH":3,"deniedAtNetwork":2,"unknown":0,"refused":0}`,
+		`"summary":{"accepted":1,"check":0,"deniedAtSSH":3,"deniedAtNetwork":2,"unknown":0,"refused":0}`,
 		`"logins":"SSH logins: 1 of the 6 tried was accepted. As root: 1 accepted (laptop → server)."`,
 	} {
 		if !strings.Contains(string(b), want) {
@@ -857,6 +962,22 @@ func TestLoginTableJSON(t *testing.T) {
 	var back Run
 	if err := json.Unmarshal(b, &back); err != nil || Compare(run, &back) != nil || textOf(t, run) != textOf(t, &back) {
 		t.Errorf("read back: %v %q", err, Compare(run, &back))
+	}
+	// A check has a state and a count of its own, and no place where it was refused.
+	s, l := sshScript(), table("phone>server root", "laptop>server root")
+	checked(s)
+	l.Cells[0].Needs = demandsACheck
+	if b, err = json.Marshal(execute(t, withTable(s, l)).Logins); err != nil || !strings.Contains(string(b), `"login":"root","state":"check","outcome":{"outcome":"check",`) ||
+		!strings.Contains(string(b), `"summary":{"accepted":1,"check":1,"deniedAtSSH":0,`) || strings.Contains(string(b), "stoppedAt") {
+		t.Errorf("%s %v", b, err)
+	}
+	// A file from before checks counts none, and says nothing of them.
+	var before Run
+	if err := json.Unmarshal([]byte(`{"logins":{"accounts":["root"],"cells":[{"from":"a","to":"b","login":"root","state":"accepted"}],"summary":{"accepted":1,"deniedAtSSH":0,"deniedAtNetwork":0,"unknown":0,"refused":0}}}`), &before); err != nil {
+		t.Fatal(err)
+	}
+	if out := textOf(t, &before); strings.Contains(out, "check") || !strings.Contains(out, "1 accepted, 0 refused at the SSH rule") {
+		t.Errorf("a file from before checks:\n%s", out)
 	}
 	// A file from before the table says nothing of logins, and never "none".
 	var old Run
@@ -870,8 +991,9 @@ func TestLoginTableJSON(t *testing.T) {
 
 func TestMarkdownLogins(t *testing.T) {
 	for want, l := range map[string]*Logins{
-		"SSH logins: 1 accepted, 3 refused by the policy (2 at the SSH rule, 1 at the network), 2 not proven.\n": loginsAs("ass", "nur"),
-		"SSH logins: 2 accepted, 0 refused by the policy, 0 not proven.\n":                                       loginsAs("a", "a"),
+		"SSH logins: 1 accepted, 3 refused by the policy (2 at the SSH rule, 1 at the network), 2 not proven.\n":                      loginsAs("ass", "nur"),
+		"SSH logins: 2 accepted, 0 refused by the policy, 0 not proven.\n":                                                            loginsAs("a", "a"),
+		"SSH logins: 1 accepted, 2 asked for a check, 1 refused by the policy (1 at the SSH rule, 0 at the network), 0 not proven.\n": loginsAs("ac", "cs"),
 	} {
 		r := &Run{Matrix: startupMatrix(), Logins: l}
 		r.Headline = NewHeadline(r.Matrix, policy.AllowAll{State: policy.AllowAllNotFound}, false)
@@ -910,6 +1032,7 @@ func TestCompareLoginTables(t *testing.T) {
 		"SSH login n1 → server as root is only in the first run":         func(r *Run) { r.Logins.Cells = r.Logins.Cells[:3] },
 		"SSH login n0 → server as root is twice in the second run":       func(r *Run) { r.Logins.Cells = append(r.Logins.Cells, r.Logins.Cells[2]) },
 		"SSH login n0 → server as root state: accepted != UNKNOWN":       func(r *Run) { r.Logins.Cells[2].State = LoginUnknown },
+		"SSH login n0 → server as root state: accepted != check":         func(r *Run) { r.Logins.Cells[2].State = LoginCheck },
 		`SSH login n0 → server as deploy refused at: "network" != "ssh"`: func(r *Run) { r.Logins.Cells[0].StoppedAt = stoppedAtSSH },
 		`SSH login n1 → server as deploy cause: "" != "tofu"`:            func(r *Run) { r.Logins.Cells[1].Cause = "tofu" },
 		"SSH login n1 → server as deploy refusals: ":                     func(r *Run) { r.Logins.Cells[1].Refusals = []suite.Refusal{{Rule: "/ssh/1"}} },

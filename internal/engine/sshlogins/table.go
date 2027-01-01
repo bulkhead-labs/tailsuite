@@ -9,8 +9,10 @@ import (
 
 // Table is what must become of every login on testdata/logins' lab, written by hand
 // from its policy: each of its four servers, from each other device, as each account.
-// The keys are "laptop>server root". What's denied says where.
-func Table() map[string]string {
+// The keys are "laptop>server root". What's denied says where. checks says whether the
+// engine whose copy of the policy runs can show an SSH check: headscale's can, and the
+// Tailscale engine's can't.
+func Table(checks bool) map[string]string {
 	devices := []string{"laptop", "desk", "phone", "kiosk", "server", "db", "vault"}
 	accounts := []string{"root", "tailsuite-user", "admin", "alice", "deploy", "ops"}
 	out := map[string]string{}
@@ -33,7 +35,7 @@ func Table() map[string]string {
 	}
 	for _, alices := range []string{"laptop", "desk"} {
 		set(alices, "server", "accepted", "root", "admin")
-		set(alices, "server", "REFUSED", "ops") // it takes a check
+		set(alices, "server", map[bool]string{true: "check", false: "REFUSED"}[checks], "ops")
 	}
 	set("phone", "server", "accepted", "tailsuite-user", "admin", "alice", "deploy", "ops")
 	set("server", "db", "accepted", "root")
@@ -42,8 +44,8 @@ func Table() map[string]string {
 }
 
 // TableProblems is where a finished table isn't as Table has it.
-func TableProblems(got map[string]string) []string {
-	want := Table()
+func TableProblems(got map[string]string, checks bool) []string {
+	want := Table(checks)
 	both := maps.Clone(want)
 	maps.Copy(both, got)
 	var out []string

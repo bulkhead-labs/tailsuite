@@ -323,8 +323,8 @@ records are [0015](decisions/0015-test-file-labels-profiles.md),
   protocol (TCP, HTTP, UDP or a ping,
   [0049](decisions/0049-udp-and-icmp-probes.md), or an SSH login,
   [0067](decisions/0067-ssh-logins.md)), and expects allow, deny or, for SSH,
-  check. A test that expects a check is REFUSED until
-  [#170](https://github.com/bulkhead-labs/tailsuite/issues/170).
+  check. A test that expects a check is REFUSED on the Tailscale engine
+  ([0075](decisions/0075-ssh-checks.md)).
 
 - The planner computes each test's needs, and turns a missing capability into
   REFUSED or UNKNOWN before anything runs.
@@ -443,16 +443,15 @@ a feature adds to them is in its own section under [Results](#results).
 Every test ends in one of four results:
 
 - **PASS**: the traffic did what the test expects, whether that's getting
-  through or being blocked.
+  through, being blocked or, for an SSH login, being asked for a check.
 - **FAIL**: it didn't: the policy and the test disagree.
 - **UNKNOWN**: the lab can't set up something the result depends on. For
   example, a device the test names that isn't in the lab, a posture rule on
-  the device's country (`ip:country`), an account that the lab can't make, or
-  completing an SSH check, which needs a person.
+  the device's country (`ip:country`), or an account that the lab can't make.
 - **REFUSED**: not run, because a result could be wrong. Either:
   - the engine can't do something the test depends on: copy a rule of the
     policy, such as posture or an IP set on headscale, or a feature the test
-    itself uses, such as an SSH check; or
+    itself uses, such as an SSH check on the Tailscale engine; or
   - a name in a rule or in the test could be one of the two devices and
     tailsuite can't tell, such as `user:*@example.com`
     ([0056](decisions/0056-names-in-rules.md)). No engine could prove that one.
@@ -465,7 +464,7 @@ pair on one port, one device pinging another, or one login, its plain sentence l
 ("laptop should not connect to db on TCP 5432", or "phone should not log in to
 server as root"), and its verdict is "The
 block held" or "The block failed", or "The allow held" or "The allow
-failed". PASS, FAIL, UNKNOWN and REFUSED stay as small grey tags, each
+failed", or the same of a check. PASS, FAIL, UNKNOWN and REFUSED stay as small grey tags, each
 explaining what it means on hover or keyboard focus. Nothing unproven ever
 looks held: UNKNOWN, REFUSED, skipped and not-run rows are dashed amber or
 dotted grey, never green, and a test's result never rounds a pair up. A
@@ -482,7 +481,7 @@ each result means, what each capability is called, the rule sentences and
 the cause table keyed by cause code. The view carries the planned suite,
 its problems and the runnable profiles; each run carries `from`, `to`,
 `comment`, `cause`, `identity`, `side` and `skippedBy` on tests, a `cause`
-on pairs, and a `cause` and `issue` on protocol halves, all additive to
+on pairs, and a `cause` on protocol halves, all additive to
 the JSON. The page explains a cause from those fields and only falls back
 to the runner's free text for an old or unknown one; it never parses
 `reason` with a regular expression. The one block of the page's words that
@@ -524,7 +523,7 @@ A result comes from what one device's traffic did, per protocol: TCP
 (HTTP included), UDP or ICMP
 ([0026](decisions/0026-test-runner.md),
 [0049](decisions/0049-udp-and-icmp-probes.md)). Each protocol of a test is a
-**half**, and ends in one of three ways:
+**half**, and ends in one of three ways, or a fourth for an SSH login:
 
 - **`reached`**: the target answered, by its own name. A ping's reply names
   no one, so the target's own agent has to say that it holds the address
@@ -540,6 +539,8 @@ A result comes from what one device's traffic did, per protocol: TCP
 - **`unknown`**, with a `cause`: anything else. **Silence alone never proves
   a deny.** Nor does "port unreachable": something was reached, but not the
   service.
+- **`check`**, only for an SSH login: the server
+  [asked for a check](#ssh-logins), and nobody completes it.
 
 What follows from that:
 
@@ -559,8 +560,8 @@ What follows from that:
   probe is added or repeated, and what proves a path is the same.
 - **A probe goes through `tailscale0` or isn't sent.** `no_route` means the
   node had no route there, so nothing left it.
-- **A login is let in, or refused in one of two places**, and more has to be ruled
-  out before a refusal counts: [SSH logins](#ssh-logins).
+- **A login is let in, refused in one of two places or, on headscale, asked for a
+  check**, and more has to be ruled out before a refusal or a check counts: [SSH logins](#ssh-logins).
 
 In the JSON, a half says its `protocol`, the `probe` it was sent (absent when
 nothing was), what it `saw`, and its `outcome`. A policy test's UDP half that
@@ -908,7 +909,7 @@ the run tries [every login](#every-login). With one more `ssh` rule, for the kio
 ```
 None of the 30 paths checked opens, 0 close, 30 unchanged
 
-1 SSH login opens, 0 close, 141 unchanged, 2 couldn't be compared
+1 SSH login opens, 0 close, 143 unchanged
   OPENS   kiosk -> server as root
 The accounts of these logins: root, tailsuite-user (the name tailsuite gives to an ordinary account), admin, …
 They're the lab's own, so this says what the policy did, not that your server has the account.
@@ -919,6 +920,12 @@ They're the lab's own, so this says what the policy did, not that your server ha
   refusal was at the network and the other at the SSH rule: the JSON has both, and the
   path to port 22 then opens or closes. `UNKNOWN`, `REFUSED` or a state this version
   doesn't know, on either side, is `not-compared`.
+- **A login that's asked for a check has a way in**
+  ([0075](decisions/0075-ssh-checks.md)). Beside a refusal it opens or closes, and the line
+  says so: `OPENS   laptop -> server as ops (now asks for a check)`. Beside a login that
+  gets in without one it does neither. It's `check-dropped` or `check-added`, with a line
+  (`CHECK DROPPED`, `CHECK ADDED`) and a count of its own. A page that's cut keeps the
+  dropped ones, as it keeps what opens, and its title names them.
 - **Both versions are tried as the same accounts**: `root`, `tailsuite-user`, and each
   plain name in either version's policy or in `tests/` as it is now. The base's own
   `tests/` isn't read. A `tests/` that can't be read costs the accounts that only it
@@ -937,9 +944,10 @@ In the JSON it's `logins`, which isn't there when there's nothing to say:
 
 ```json
 "logins": {
-  "title": "1 SSH login opens, 0 close, 141 unchanged, 2 couldn't be compared",
+  "title": "1 SSH login opens, 0 close, 143 unchanged",
   "accounts": ["root", "tailsuite-user", "…"], "ordinary": "tailsuite-user",
-  "summary": {"opens": 1, "closes": 0, "unchanged": 141, "notCompared": 2, "onlyBase": 0, "onlyNow": 0},
+  "summary": {"opens": 1, "closes": 0, "unchanged": 143, "notCompared": 0, "onlyBase": 0, "onlyNow": 0,
+              "checkDropped": 0, "checkAdded": 0},
   "cells": [
     {"from": "kiosk", "to": "server", "login": "root", "change": "opens",
      "base": {"state": "denied", "stoppedAt": "ssh", "…": "…"}, "now": {"state": "accepted", "…": "…"}}
@@ -1136,8 +1144,26 @@ and can when it has no such account.
 
 **A login that gets in counts only when an `ssh` rule lets it in as it's written.** The
 server decides by the rules that the engine compiled, and headscale's can let in more
-than the policy says. The rules' text never makes a PASS or a FAIL. It only takes one
+than the policy says. A rule that demands a check of that login takes it away too. The
+rules' text never makes a PASS or a FAIL. It only takes one
 away.
+
+**On headscale a login can also be asked for a check** (`"saw": "check"`,
+[0075](decisions/0075-ssh-checks.md)): its user has to sign in again. tailsuite reads the
+demand, hangs up, and never opens, keeps or shows the link. So it shows that the server
+asks, and not what comes after.
+
+- **It counts** when the server asked in the exact words of headscale 0.29.6, the address
+  is its own, the SSH policy that it holds is this run's, and an `ssh` rule demands a
+  check of this login as it's written. Else it's UNKNOWN.
+- **It passes `expect: check` and nothing else.** `allow` and `deny` fail on it, and
+  `expect: check` fails on a login that gets in or that's proven to be refused.
+- **On the Tailscale engine it's REFUSED**, as is each login that a rule with a check could
+  be about: a tagged device can't be in check mode, and its devices all have tags.
+- **The lab's headscale keeps at most 128 sign-ins waiting**, since a server holds each
+  check it asked for, for up to 30 minutes.
+
+Of every login:
 
 - **The control for port 22** is another device that the filter lets in, or might, and
   that gets the server's first line. **When it lets in no other device, it's the
@@ -1150,24 +1176,21 @@ away.
 - **The lab makes the accounts** that the policy's `ssh` rules and `sshTests` and the
   run's tests name. A result says what the policy allows, not that your real server
   has that account.
-- **An `ssh` rule that the lab can't show**, such as one with a check or a
-  `localpart:` login, or one with `autogroup:member` on the Tailscale engine, refuses
-  the logins it could be about.
+- **An `ssh` rule that the lab can't show**, such as one with a `localpart:` login, or
+  one with a check or `autogroup:member` on the Tailscale engine, refuses the logins it
+  could be about.
   Those aren't always only the ones into its `dst`: a rule with a `localpart:` login
   could also let its source in to the same user's other devices.
   [This table](decisions/0067-ssh-logins.md#which-logins-are-refused) says which. One
   that doesn't refuse the run changes nothing else
   ([0065](decisions/0065-ssh-rules-change-only-logins.md)).
-- **A check is neither yes nor no** until
-  [#170](https://github.com/bulkhead-labs/tailsuite/issues/170). Should a server
-  demand one of a login that was tried, that's UNKNOWN, and nobody opens its link.
 - **Reaching port 22 is a result of its own.** A test of that port without `ssh:`, the
   matrix, the baseline checks and the diff's paths ask only whether the server answers.
 - **Causes of its own:** `no-ssh-server` (the device has no `ssh: true`, or it's a
-  machine behind a router, which can't have it), `no-account`, `check-demanded`,
+  machine behind a router, which can't have it), `no-account`,
   `ssh-may-accept` (the server refused a login that its own policy may allow),
-  `ssh-unreadable` and `ssh-rules-differ` (the server let in a login that no `ssh`
-  rule lets in as it's written, or refused one that a rule does).
+  `ssh-unreadable` and `ssh-rules-differ` (the server let the login in, refused it or
+  asked for a check, and the `ssh` rules, as they're written, say something else).
 
 <a id="every-login"></a>
 **Then the run tries every login** ([0074](decisions/0074-every-ssh-login.md)), after the
@@ -1208,11 +1231,11 @@ In the JSON it's the run's `logins`, with one cell for each login:
     {"from": "phone", "to": "server", "login": "root", "state": "denied", "stoppedAt": "ssh",
      "outcome": {…}, "control": {"from": "phone", "alive": true}}
   ],
-  "summary": {"accepted": 3, "deniedAtSSH": 4, "deniedAtNetwork": 9, "unknown": 0, "refused": 2}
+  "summary": {"accepted": 3, "check": 0, "deniedAtSSH": 4, "deniedAtNetwork": 9, "unknown": 0, "refused": 2}
 }
 ```
 
-- **`state`** is `accepted`, `denied`, `UNKNOWN` or `REFUSED`. Only `denied` has
+- **`state`** is `accepted`, `check`, `denied`, `UNKNOWN` or `REFUSED`. Only `denied` has
   `stoppedAt`. The last two have a `cause` and a `reason`.
 - **`skipped`** says why a narrowed run left the table out, and **`noServer`** that no
   device has a server. Then `cells` is empty and there's no `summary`.

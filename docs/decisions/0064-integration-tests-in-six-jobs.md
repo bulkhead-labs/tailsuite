@@ -28,7 +28,7 @@ took 2:18 to 4:40
 |---|---|
 | `Integration (cli-1)` | The two slowest tests of `cmd/tailsuite`, by name |
 | `Integration (cli-2)` | Every other test of `cmd/tailsuite` |
-| `Integration (runner-1)` | The seven slowest tests of `internal/runner`, by name |
+| `Integration (runner-1)` | The slowest tests of `internal/runner`, by name: seven at first |
 | `Integration (runner-2)` | Every other test of `internal/runner` |
 | `Integration (headscale)` | `internal/engine/headscale` |
 | `Integration (rest)` | Every other package |

@@ -21,13 +21,15 @@ import (
 )
 
 // The words, spelled out here once more: a test that used the probe's own
-// constants couldn't tell that one had changed. They're what 1.102.5 sends.
+// constants couldn't tell that one had changed. They're what 1.102.5 sends, and headscaleCheck what headscale 0.29.6 has it
+// send.
 const (
-	deniedRoot   = "tailscale: tailnet policy does not permit you to SSH as user \"root\"\n"
-	deniedNode   = "tailscale: tailnet policy does not permit you to SSH to this node\n"
-	noDeploy     = "tailscale: failed to look up local user \"deploy\" \n"
-	checkText    = "# Tailscale SSH requires an additional check.\n# To authenticate, visit: %s\n"
-	tailscaleSSH = "SSH-2.0-Tailscale\r\n"
+	deniedRoot     = "tailscale: tailnet policy does not permit you to SSH as user \"root\"\n"
+	deniedNode     = "tailscale: tailnet policy does not permit you to SSH to this node\n"
+	noDeploy       = "tailscale: failed to look up local user \"deploy\" \n"
+	checkText      = "# Tailscale SSH requires an additional check.\n# To authenticate, visit: %s\n"
+	headscaleCheck = "# Headscale SSH requires an additional check.\n# To authenticate, visit: %s\n# Authentication checked with Headscale SSH.\n"
+	tailscaleSSH   = "SSH-2.0-Tailscale\r\n"
 )
 
 // serve accepts connections on loopback until the test ends, and returns the
@@ -180,9 +182,17 @@ func TestProbeSSHOutcomes(t *testing.T) {
 		"refused as this login":    {user: "root", port: says(deniedRoot).start, want: Denied, detail: `tailscale: tailnet policy does not permit you to SSH as user "root"`},
 		"refused on this node":     {port: says(deniedNode).start, want: Denied, detail: "tailscale: tailnet policy does not permit you to SSH to this node"},
 		"no such account":          {port: says(noDeploy).start, want: NoAccount, detail: `tailscale: failed to look up local user "deploy"`},
-		"a check":                  {port: says(fmt.Sprintf(checkText, "https://login.example.com/a/1")).start, want: Check, detail: "the server asks for an SSH check"},
-		"a check in several texts": {port: says("welcome\n", "# This login requires an additional", " check.\n").start, want: Check, detail: "the server asks for an SSH check"},
-		"a check after a long one": {port: says(strings.Repeat("welcome ", 200), "# This login requires an additional check.\n").start, want: Check, detail: "the server asks for an SSH check"},
+		"a check":                  {port: says(fmt.Sprintf(headscaleCheck, "https://login.example.com/a/1")).start, want: Check, detail: "the server asks for an SSH check"},
+		"a check in several texts": {port: says("# Headscale SSH requires an", " additional check.\n").start, want: Check, detail: "the server asks for an SSH check"},
+
+		// Nor is nearly the words of a check one, and the probe hangs up all the same.
+		"Tailscale's own check":     {port: says(fmt.Sprintf(checkText, "https://login.example.com/a/1")).start, want: Error, detail: "something like an SSH check"},
+		"a check after other text":  {port: says("welcome\n", fmt.Sprintf(headscaleCheck, "https://login.example.com/a/1")).start, want: Error, detail: "something like an SSH check"},
+		"a check after a long text": {port: says(strings.Repeat("welcome ", 200), "# Headscale SSH requires an additional check.\n").start, want: Error, detail: "something like an SSH check"},
+		"a check without its end":   {port: says("# Headscale SSH requires an additional check.").start, want: Error, detail: "something like an SSH check"},
+		"a check with a space":      {port: says(" # Headscale SSH requires an additional check.\n").start, want: Error, detail: "something like an SSH check"},
+		"a check in other words":    {port: says("# This login requires an additional check.\n").start, want: Error, detail: "something like an SSH check"},
+		"a check in capitals":       {port: says("# HEADSCALE SSH REQUIRES AN ADDITIONAL CHECK.\n").start, want: Error, detail: "unexpected"},
 
 		// Nearly the words of a refusal is no refusal.
 		"refused as another login":      {port: says(deniedRoot).start, want: Error, detail: "unexpected"},
@@ -333,14 +343,18 @@ func TestProbeSSHNeverWaitsForACheck(t *testing.T) {
 	defer web.Close()
 	link := web.URL + "/a/secret123"
 
-	for name, text := range map[string]string{
-		"Tailscale's": checkText,
-		"headscale's": "# Headscale SSH requires an additional check.\n# To authenticate, visit: %s\n# Authentication checked with Headscale SSH.\n",
+	for name, c := range map[string]struct {
+		text string
+		want Outcome
+	}{
+		"headscale's":                   {headscaleCheck, Check},
+		"Tailscale's":                   {checkText, Error}, // no lab has shown it
+		"a link that isn't told as one": {"Visit login/a/secret123: this " + sshLikeACheck + ". %s\n", Error},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var s *sshServer
 			s = &sshServer{login: func(_ string, say func(string)) error {
-				say(fmt.Sprintf(text, link))
+				say(fmt.Sprintf(c.text, link))
 				<-s.gone // as Tailscale's does, unless somebody completes the check
 				return refuse
 			}}
@@ -352,8 +366,8 @@ func TestProbeSSHNeverWaitsForACheck(t *testing.T) {
 				t.Fatal(err)
 			}
 			<-s.gone
-			if res.Outcome != Check || !res.Connected {
-				t.Errorf("got %+v, want a check, connected", res)
+			if res.Outcome != c.want || !res.Connected {
+				t.Errorf("got %+v, want %s, connected", res, c.want)
 			}
 			noLink(t, res)
 		})

@@ -273,13 +273,16 @@ Declared only in this version, so there's nothing to compare with (new port: db 
 
 	// Who may log in changes, and no path does. The kiosk gets in as root, and as an
 	// account that only the new policy names; the server loses its login to the
-	// database. Both sides of every one of the 168 logins are checked against a table
+	// database. Alice's logins as ops lose their check, and she's asked for one as
+	// oncall, which refused her. Both sides of every one of the 168 logins are checked against a table
 	// written by hand.
 	t.Run("logins", func(t *testing.T) {
 		const (
 			lost   = `		{"action": "accept", "src": ["tag:prod"], "dst": ["tag:db"], "users": ["root"]},` + "\n"
 			gained = `		{"action": "accept", "src": ["tag:kiosk"], "dst": ["tag:prod"], "users": ["root", "oncall"]},` + "\n"
+			check  = `		{"action": "check", "src": ["alice@example.com"], "dst": ["tag:prod"], "users": ["ops"]},` + "\n"
 		)
+		moved := strings.Replace(check, "check", "accept", 1) + strings.Replace(check, "ops", "oncall", 1)
 		dir := committedIn(t, func(dir string) {
 			if err := os.CopyFS(dir, os.DirFS("../../internal/suite/testdata/logins")); err != nil {
 				t.Fatal(err)
@@ -289,6 +292,7 @@ Declared only in this version, so there's nothing to compare with (new port: db 
 			}
 		}, nil)
 		rewrite(t, filepath.Join(dir, project.PolicyFile), lost, gained)
+		rewrite(t, filepath.Join(dir, project.PolicyFile), check, moved)
 		errOut, page := &syncBuf{}, filepath.Join(t.TempDir(), "page.md")
 		code, out := realDiff(t.Context(), t, dir, errOut, 2, "--base", "HEAD", "--json", "--markdown", page)
 		if code != 0 {
@@ -298,21 +302,24 @@ Declared only in this version, so there's nothing to compare with (new port: db 
 		if d.Title != "None of the 30 paths checked opens, 0 close, 30 unchanged" || len(d.Warnings) != 0 {
 			t.Errorf("%q, warns %q", d.Title, d.Warnings)
 		}
-		const title = "2 SSH logins newly open, 1 closes, 163 unchanged, 2 couldn't be compared"
-		if want := (runner.DiffSummary{Opens: 2, Closes: 1, Unchanged: 163, NotCompared: 2}); *d.Logins.Summary != want || d.Logins.Title != title {
+		const title = "4 SSH logins newly open, 1 closes, 2 lose their check, 161 unchanged"
+		if want := (runner.LoginDiffSummary{DiffSummary: runner.DiffSummary{Opens: 4, Closes: 1, Unchanged: 161}, CheckDropped: 2}); *d.Logins.Summary != want || d.Logins.Title != title {
 			t.Errorf("%q %+v, want %+v", d.Logins.Title, *d.Logins.Summary, want)
 		}
 
 		// Nobody names oncall in the base, so there it's let in where the ordinary
 		// account is.
-		base := sshlogins.Table()
-		for at, state := range sshlogins.Table() {
+		base := sshlogins.Table(true)
+		for at, state := range sshlogins.Table(true) {
 			if way, ok := strings.CutSuffix(at, " tailsuite-user"); ok {
 				base[way+" oncall"] = state
 			}
 		}
 		now := maps.Clone(base)
 		now["kiosk>server root"], now["kiosk>server oncall"], now["server>db root"] = "accepted", "accepted", "denied ssh"
+		for _, alices := range []string{"laptop", "desk"} {
+			now[alices+">server ops"], now[alices+">server oncall"] = "accepted", "check"
+		}
 		seen := 0
 		for _, l := range d.Logins.Cells {
 			at := l.From + ">" + l.To + " " + l.Login
@@ -329,8 +336,8 @@ Declared only in this version, so there's nothing to compare with (new port: db 
 			seen++
 			want := runner.ChangeNone
 			switch {
-			case base[at] == "REFUSED":
-				want = runner.ChangeNotCompared
+			case base[at] == "check" && now[at] == "accepted":
+				want = runner.ChangeCheckDropped
 			case at == "server>db root":
 				want = runner.ChangeCloses
 			case base[at] != now[at]:
@@ -345,8 +352,8 @@ Declared only in this version, so there's nothing to compare with (new port: db 
 		}
 
 		// On each lab the logins come after the paths, so they can't change them.
-		said := regexp.MustCompile(`(?m)^(Starting a lab|Checking every device|Trying SSH logins: 166 in all)`).FindAllString(errOut.String(), -1)
-		one := []string{"Starting a lab", "Checking every device", "Trying SSH logins: 166 in all"}
+		said := regexp.MustCompile(`(?m)^(Starting a lab|Checking every device|Trying SSH logins: 168 in all)`).FindAllString(errOut.String(), -1)
+		one := []string{"Starting a lab", "Checking every device", "Trying SSH logins: 168 in all"}
 		if !slices.Equal(said, slices.Concat(one, one)) {
 			t.Errorf("stderr says %q:\n%s", said, errOut.String())
 		}
@@ -355,9 +362,9 @@ Declared only in this version, so there's nothing to compare with (new port: db 
 			t.Fatal(err)
 		}
 		for _, want := range []string{
-			"## tailsuite: this change opens 2 SSH logins\n",
-			"\n" + strings.ReplaceAll(title, "'", "&#39;") + "\n  OPENS   kiosk -&gt; server as root\n  OPENS   kiosk -&gt; server as oncall\n  CLOSES  server -&gt; db as root\n",
-			"\n  desk -&gt; server as ops\n  laptop -&gt; server as ops\n          base: REFUSED: ",
+			"## tailsuite: this change opens 4 SSH logins, and drops the check on 2 SSH logins\n",
+			"\n" + title + "\n  OPENS   kiosk -&gt; server as root\n  OPENS   desk -&gt; server as oncall (now asks for a check)\n  OPENS   kiosk -&gt; server as oncall\n  OPENS   laptop -&gt; server as oncall (now asks for a check)\n" +
+				"  CHECK DROPPED  desk -&gt; server as ops\n  CHECK DROPPED  laptop -&gt; server as ops\n  CLOSES  server -&gt; db as root\n",
 		} {
 			if !strings.Contains(string(b), want) {
 				t.Errorf("the page lacks %q:\n%s", want, b)

@@ -153,7 +153,9 @@ UNKNOWN on both:
 - **Per-OS behaviour outside the packet filter**
   ([0009](0009-os-mimicry.md)). Filter-level `node:os` rules are proven,
   and labelled "OS mimicked".
-- **Completing an SSH check**, which needs a person.
+- **Completing an SSH check**, which needs a person. **Amended by
+  [0075](0075-ssh-checks.md):** no test can ask for that, so none is UNKNOWN for it.
+  `expect: check` asks only whether the server demands one.
 - **Traffic from the public internet**, which a Funnel test would need.
 - **Posture attributes the lab can't set:** a third-party integration's,
   or Tailscale's geolocation attributes (`ip:country`,
@@ -209,7 +211,7 @@ Here's the table as of headscale 0.29.5 and Tailscale's docs (checked
 | SSH session recording (**amended by 0059**) | refused, not planned | refused, not planned: Tailscale has deprecated it (checked 2026-12-29) |
 | SSH accept and deny (**amended by 0067**) | native since 2026-12-30 (#221), but for the rules 0065 leaves out of the copy | the same (#222), shown on real Tailscale (2026-12-31). It leaves out more rules (0065) |
 | SSH logins tied to the source's login (`localpart:*@<domain>`) | refused: headscale 0.29.6 lets these rules in to the source's own devices too, and nobody has shown whether Tailscale does (**0067**) | refused: a tagged device has no login (#21) |
-| SSH check | native from M3 (#170): the demand is proven, completing it is UNKNOWN. Refused until then (**0067**) | refused: "an SSH access rule from a tagged device cannot be in check mode" |
+| SSH check (**amended by 0075**) | native since 2026-12-31 (#170): that the server asks is proven, and what comes after the sign-in isn't tried | refused: "an SSH access rule from a tagged device cannot be in check mode" |
 | Funnel (`nodeAttrs`) (**amended by 0053**) | refused in the copy of the policy; the baseline check reads the entry from the user's file | the same; #57 settles `nodeAttrs` in API-only tailnets; traffic from the internet is UNKNOWN |
 | `attrConfig` | refused | native from M4; not permitted in the test organization's API-only tailnets until #57 (research 0006, 0043) |
 | Services (`svc:`) | refused | refused until a milestone adds them |

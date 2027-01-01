@@ -126,7 +126,8 @@ var hexID = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 
 // WriteDiffMarkdown writes the diff as Markdown, as WriteMarkdown does a run.
 func WriteDiffMarkdown(w io.Writer, d *Diff) error {
-	// The title claims something only when a path or a login was proven to open.
+	// The title claims something only when a path or a login was proven to open, or a
+	// login to lose its check.
 	var opens []string
 	if n := d.Summary.Opens; n > 0 {
 		opens = append(opens, fmt.Sprintf("%d %s", n, plural(n, "path", "paths")))
@@ -136,8 +137,16 @@ func WriteDiffMarkdown(w io.Writer, d *Diff) error {
 		opens = append(opens, fmt.Sprintf("%d SSH %s", n, plural(n, "login", "logins")))
 	}
 	head := "## tailsuite: what this change opens or closes\n"
+	var does []string
 	if len(opens) > 0 {
-		head = "## tailsuite: this change opens " + strings.Join(opens, " and ") + "\n"
+		does = append(does, "opens "+strings.Join(opens, " and "))
+	}
+	if d.Logins != nil && d.Logins.Summary != nil && d.Logins.Summary.CheckDropped > 0 {
+		n := d.Logins.Summary.CheckDropped
+		does = append(does, fmt.Sprintf("drops the check on %d SSH %s", n, plural(n, "login", "logins")))
+	}
+	if len(does) > 0 {
+		head = "## tailsuite: this change " + strings.Join(does, ", and ") + "\n"
 	}
 	if hexID.MatchString(d.Base.Commit) {
 		head += "\nCompared with commit " + d.Base.Commit[:12] + ".\n"

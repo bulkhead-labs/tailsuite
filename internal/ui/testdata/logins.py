@@ -52,7 +52,8 @@ ROWS = {
     "nobody logs in to the vault": ("laptop should not log in to vault as root",
         "The block held. laptop couldn't log in to vault as root. It was refused at the network: nothing from laptop gets "
         "through to port 22. " + OWN_WORD),
-    "alice is held up as ops": ("laptop should log in to server as ops", "Couldn't be tested here. "),
+    "alice is held up as ops": ("laptop should need a check to log in to server as ops",
+        "The check held. server's SSH server asked laptop for a check before the login as ops. The lab never completes one."),
     "policy sshTests[0]: bob@example.com → tag:prod as deploy": ("phone should log in to server as deploy",
         "The allow held. phone logged in to server as deploy."),
     "policy sshTests[0]: bob@example.com → tag:prod as root": ("phone should not log in to server as root",
@@ -67,12 +68,8 @@ LOGINS = [name for name, (says, _) in ROWS.items() if " log in to " in says]
 
 NEW_LAB = "start a new lab: tailsuite down, then tailsuite up."
 FIX_SERVER = "Run the tests again. If something turned Tailscale SSH off on that device, " + NEW_LAB
-CHECKS = "Waits on #170, SSH checks."
-# Why those four aren't tested, and what would prove them.
+# Why those three aren't tested, and what would prove them.
 WHY = {
-    "headscale doesn't support SSH check mode": (
-        "This lab runs on headscale, which doesn't support SSH check mode, and SSH rule 5 uses it. That rule could "
-        "change who may log in, so the lab's answer might not match your real tailnet.", CHECKS),
     "The policy's test doesn't say enough to try it": (
         "Its accept has an empty login or a null, so nobody can say whose login it's about.",
         "Write what the policy's test leaves out, or remove the test, then run the tests again."),
@@ -88,7 +85,7 @@ WHY = {
 # words fit an SSH server: no listener of lab.yaml's, and never a TCP probe.
 CAUSES = {
     "probe-error": ("The SSH server gave no answer that counts",
-        "The probe failed in a way that's neither an answer nor a block, so it proves nothing.",
+        "Nothing that came back shows what the policy does. The technical detail says what happened.",
         "Run the tests again; if it keeps failing, the lab's nodes need a look."),
     "other-peer": ("Something else answered",
         "An answer came back that couldn't be shown to be from the target, so the result can't be trusted.",
@@ -111,17 +108,15 @@ CAUSES = {
     "no-account": ("server has no account root in this lab",
         "A server without the account can refuse a login that the policy allows, in the policy's own words. So nothing here shows what the policy does.",
         "Run the tests again: each run makes the accounts its logins need. If this one can't be made, the technical detail says why."),
-    "check-demanded": ("The server asked for an SSH check",
-        "A check holds a login up until its user signs in again. That's neither yes nor no, and tailsuite never completes one.", CHECKS),
     "ssh-may-accept": ("The server's SSH rules may let this login in",
         "The SSH server refused the login, but the rules it holds have one that might let it in. So the refusal may be the lab's fault rather than the policy's.",
         "Run the tests again."),
     "ssh-unreadable": ("The server's SSH rules can't be vouched for",
-        "The SSH server refused the login, but nothing shows that the rules it holds are this policy's: they couldn't be read, or they're another run's.",
+        "The SSH server answered, but nothing shows that the rules it holds are this policy's: they couldn't be read, or they're another run's.",
         "Run the tests again, with nothing else changing the lab's policy."),
     "ssh-rules-differ": ("The server's answer isn't what the SSH rules say",
-        "The SSH server let in a login that no ssh rule in the policy lets in, or refused one that a rule does, as tailsuite reads them. "
-        "So the lab may not hold what the policy says, and neither answer is proven.",
+        "The SSH server let the login in, refused it or asked for a check, and the policy's ssh rules, as tailsuite reads them, say "
+        "something else. So the lab may not hold what the policy says, and the answer isn't proven.",
         "Run the tests again. If the answer stays, the lab's engine takes one of those rules for more or less than it says, and only a change to tailsuite can prove this."),
 }
 # What an engine can't do, by its refusals.
@@ -129,8 +124,9 @@ REFUSALS = [
     ([{"engine": "tailscale", "capability": "ssh"}], "tailscale doesn't support SSH servers and logins",
      "This lab runs on tailscale. It doesn't support SSH servers and logins, which this needs.",
      "This needs an engine that takes SSH servers and logins. tailsuite capabilities lists what each one takes."),
-    ([{"engine": "headscale", "capability": "ssh-check"}], "headscale doesn't support SSH check mode",
-     "This lab runs on headscale. It doesn't support SSH check mode, which this needs.", CHECKS),
+    ([{"engine": "tailscale", "capability": "ssh-check"}], "tailscale doesn't support SSH check mode",
+     "This lab runs on tailscale. It doesn't support SSH check mode, which this needs.",
+     "This needs an engine that takes SSH check mode. tailsuite capabilities lists what each one takes."),
     # headscale takes ssh rules, and not this one.
     ([{"engine": "headscale", "capability": "ssh", "rule": "/ssh/1", "change": "leaves out"}], "headscale can't copy SSH rule 2",
      "This lab runs on headscale, which can't copy SSH rule 2 as it's written. That rule could change who may log in, so "
@@ -169,6 +165,8 @@ def never(page, when):
             text = r.nth(i).text_content().replace(OWN_WORD, "")  # that one is about the port
             for wrong in ("TCP probe", "TCP 22", "connect to", "grant ", "listener"):
                 check(wrong not in text, "%s: the row of %s says %r: %s" % (when, name, wrong, text))
+    # A login that was asked for a check did neither what an allow says nor its opposite.
+    check("opposite" not in page.locator("#app").text_content(), "%s: the page says that traffic did the opposite" % when)
     for text in page.locator(".A-why").all_text_contents():
         for wrong in ("TCP probe", "no TCP", "#59"):
             check(wrong not in text, "%s: a reason says %r: %s" % (when, wrong, text))
@@ -222,8 +220,7 @@ def suite(page):
     never(page, "after a run")
     for name, want in ROWS.items():
         same(name, row(page, name), want)
-    for name, title in (("alice is held up as ops", "headscale doesn't support SSH check mode"),
-                        ("policy sshTests[0]: bob@example.com → tag:prod as nobody named, in its accept", "The policy's test doesn't say enough to try it"),
+    for name, title in (("policy sshTests[0]: bob@example.com → tag:prod as nobody named, in its accept", "The policy's test doesn't say enough to try it"),
                         ("policy sshTests[1]: bob@example.com → tag:prod as Root", "The lab can't try this login"),
                         ("policy sshTests[2]: bob@example.com → tag:kiosk as root", "No Tailscale SSH server there in this lab")):
         same("why " + name, group(page, name), (title,) + WHY[title])
@@ -265,8 +262,25 @@ def ends(page):
     show(page, one("FAIL", half=refused, expect="allow"))
     same("an allow that failed", row(page, name), ("phone should log in to server as root", "The allow failed. phone couldn't log in to "
          "server as root. It was refused at the SSH rule: server's SSH server answered phone, and turned this login down."))
+    # A check is neither a login nor a refusal: it meets expect: check, and nothing else.
+    asked = {"saw": "check", "control": {"from": "phone", "alive": True}}
+    demand = "server's SSH server asked phone for a check before the login as root. The lab never completes one."
+    for expects, result, half, want in (
+            ("deny", "FAIL", asked, ("phone should not log in to server as root", "The block failed. " + demand)),
+            ("allow", "FAIL", asked, ("phone should log in to server as root", "The allow failed. " + demand)),
+            ("check", "PASS", asked, ("phone should need a check to log in to server as root", "The check held. " + demand)),
+            ("check", "FAIL", reached, ("phone should need a check to log in to server as root",
+                "The check failed. phone logged in to server as root. No check was asked for.")),
+            ("check", "FAIL", refused, ("phone should need a check to log in to server as root",
+                "The check failed. phone couldn't log in to server as root. It was refused at the SSH rule: server's SSH server "
+                "answered phone, and turned this login down."))):
+        show(page, one(result, half=half, expect=expects))
+        same("%s, and it saw %s" % (expects, half["saw"]), row(page, name), want)
+        never(page, "%s, and it saw %s" % (expects, half["saw"]))
+        if expects == "check" and half is reached:
+            screenshot(page, "no-check")
     for cause, want in CAUSES.items():
-        show(page, one("UNKNOWN", half={"saw": "unknown", "cause": cause, "reason": "the runner's words", "issue": 170}))
+        show(page, one("UNKNOWN", half={"saw": "unknown", "cause": cause, "reason": "the runner's words"}))
         same(cause, group(page, name), want)
         never(page, cause)
         if cause == "ssh-may-accept":
@@ -276,10 +290,6 @@ def ends(page):
         show(page, one("REFUSED", cause=cause, refusals=refusals))
         same("refused for %s" % refusals, group(page, name), (title, text, prove))
         never(page, "refused for %s" % refusals)
-    # The runner's own cause for a test that expects a check.
-    show(page, one("REFUSED", cause="needs-ssh", expect="check"))
-    same("needs-ssh", group(page, name), ("tailsuite can't judge an SSH check yet",
-         "This test expects the server to ask for an SSH check, and tailsuite can't say yet whether it does.", CHECKS))
 
 
 with sync_playwright() as p:

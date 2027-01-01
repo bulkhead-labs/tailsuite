@@ -98,6 +98,10 @@ every event but `pull_request`, so `pull_request_target` never gives it more.
 - **When something couldn't run, the page has a fixed sentence** that points to
   the job's log, and never the error's own text.
 
+**Amended by [0074](0074-every-ssh-login.md):** the page also names the SSH logins that
+open or close, and its title counts those that open. When a diff's page is cut, both
+titles and what opens stay first, and it says where lines are missing.
+
 ### The base
 
 It's the first parent of GitHub's merge commit: exactly what the pull request

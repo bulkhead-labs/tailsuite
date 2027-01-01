@@ -182,7 +182,7 @@ case "${1:-}" in
     rm -f -- "$home/diff.md"
     tailsuite diff --dir "$PWD" --base "$base" --engine headscale --markdown "$home/diff.md"
     if [ "$code" -ne 0 ] || [ ! -s "$home/diff.md" ]; then
-      fail "tailsuite couldn't compare this version with the base, so nothing says which paths it opens. The reason is in this step's log."
+      fail "tailsuite couldn't compare this version with the base, so nothing says what it opens. The reason is in this step's log."
     fi
     cat -- "$home/diff.md" >> "$GITHUB_STEP_SUMMARY"
     ;;

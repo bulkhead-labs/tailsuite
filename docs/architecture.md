@@ -824,23 +824,21 @@ In the JSON it's the run's `headline`:
 ### The diff
 
 `tailsuite diff --base <git ref>` says which paths a change opens or closes
-([0051](decisions/0051-the-diff.md)). It checks the matrix on the project as
+([0051](decisions/0051-the-diff.md)), and, apart from them, which
+[SSH logins](#the-diffs-logins). It checks the matrix on the project as
 that commit has it, then on the project as it is now, uncommitted changes
 included, and compares the two results path by path. It never compares rules
 on paper. **Only the devices in `lab.yaml`, with their `listen:` ports and SSH
 servers, are checked**, so a change that opens any other port isn't seen, nor is
-a ping, and when nothing opens the first line says "None of the 9 paths checked
-opens". Nor is who may log in to an SSH server, until
-[#173](https://github.com/bulkhead-labs/tailsuite/issues/173): a diff with such a
-server on either side warns of that. One port over
-TCP and UDP is two paths, each with its own change. For Alice's laptop newly
+a login on a device without `ssh: true`, nor a ping, and when nothing opens the first
+line says "None of the 9 paths checked opens". One port over TCP and UDP is two paths, each with its own change. For Alice's laptop newly
 allowed to the database, on `startup`:
 
 ```
 1 path opens, 0 close, 6 unchanged, 2 couldn't be compared
   OPENS   laptop -> db on TCP 5432 (admin port: Postgres)
 
-Couldn't be compared (never counted as unchanged):
+Paths that couldn't be compared (never counted as unchanged):
   bobs-laptop -> db on TCP 5432 (admin port: Postgres)
   bobs-laptop -> server on TCP 9000
           base: REFUSED: blocked, but headscale's copy of the policy leaves out /grants/2 …
@@ -894,11 +892,64 @@ Couldn't be compared (never counted as unchanged):
   even when no path comes of it. A port is
   `{"device": "db", "protocol": "tcp", "port": 22}`.
 - **`title` is for people, and its wording can change.** A script reads
-  `summary`.
+  `summary`. Both are about paths alone.
 - **`warnings`** also go to stderr, once each: the base has commits this branch lacks,
-  its `tailnet.auto.tfvars` isn't committed, a lab wasn't fully removed, or either
-  version has a LAN, whose machines aren't compared, an exit node, whose paths to the
-  internet aren't, or an SSH server, whose logins aren't.
+  its `tailnet.auto.tfvars` isn't committed, `tests/` couldn't be read, a lab couldn't
+  make an account or say whether it has it, a lab wasn't fully removed, or either
+  version has a LAN, whose machines aren't compared, or an exit node, whose paths to
+  the internet aren't.
+
+<a id="the-diffs-logins"></a>
+**SSH logins are compared apart from paths**
+([0074](decisions/0074-every-ssh-login.md)). On each of the two labs, after the matrix,
+the run tries [every login](#every-login). With one more `ssh` rule, for the kiosk:
+
+```
+None of the 30 paths checked opens, 0 close, 30 unchanged
+
+1 SSH login opens, 0 close, 141 unchanged, 2 couldn't be compared
+  OPENS   kiosk -> server as root
+The accounts of these logins: root, tailsuite-user (the name tailsuite gives to an ordinary account), admin, …
+They're the lab's own, so this says what the policy did, not that your server has the account.
+```
+
+- **A login opens when the policy is shown to refuse it in the base, and it gets in
+  now.** It closes the other way round. Refused both times is `unchanged`, also when one
+  refusal was at the network and the other at the SSH rule: the JSON has both, and the
+  path to port 22 then opens or closes. `UNKNOWN`, `REFUSED` or a state this version
+  doesn't know, on either side, is `not-compared`.
+- **Both versions are tried as the same accounts**: `root`, `tailsuite-user`, and each
+  plain name in either version's policy or in `tests/` as it is now. The base's own
+  `tests/` isn't read. A `tests/` that can't be read costs the accounts that only it
+  names, with a warning, and never stops a diff.
+- **A login that one version alone has**, because a device or its `ssh: true` is new or
+  gone, is `only-now` or `only-base`, as a path is.
+- **When no device has `ssh: true` in either version**, and one has `ssh` rules, it says
+  that logins weren't compared. With neither, it says nothing of them.
+- **When only one version's logins were tried**, the title says that the other's `ssh`
+  rules weren't, if it has rules and no device with `ssh: true`, or that no login was
+  tried on it, if its one device is the server.
+- **A version whose logins aren't all there is an error**, as a missing matrix is, and so
+  are two lists of accounts that differ.
+
+In the JSON it's `logins`, which isn't there when there's nothing to say:
+
+```json
+"logins": {
+  "title": "1 SSH login opens, 0 close, 141 unchanged, 2 couldn't be compared",
+  "accounts": ["root", "tailsuite-user", "…"], "ordinary": "tailsuite-user",
+  "summary": {"opens": 1, "closes": 0, "unchanged": 141, "notCompared": 2, "onlyBase": 0, "onlyNow": 0},
+  "cells": [
+    {"from": "kiosk", "to": "server", "login": "root", "change": "opens",
+     "base": {"state": "denied", "stoppedAt": "ssh", "…": "…"}, "now": {"state": "accepted", "…": "…"}}
+  ]
+}
+```
+
+`cells` has every login of either version, and `base` and `now` are
+[the table's own cells](#every-login). When no login was there to try, there's a `title`
+that says why, `cells` is empty and there's no `summary`; `noServer` is true when it's
+for want of a device with `ssh: true`.
 
 ### The GitHub Action
 
@@ -924,6 +975,9 @@ the release that `action/version` names, v0.2.1 today.
   The rest is the terminal's text, escaped, in a `<pre>`, up to 256 KiB. In the
   terminal too, a value from the project is kept to one printable line: a line
   break in a name shows as `\n`.
+- **A page that's too long is cut, and says so.** The diff's keeps what matters most:
+  both titles, then what opens, paths and logins in turn, and the accounts tried. What's
+  around the text is never cut: the counts, and below the diff what it doesn't see.
 - **The page's title says what made the exit code.** Failed tests and
   [baseline checks](#baseline-checks) with findings are counted apart, so a run
   that only findings failed never reads as a failed test. The baseline checks
@@ -1122,7 +1176,7 @@ Of every login:
   that doesn't refuse the run changes nothing else
   ([0065](decisions/0065-ssh-rules-change-only-logins.md)).
 - **Reaching port 22 is a result of its own.** A test of that port without `ssh:`, the
-  matrix, the baseline checks and the diff ask only whether the server answers.
+  matrix, the baseline checks and the diff's paths ask only whether the server answers.
 - **Causes of its own:** `no-ssh-server` (the device has no `ssh: true`, or it's a
   machine behind a router, which can't have it), `no-account`,
   `ssh-may-accept` (the server refused a login that its own policy may allow),
@@ -1415,7 +1469,9 @@ tailsuite diff --base <git ref> [--profile <name>] [--engine <name>] [--json] [-
 Checks every device pair on every declared port on two labs of its own, for
 the project at that commit and as it is now, and says which paths open, close,
 stay or couldn't be compared ([0051](decisions/0051-the-diff.md),
-[above](#the-diff)).
+[above](#the-diff)). Then tries every SSH login on each, and says
+[the same of those](#the-diffs-logins)
+([0074](decisions/0074-every-ssh-login.md)).
 
 Runs no tests. Needs `git`, and never fetches.
 

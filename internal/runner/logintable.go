@@ -112,8 +112,9 @@ func (l LoginResult) came() string {
 	return loginUnproven
 }
 
-// proven says whether the login's state says what the server did.
-func (l LoginResult) proven() bool {
+// claims says whether the login's state says what the server did, whatever else it has:
+// that's what has to be taken back when the lab can't be vouched for.
+func (l LoginResult) claims() bool {
 	return l.State == LoginAccepted || l.State == LoginCheck || l.State == LoginDenied
 }
 
@@ -204,7 +205,7 @@ func (r *runner) loginTable(ctx context.Context, planned *suite.Logins, prog *pr
 		switch why, ok := moved[c.To]; {
 		case ok:
 			c.notProven("moved", why)
-		case !c.proven(): // it keeps its own reason
+		case !c.claims(): // it keeps its own reason
 		case unchecked != "":
 			c.notProven("out-of-time", unchecked)
 		case replaced != nil:
@@ -283,7 +284,7 @@ func (l *LoginResult) notProven(cause, reason string) {
 // unprove takes back every login that was proven, for the reason given.
 func (l *Logins) unprove(reason string) {
 	for i := range l.Cells {
-		if c := &l.Cells[i]; c.proven() {
+		if c := &l.Cells[i]; c.claims() {
 			c.notProven("unproved", reason)
 		}
 	}

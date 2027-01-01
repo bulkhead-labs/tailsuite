@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
@@ -71,11 +72,14 @@ type diffVersion struct {
 	options suite.Options
 	low     engine.Lowering
 	matrix  *suite.Matrix
+	// logins are tried as the same accounts on both versions, so they're planned once
+	// both are loaded.
+	logins *suite.Logins
 	// refused is why no lab can stand in for this version (0014).
 	refused []string
 }
 
-// diffLab checks every path of one version on a lab of its own.
+// diffLab checks every path of one version, and then its SSH logins, on a lab of its own.
 type diffLab func(ctx context.Context, v diffVersion, stderr io.Writer) (*runner.Run, error)
 
 // diffRanges says why this computer can't hold the LANs of a lab.
@@ -127,6 +131,9 @@ func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr i
 	if err != nil {
 		return nil, err
 	}
+	if w := planLogins(&base, &now); w != "" {
+		warn(w)
+	}
 	if e.Name() == tsengine.Name && (len(base.refused) == 0 || len(now.refused) == 0) {
 		if _, err := tailscaleCredentials(); err != nil {
 			return nil, err
@@ -175,6 +182,32 @@ func runDiff(ctx context.Context, dir, ref string, flags suite.Options, stderr i
 	}
 	d.Warnings = append(d.Warnings, warnings...)
 	return d, nil
+}
+
+// planLogins plans the two versions' SSH logins (0074), both as root, as an ordinary
+// account and as each one that either version's policy names, or this version's tests/.
+// With a list of its own, a version couldn't be compared on an account that only the
+// other one names. The base's tests/ isn't copied from git. An account that it alone
+// names is one that neither policy does, and the ordinary account stands for those.
+//
+// A diff runs no test, so a tests/ that can't be read doesn't stop it. Then it returns
+// a warning.
+func planLogins(base, now *diffVersion) (warning string) {
+	var planned []suite.Planned
+	tests, err := suite.ReadDir(now.dir)
+	for _, t := range tests {
+		planned = append(planned, suite.Planned{Test: t})
+	}
+	names := slices.Concat(suite.Accounts(base.loaded.Tailnet.Policy, nil), suite.Accounts(now.loaded.Tailnet.Policy, planned))
+	tried := false
+	for _, v := range []*diffVersion{base, now} {
+		v.logins = suite.BuildLogins(v.loaded, v.engine.Capabilities(), v.low, v.options, names)
+		tried = tried || v.logins != nil && len(v.logins.Cells) > 0
+	}
+	if err != nil && tried {
+		return fmt.Sprintf("tests/ couldn't be read, so no SSH login is tried as an account that only tests/ names: %v", err)
+	}
+	return ""
 }
 
 // versionOf lowers and plans a loaded version. Of the options only the
@@ -231,11 +264,11 @@ type renamed struct {
 func (r *renamed) Error() string { return r.text }
 func (r *renamed) Unwrap() error { return r.err }
 
-// onVersion checks one version's paths. When its tofu/ applies more than
-// tailsuite's module, no lab can stand in for it, and every path is REFUSED.
+// onVersion checks one version's paths and SSH logins. When its tofu/ applies more
+// than tailsuite's module, no lab can stand in for it, and all of them are REFUSED.
 func onVersion(ctx context.Context, v diffVersion, stderr io.Writer, on diffLab) (*runner.Run, error) {
 	if len(v.refused) > 0 {
-		return runner.RefuseAll(v.engine.Name(), v.engine.Version(), v.options, nil, v.matrix, nil, nil, refusedTofu(v.refused)), nil
+		return runner.RefuseAll(v.engine.Name(), v.engine.Version(), v.options, nil, v.matrix, v.logins, nil, refusedTofu(v.refused)), nil
 	}
 	r, err := on(ctx, v, stderr)
 	if ctx.Err() != nil {
@@ -245,12 +278,13 @@ func onVersion(ctx context.Context, v diffVersion, stderr io.Writer, on diffLab)
 	return r, err
 }
 
-// onDiffsLab runs one version's matrix, and no test, on a lab of its own. The
+// onDiffsLab runs one version's matrix and then its logins, and no test, on a lab of its own. The
 // lab up holds is never used: it would need its policy replaced, and it can't
 // change a device.
 func onDiffsLab(ctx context.Context, v diffVersion, stderr io.Writer) (*runner.Run, error) {
 	cfg := runner.Config{Engine: v.engine.Name(), Version: v.engine.Version(), Project: v.loaded, Options: v.options, Matrix: v.matrix,
-		MatrixStarts: sayMatrixStarts(stderr, "Checking every device against every declared port")}
+		MatrixStarts: sayMatrixStarts(stderr, "Checking every device against every declared port"),
+		Logins:       v.logins, LoginsStart: sayLoginsStart(stderr)}
 	starting := func(run string) string {
 		return fmt.Sprintf("Starting a lab for %s (run %s).", v.name, run)
 	}

@@ -1,6 +1,6 @@
 # The tailsuite Action (decision 0052): on a pull request, run the project's
-# tests, then say which paths the change opens or closes. It needs
-# contents: read and no secrets, and the lab always runs on headscale.
+# tests, then say which paths and SSH logins the change opens or closes. It
+# needs contents: read and no secrets, and the lab always runs on headscale.
 #
 # Don't point `uses:` here yourself: each release from v0.2.1 on comes with
 # tailsuite-pr.yml, a workflow that names that release's own commit.

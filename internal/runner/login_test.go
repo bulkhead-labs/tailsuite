@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
-	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/suite"
 )
 
@@ -780,47 +778,5 @@ func TestCompareLogins(t *testing.T) {
 		if diffs := Compare(run(), other); !slices.Equal(diffs, []string{want}) {
 			t.Errorf("%q, want %q", diffs, want)
 		}
-	}
-}
-
-// Logins aren't compared until #173, and a diff that could hide one says so: in
-// its warnings, and on the job page, which shows no others.
-func TestDiffSaysLoginsArentCompared(t *testing.T) {
-	const says = "SSH logins aren't compared yet (#173): only who reaches port 22 of a device is."
-	with := func(ssh bool) DiffSide {
-		s := side([]string{"laptop", "server tcp:80"}, "laptop>server:80 open")
-		if ssh {
-			d := s.Lab.Devices["server"]
-			d.SSH = true
-			s.Lab.Devices["server"] = d
-			s.Run.Matrix.Cells = append(s.Run.Matrix.Cells, side(nil, "laptop>server:22 open").Run.Matrix.Cells...)
-			s.Run.Matrix.count()
-		}
-		return s
-	}
-	for name, c := range map[string]struct {
-		base, now, says bool
-		ports           string
-	}{
-		"in neither":  {false, false, false, "{[] []}"},
-		"in both":     {true, true, true, "{[] []}"},
-		"in the base": {true, false, true, "{[{server tcp 22}] []}"},
-		"only now":    {false, true, true, "{[] [{server tcp 22}]}"},
-	} {
-		d := diff(t, with(c.base), with(c.now))
-		if got := slices.Equal(d.Warnings, []string{says}); got != c.says || !c.says && len(d.Warnings) != 0 {
-			t.Errorf("%s: warnings %q", name, d.Warnings)
-		}
-		page := diffPage(t, d)
-		if got := strings.HasSuffix(strings.TrimSpace(page), says); got != c.says || strings.Contains(page, "#173") != c.says {
-			t.Errorf("%s: the page ends\n%s", name, page)
-		}
-		// Port 22 of the server is one more declared port.
-		if got := fmt.Sprint(d.Ports); got != c.ports {
-			t.Errorf("%s: ports %s, want %s", name, got, c.ports)
-		}
-	}
-	if !hasSSHServer(project.Lab{Devices: map[string]project.LabDevice{"a": {}, "b": {SSH: true}}}) || hasSSHServer(project.Lab{}) {
-		t.Error("which labs have an SSH server")
 	}
 }

@@ -32,7 +32,7 @@ tailsuite up                        # the lab plus a local UI in your browser, u
 
 tailsuite test --profile pr         # (in another terminal) real HTTP, TCP, UDP, pings and SSH logins today; allow and deny, both proven
 
-tailsuite diff --base origin/main   # which paths to declared ports your change opens or closes, proven on two labs
+tailsuite diff --base origin/main   # which paths to declared ports, and which SSH logins, your change opens or closes, proven on two labs
 
 tailsuite export tofu [dest]        # write tofu/ from the declared model (the shipped module, tags and enabled routes)
 
@@ -162,6 +162,8 @@ not built yet. What isn't proven is said too.
   In v0.2.1: `diff` says which declared paths a change opens or closes
   ([0051](docs/decisions/0051-the-diff.md)). On real Tailscale it has compared
   one change so far, over TCP.
+  On `main`, it also says which SSH logins a change opens or closes, apart from the
+  paths.
 
 - **The `wide-open` template.**
   In v0.2.1: `init --template wide-open`.
@@ -207,8 +209,10 @@ not built yet. What isn't proven is said too.
   were refused and where, and which it couldn't prove. They're tried last, and never change the exit
   code ([0074](docs/decisions/0074-every-ssh-login.md)). The page shows none of their
   results yet, only the warnings about their accounts
-  ([#174](https://github.com/bulkhead-labs/tailsuite/issues/174)), and the diff doesn't
-  compare them ([#250](https://github.com/bulkhead-labs/tailsuite/issues/250)).
+  ([#174](https://github.com/bulkhead-labs/tailsuite/issues/174)).
+  `diff` tries every login on both versions, as the same accounts, and says which now
+  get in and which no longer do. One that either lab couldn't prove is never counted
+  as unchanged. That has run on headscale only.
   Still REFUSED: a login that a rule the lab can't show could be about, such as one with
   a `localpart:` login, or on the Tailscale engine one with a check
   ([which logins](docs/decisions/0067-ssh-logins.md#which-logins-are-refused)).
@@ -303,7 +307,8 @@ Download it from the
 copy it into `.github/workflows/`, and set `project` to the folder with
 `policy.hujson` and `lab.yaml`. Then each pull request gets a job page with your
 tests' results, the headline, tailsuite's own checks of admin ports, wildcard
-sources and Funnel, and the paths the change opens or closes. It needs
+sources and Funnel, and the paths the change opens or closes. On `main`, not in
+v0.2.1, the page also has the SSH logins that it opens or closes. It needs
 `contents: read` and no secrets, and the lab runs on headscale. It's made to
 work on pull requests from forks too, but **it hasn't been run from a fork
 yet**, and GitHub can hold a new contributor's run until a maintainer approves
@@ -311,14 +316,17 @@ it.
 
 - **A failed test fails the job.** If the comparison couldn't run, the job fails
   too.
-- **A path that opens doesn't fail the job**, unless a test of yours says it
-  shouldn't, or one of tailsuite's own checks finds it and the default profile
-  in `lab.yaml` says `findings: fail`. Without that line, nothing those checks
-  find fails the job.
+- **A path or a login that opens doesn't fail the job**, unless a test of yours says it
+  shouldn't. One of tailsuite's own checks can fail it for a path, when the default
+  profile in `lab.yaml` says `findings: fail`. Without that line, nothing those checks
+  find fails the job. None of them looks at SSH logins
+  ([#146](https://github.com/bulkhead-labs/tailsuite/issues/146)).
 - **The comparison covers only the devices in `lab.yaml` and their ports**: those
   under `listen:`, over TCP and UDP, and on `main` also port 22 of a device with
-  `ssh: true`. It doesn't say who can ping what, who may log in, or who reaches a
-  machine behind a subnet router.
+  `ssh: true`. It doesn't say who can ping what, or who reaches a machine behind a
+  subnet router. In v0.2.1 it doesn't say who may log in over SSH. On `main` it does,
+  for the devices with `ssh: true`, as `root`, as an ordinary account and as the
+  accounts that the policy or your tests name.
 - **A green check helps you review. It doesn't stop the author.** A pull
   request can change the workflow, your tests and `lab.yaml` along with the
   policy. Read changes to `.github/` and to the project's folder as code, for

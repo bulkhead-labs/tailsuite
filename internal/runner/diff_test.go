@@ -324,7 +324,7 @@ func TestWriteDiffText(t *testing.T) {
 			side(startup, cells("laptop>db:5432 open", "bobs-laptop>db:5432 REFUSED", "bobs-laptop>server:9000 REFUSED")...), `1 path opens, 0 close, 5 unchanged, 3 couldn't be compared
   OPENS   laptop -> db on TCP 5432 (admin port: Postgres)
 
-Couldn't be compared (never counted as unchanged):
+Paths that couldn't be compared (never counted as unchanged):
   bobs-laptop -> db on TCP 5432 (admin port: Postgres)
   bobs-laptop -> server on TCP 9000
           base: REFUSED: because REFUSED
@@ -364,7 +364,7 @@ Declared only in the base, so there's nothing to compare with (removed device: o
   OPENS   laptop -> dns on UDP 53
   CLOSES  laptop -> dns on TCP 53
 
-Couldn't be compared (never counted as unchanged):
+Paths that couldn't be compared (never counted as unchanged):
   dns -> db on UDP 5432
           base: UNKNOWN: because UNKNOWN
           now:  UNKNOWN: because UNKNOWN
@@ -383,7 +383,7 @@ Declared only in this version, with no path to check (new device: ci)
 `},
 		"many for one reason": {side(many, manyNow...), side(many, manyNow...), `None of the 10 declared paths could be compared
 
-Couldn't be compared (never counted as unchanged):
+Paths that couldn't be compared (never counted as unchanged):
   n0 -> b on TCP 1
   n1 -> b on TCP 1
   n2 -> b on TCP 1

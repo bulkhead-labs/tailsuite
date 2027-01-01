@@ -54,8 +54,8 @@ type Config struct {
 	Parallel int
 	// Progress, if set, is told (0, total) once the listeners are declared
 	// and after each pair completes, never with a result: the tests' pairs,
-	// then the matrix's cells and the baseline pack's paths, as one total. It
-	// is for the page's count while a run is on.
+	// then the matrix's cells, the login table's logins and the baseline pack's
+	// paths, as one total. It is for the page's count while a run is on.
 	Progress func(done, total int)
 	// Matrix is what to check after the tests: every device pair on every
 	// declared port (0048). Nil checks nothing, and leaves Run.Matrix nil.
@@ -64,21 +64,26 @@ type Config struct {
 	// they get at most, just before the first is probed. It isn't called
 	// when none will be.
 	MatrixStarts func(cells int, limit time.Duration)
-	// Baseline is tailsuite's own checks, run after the matrix (0053). Nil
+	// Logins is which SSH logins to try after the matrix, whatever the tests try
+	// (0074). Nil tries none, and leaves Run.Logins nil.
+	Logins *suite.Logins
+	// LoginsStart is MatrixStarts for the logins that will be tried.
+	LoginsStart func(logins int, limit time.Duration)
+	// Baseline is tailsuite's own checks, run after the logins (0053). Nil
 	// runs none, and leaves Run.Baseline nil.
 	Baseline *suite.Baseline
 	// BaselineStarts is MatrixStarts for the pack's paths.
 	BaselineStarts func(paths int, limit time.Duration)
 	// Holds, if set, says whether the lab still holds this run's policy. A
 	// lab other processes can reach sets it (0030). It's asked after the
-	// tests, again after the matrix, and before and after the baseline pack,
+	// tests, again after the matrix, after the logins, and before and after the baseline pack,
 	// for a minute at most each time (0061). It must return when its context
 	// ends.
 	Holds func(context.Context) error
 
 	// afterDeclare, for tests, runs once the listeners are declared, and
 	// afterTests once the tests' results are settled, before the matrix, and
-	// afterMatrix once the matrix's are, before the baseline pack.
+	// afterMatrix once the matrix's are, before the logins.
 	afterDeclare func()
 	afterTests   func()
 	afterMatrix  func()
@@ -107,7 +112,11 @@ type Run struct {
 	// Matrix is what reaches what (0048). It never counts in Summary or
 	// Exit. It's nil in a run saved before it existed.
 	Matrix *Matrix `json:"matrix,omitempty"`
-	// Headline sums up Matrix and how the policy reads (0050). It's nil
+	// Logins is who could log in to which SSH server, and as whom (0074). It never
+	// counts in Summary, Matrix or Exit. It's nil when there was nothing to say of
+	// logins, and in a run saved before it existed, which says nothing of them.
+	Logins *Logins `json:"logins,omitempty"`
+	// Headline sums up Matrix, Logins and how the policy reads (0050). It's nil
 	// without a matrix, and in a run saved before it existed.
 	Headline *Headline `json:"headline,omitempty"`
 	// Baseline is what tailsuite's own checks found (0053). It never counts
@@ -251,6 +260,9 @@ type runner struct {
 	// for, by device and name. They're made before the first login: see
 	// makeAccounts.
 	accounts map[string]map[string]agent.Account
+	// unsaid is why an SSH server's agent didn't say whether it has the accounts that
+	// only the login table asks for, by device.
+	unsaid map[string]error
 	// exits is the lab when it has a stand-in for the internet, or nil, and standIn
 	// what that one listens on: whatever the tests ask for.
 	exits   engine.InternetLab
@@ -288,8 +300,8 @@ func newRunner(cfg Config) *runner {
 // names are the lab's nodes, sorted, and not the machines behind them.
 func (r *runner) names() []string { return slices.Sorted(maps.Keys(r.nodes)) }
 
-// Execute runs the planned tests, then the matrix, then the baseline pack.
-// Neither can change the tests' results or the summary, and only the pack can
+// Execute runs the planned tests, then the matrix, the SSH logins and the baseline
+// pack. None can change the tests' results or the summary, and only the pack can
 // change the exit code, when the options say so. A lab that can't be driven
 // (a session that won't open, listeners that can't be declared, an agent that
 // says nothing of its accounts) is an error: exit 3.
@@ -348,6 +360,9 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	total := len(jobs)
 	if cfg.Matrix != nil {
 		total += len(cfg.Matrix.Cells)
+	}
+	if cfg.Logins != nil {
+		total += len(cfg.Logins.Cells)
 	}
 	if cfg.Baseline != nil {
 		total += len(cfg.Baseline.Paths)
@@ -423,6 +438,14 @@ func Execute(ctx context.Context, cfg Config, planned []suite.Planned) (*Run, er
 	if cfg.afterMatrix != nil {
 		cfg.afterMatrix()
 	}
+	if unproved == "" {
+		unproved = r.replaced
+	}
+	if cfg.Logins != nil {
+		var warnings []string
+		run.Logins, warnings = r.loginTable(ctx, cfg.Logins, prog, unproved)
+		run.Warnings = append(run.Warnings, warnings...)
+	}
 	if cfg.Baseline != nil {
 		if unproved == "" {
 			unproved = r.replaced
@@ -462,10 +485,13 @@ func (r *runner) end() {
 	wg.Wait()
 }
 
-// sumUp writes the headline from the matrix and the tests as they are now,
+// sumUp writes the headline from the matrix, the logins and the tests as they are now,
 // judges the baseline pack from its paths, and settles the exit code.
 func (run *Run) sumUp() {
 	run.Headline = NewHeadline(run.Matrix, run.allowAll, run.Summary.Fail > 0)
+	if run.Headline != nil {
+		run.Headline.Logins = run.Logins.sentence()
+	}
 	if run.Baseline != nil {
 		run.Baseline.judge(run.Matrix)
 	}
@@ -522,10 +548,10 @@ func resultFor(pt suite.Planned) TestResult {
 }
 
 // RefuseAll is a run in which nothing could be proven at all: every test
-// the options select, every cell of the matrix and every check of the
+// the options select, every cell of the matrix, every SSH login and every check of the
 // baseline pack is REFUSED, with the reason, and no lab is touched. It's for a project the lab can't stand in
 // for, such as one whose tofu/ applies more than tailsuite's module (0014).
-func RefuseAll(engine, version string, o suite.Options, planned []suite.Planned, matrix *suite.Matrix, pack *suite.Baseline, reason string) *Run {
+func RefuseAll(engine, version string, o suite.Options, planned []suite.Planned, matrix *suite.Matrix, logins *suite.Logins, pack *suite.Baseline, reason string) *Run {
 	run := &Run{Engine: engine, Version: version, Profile: o.Profile, Strict: o.Strict}
 	for _, pt := range planned {
 		tr := resultFor(pt)
@@ -536,6 +562,9 @@ func RefuseAll(engine, version string, o suite.Options, planned []suite.Planned,
 	}
 	if matrix != nil {
 		run.Matrix = refuseMatrix(matrix, reason)
+	}
+	if logins != nil {
+		run.Logins = refuseLogins(logins, reason)
 	}
 	if pack != nil {
 		run.Baseline = refuseBaseline(pack, o, reason)
@@ -548,7 +577,7 @@ func RefuseAll(engine, version string, o suite.Options, planned []suite.Planned,
 
 // Unprove turns every PASS and FAIL into UNKNOWN, with the reason, and
 // recomputes the summary and the exit code. A matrix's open and closed
-// cells and the baseline pack's paths are taken back too, and the headline is
+// cells, the SSH logins and the baseline pack's paths are taken back too, and the headline is
 // written again, so it can't outlive the cells it counted. It's for a run whose results the lab can no
 // longer vouch for, such as one whose policy changed under it (0001).
 func (run *Run) Unprove(reason string) {
@@ -578,6 +607,9 @@ func (run *Run) Unprove(reason string) {
 	}
 	if run.Matrix != nil {
 		run.Matrix.unprove(reason)
+	}
+	if run.Logins != nil {
+		run.Logins.unprove(reason)
 	}
 	if run.Baseline != nil {
 		run.Baseline.unprove(reason)

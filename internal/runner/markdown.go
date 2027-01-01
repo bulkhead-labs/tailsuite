@@ -67,6 +67,9 @@ func WriteMarkdown(w io.Writer, r *Run) error {
 		m := r.Matrix.Summary
 		fmt.Fprintf(&head, "Paths%s: %d open, %d closed, %d unknown, %d refused.\n", between(r.Matrix.beyond), m.Open, m.Closed, m.Unknown, m.Refused)
 	}
+	if r.Logins != nil && r.Logins.Summary != nil {
+		head.WriteString(r.Logins.Summary.markdownLine())
+	}
 	if r.Baseline != nil && len(r.Baseline.Checks) > 0 {
 		b := r.Baseline.Summary
 		fmt.Fprintf(&head, "Baseline checks: %d %s, %d clean, %d unknown, %d refused, %d skipped.\n", b.Findings, plural(b.Findings, "finding", "findings"), b.Clean, b.Unknown, b.Refused, b.Skipped)

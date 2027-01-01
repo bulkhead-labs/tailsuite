@@ -99,7 +99,7 @@ func runSuite(ctx context.Context, dir string, flags suite.Options, on labFunc) 
 	// A lab can stand in for production only if tofu/ applies nothing but
 	// tailsuite's module (0014, 0032): otherwise nothing here is proven.
 	if problems := tofu.CheckProject(filepath.Join(p.Dir, "tofu")); len(problems) > 0 {
-		r := runner.RefuseAll(e.Name(), e.Version(), o, planned, suite.BuildMatrix(p, e.Capabilities(), low, o), baseline, refusedTofu(problems))
+		r := runner.RefuseAll(e.Name(), e.Version(), o, planned, suite.BuildMatrix(p, e.Capabilities(), low, o), loginsFor(p, e, low, o, planned), baseline, refusedTofu(problems))
 		r.Warnings = append(r.Warnings, warnings...)
 		sr.Run = r
 		return sr, nil
@@ -151,6 +151,7 @@ func runOnLab(ctx context.Context, dir string, p *project.Project, o suite.Optio
 	}
 	cfg := runner.Config{Engine: e.Name(), Version: e.Version(), Project: p, Options: o,
 		Matrix: suite.BuildMatrix(p, e.Capabilities(), low, o), MatrixStarts: sayMatrixStarts(stderr, "The tests are done. Checking every device against every declared port before the results"),
+		Logins: loginsFor(p, e, low, o, planned), LoginsStart: sayLoginsStart(stderr),
 		Baseline: pack, BaselineStarts: sayMatrixStarts(stderr, "Running tailsuite's baseline checks, on its own listeners where lab.yaml declares none")}
 	plan := planFor(e, p.Tailnet)
 
@@ -201,6 +202,19 @@ func sayMatrixStarts(stderr io.Writer, doing string) func(paths int, limit time.
 	return func(paths int, limit time.Duration) {
 		_, _ = fmt.Fprintf(stderr, "%s: %d paths, %s at most.\n", doing, paths, limit)
 	}
+}
+
+// sayLoginsStart is sayMatrixStarts for the SSH logins.
+func sayLoginsStart(stderr io.Writer) func(logins int, limit time.Duration) {
+	return func(logins int, limit time.Duration) {
+		_, _ = fmt.Fprintf(stderr, "Trying SSH logins: %d logins, %s at most.\n", logins, limit)
+	}
+}
+
+// loginsFor plans the table of SSH logins: as root, as an ordinary account, and as
+// each login that the policy or a test names, tests that this run skips included.
+func loginsFor(p *project.Project, e engine.Engine, low engine.Lowering, o suite.Options, planned []suite.Planned) *suite.Logins {
+	return suite.BuildLogins(p, e.Capabilities(), low, o, suite.Accounts(p.Tailnet.Policy, planned))
 }
 
 // onUpsLab runs on the lab `up` started, after checking it's still what

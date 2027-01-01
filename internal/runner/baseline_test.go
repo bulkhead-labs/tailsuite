@@ -988,7 +988,7 @@ func TestBaselineTakenBack(t *testing.T) {
 	if c := checkOf(t, run, "wildcard-sources"); c.AllowAll || c.Cause != "unproved" {
 		t.Errorf("unproved: %+v", c)
 	}
-	run = RefuseAll("x", "x", suite.Options{Findings: "fail"}, r.planned, r.cfg.Matrix, r.cfg.Baseline, "tofu/ applies more")
+	run = RefuseAll("x", "x", suite.Options{Findings: "fail"}, r.planned, r.cfg.Matrix, nil, r.cfg.Baseline, "tofu/ applies more")
 	if s := run.Baseline.Summary; s != (BaselineSummary{Refused: 3}) || run.Exit != 2 {
 		t.Errorf("refused: %+v, exit %d", s, run.Exit)
 	}

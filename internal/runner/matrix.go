@@ -208,14 +208,9 @@ func (r *runner) probeCells(ctx context.Context, all []CellResult, limit time.Du
 // back the rest. Checks that don't finish vouch for nothing. what and cells
 // are the phase's names, in a reason.
 func (r *runner) vouch(ctx context.Context, all []CellResult, what, cells string) (replaced error) {
-	checks, cancel := context.WithTimeout(ctx, r.cfg.matrixChecks)
-	defer cancel()
-	moved := r.moved(checks)
-	if r.cfg.Holds != nil {
-		replaced = r.cfg.Holds(checks)
-	}
-	if checks.Err() != nil {
-		takeBack(all, "out-of-time", "the checks after "+what+" didn't finish in "+r.cfg.matrixChecks.String()+", so its "+cells+" can't be vouched for")
+	moved, late, replaced := r.recheck(ctx, what, cells)
+	if late != "" {
+		takeBack(all, "out-of-time", late)
 		return nil
 	}
 	for i := range all {
@@ -224,6 +219,22 @@ func (r *runner) vouch(ctx context.Context, all []CellResult, what, cells string
 		}
 	}
 	return replaced
+}
+
+// recheck asks what vouch needs: which nodes' listeners can't be vouched for, with
+// why, and why the policy isn't this run's any more. late, when it isn't "", says
+// that the checks didn't finish, and then the rest says nothing.
+func (r *runner) recheck(ctx context.Context, what, cells string) (moved map[string]string, late string, replaced error) {
+	checks, cancel := context.WithTimeout(ctx, r.cfg.matrixChecks)
+	defer cancel()
+	moved = r.moved(checks)
+	if r.cfg.Holds != nil {
+		replaced = r.cfg.Holds(checks)
+	}
+	if checks.Err() != nil {
+		return nil, "the checks after " + what + " didn't finish in " + r.cfg.matrixChecks.String() + ", so its " + cells + " can't be vouched for", nil
+	}
+	return moved, "", replaced
 }
 
 // waves is the order the cells are probed in, by index: one cell for each

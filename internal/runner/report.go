@@ -20,8 +20,8 @@ func WriteJSON(w io.Writer, r *Run) error {
 
 // WriteText writes the run for a person: every test with its result, then
 // the unproven ones listed apart, so they're never read as passes (0015),
-// then what reaches what, with the unproven paths apart too (0048), then the
-// baseline checks (0053). The headline goes first, or after the tests when
+// then what reaches what, with the unproven paths apart too (0048), then the SSH
+// logins in the same way (0074), then the baseline checks (0053). The headline goes first, or after the tests when
 // one failed or no path was counted (0050). A project's own words are each
 // kept to one printable line (OneLine), so none can pass for a line of
 // tailsuite's.
@@ -68,6 +68,9 @@ func WriteText(w io.Writer, r *Run) error {
 	}
 	if r.Matrix != nil {
 		writeMatrix(&b, r.Matrix)
+	}
+	if r.Logins != nil {
+		writeLogins(&b, r.Logins)
 	}
 	if r.Baseline != nil {
 		writeBaseline(&b, r.Baseline)
@@ -162,14 +165,7 @@ func writeMatrix(b *strings.Builder, m *Matrix) {
 				}
 				from = append(from, c.From)
 				if state == CellClosed && c.Control != nil {
-					switch {
-					case c.Control.SSHServer != "": // it answered nobody
-						control = " (control: " + OneLine(c.To) + "'s own client says its SSH server is " + c.Control.SSHServer + ")"
-					case c.Control.From == c.To:
-						control = " (control: " + OneLine(c.To) + " itself)"
-					default:
-						control = " (control: " + OneLine(c.Control.From) + ")"
-					}
+					control = controlWords(c.To, *c.Control)
 				}
 			}
 			if len(from) > 0 {
@@ -191,22 +187,42 @@ func writeMatrix(b *strings.Builder, m *Matrix) {
 	}
 }
 
+// controlWords names the positive control behind a refusal by a device.
+func controlWords(to string, c Control) string {
+	switch {
+	case c.SSHServer != "": // it answered nobody
+		return " (control: " + OneLine(to) + "'s own client says its SSH server is " + OneLine(c.SSHServer) + ")"
+	case c.From == to:
+		return " (control: " + OneLine(to) + " itself)"
+	}
+	return " (control: " + OneLine(c.From) + ")"
+}
+
 // writeUnproven writes paths that weren't proven, together when they share a
 // reason.
 func writeUnproven(b *strings.Builder, indent string, cells []CellResult) {
-	type why struct {
-		state  CellState
-		reason string
+	var lines []unprovenLine
+	for _, c := range cells {
+		lines = append(lines, unprovenLine{string(c.State), c.Reason, c.From, c.target()})
 	}
+	writeUnprovenLines(b, indent, lines)
+}
+
+// unprovenLine is a path or a login that wasn't proven. Its target is on one line
+// already.
+type unprovenLine struct{ state, reason, from, target string }
+
+func writeUnprovenLines(b *strings.Builder, indent string, lines []unprovenLine) {
+	type why struct{ state, reason string }
 	var whys []why
 	paths := map[why]map[string][]string{} // by source, its targets
-	for _, c := range cells {
-		w := why{c.State, c.Reason}
+	for _, l := range lines {
+		w := why{l.state, l.reason}
 		if paths[w] == nil {
 			whys = append(whys, w)
 			paths[w] = map[string][]string{}
 		}
-		paths[w][c.From] = append(paths[w][c.From], c.target())
+		paths[w][l.from] = append(paths[w][l.from], l.target)
 	}
 	for _, w := range whys {
 		sources := slices.Sorted(maps.Keys(paths[w]))

@@ -64,6 +64,9 @@ func TestLoginsOnThePage(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := loginRun(p, planned, suite.BuildMatrix(p, caps, low, suite.Options{}))
+	// The page says nothing of the table yet, and nothing on it may change for it (#174).
+	table := runner.RefuseAll("headscale", "headscale 0.29.6", suite.Options{}, nil, nil, suite.BuildLogins(p, caps, low, suite.Options{}, suite.Accounts(p.Tailnet.Policy, planned)), nil, "why")
+	run.Logins, run.Headline.Logins = table.Logins, "SSH logins: none of the 144 could be proven accepted or refused."
 	b, err := json.Marshal(run)
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +112,7 @@ func loginRun(p *project.Project, planned []suite.Planned, matrix *suite.Matrix)
 		"phone can't reach the database's SSH server":            network("server"),
 		"nobody logs in to the vault":                            ownWord("vault"),
 	}
-	run := runner.RefuseAll("headscale", "headscale 0.29.6", suite.Options{Profile: "default"}, planned, matrix, nil, "")
+	run := runner.RefuseAll("headscale", "headscale 0.29.6", suite.Options{Profile: "default"}, planned, matrix, nil, nil, "")
 	run.Summary, run.Exit = runner.Summary{}, 0
 	for i, pt := range planned {
 		tr := &run.Tests[i]

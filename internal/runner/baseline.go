@@ -176,6 +176,7 @@ func (r *runner) baselinePaths(ctx context.Context, b *Baseline, prog *progress,
 			return
 		case err != nil:
 			unproved = notUnderThisPolicy(err)
+			r.replaced = unproved
 		}
 		limit, late = r.phaseTime(ctx, "the baseline pack")
 	}
@@ -215,7 +216,8 @@ func (r *runner) baselinePaths(ctx context.Context, b *Baseline, prog *progress,
 	}
 	r.probeCells(ctx, cells, limit, late, prog)
 	if replaced := r.vouch(ctx, cells, "the baseline pack", "paths"); replaced != nil {
-		takeBack(cells, "unproved", notUnderThisPolicy(replaced))
+		r.replaced = notUnderThisPolicy(replaced)
+		takeBack(cells, "unproved", r.replaced)
 	}
 	for i, at := range live {
 		b.paths[at] = cells[i]
@@ -291,27 +293,42 @@ func (r *runner) openStandIns(ctx context.Context, paths []suite.BaselinePath, l
 // even when the run was stopped: its sessions are then gone, so it opens
 // others. It tries that once on a node that stopped answering too, even one that
 // did so just now, in case only its session did: a stand-in left open on up's
-// lab outlives the run.
+// lab outlives the run. It records each node's new generation, for the checks after
+// the logins. A node that never answered is silent, as in openStandIns.
 func (r *runner) closeStandIns(ctx context.Context, paths []suite.BaselinePath) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), standInClose)
 	defer cancel()
+	var mu sync.Mutex
+	closed := func(node string, gen uint64) {
+		mu.Lock()
+		defer mu.Unlock()
+		if gen == 0 {
+			r.silent[node] = true
+			return
+		}
+		r.gens[node] = gen
+		delete(r.silent, node)
+	}
 	var wg sync.WaitGroup
 	for node := range standIns(paths) {
 		wg.Go(func() {
 			if s := r.sessions[node]; s != nil {
 				first, cancel := context.WithTimeout(ctx, standInFirst)
-				_, _, err := r.setListeners(first, node, r.declared(node))
+				_, gen, err := r.setListeners(first, node, r.declared(node))
 				cancel()
 				if err == nil {
+					closed(node, gen)
 					return
 				}
 			}
 			s, err := control.Start(ctx, r.cfg.Sandbox, r.nodes[node].Sandbox)
 			if err != nil {
+				closed(node, 0)
 				return // the node is gone, or the next run declares its own
 			}
 			defer func() { _ = s.Close() }()
-			_, _, _ = s.SetListeners(ctx, r.declared(node))
+			_, gen, _ := s.SetListeners(ctx, r.declared(node))
+			closed(node, gen)
 		})
 	}
 	wg.Wait()

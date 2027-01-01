@@ -90,6 +90,7 @@ var (
 		`(?:\d+ tests? failed(?:, and \d+ baseline checks? ha(?:s|ve) findings)?|\d+ baseline checks? ha(?:s|ve) findings(?:, which this profile fails on)?|` +
 		`no baseline check was proven|unproven baseline checks under strict|no findings, and \d+ baseline checks? (?:wasn't|weren't) proven|\d+ baseline checks? (?:is|are) clean|the run failed|no test was proven|unproven results under strict|the run couldn't finish|the tests passed|no test failed, and \d+ (?:wasn't|weren't) proven)` +
 		`\n\nTests: \d+ passed, \d+ failed, \d+ unknown, \d+ refused, \d+ skipped\.\n(?:Paths: \d+ open, \d+ closed, \d+ unknown, \d+ refused\.\n)?` +
+		`(?:SSH logins: \d+ accepted, \d+ refused by the policy(?: \(\d+ at the SSH rule, \d+ at the network\))?, \d+ not proven\.\n)?` +
 		`(?:Baseline checks: \d+ findings?, \d+ clean, \d+ unknown, \d+ refused, \d+ skipped\.\n)?` +
 		`|(?:what this change opens or closes|this change opens \d+ paths?)\n(?:\nCompared with commit [0-9a-f]{12}\.\n)?)$`)
 	fixedFoot = regexp.MustCompile("^(?:\n\\*\\*This page is cut: \\d+ more lines? (?:is|are) in the job's log\\.\\*\\*\n)?" +
@@ -254,8 +255,17 @@ func hostileRun(s string) *Run {
 		{Name: s, Result: BaselineRefused, Title: "T" + s, Cause: causeTofu, Reason: s},
 		{Name: s, Skipped: "k" + s},
 	}}
-	return &Run{Engine: s, Version: s, Profile: s, Exit: 1, Warnings: []string{s}, Matrix: m, Baseline: pack,
-		Headline: NewHeadline(&Matrix{Skipped: s}, policy.AllowAll{}, true),
+	logins := &Logins{Accounts: []string{s}, Ordinary: s, Cells: []LoginResult{
+		{From: s, To: "db" + s, Login: "root", State: LoginAccepted},
+		{From: "z", To: "db" + s, Login: "root", State: LoginDenied, StoppedAt: stoppedAtNetwork, Control: &Control{From: s, SSHServer: s}},
+		{From: s, To: "db" + s, Login: s, State: LoginRefused, Reason: s},
+		{From: "z", To: "db" + s, Login: s, State: LoginState(s), Reason: s},
+	}}
+	logins.count()
+	head := NewHeadline(&Matrix{Skipped: s}, policy.AllowAll{}, true)
+	head.Logins = logins.sentence()
+	return &Run{Engine: s, Version: s, Profile: s, Exit: 1, Warnings: []string{s}, Matrix: m, Logins: logins, Baseline: pack,
+		Headline: head,
 		Summary:  Summary{Pass: 1, Fail: 1, Unknown: 1, Skipped: 1},
 		Tests: []TestResult{{Name: s, Result: Pass}, {Name: s, Result: Fail, Reason: s},
 			{Name: s, Result: Unknown, Reason: s}, {Name: s, Skipped: s}}}

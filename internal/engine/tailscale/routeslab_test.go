@@ -140,7 +140,7 @@ func (s *routeSteps) run(ctx context.Context, t *testing.T) {
 	}
 	t.Run("TestEveryDeviceHasTheGuard", guards)
 	t.Run("TestTheRoutesSuite", func(t *testing.T) {
-		runSuite(ctx, t, s.sb, s.lab, s.project, s.low, routesResults)
+		runSuite(ctx, t, s.sb, s.lab, s.project, s.low, routesResults, false)
 	})
 	t.Run("TestItStillHolds", func(t *testing.T) {
 		if err := s.lab.StillHolds(ctx); err != nil {

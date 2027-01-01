@@ -239,7 +239,7 @@ func (r *renamed) Unwrap() error { return r.err }
 // tailsuite's module, no lab can stand in for it, and every path is REFUSED.
 func onVersion(ctx context.Context, v diffVersion, stderr io.Writer, on diffLab) (*runner.Run, error) {
 	if len(v.refused) > 0 {
-		return runner.RefuseAll(v.engine.Name(), v.engine.Version(), v.options, nil, v.matrix, nil, refusedTofu(v.refused)), nil
+		return runner.RefuseAll(v.engine.Name(), v.engine.Version(), v.options, nil, v.matrix, nil, nil, refusedTofu(v.refused)), nil
 	}
 	r, err := on(ctx, v, stderr)
 	if ctx.Err() != nil {

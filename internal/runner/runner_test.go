@@ -484,7 +484,7 @@ func TestRefuseAll(t *testing.T) {
 		{Test: suite.Test{Name: "b"}, Skipped: "skip slow", SkippedBy: &suite.Skip{Flag: "skip", Value: "slow"}},
 		{Test: suite.Test{Name: "c", From: "laptop", To: "tag:db"}, Cause: "unresolved", Identity: "no-device", Side: "to"},
 	}
-	run := RefuseAll("headscale", "headscale 0.29.5", suite.Options{Profile: "default"}, planned, nil, nil, "tofu/ applies more")
+	run := RefuseAll("headscale", "headscale 0.29.5", suite.Options{Profile: "default"}, planned, nil, nil, nil, "tofu/ applies more")
 	if want := (Summary{Refused: 2, Skipped: 1}); run.Summary != want || run.Exit != 2 {
 		t.Errorf("summary %+v exit %d", run.Summary, run.Exit)
 	}
@@ -516,7 +516,7 @@ func TestRefuseAll(t *testing.T) {
 		t.Errorf("a run with no planned matrix has %+v", run.Matrix)
 	}
 	m := &suite.Matrix{Cells: []suite.Cell{path("laptop>db:5432"), path("laptop>server:80", ruleLeftOut)}}
-	run = RefuseAll("headscale", "headscale 0.29.5", suite.Options{Profile: "default"}, planned, m, nil, "tofu/ applies more")
+	run = RefuseAll("headscale", "headscale 0.29.5", suite.Options{Profile: "default"}, planned, m, nil, nil, "tofu/ applies more")
 	if want := (MatrixSummary{Refused: 2}); *run.Matrix.Summary != want {
 		t.Errorf("matrix %+v", *run.Matrix.Summary)
 	}
@@ -529,7 +529,7 @@ func TestRefuseAll(t *testing.T) {
 		t.Errorf("with a matrix: summary %+v exit %d", run.Summary, run.Exit)
 	}
 	m = &suite.Matrix{Skipped: "--run web", SkippedBy: &suite.Skip{Flag: "run", Value: "web"}}
-	if run := RefuseAll("headscale", "headscale 0.29.5", suite.Options{}, planned, m, nil, "tofu/ applies more"); run.Matrix.Skipped != "--run web" || run.Matrix.Summary != nil {
+	if run := RefuseAll("headscale", "headscale 0.29.5", suite.Options{}, planned, m, nil, nil, "tofu/ applies more"); run.Matrix.Skipped != "--run web" || run.Matrix.Summary != nil {
 		t.Errorf("a skipped matrix: %+v", run.Matrix)
 	}
 	// Side is additive OMIT-empty JSON.

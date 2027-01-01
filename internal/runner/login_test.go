@@ -101,7 +101,7 @@ func TestSSHHalf(t *testing.T) {
 		}, want{"no-account", "the lab couldn't make the account root on server"}},
 		"the account is gone": {atTheRule, func(s *scripted) {
 			answerLogins(s, "phone", agent.ProbeResult{Outcome: agent.NoAccount, Connected: true, Detail: `tailscale: failed to look up local user "root"`})
-		}, want{"no-account", "found no account root on server"}},
+		}, want{"no-account", "found no account root on server, though the lab had said that it was there, so"}},
 		"the policy lets the login in": {atTheRule, func(s *scripted) {
 			ownPolicy(s, func(got *engine.SSHServer) {
 				got.Policy.Rules = []engine.SSHRule{accept(phone, map[string]string{"root": "root"})}

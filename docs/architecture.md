@@ -710,9 +710,11 @@ is labelled too. The table scrolls in its own
 box with a sticky device column, and sits after Failed and before "Couldn't
 be tested here".
 
-A cell on an SSH server says that the server answered, and that who may log in is for
-a test to say. The page doesn't list `ssh` rules yet, so a login's row names none, and
-a login never counts as a test of a network rule
+A cell on an SSH server says that the server answered, and that this doesn't say who may
+log in. Of [the table of logins](#every-login), the page shows no result yet: only the
+warnings about accounts that the lab couldn't make or tell of, and, while a run is on,
+the logins in its count. It doesn't list `ssh` rules yet either, so a login's row names
+none, and a login never counts as a test of a network rule
 ([#174](https://github.com/bulkhead-labs/tailsuite/issues/174)).
 
 **Which rules allow a path is read in Go, once.** `policy.GrantPorts` and
@@ -779,6 +781,12 @@ What a run says first, on `startup`
   ([0063](decisions/0063-unreadable-is-never-nobody.md));
   or `not-found`, which means only that no one rule does it. A path proven
   closed turns `found` into `unclear`. Traffic never makes the claim.
+- **A line of its own counts the SSH logins**, after the first two, when the run has
+  something to say of them ([0074](decisions/0074-every-ssh-login.md)). A login is
+  never a path. On four devices, two of them servers:
+
+  > SSH logins: 3 of 18 were accepted, 13 were refused, and 2 couldn't be proven. As root: 1 accepted (laptop → server).
+
 - **Admin ports** (`suite.AdminPort`) are TCP 22, 2375, 3389, 5432, 6379,
   9200 and 10250.
 - **They lead when a path was counted and no test failed.** Otherwise the
@@ -802,7 +810,7 @@ In the JSON it's the run's `headline`:
 ```
 
 - **The sentences are for people, and their wording can change.** A script
-  reads `allowAll`, `adminPorts` and `matrix.summary`.
+  reads `allowAll`, `adminPorts`, `matrix.summary` and `logins.summary`.
 - **`allowAll.rule`** is a pointer into the policy file, such as `/grants/0`,
   in the file's own spelling: `/ACLs/0` if it says `"ACLs"`.
   **`allowAll.cause`** says why it's `unclear`: `posture`, `default-posture`,
@@ -811,6 +819,8 @@ In the JSON it's the run's `headline`:
 - **`adminPorts`** lists only the declared ones, and counts only their TCP
   paths: a UDP cell on 5432 is in `matrix`, and not here. **`detail`** isn't
   there when no path was counted.
+- **`logins`** is the line about SSH logins. It isn't there when the run has no
+  [table of them](#ssh-logins).
 - **A results file from before 0050 has no `headline`**, and nothing works one
   out from its cells.
 
@@ -920,7 +930,8 @@ the release that `action/version` names, v0.2.1 today.
 - **The page's title says what made the exit code.** Failed tests and
   [baseline checks](#baseline-checks) with findings are counted apart, so a run
   that only findings failed never reads as a failed test. The baseline checks
-  have a line of counts under the matrix's.
+  have a line of counts under the matrix's. So do [the SSH logins](#every-login),
+  on `main` and not in v0.2.1.
 - **`tailsuite-pr.yml`** is the workflow file users copy, a release asset made
   from `action/tailsuite-pr.yml.in`.
 - **`internal/ghaction` tests it**: it reads `action.yml` and runs its steps on
@@ -1041,10 +1052,10 @@ grants, ACLs and `ssh` rules. On the Tailscale engine both are REFUSED.
 ### SSH logins
 
 **Built on both engines** ([0067](decisions/0067-ssh-logins.md)). `tailsuite test`
-tries each login that a test in `tests/` or the policy's `sshTests` names, on the
-device's own Tailscale SSH server, with no credential. It opens no session. What has
-been shown on which engine is in
-[0067's evidence](decisions/0067-ssh-logins.md#evidence).
+tries [every login](#every-login), and each login that a test in `tests/` or the
+policy's `sshTests` names, on the device's own Tailscale SSH server, with no
+credential. It opens no session. What has been shown on which engine is in [0067's
+evidence](decisions/0067-ssh-logins.md#evidence).
 
 ```yaml
 # lab.yaml (synthetic): this device runs Tailscale's SSH server
@@ -1105,6 +1116,56 @@ away.
   `ssh-may-accept` (the server refused a login that its own policy may allow),
   `ssh-unreadable` and `ssh-rules-differ` (the server let in a login that no `ssh`
   rule lets in as it's written, or refused one that a rule does).
+
+<a id="every-login"></a>
+**Then the run tries every login** ([0074](decisions/0074-every-ssh-login.md)), after the
+matrix and the baseline checks: from each device, on every other one with `ssh: true`,
+as each of these accounts:
+
+- `root`;
+- `tailsuite-user`, which stands for every account that nobody named. It shows what
+  `autogroup:nonroot` lets in;
+- each plain name in the policy's `ssh` rules, its `sshTests` and the tests, those that
+  this run skips included.
+
+- **Each one is tried and judged as a test's login is**, so "refused" has the evidence
+  above. What the lab can't show is REFUSED, and isn't tried.
+- **They have no expectation, and never change the exit code.** They aren't paths, and
+  the matrix doesn't count them. They're the run's last phase, so an agent that stops
+  answering one, a policy replaced meanwhile or the time they take changes no test, no
+  cell and no baseline check.
+- **They have five minutes**, or less in a page run, which has its own 15 minutes: what
+  the rest left of those, less a minute and a half to check and save the run. What
+  isn't settled by then is UNKNOWN (`out-of-time`).
+- **The agents make the accounts that only this table needs just before it.** When one
+  can't, or doesn't say, the logins as that account are UNKNOWN, with a warning.
+- **`--run`, `--only` and a profile's `only:` leave the table out**, as they do the
+  matrix, and the headline says so. When the policy has `ssh` rules and no device has
+  `ssh: true`, the headline says that no login was tried. With neither, or with a
+  server and no second device, the run says nothing of logins.
+- **The text has a line for each account on each server**, and then those that weren't
+  proven, by reason. The job page has their counts, and the same text.
+
+In the JSON it's the run's `logins`, with one cell for each login:
+
+```json
+"logins": {
+  "accounts": ["root", "tailsuite-user", "deploy"], "ordinary": "tailsuite-user",
+  "cells": [
+    {"from": "laptop", "to": "server", "login": "root", "state": "accepted", "outcome": {…}},
+    {"from": "phone", "to": "server", "login": "root", "state": "denied", "stoppedAt": "ssh",
+     "outcome": {…}, "control": {"from": "phone", "alive": true}}
+  ],
+  "summary": {"accepted": 3, "deniedAtSSH": 4, "deniedAtNetwork": 9, "unknown": 0, "refused": 2}
+}
+```
+
+- **`state`** is `accepted`, `denied`, `UNKNOWN` or `REFUSED`. Only `denied` has
+  `stoppedAt`. The last two have a `cause` and a `reason`.
+- **`skipped`** says why a narrowed run left the table out, and **`noServer`** that no
+  device has a server. Then `cells` is empty and there's no `summary`.
+- **A results file with no `logins`** says nothing of them. It's from before 0074, or
+  the run had nothing to try.
 
 In the JSON, the test has `ssh`, its login. A half that the server refused:
 
@@ -1339,13 +1400,17 @@ Then checks every device pair on every declared port
 ([0048](decisions/0048-matrix-run.md)), unless `--run` or `--only` (or the
 profile's `only:`) narrows the run.
 
-Says first how many paths are open, which reach an admin port, and whether the
-policy is allow-all, or after the tests when one failed
+Says first how many paths are open, which reach an admin port, how many SSH logins
+were accepted, and whether the policy is allow-all, or after the tests when one failed
 ([0050](decisions/0050-the-headline.md)).
 
-Last, runs [the baseline checks](#baseline-checks)
+After the matrix, runs [the baseline checks](#baseline-checks)
 ([0053](decisions/0053-the-baseline-pack.md)), unless
 `--skip source:baseline`, or a run narrowed to other tests, leaves them out.
+
+Last, tries [every SSH login](#every-login)
+([0074](decisions/0074-every-ssh-login.md)), unless the run is narrowed, as for the
+matrix.
 
 The profile picks the engine, the tests, the strictness and whether findings
 fail (`findings: report | fail`), and flags override it.
@@ -1354,10 +1419,11 @@ The page's Run bar uses the same path ([0038](decisions/0038-page-runs.md)).
 
 Exit codes: 0 fine, 1 a FAIL, 2 no test proven or unproven under strict, 3
 couldn't run ([0015](decisions/0015-test-file-labels-profiles.md)); the matrix
-never changes them, and the baseline checks do in two cases only: under
-`findings: fail`, a finding exits 1, and with none, an unproven check turns a
-0 into 2 under strict; in a run `--run` or `--only` narrowed to them alone,
-the code starts from 0 when any ended as a finding or clean, else from 2.
+and the table of logins never change them, and the baseline checks do in two
+cases only: under `findings: fail`, a finding exits 1, and with none, an
+unproven check turns a 0 into 2 under strict; in a run `--run` or `--only`
+narrowed to them alone, the code starts from 0 when any ended as a finding or
+clean, else from 2.
 
 ### `tailsuite diff`
 

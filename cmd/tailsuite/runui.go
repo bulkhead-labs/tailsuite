@@ -44,6 +44,7 @@ func runOnHeld(ctx context.Context, dir, runID string, p *project.Project, o sui
 		Progress: progress,
 		Matrix:   suite.BuildMatrix(p, e.Capabilities(), low, o),
 		Baseline: pack,
+		Logins:   loginsFor(p, e, low, o, planned),
 	}
 	plan, err := planFor(e, p.Tailnet)
 	if err != nil {

@@ -20,6 +20,7 @@ import (
 	"github.com/bulkhead-labs/tailsuite/internal/agent"
 	"github.com/bulkhead-labs/tailsuite/internal/engine"
 	"github.com/bulkhead-labs/tailsuite/internal/engine/headscale"
+	"github.com/bulkhead-labs/tailsuite/internal/engine/sshlogins"
 	"github.com/bulkhead-labs/tailsuite/internal/model/policy"
 	"github.com/bulkhead-labs/tailsuite/internal/project"
 	"github.com/bulkhead-labs/tailsuite/internal/sandbox"
@@ -59,6 +60,8 @@ func TestLogins(t *testing.T) {
 		login(wrongVault, "laptop", "vault", "root", suite.Allow),
 		login(printerOut, "laptop", "10.20.0.0/24", "root", suite.Deny))
 	t.Run("TestTheSSHSuite", f.theSSHSuite)
+	t.Run("TestTheLoginTable", f.theLoginTable)
+	t.Run("TestOneServerTakesManyLoginsAtOnce", f.oneServerTakesManyLoginsAtOnce)
 	t.Run("TestAcceptedLoginOpensAShell", f.acceptedLoginOpensAShell)
 	t.Run("TestAMissingAccountIsNeverADeny", f.aMissingAccountIsNeverADeny)
 	t.Run("TestALocalpartRuleReachesItsSourcesOwnDevices", f.aLocalpartRuleReachesItsSourcesOwnDevices)
@@ -236,6 +239,119 @@ func (f *fixture) theSSHSuite(t *testing.T) {
 	}
 }
 
+// logins plans the lab's table, with more accounts than its rules and tests name.
+func (f *fixture) logins(t *testing.T, more ...string) *suite.Logins {
+	t.Helper()
+	low, err := headscale.Lower(f.project.Tailnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := append(suite.Accounts(f.project.Tailnet.Policy, f.planned()), more...)
+	return suite.BuildLogins(f.project, headscale.New(headscale.Config{}).Capabilities(), low, suite.Options{}, names)
+}
+
+// Every device on every server as every account, against a table written by hand from
+// the policy. Each refusal has its evidence, and the twins that get in are in the
+// same table: the same account from another device, or the same device as another.
+func (f *fixture) theLoginTable(t *testing.T) {
+	cfg := f.config()
+	cfg.Matrix, cfg.Logins = f.matrix(), f.logins(t)
+	cfg.Holds = f.lab.(*headscale.Lab).StillHolds
+	var began time.Time
+	cfg.LoginsStart = func(n int, _ time.Duration) {
+		if began = time.Now(); n != 142 { // all but the two that the check for ops refuses
+			t.Errorf("%d logins are tried, want 142", n)
+		}
+	}
+	run := f.run(t, cfg, nil)
+	t.Logf("the table took %s", time.Since(began).Round(100*time.Millisecond))
+	for _, problem := range sshlogins.TableProblems(tableOf(run.Logins)) {
+		t.Error(problem)
+	}
+	if want := (LoginSummary{Accepted: 11, DeniedAtSSH: 23, DeniedAtNetwork: 108, Refused: 2}); *run.Logins.Summary != want {
+		t.Errorf("%+v, want %+v", *run.Logins.Summary, want)
+	}
+	if want := "SSH logins: 11 of 144 were accepted, 131 were refused, and 2 couldn't be proven. As root: 3 accepted."; run.Headline.Logins != want {
+		t.Errorf("%q, want %q", run.Headline.Logins, want)
+	}
+	if len(run.Warnings) != 0 {
+		t.Errorf("warnings %q", run.Warnings)
+	}
+	for _, l := range run.Logins.Cells {
+		at := l.From + ">" + l.To + " " + l.Login
+		if l.State == LoginRefused {
+			if l.Outcome != nil || len(l.Refusals) == 0 || l.Refusals[0].Capability != engine.SSHCheck {
+				t.Errorf("%s: %+v", at, l)
+			}
+			continue
+		}
+		port := cellAt(t, run, l.From+">"+l.To+":22").State
+		switch l.came() {
+		case loginIn, stoppedAtSSH: // the server answered it
+			if !l.Outcome.Connected || port != CellOpen {
+				t.Errorf("%s: %s, with the outcome %+v, and its port 22 is %s", at, l.State, l.Outcome, port)
+			}
+		case stoppedAtNetwork:
+			if l.Outcome.Connected || port != CellClosed {
+				t.Errorf("%s: %s, with the outcome %+v, and its port 22 is %s", at, l.State, l.Outcome, port)
+			}
+		}
+		if l.State == LoginDenied && (l.Control == nil || !l.Control.Alive) {
+			t.Errorf("%s is denied, and its control is %+v", at, l.Control)
+		}
+	}
+	if t.Failed() {
+		for _, l := range run.Logins.Cells {
+			t.Logf("%s>%s %s: %s %s %s %s", l.From, l.To, l.Login, l.State, l.StoppedAt, l.Cause, l.Reason)
+		}
+	}
+}
+
+// tableOf is a finished table as sshlogins.Table has it.
+func tableOf(l *Logins) map[string]string {
+	out := map[string]string{}
+	for _, c := range l.Cells {
+		out[c.From+">"+c.To+" "+c.Login] = strings.TrimSpace(string(c.State) + " " + c.StoppedAt)
+	}
+	return out
+}
+
+// nothingProven checks that a table accepted and denied no login.
+func nothingProven(t *testing.T, what string, l *Logins) {
+	t.Helper()
+	for at, got := range tableOf(l) {
+		if got != "UNKNOWN" && got != "REFUSED" {
+			t.Errorf("%s: %s is %s", what, at, got)
+		}
+	}
+	if want := (LoginSummary{Unknown: 142, Refused: 2}); *l.Summary != want {
+		t.Errorf("%s: %+v, want %+v", what, *l.Summary, want)
+	}
+}
+
+// One server answers as many logins at once as the table ever sends.
+func (f *fixture) oneServerTakesManyLoginsAtOnce(t *testing.T) {
+	var more []string
+	for i := range 30 {
+		more = append(more, fmt.Sprintf("extra%d", i))
+	}
+	cfg := f.config()
+	cfg.Logins = f.logins(t, more...)
+	// Only those that get an answer: the others would hold up the queue.
+	cfg.Logins.Cells = slices.DeleteFunc(cfg.Logins.Cells, func(l suite.Login) bool {
+		return l.To != "server" || l.From == "db" || l.From == "vault" || !strings.HasPrefix(l.As, "extra")
+	})
+	if n := len(cfg.Logins.Cells); n < 2*defaultMatrixParallel-8 {
+		t.Fatalf("only %d logins, for %d at once", n, defaultMatrixParallel)
+	}
+	run := f.run(t, cfg, nil)
+	for _, l := range run.Logins.Cells {
+		if want := map[bool]string{true: loginIn, false: stoppedAtSSH}[l.From == "phone"]; l.came() != want {
+			t.Errorf("%s as %s: %s %s (%s)", l.From, l.Login, l.State, l.StoppedAt, l.Reason)
+		}
+	}
+}
+
 // "Accepted" means it: the same login, with the same lack of any credential, opens
 // a shell as that account. The runner itself never does.
 func (f *fixture) acceptedLoginOpensAShell(t *testing.T) {
@@ -306,7 +422,18 @@ func (f *fixture) aMissingAccountIsNeverADeny(t *testing.T) {
 	// Deleted once the run has made them.
 	cfg := f.config()
 	cfg.afterDeclare = func() { f.sh(t, "server", "deluser admin && deluser deploy") }
+	cfg.Logins = f.logins(t)
 	run := f.run(t, cfg, wrong(f.only(names...)))
+	// In the table too, none that a rule lets in as an account that's gone is refused.
+	for at, want := range sshlogins.Table() {
+		if got := tableOf(run.Logins)[at]; want == "accepted" && strings.Contains(at, ">server ") && (strings.HasSuffix(at, " admin") || strings.HasSuffix(at, " deploy")) {
+			if got != "UNKNOWN" {
+				t.Errorf("%s, without the account: %s", at, got)
+			}
+		} else if got != want {
+			t.Errorf("%s: %s, want %s", at, got, want)
+		}
+	}
 	expectAll(t, run, map[string]string{
 		adminIn:  "UNKNOWN no-account",     // the rule names it: the server looks it up
 		deployIn: "UNKNOWN ssh-may-accept", // autogroup:nonroot: the server says the policy forbids it
@@ -422,7 +549,7 @@ func (f *fixture) aReplacedSSHPolicyProvesNothing(t *testing.T) {
 	names := []string{rootIn, phoneOut, laptopNotDB, vaultOut}
 	cfg := f.config()
 	cfg.Holds = f.lab.(*headscale.Lab).StillHolds
-	cfg.afterDeclare = func() {
+	replace := func() {
 		sb, err := docker.Attach(context.Background(), f.sb.RunID())
 		if err != nil {
 			t.Error(err)
@@ -439,7 +566,20 @@ func (f *fixture) aReplacedSSHPolicyProvesNothing(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	restore := func() {
+		t.Helper()
+		low, err := headscale.Lower(f.project.Tailnet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.lab.(*headscale.Lab).Apply(context.Background(), low.Policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg.afterDeclare, cfg.Logins = replace, f.logins(t)
+	cfg.LoginsStart = func(int, time.Duration) { t.Error("logins are tried under another policy") }
 	run := f.run(t, cfg, f.only(names...))
+	nothingProven(t, "replaced before the table", run.Logins)
 	for _, name := range names {
 		got := became(t, run, name)
 		// phone gets in, and no rule of this project's says so.
@@ -458,14 +598,19 @@ func (f *fixture) aReplacedSSHPolicyProvesNothing(t *testing.T) {
 		t.Errorf("exit %d, want 2: nothing is proven", run.Exit)
 	}
 
+	// Replaced while the logins are tried, it takes them back, and no test.
+	restore()
+	cfg = f.config()
+	cfg.Holds, cfg.Logins = f.lab.(*headscale.Lab).StillHolds, f.logins(t)
+	cfg.LoginsStart = func(int, time.Duration) { replace() }
+	run = f.run(t, cfg, f.only(names...))
+	nothingProven(t, "replaced during the table", run.Logins)
+	if got := became(t, run, phoneOut); got != "PASS ssh by phone" {
+		t.Errorf("%s: %s, though the policy held until after the tests", phoneOut, got)
+	}
+
 	// The project's own policy again.
-	low, err := headscale.Lower(f.project.Tailnet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.lab.(*headscale.Lab).Apply(context.Background(), low.Policy); err != nil {
-		t.Fatal(err)
-	}
+	restore()
 	expectAll(t, f.run(t, f.config(), f.only(names...)), map[string]string{
 		rootIn: "PASS", phoneOut: "PASS ssh by phone", laptopNotDB: "PASS network by server", vaultOut: "PASS network by vault's client: on",
 	})
@@ -484,6 +629,7 @@ func (f *fixture) aPausedNodeIsNeverADeny(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	start := time.Now()
+	cfg.Logins = f.logins(t)
 	run, err := Execute(ctx, cfg, f.only(names...))
 	for _, name := range []string{"server", "vault"} {
 		f.sh(t, name, "pkill -CONT tailscaled")
@@ -497,6 +643,12 @@ func (f *fixture) aPausedNodeIsNeverADeny(t *testing.T) {
 		t.Logf("%s: %s", name, got)
 		if name == deskIn && got != "PASS" || name != deskIn && !strings.HasPrefix(got, "UNKNOWN") {
 			t.Errorf("%s: %s (%s)", name, got, test(t, run, name).Reason)
+		}
+	}
+	for at, got := range tableOf(run.Logins) {
+		want := sshlogins.Table()[at]
+		if stuck := strings.Contains(at, ">server ") || strings.Contains(at, ">vault "); stuck && got != "UNKNOWN" && want != "REFUSED" || got != "UNKNOWN" && got != want {
+			t.Errorf("with server and vault stuck, %s: %s, want %s", at, got, want)
 		}
 	}
 	if ctx.Err() != nil || time.Since(start) > time.Minute {
@@ -518,7 +670,17 @@ func (f *fixture) aStoppedServerIsNeverADeny(t *testing.T) {
 			f.sh(t, name, "tailscale set --ssh=false --accept-risk=lose-ssh")
 		}
 	}
+	cfg.Logins = f.logins(t)
 	run := f.run(t, cfg, f.only(names...))
+	for at, got := range tableOf(run.Logins) {
+		want := sshlogins.Table()[at]
+		if off := !strings.Contains(at, ">desk "); off && want != "REFUSED" {
+			want = "UNKNOWN"
+		}
+		if got != want {
+			t.Errorf("with every server but desk's off, %s: %s, want %s", at, got, want)
+		}
+	}
 	expectAll(t, run, map[string]string{
 		rootIn:      "UNKNOWN target-refused",
 		phoneOut:    "UNKNOWN target-refused",

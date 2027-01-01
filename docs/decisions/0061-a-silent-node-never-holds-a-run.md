@@ -36,7 +36,7 @@ read again.
 | A session's first answer, in a run | 20 s | In the node, `connect` may already wait 10 s for the agent to start (0020) |
 | One read of a node's filter | 10 s | When its `tailscaled` is stuck, the node's own command gives up after 5 s |
 | One read of what a node's client says of its SSH server (**added by 0067**) | 10 s | It's such a read and one more, in one go |
-| Making a server's accounts, before the first login (**added by 0067**) | 10 s, of which the agent uses 8 | Each takes milliseconds. The agent then still says which ones it couldn't make |
+| Making a server's accounts, before the first login (**added by 0067**), and before the table of logins those that only it needs (**amended by 0074**) | 10 s, of which the agent uses 8 | Each takes milliseconds. The agent then still says which ones it couldn't make |
 | The check of the policy after the tests, on `up`'s lab | 1 minute | What it has after the matrix (0048) |
 | Closing the baseline checks' own listeners | 10 s, of which the first try has 5 | It takes milliseconds. The second try, on a new session, always has at least 5 s |
 | Ending a session | 5 s | It takes milliseconds. A page run keeps 30 s to finish and save, and closing those listeners can take 10 of them |

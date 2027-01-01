@@ -24,6 +24,9 @@ import (
 //     Rule, Change);
 //   - the matrix (0048): whether there is one, why it was skipped, and each
 //     cell keyed by (From, To, Protocol, Port): State, Cause and Refusals;
+//   - the SSH logins (0074): whether there are any, the accounts, why they were
+//     left out, and each login keyed by (From, To, Login): State, StoppedAt, Cause
+//     and Refusals;
 //   - the headline (0050), all of it, its sentences included;
 //   - the baseline pack (0053): whether findings fail, and each check by Name,
 //     its Result, Proof, Title, Cause, AllowAll, Entries and why it was
@@ -128,6 +131,7 @@ func Compare(a, b *Run) []string {
 		comparePairs(name, aTest.Pairs, bTest.Pairs, add)
 	}
 	compareMatrices(a.Matrix, b.Matrix, add)
+	compareLogins(a.Logins, b.Logins, add)
 	compareHeadlines(a.Headline, b.Headline, add)
 	compareBaselines(a.Baseline, b.Baseline, add)
 	return diffs
@@ -227,6 +231,9 @@ func compareHeadlines(a, b *Headline, add func(string, ...any)) {
 	}
 	if a.Detail != b.Detail {
 		add("headline detail: %q != %q", a.Detail, b.Detail)
+	}
+	if a.Logins != b.Logins {
+		add("headline logins: %q != %q", a.Logins, b.Logins)
 	}
 	if a.Policy != b.Policy {
 		add("headline policy: %q != %q", a.Policy, b.Policy)
@@ -412,6 +419,70 @@ func compareMatrices(a, b *Matrix, add func(string, ...any)) {
 		}
 		if ra, rb := refusalStrings(x.Refusals), refusalStrings(y.Refusals); !slices.Equal(ra, rb) {
 			add("matrix cell %s refusals: %v != %v", k, ra, rb)
+		}
+	}
+}
+
+func compareLogins(a, b *Logins, add func(string, ...any)) {
+	switch {
+	case a == nil && b == nil:
+		return
+	case b == nil:
+		add("SSH logins are only in the first run")
+		return
+	case a == nil:
+		add("SSH logins are only in the second run")
+		return
+	}
+	if a.Skipped != b.Skipped || !sameSkip(a.SkippedBy, b.SkippedBy) {
+		add("SSH logins skipped: %s != %s", skipString(a.Skipped, a.SkippedBy), skipString(b.Skipped, b.SkippedBy))
+	}
+	if a.NoServer != b.NoServer {
+		add("SSH logins with no server: %v != %v", a.NoServer, b.NoServer)
+	}
+	if !slices.Equal(a.Accounts, b.Accounts) || a.Ordinary != b.Ordinary {
+		add("SSH logins as: %q (ordinary %q) != %q (ordinary %q)", a.Accounts, a.Ordinary, b.Accounts, b.Ordinary)
+	}
+	type key struct{ to, login, from string }
+	index := func(which string, l *Logins) map[key]LoginResult {
+		out := map[key]LoginResult{}
+		for _, c := range l.Cells {
+			k := key{c.To, c.Login, c.From}
+			if _, ok := out[k]; ok {
+				add("SSH login %s → %s is twice in the %s run", c.From, c.target(), which)
+			}
+			out[k] = c
+		}
+		return out
+	}
+	ia, ib := index("first", a), index("second", b)
+	both := maps.Clone(ia)
+	maps.Copy(both, ib)
+	for _, k := range slices.SortedFunc(maps.Keys(both), func(x, y key) int {
+		return cmp.Or(strings.Compare(x.to, y.to), strings.Compare(x.login, y.login), strings.Compare(x.from, y.from))
+	}) {
+		at := fmt.Sprintf("SSH login %s → %s as %s", k.from, k.to, k.login)
+		x, inA := ia[k]
+		y, inB := ib[k]
+		switch {
+		case !inA:
+			add("%s is only in the second run", at)
+			continue
+		case !inB:
+			add("%s is only in the first run", at)
+			continue
+		}
+		if x.State != y.State {
+			add("%s state: %s != %s", at, x.State, y.State)
+		}
+		if x.StoppedAt != y.StoppedAt {
+			add("%s refused at: %q != %q", at, x.StoppedAt, y.StoppedAt)
+		}
+		if x.Cause != y.Cause {
+			add("%s cause: %q != %q", at, x.Cause, y.Cause)
+		}
+		if ra, rb := refusalStrings(x.Refusals), refusalStrings(y.Refusals); !slices.Equal(ra, rb) {
+			add("%s refusals: %v != %v", at, ra, rb)
 		}
 	}
 }

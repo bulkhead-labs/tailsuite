@@ -16,11 +16,14 @@ import (
 // they're written here, so they can't disagree.
 //
 // Title and Detail come from traffic: they count the matrix's cells, and
-// nothing else. Policy comes from the policy file.
+// nothing else. Logins counts the SSH logins, which are never paths (0074). Policy
+// comes from the policy file.
 type Headline struct {
 	Title string `json:"title"`
 	// Detail is empty when no path was counted.
 	Detail string `json:"detail,omitempty"`
+	// Logins is empty when the run has nothing to say of SSH logins.
+	Logins string `json:"logins,omitempty"`
 	Policy string `json:"policy"`
 	// Leads says these lines go before the tests: paths were counted, and
 	// no test failed. A failed test always goes first.
@@ -114,6 +117,9 @@ func (h *Headline) lines() string {
 	out := OneLine(h.Title) + "\n"
 	if h.Detail != "" {
 		out += OneLine(h.Detail) + "\n"
+	}
+	if h.Logins != "" {
+		out += OneLine(h.Logins) + "\n"
 	}
 	return out + OneLine(h.Policy) + "\n"
 }

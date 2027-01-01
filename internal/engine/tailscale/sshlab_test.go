@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -72,7 +73,7 @@ func (s *sshSteps) run(ctx context.Context, t *testing.T) {
 		t.Fatal(err)
 	}
 	step("TestTheMarkersArrive", func(t *testing.T) { s.theMarkersArrive(ctx, t, low.Policy) })
-	step("TestTheSuite", func(t *testing.T) { runSuite(ctx, t, s.sb, s.lab, p, low, suiteResults) })
+	step("TestTheSuite", func(t *testing.T) { runSuite(ctx, t, s.sb, s.lab, p, low, suiteResults, true) })
 }
 
 // apply sets the engine's copy of a policy with new markers, as Start does, and
@@ -228,11 +229,12 @@ func (s *sshSteps) theMarkersArrive(ctx context.Context, t *testing.T, lowered [
 
 // runSuite runs a project's own tests, under its policy, as `tailsuite test` does, and
 // wants these results. The engine's table may still refuse routes (#234): these tests
-// are what it goes by.
+// are what it goes by. With everyLogin it tries the table of SSH logins too, and wants
+// the one that sshlogins has (#271).
 func runSuite(ctx context.Context, t *testing.T, sb sandbox.Sandbox, lab interface {
 	engine.Lab
 	StillHolds(ctx context.Context) error
-}, p *project.Project, low engine.Lowering, results map[string]string) {
+}, p *project.Project, low engine.Lowering, results map[string]string, everyLogin bool) {
 	t.Helper()
 	tests, err := suite.ReadDir(p.Dir)
 	if err != nil {
@@ -248,15 +250,35 @@ func runSuite(ctx context.Context, t *testing.T, sb sandbox.Sandbox, lab interfa
 	if err != nil {
 		t.Fatal(err)
 	}
+	var matrix *suite.Matrix
+	var logins *suite.Logins
+	if everyLogin {
+		matrix = suite.BuildMatrix(p, caps, low, options)
+		logins = suite.BuildLogins(p, caps, low, options, suite.Accounts(p.Tailnet.Policy, planned))
+	}
 	clean := func(text string) string { return sshlogins.Clean(text, lab.Nodes()) }
 	run, err := runner.Execute(ctx, runner.Config{
 		Sandbox: sb, Lab: lab, Engine: Name, Version: VersionString, Project: p, Options: options, Holds: lab.StillHolds,
+		Matrix: matrix, Logins: logins,
 	}, planned)
 	if err != nil {
 		t.Fatal(clean(said(err)))
 	}
 	for _, problem := range suiteProblems(run, results, clean) {
 		t.Error(problem)
+	}
+	if everyLogin {
+		table := map[string]string{}
+		for _, l := range run.Logins.Cells {
+			at := l.From + ">" + l.To + " " + l.Login
+			if table[at] = strings.TrimSpace(string(l.State) + " " + l.StoppedAt); l.State == runner.LoginUnknown {
+				t.Log(clean(at + ": " + l.Cause + ": " + l.Reason))
+			}
+		}
+		for _, problem := range sshlogins.TableProblems(table) {
+			t.Error(problem)
+		}
+		t.Log(run.Headline.Logins)
 	}
 	for _, r := range run.Tests {
 		how := ""

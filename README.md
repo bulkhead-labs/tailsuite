@@ -229,7 +229,17 @@ not built yet. What isn't proven is said too.
   ([#173](https://github.com/bulkhead-labs/tailsuite/issues/173)).
 
 - **Exit nodes.**
-  Not built yet ([#172](https://github.com/bulkhead-labs/tailsuite/issues/172), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).
+  On `main`, on headscale: `exit_node: true` in `lab.yaml` marks one, and `test` proves
+  over TCP, UDP and ping who `autogroup:internet` lets use it, and who it doesn't
+  ([0071](docs/decisions/0071-exit-nodes-and-a-stand-in-internet.md)).
+  The internet behind it is a stand-in inside the lab, at an address reserved for
+  documentation, and no probe goes to the real one. One that `tofu/` doesn't turn on is
+  never read as a deny.
+  It needs what a LAN needs of Docker, above.
+  Still REFUSED: the Tailscale engine ([#249](https://github.com/bulkhead-labs/tailsuite/issues/249), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)), two
+  exit nodes that are on at once, and a rule for only some public addresses. IPv6 isn't
+  tested. The matrix, the baseline checks and the diff don't cover the internet yet
+  ([#173](https://github.com/bulkhead-labs/tailsuite/issues/173)).
 
 - **The filter comparison.**
   Not built yet ([#176](https://github.com/bulkhead-labs/tailsuite/issues/176), [M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)).

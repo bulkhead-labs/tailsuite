@@ -1,9 +1,9 @@
 # 0071: Exit nodes, and a stand-in for the internet
 
-Status: **accepted** (2026-12-31). Built so far, of five parts of
+Status: **accepted** (2026-12-31). Built on headscale, in five parts of
 [#172](https://github.com/bulkhead-labs/tailsuite/issues/172): what a project says (#253),
-the stand-in and the exit node's guard (#254), the headscale engine's part (#255), and what
-the runner makes of a probe (#256). Amends
+the stand-in and the exit node's guard (#254), the headscale engine's part (#255), what
+the runner makes of a probe (#256), and the commands and the page (#172). Amends
 [0015](0015-test-file-labels-profiles.md): a test's `to` can be the internet;
 [0016](0016-engine-interface-capabilities.md) and [0059](0059-what-m3-covers.md):
 Tailscale's half is [#249](https://github.com/bulkhead-labs/tailsuite/issues/249);
@@ -38,6 +38,11 @@ an ordinary one, and `up` and `test` warn of that.
 stand-in. Only tests make such a plan, so every path to the internet is still REFUSED. What
 headscale's copy of the policy leaves out has changed for every project, with an exit node
 or without: see the approvers and the row on `0.0.0.0/0` below.
+
+**Since #172's last part (2026-12-31):** `up`, `test` and `diff` build one on headscale, and
+its capability `exit-nodes` is native. So a path to the internet is proven there, and
+REFUSED on the Tailscale engine alone, which names #249. Below, each "yet" about a command
+or an engine that uses this was true until then.
 
 ## Decision
 
@@ -75,6 +80,8 @@ devices = {
 - **An exit node that's off makes a path UNKNOWN** (`route-not-enabled`), as 0066 has it
   for a route, with the line to add to `tofu/`. No run shows that yet, because REFUSED
   comes first.
+
+  **Since #172's last part (2026-12-31):** on headscale a run shows it.
 - **`autoApprovers.exitNode` turns nothing on in the lab.** A mistyped approver there gets
   the warning that a route's approver gets. headscale's copy still has the list. No
   device there offers what it could approve, and headscale may refuse to start over an
@@ -257,6 +264,8 @@ results before the last part of #172.
 
 **Since #255 (2026-12-31):** the headscale engine gives the runner's tests such a lab. No command does.
 
+**Since #172's last part (2026-12-31):** the commands do.
+
 **It sends only to the lab's stand-in**, and that one's address has to be in
 `198.51.100.0/24` or `203.0.113.0/24`. Those are reserved for documentation
 ([RFC 5737](https://www.rfc-editor.org/rfc/rfc5737)), as is `192.0.2.0/24`, which the
@@ -316,6 +325,31 @@ exit node, and only in one:
 A `*` rule that leads to the
 internet alone is UNKNOWN in the wildcard check, since nothing tried it there. The
 page lists a test of the internet, and its map draws no line for one.
+
+**Since #172's last part (2026-12-31):** on headscale the first warning says only that the
+matrix and the baseline don't have the internet, and that your tests alone check the paths
+to it. The page's map has a box for it, and a line for each test and rule that leads there.
+
+### What the commands do with it
+
+**Since #172's last part (2026-12-31).** `planFor` in `cmd/tailsuite` gives the lab its
+stand-in, when the engine builds exit nodes and the project has one:
+
+- **The lab has one exit node**: the one that's on or, when none is, the first in the
+  project's order. It's the one that the tests' paths go by.
+- **With two that are on it has none.** Both are ordinary devices, every path to the
+  internet is REFUSED, and a warning says so.
+- **The stand-in's block is chosen again right before a lab starts**, beside what Docker has
+  then. With none free nothing is made, and the exit code is 3.
+- **`up` lists the stand-in under its exit node** once the lab is ready. When `tofu/` doesn't
+  turn the exit node on, the next line says that nobody reaches it.
+- **`.tailsuite/lab.json` has the exit node's name and the block.** A later command uses that
+  block. It stops with exit 3, before it asks Docker anything, when the project's exit node
+  isn't the lab's. That's so for a state from before this part too, which has none. The
+  engine then checks that the lab has the stand-in, on that block.
+- **A rule that names the internet refuses nothing on headscale any more**, in a project
+  without an exit node either. Nothing there leads to the internet, and the paths between
+  devices are proven by their own traffic, as ever.
 
 ## Rejected
 
@@ -410,6 +444,24 @@ on `203.0.113.128/25`:
 - **Not shown with packets: IPv6.** No container of a lab forwards it, so there's nothing for
   a sink to count without the rules either. The kernel is asked, and the rules are listed.
 
+**By `TestProjectWithAnExitNode`** (#172), through the commands, with the same versions:
+
+- **`autogroup:internet` decides.** With the rule for Alice, `laptop` reached the stand-in over
+  TCP and UDP, and with a ping, and Carol's `desk` didn't. Each deny's control was `laptop`, in
+  the same run and through the same exit node. With the rule moved to Carol, and nothing else
+  changed, all six results swapped, and `desk` was the control.
+- **On a port that no rule opens** nobody got through, and the exit node was the control, from
+  its own side.
+- **The route went off in the middle of a run**, after the policy was applied and before the
+  first probe: every result, allow and deny, was UNKNOWN (`route-down`). The same denies were
+  PASS in the run before, and in the run after.
+- **With `0.0.0.0/0` out of `tofu/`** every result was UNKNOWN (`route-not-enabled`), and the
+  exit node was off.
+- **A start cut short**, with the stand-in there and the lab not ready, printed nothing of it.
+- **Each of these stopped with exit 3, with no result:** a state file without the exit
+  node, one with another block, a guard with a rule gone, and a stand-in whose container
+  was gone.
+
 **Tailscale's docs**, read 2026-12-31:
 
 - The [selectors][1] page defines `autogroup:internet` as `0.0.0.0/0` and `2000::/3`, less
@@ -431,7 +483,8 @@ Tailscale.**
   without it the rules can't be set, and the lab stops. That wasn't tried.
 - A project can describe its exit node today, and the rest of its suite runs as before. A
   test of the internet is REFUSED, and so is one that takes the internet in with `*`,
-  unless another of its paths fails.
+  unless another of its paths fails. **Since #172's last part (2026-12-31)** that's so on the
+  Tailscale engine alone.
 - `model.json` is at version 5: a device may have `exitNode`.
 - A pair to the internet has `"through": {"router": "exit-1", "internet": true, "route":
   "0.0.0.0/0"}` in the JSON, and no `lan`.

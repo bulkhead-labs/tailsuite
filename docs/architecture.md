@@ -1182,15 +1182,16 @@ REFUSED.
 
 ### Exit nodes
 
-No command builds one yet, so **every path to the internet is REFUSED**: on headscale until
-[#172](https://github.com/bulkhead-labs/tailsuite/issues/172), and on the Tailscale engine
-until [#249](https://github.com/bulkhead-labs/tailsuite/issues/249)
-([M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)). A project can describe one
+`up`, `test` and `diff` build one on headscale, with a stand-in for the internet behind it.
+On the Tailscale engine **every path to the internet is REFUSED** until
+[#249](https://github.com/bulkhead-labs/tailsuite/issues/249)
+([M3](https://github.com/bulkhead-labs/tailsuite/milestone/3)), and its lab has neither
 ([0071](decisions/0071-exit-nodes-and-a-stand-in-internet.md)):
 
 - **`exit_node: true`** on a device in `lab.yaml` says that it's one, and it's on when
-  `tofu/` lists `0.0.0.0/0` for it. The lab has that device as an ordinary one, and `up`
-  and `test` warn of it.
+  `tofu/` lists `0.0.0.0/0` for it. While it's off, a path to the internet is UNKNOWN
+  (`route-not-enabled`). On an engine that doesn't build one the lab has that device as an
+  ordinary one, and `up` and `test` warn of it.
 - **A test says `to: internet`**, or `autogroup:internet`. `*` takes it in too. It's only
   ever a destination, and an exit node is never a source for it (`own-exit`).
 - **`autogroup:internet` and `*` in a rule name it.** A rule for only some public addresses,
@@ -1199,17 +1200,18 @@ until [#249](https://github.com/bulkhead-labs/tailsuite/issues/249)
   leaves such a grant out, and every path that the grant touches is REFUSED. That goes for a
   project without an exit node too. It takes the same in an ACL.
 - **Two exit nodes that are on** are REFUSED (`overlapping-routes`), since nothing says
-  which of them a device uses.
+  which of them a device uses. The lab has both as ordinary devices, and a warning says so.
+  When one is on, or none is, the lab's exit node is the one that's on, or the first.
 - **`autoApprovers.exitNode` turns nothing on**, and headscale's copy leaves it out. A
   mistyped approver there is a warning, as a route's is.
-- **The headscale engine builds one when a lab's plan has a stand-in for the internet, and no
-  command's plan does yet** ([how](decisions/0071-exit-nodes-and-a-stand-in-internet.md#the-stand-in-and-the-exit-nodes-guard)).
+- **The headscale engine builds one when a lab's plan has a stand-in for the internet**,
+  which `planFor` in `cmd/tailsuite` gives it ([how](decisions/0071-exit-nodes-and-a-stand-in-internet.md#the-stand-in-and-the-exit-nodes-guard)).
   The stand-in is a container without a capability, on a network of its own that has no way
   out. `engine.PlanStandIn` chooses that network's `/28` among addresses reserved for
   documentation, beside the project's ranges and Docker's (`docker.Ranges`). The exit node's
   `engine.Guard` lets it pass traffic on to there and to its own LANs, and to nowhere else,
   nor over IPv6. `CheckGuard` asks its kernel for each part of that.
-- **What proves a path to the internet is settled, and waits for a command to use it.** The runner sends only
+- **What proves a path to the internet**: the runner sends only
   to a stand-in at an address reserved for documentation, and asks about the exit node after
   each blocked probe and at the end of the tests
   ([the questions](decisions/0071-exit-nodes-and-a-stand-in-internet.md#what-proves-a-path-to-the-internet)).
@@ -1221,9 +1223,15 @@ until [#249](https://github.com/bulkhead-labs/tailsuite/issues/249)
   ([how](decisions/0071-exit-nodes-and-a-stand-in-internet.md#an-exit-node-on-headscale)).
   An exit node that's the router of a LAN too shows by a second marker, from each machine's
   address to its own, that the LAN's route is on.
-- **The matrix, the headline, the baseline checks, the diff and the page's map don't have
-  the internet.** `up`, `test` and `diff` warn of it, and their sentences say "between
-  devices", as for a LAN.
+- **`up` lists the stand-in under its exit node**, with its address, once the lab is ready,
+  and says when `tofu/` doesn't turn the exit node on. `.tailsuite/lab.json` has which
+  device it is and the stand-in's block. A later command uses that block, and stops
+  with exit 3 when the project has another exit node now, or when the lab has no stand-in
+  there.
+- **On the page** the internet is a dashed box that says which exit node it's behind.
+- **The matrix, the headline, the baseline checks and the diff don't have the internet.**
+  `up`, `test` and `diff` warn of it, and their sentences say "between devices", as for a
+  LAN.
 
 ### The filter comparison
 

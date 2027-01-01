@@ -196,3 +196,7 @@ tests named here also run in CI, on every pull request that's ready.
   machine's address to the router's, puts the LAN's route in the router's own map, exactly
   while it's on. While the lab's devices use an exit node, each has a route to everywhere, so
   a path to a LAN that's closed is dropped there and never ends as "no route".
+
+  **Measured since**, by `TestExitNodeOnHeadscale` (#255), where the first of these says
+  "read, not measured": an exit node's filter has other people's rules too, and a machine's
+  marker stays in it while the LAN's route is off.

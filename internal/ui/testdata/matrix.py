@@ -303,6 +303,39 @@ def picking_checks(page, template, base):
     return txt
 
 
+# Why tofu/ can't be used, as the command writes it: cmd/tailsuite/approved_test.go's
+# TestWhyTofuIsRefused has the same words from real folders.
+TOFU_WHY = "a lab can't stand in for production: tofu/ must apply only tailsuite's module (decision 0032), and "
+TOFU_REASONS = [
+    "tofu/extra.tf:1: a resource block applies something beside tailsuite.tf, so the lab would differ from production",
+    "tofu/tailsuite.tf is missing: tailsuite upgrade tofu writes it",
+    "tofu/tailsuite.tf isn't one a tailsuite release shipped (edited?): tailsuite upgrade tofu replaces it, and keeps tailnet.auto.tfvars",
+    "tofu/tailsuite.tf is v0.2.1's, and it would ignore the routes in tailnet.auto.tfvars: tailsuite upgrade tofu replaces it",
+]
+
+
+def tofu_checks(page, template, refused):
+    """The page gives the run's own reason, for a cell and for the tests, and no
+    other one: a missing or an edited tailsuite.tf applies nothing more (#157)."""
+    for problem in TOFU_REASONS:
+        run = copy.deepcopy(refused)
+        for one in run["tests"] + run["matrix"]["cells"]:
+            if one.get("cause") == "tofu":
+                one["reason"] = TOFU_WHY + problem
+        show(page, template, run)
+        want = "A" + TOFU_WHY[1:] + problem + "."
+        cell = page.locator('button[data-cell="laptop>server:80/tcp"]')
+        cell.click()
+        expect(page.locator(".mx-panel-in")).to_be_visible()
+        group = page.locator(".A-group").filter(has_text="This project can't be stood in for")
+        expect(group).to_have_count(1)
+        for where, txt in (("cell", page.locator(".mx-panel").inner_text()), ("tests", group.inner_text())):
+            for t in (want, "Fix that in tofu/, then run the tests again."):
+                check(t in txt, "%s %s: tofu: missing %r: %r" % (template, where, t, txt))
+            check("applies more than" not in txt, "%s %s: tofu: blames more resources: %r" % (template, where, txt))
+        cell.click()
+
+
 def cause_checks(page, template, base):
     # Both REFUSED cells on startup say why, and never say "No rule".
     for key in ("bobs-laptop>db:5432/tcp", "bobs-laptop>server:9000/tcp"):
@@ -787,6 +820,7 @@ with sync_playwright() as p:
             txt = page.locator(".mx-panel").inner_text()
             check("This project can't be stood in for" in txt, "%s: tofu cause: %r" % (template, txt))
             page.locator('button[data-cell="laptop>server:80/tcp"]').click()
+            tofu_checks(page, template, run)
         show(page, template, base)
 
         if template == "startup":

@@ -457,10 +457,12 @@ export const CAUSE = {
         + (other ? `, or give ${say} if only ${up(other)} matters.` : ".");
     },
   },
+  // Something more in tofu/, or a tailsuite.tf that's missing, edited or too old:
+  // only the run's reason knows which, and what to do about it.
   tofu: {
     title: () => "This project can't be stood in for",
-    text: () => "The project's tofu/ applies more than tailsuite's module, so the lab couldn't prove anything here.",
-    prove: () => "Use tailsuite's module in tofu/, or test a project that does.",
+    text: (row) => (row.detail ? capFirst(stop(row.detail)) + "." : "A lab can't use the project's tofu/ as it is, so nothing here was proven."),
+    prove: () => "Fix that in tofu/, then run the tests again.",
   },
   unproved: {
     title: () => "The results were withdrawn",

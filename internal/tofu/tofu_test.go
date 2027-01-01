@@ -162,12 +162,23 @@ func TestPrepareRun(t *testing.T) {
 }
 
 func TestPrepareRunRefusesAProjectThatFailsTheCheck(t *testing.T) {
-	dir := project(t, map[string]string{"x.tf": `resource "a" "b" {}`})
-	if _, err := PrepareRun(dir, "0123abcd", nil, Lab{}); err == nil || !strings.Contains(err.Error(), "resource block") {
-		t.Errorf("PrepareRun = %v", err)
+	old, err := os.ReadFile(filepath.Join("shipped", "v0.2.1", ModuleFile))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".tailsuite")); err == nil {
-		t.Error("a refused run left a directory")
+	for want, files := range map[string]map[string]string{
+		"tofu/x.tf:1: a resource block applies something beside tailsuite.tf": {"x.tf": `resource "a" "b" {}`},
+		"tofu/tailsuite.tf is missing":                                        {ModuleFile: "-"},
+		"tofu/tailsuite.tf isn't one a tailsuite release shipped (edited?)":   {ModuleFile: string(Current().Module) + "# mine\n"},
+		"tofu/tailsuite.tf is v0.2.1's, and it would ignore the routes":       {ModuleFile: string(old), ValuesFile: `devices = { router = { routes = ["10.20.0.0/24"] } }`},
+	} {
+		dir := project(t, files)
+		if _, err := PrepareRun(dir, "0123abcd", nil, Lab{}); err == nil || !strings.HasPrefix(err.Error(), "tofu/ can't be used for a lab: "+want) {
+			t.Errorf("PrepareRun = %v, want %q", err, want)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".tailsuite")); err == nil {
+			t.Errorf("%s: a refused run left a directory", want)
+		}
 	}
 }
 

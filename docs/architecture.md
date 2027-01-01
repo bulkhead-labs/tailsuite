@@ -675,8 +675,8 @@ What a reader of it can rely on:
 - **`state` is the only verdict.** On an UNKNOWN or REFUSED cell,
   `outcome` is what the probe saw and decides nothing.
 - **`cause`** is on UNKNOWN and REFUSED cells only: `engine` (the copy of
-  the policy), `unclear-name` (only a name that can't be told), `tofu` (the project's `tofu/` applies more than
-  tailsuite's module), `moved` (the destination's listeners changed during the
+  the policy), `unclear-name` (only a name that can't be told), `tofu` (the lab can't stand in for
+  the project's `tofu/`, and `reason` says what's wrong there), `moved` (the destination's listeners changed during the
   run, or nobody could say whether they did), `unproved` (the policy was replaced
   during the run, or nobody could say after the tests that it wasn't),
   `out-of-time`, or a probe's own cause, as on a test's half. `reason` is the

@@ -919,6 +919,9 @@ with sync_playwright() as p:
         if template == "startup":
             show(page, template, read_run(template, "one"))
             page.locator(".A-run .run-btn").click()
+            # The failed run before this one shows the same note, so wait for Stop too: a
+            # click before that starts a run a second time.
+            expect(page.locator(".A-run .run-btn")).to_have_text("Stop", timeout=5000)
             expect(page.locator(".mx-sec")).to_contain_text("Not checked in that run", timeout=5000)
             page.locator(".A-run .run-btn").click()
             expect(page.locator(".A-run .run-btn")).to_have_text("Run the tests", timeout=10000)

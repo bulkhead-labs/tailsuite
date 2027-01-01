@@ -454,7 +454,7 @@ function App() {
       <div class="A-cols">
         <aside class="A-rail">
           <section class="side A-map">
-            <h4>The lab</h4><span class="A-hint">Pick a line${lans ? ", a device or a machine" : " or a device"} to see its intents.</span>
+            <h4>The lab</h4><span class="A-hint">Pick a line${lans && view.internet ? ", a device, a machine or the internet" : lans ? ", a device or a machine" : view && view.internet ? ", a device or the internet" : " or a device"} to see its intents.</span>
             <${LabMap} view=${view} rows=${all} policy=${policy} sel=${sel} hot=${hot} onPick=${setSel} />
           </section>
           <section class="side A-wide"><h4>Reading this page</h4><${Legend} /></section>

@@ -235,7 +235,7 @@ body { margin: 0; background: var(--bh-bg); color: var(--bh-text); }
 .chip-hollow { fill: none; stroke: var(--t); stroke-width: 1.3; stroke-dasharray: 3 2; }
 .chip-glyph { font: 800 11px var(--bh-font-head); fill: var(--t); }
 .node-box { fill: var(--bh-surface); stroke: var(--bh-rule); stroke-width: 1.5; }
-.node-lan .node-box { stroke-dasharray: 5 3; }
+.node-lan .node-box, .node-internet .node-box { stroke-dasharray: 5 3; }
 .node.on .node-box, .node:hover .node-box { stroke-width: 3.5; }
 .node:focus-visible .node-box { stroke: var(--bh-accent); stroke-width: 3.5; }
 .node-n { font: 600 13px var(--bh-font-mono); fill: var(--bh-text); }

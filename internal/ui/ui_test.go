@@ -32,12 +32,17 @@ func start(t *testing.T) (*Server, *clock, string) {
 	t.Helper()
 	c := &clock{t: time.Now()}
 	results := filepath.Join(t.TempDir(), "results.json")
-	s, err := Start(Options{View: View{Project: "synthetic"}, Results: results, now: c.now})
+	s, err := Start(Options{View: outBy("synthetic", "exit-1"), Results: results, now: c.now})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s, c, results
+}
+
+// outBy is a view with the internet behind this exit node.
+func outBy(project, exit string) View {
+	return View{Project: project, Internet: &Internet{Router: exit}}
 }
 
 func (s *Server) origin() string { return "http://127.0.0.1:" + strconv.Itoa(s.port) }
@@ -242,7 +247,7 @@ func TestEventsStreamTheViewThenNewResults(t *testing.T) {
 	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "text/event-stream" {
 		t.Fatalf("events: %d %s", res.StatusCode, res.Header.Get("Content-Type"))
 	}
-	if ev, data := readEvent(t, res.Body); ev != "view" || !strings.Contains(data, `"project":"synthetic"`) {
+	if ev, data := readEvent(t, res.Body); ev != "view" || !strings.Contains(data, `"project":"synthetic"`) || !strings.Contains(data, `"internet":{"router":"exit-1"}`) {
 		t.Fatalf("first event %s %s", ev, data)
 	}
 	if ev, data := readEvent(t, res.Body); ev != "run" || !strings.Contains(data, `"status":"idle"`) {
@@ -302,10 +307,11 @@ func TestEventsRefreshViewBeforeNewResults(t *testing.T) {
 	c := &clock{t: time.Now()}
 	var calls atomic.Int32
 	s, err := Start(Options{
-		View:    View{Project: "old"},
+		View:    outBy("old", "exit-0"),
 		Results: results,
 		RefreshView: func() (View, error) {
-			return View{Project: fmt.Sprintf("refreshed %d", calls.Add(1))}, nil
+			n := calls.Add(1)
+			return outBy(fmt.Sprintf("refreshed %d", n), fmt.Sprintf("exit-%d", n)), nil
 		},
 		now: c.now,
 	})
@@ -329,7 +335,7 @@ func TestEventsRefreshViewBeforeNewResults(t *testing.T) {
 	if err := os.WriteFile(results, newResults, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if ev, data := readEvent(t, res.Body); ev != "view" || !strings.Contains(data, `"refreshed 1"`) {
+	if ev, data := readEvent(t, res.Body); ev != "view" || !strings.Contains(data, `"refreshed 1"`) || !strings.Contains(data, `{"router":"exit-1"}`) {
 		t.Fatalf("after new results: %s %s, want the refreshed view first", ev, data)
 	}
 	if ev, data := readEvent(t, res.Body); ev != "results" || !strings.Contains(data, `"new"`) {
@@ -370,7 +376,7 @@ func TestNewStreamConnectRefreshesViewForNewResults(t *testing.T) {
 		Results: results,
 		RefreshView: func() (View, error) {
 			calls.Add(1)
-			return View{Project: "new"}, nil
+			return outBy("new", "exit-1"), nil
 		},
 		now: c.now,
 	})
@@ -385,7 +391,7 @@ func TestNewStreamConnectRefreshesViewForNewResults(t *testing.T) {
 	_, sess := trade(t, s, secretOf(t, link))
 	hdr := map[string]string{"Sec-Fetch-Site": "same-origin", headerSession: sess}
 	res := do(t, s, "GET", "/api/events", hdr)
-	if ev, data := readEvent(t, res.Body); ev != "view" || !strings.Contains(data, `"new"`) {
+	if ev, data := readEvent(t, res.Body); ev != "view" || !strings.Contains(data, `"new"`) || !strings.Contains(data, `{"router":"exit-1"}`) {
 		t.Fatalf("connect view %s %s, want the refreshed view before results", ev, data)
 	}
 	if ev, _ := readEvent(t, res.Body); ev != "run" {
@@ -411,7 +417,7 @@ func TestFailedRefreshHoldsNewResultsUntilItWorks(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	s, err := Start(Options{
-		View:    View{Project: "old"},
+		View:    outBy("old", "exit-0"),
 		Results: results,
 		RefreshView: func() (View, error) {
 			if calls.Add(1) == 1 {
@@ -419,7 +425,7 @@ func TestFailedRefreshHoldsNewResultsUntilItWorks(t *testing.T) {
 				<-release
 				return View{}, errors.New("policy is half-saved")
 			}
-			return View{Project: "new"}, nil
+			return outBy("new", "exit-1"), nil
 		},
 		now: c.now,
 	})
@@ -430,7 +436,9 @@ func TestFailedRefreshHoldsNewResultsUntilItWorks(t *testing.T) {
 	link, _, _ := s.NewLink()
 	_, sess := trade(t, s, secretOf(t, link))
 	res := do(t, s, "GET", "/api/events", map[string]string{"Sec-Fetch-Site": "same-origin", headerSession: sess})
-	readEvent(t, res.Body) // view old
+	if _, data := readEvent(t, res.Body); !strings.Contains(data, `{"router":"exit-0"}`) {
+		t.Fatalf("the old view: %s", data)
+	}
 	readEvent(t, res.Body) // run idle
 
 	if err := os.WriteFile(results, []byte(`{"version":"new","exit":0}`), 0o600); err != nil {
@@ -440,7 +448,7 @@ func TestFailedRefreshHoldsNewResultsUntilItWorks(t *testing.T) {
 	close(release)
 	// The first rebuild failed, so no results may arrive under the old
 	// view. The next pass rebuilds the view and sends it before results.
-	if ev, data := readEvent(t, res.Body); ev != "view" || !strings.Contains(data, `"new"`) {
+	if ev, data := readEvent(t, res.Body); ev != "view" || !strings.Contains(data, `"new"`) || !strings.Contains(data, `{"router":"exit-1"}`) {
 		t.Fatalf("after a failed refresh: %s %s, want the refreshed view first", ev, data)
 	}
 	if ev, data := readEvent(t, res.Body); ev != "results" || !strings.Contains(data, `"new"`) {

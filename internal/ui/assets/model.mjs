@@ -198,10 +198,12 @@ const byOwnWord = (h) => !!(h.control && h.control.sshServer);
 // upWords says who the target answered while it blocked the test's source.
 // A control stands for its own protocol only, so two protocols whose
 // controls differ are both named. A router that asked a machine from their own
-// LAN shows only that the machine was up (0069).
+// LAN shows only that the machine was up (0069), as an exit node does of the
+// internet (0071).
 function upWords(row, halves) {
+  const inside = row.pair && row.pair.through && row.pair.through.internet ? " from outside the tailnet" : " from inside the LAN";
   const who = halves.map((h) => {
-    const self = h.control.from === row.to, at = h.control.onLAN ? " from inside the LAN" : "";
+    const self = h.control.from === row.to, at = h.control.onLAN ? inside : "";
     if (h.protocol === "icmp") return self ? "its own ping" : `${h.control.from}'s ping${at}`;
     return self ? "itself" : h.control.from + at;
   });

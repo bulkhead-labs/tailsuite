@@ -174,6 +174,11 @@ about, kept or left out. headscale has two exceptions
 ([0072](0072-members-and-their-own-devices.md)): it tries those of
 `autogroup:member` as a source and of `autogroup:self` as a destination.
 
+**Amended by [0075](0075-ssh-checks.md):** headscale has a third: it tries the logins
+of a rule with a check. One that its copy leaves out still refuses them, and a rule left
+out for its `checkPeriod` is refused as an `ssh` rule that the copy can't have, not for
+the check.
+
 - **An `ssh` rule from the readiness marker's address** no longer refuses the run.
   The wait reads what the network rules let through.
 - **The Tailscale copy doesn't define a tag that only an `ssh` rule or a test

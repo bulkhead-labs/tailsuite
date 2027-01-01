@@ -44,6 +44,9 @@ other one with `ssh: true` in `lab.yaml`, as each account.
 - **A demanded check is neither yes nor no.** [#170](https://github.com/bulkhead-labs/tailsuite/issues/170)
   gives it a state and a group of its own.
 
+  **Amended by [0075](0075-ssh-checks.md):** it did. The fifth state is `check`: the server
+  asked for one, by all that 0075 asks of a demanded check.
+
 ### Counted apart
 
 - **A login is never a path.** The matrix and its counts don't change.

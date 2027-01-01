@@ -162,8 +162,8 @@ references, in the file's own spelling (0014, 0022):
 | An ACL's legacy `users` and `ports` | Moved to `src` and `dst` | Rewrite |
 | Role autogroups as tag owners | The lab's admin, `lab-admin@tailsuite.invalid` | Rewrite |
 | `autoApprovers.exitNode` (**amended by 0071**) | Removed: an exit node is on when `tofu/` says so | Rewrite |
-| A grant to `0.0.0.0/0` or another `/0` (**amended by 0071**) | Removed: headscale rejects it. It takes the same in an ACL, and as a host | Change |
-| Role autogroups in rules (**amended by 0069 and 0071**) | The users lab.yaml gives that role (below) | Rewrite, or Change |
+| A grant to `0.0.0.0/0` or another `/0` (**amended by 0071**) | Removed: headscale rejects the whole policy over it. It takes the same in an ACL, and as a host | Change |
+| Role autogroups in rules and exit node approvers (**amended by 0069**, and by 0071: in rules alone) | The users lab.yaml gives that role (below) | Rewrite, or Change |
 
 - **If removals leave no rule in `acls` and `grants`** that the user had,
   and some were removed because headscale can't do them, the run is
@@ -182,10 +182,9 @@ common policy can't run on headscale without them: headscale rejects
 - **As tag owners**, every role autogroup becomes the lab's admin. Tags
   come from `tofu/` and the engine, never from a device asking, so a
   tag's owners can't change who reaches what. That's exact.
-- **In rules**, `autogroup:<role>` becomes the users
-  lab.yaml gives that role (0022). Approvers did too, until
-  [0069](0069-what-proves-a-path-behind-a-router.md) and
-  [0071](0071-exit-nodes-and-a-stand-in-internet.md) left them all out. That's exact only when the lab knows
+- **In rules and exit node approvers**, `autogroup:<role>` becomes the users
+  lab.yaml gives that role (0022). Route approvers did too, until
+  [0069](0069-what-proves-a-path-behind-a-router.md) left them all out. That's exact only when the lab knows
   every role, so it happens only when:
   - **every user has their roles listed.** A user with none could be an
     admin in production;
@@ -197,6 +196,9 @@ common policy can't run on headscale without them: headscale rejects
   Otherwise the rule is removed, and its tests are REFUSED. **Amended by
   [0056](0056-names-in-rules.md):** for an unclear name, not for something
   headscale can't do.
+
+  **Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** headscale's copy
+  has no exit node approvers either, so this is about rules alone.
 - **A role no lab user holds** matches no lab device. A rule whose
   source or destination is left empty by that matches nothing in the
   lab, and is removed, exactly.

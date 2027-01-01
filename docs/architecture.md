@@ -1195,6 +1195,9 @@ until [#249](https://github.com/bulkhead-labs/tailsuite/issues/249)
   ever a destination, and an exit node is never a source for it (`own-exit`).
 - **`autogroup:internet` and `*` in a rule name it.** A rule for only some public addresses,
   or for `0.0.0.0/0`, can't be told, and refuses the path on any engine.
+- **headscale rejects a whole policy over a grant to `0.0.0.0/0` or `::/0`**, so its copy
+  leaves such a grant out, and every path that the grant touches is REFUSED. That goes for a
+  project without an exit node too. It takes the same in an ACL.
 - **Two exit nodes that are on** are REFUSED (`overlapping-routes`), since nothing says
   which of them a device uses.
 - **`autoApprovers.exitNode` turns nothing on**, and headscale's copy leaves it out. A

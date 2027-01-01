@@ -301,6 +301,16 @@ export const refusedCause = (code) => code === "engine" || code === UNCLEAR;
 // INTERNET is what the policy calls whatever is behind an exit node.
 const INTERNET = "autogroup:internet";
 
+// tofuSays is the run's reason for a tofu/ that no lab can use. It has every problem,
+// each from "tofu/" on, and a team's own folder can have dozens: the first few are
+// enough to read here, and the technical detail has the rest.
+const TOFU_SHOWN = 3;
+function tofuSays(detail) {
+  const all = stop(detail).split("; tofu/"), more = all.length - TOFU_SHOWN;
+  const shown = capFirst(all.slice(0, TOFU_SHOWN).join("; tofu/"));
+  return more > 0 ? `${shown}; and ${more} more. The technical detail lists them all.` : `${shown}.`;
+}
+
 // CAUSE says, for each cause code, the group's headline, why it stopped
 // the row, and what would prove it. A code with no entry falls back to the
 // runner's free text in the model. A row with `cell` set is a path of the
@@ -459,8 +469,11 @@ export const CAUSE = {
   // only the run's reason knows which, and what to do about it.
   tofu: {
     title: () => "This project can't be stood in for",
-    text: (row) => (row.detail ? capFirst(stop(row.detail)) + "." : "A lab can't use the project's tofu/ as it is, so nothing here was proven."),
-    prove: () => "Fix that in tofu/, then run the tests again.",
+    text: (row) => (row.detail ? tofuSays(row.detail) : "A lab can't use the project's tofu/ as it is, so nothing here was proven."),
+    // Deleting a block is the obvious fix, and OpenTofu then deletes what it made.
+    prove: (row) => "Fix that in tofu/, then run the tests again."
+      + (/: a (resource|module) block /.test(row.detail || "")
+        ? " Move a resource's state out of there before you take its block out: otherwise OpenTofu's next apply destroys it in production." : ""),
   },
   unproved: {
     title: () => "The results were withdrawn",

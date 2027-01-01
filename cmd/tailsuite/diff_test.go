@@ -350,7 +350,7 @@ func TestDiffExitsZero(t *testing.T) {
 	rewrite(t, filepath.Join(dir, project.LabFile), "  db:\n", "  db:\n    user: alice@example.com\n")
 	gitIn(t, dir, "add", project.LabFile)
 	gitIn(t, dir, "commit", "-q", "-m", "synthetic")
-	if code, out, _ := f.diff(t.Context(), dir, "--base", "HEAD"); code != 0 || !strings.Contains(out, "HEAD:net/tofu") {
+	if code, out, _ := f.diff(t.Context(), dir, "--base", "HEAD"); code != 0 || !strings.Contains(out, "HEAD:net/tofu") || !strings.Contains(out, "tailsuite upgrade tofu makes it") || !strings.Contains(out, "This is the base's tofu/, so don't run that for it here") {
 		t.Errorf("no tofu/ in the base: exit %d\n%s", code, out)
 	}
 }

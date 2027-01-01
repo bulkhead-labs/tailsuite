@@ -60,7 +60,7 @@ func cmdUpgrade(args []string, stdout, stderr io.Writer) int {
 		needModule = false
 	default:
 		if r, ok := tofu.Shipped(old); !ok && !*force {
-			return fail(stderr, fmt.Errorf("%s isn't one a tailsuite release shipped (edited?); --force replaces it, and your edits go", path))
+			return fail(stderr, fmt.Errorf("%s isn't one this tailsuite knows. If a newer release wrote it, use that release. If it was edited, --force replaces it and %s with this release's: the edits are lost, and OpenTofu's next apply destroys any resource they added", path, tofu.LockFile))
 		} else if ok {
 			_, _ = fmt.Fprintf(stdout, "Replacing the module from release %s.\n", r.Name)
 		}

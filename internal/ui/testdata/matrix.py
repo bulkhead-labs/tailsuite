@@ -303,36 +303,48 @@ def picking_checks(page, template, base):
     return txt
 
 
-# Why tofu/ can't be used, as the command writes it: cmd/tailsuite/approved_test.go's
-# TestWhyTofuIsRefused has the same words from real folders.
+# Why tofu/ can't be used, as the command writes it: cmd/tailsuite/refused_test.go's
+# TestWhyTofuIsRefused has the same words from real folders, and runs the commands.
 TOFU_WHY = "a lab can't stand in for production: tofu/ must apply only tailsuite's module (decision 0032), and "
 TOFU_REASONS = [
     "tofu/extra.tf:1: a resource block applies something beside tailsuite.tf, so the lab would differ from production",
-    "tofu/tailsuite.tf is missing: tailsuite upgrade tofu writes it",
-    "tofu/tailsuite.tf isn't one a tailsuite release shipped (edited?): tailsuite upgrade tofu replaces it, and keeps tailnet.auto.tfvars",
-    "tofu/tailsuite.tf is v0.2.1's, and it would ignore the routes in tailnet.auto.tfvars: tailsuite upgrade tofu replaces it",
+    "tofu/tailsuite.tf is missing: tailsuite upgrade tofu writes this release's, and its .terraform.lock.hcl over any that's there. OpenTofu's next apply in production then turns on the routes that tailnet.auto.tfvars lists, and turns off every other route of those devices",
+    "tofu/tailsuite.tf isn't one this tailsuite knows. If a newer release wrote it, use that release. If it was edited, tailsuite upgrade tofu --force replaces it and .terraform.lock.hcl with this release's: the edits are lost, and OpenTofu's next apply destroys any resource they added. tailnet.auto.tfvars stays. OpenTofu's next apply in production then turns on the routes that tailnet.auto.tfvars lists, and turns off every other route of those devices",
+    "tofu/tailsuite.tf is v0.2.1's, and it would ignore the routes in tailnet.auto.tfvars: tailsuite upgrade tofu replaces it and .terraform.lock.hcl with this release's. OpenTofu's next apply in production then turns on the routes that tailnet.auto.tfvars lists, and turns off every other route of those devices",
 ]
+TOFU_FIX = "Fix that in tofu/, then run the tests again."
+TOFU_STATE = "Move a resource's state out of there before you take its block out: otherwise OpenTofu's next apply destroys it in production."
 
 
 def tofu_checks(page, template, refused):
     """The page gives the run's own reason, for a cell and for the tests, and no
     other one: a missing or an edited tailsuite.tf applies nothing more (#157)."""
-    for problem in TOFU_REASONS:
+    many = ["tofu/team.tf:%d: a resource block applies something beside tailsuite.tf" % n for n in range(1, 41)]
+    cases = [(p, p + ".") for p in TOFU_REASONS] + [
+        ("; ".join(many[:3]), "; ".join(many[:3]) + "."),
+        ("; ".join(many), "; ".join(many[:3]) + "; and 37 more. The technical detail lists them all."),
+    ]
+    for problem, shown in cases:
         run = copy.deepcopy(refused)
         for one in run["tests"] + run["matrix"]["cells"]:
             if one.get("cause") == "tofu":
                 one["reason"] = TOFU_WHY + problem
         show(page, template, run)
-        want = "A" + TOFU_WHY[1:] + problem + "."
+        want = "A" + TOFU_WHY[1:] + shown
         cell = page.locator('button[data-cell="laptop>server:80/tcp"]')
         cell.click()
         expect(page.locator(".mx-panel-in")).to_be_visible()
         group = page.locator(".A-group").filter(has_text="This project can't be stood in for")
         expect(group).to_have_count(1)
         for where, txt in (("cell", page.locator(".mx-panel").inner_text()), ("tests", group.inner_text())):
-            for t in (want, "Fix that in tofu/, then run the tests again."):
+            for t in (want, TOFU_FIX):
                 check(t in txt, "%s %s: tofu: missing %r: %r" % (template, where, t, txt))
+            check((TOFU_STATE in txt) == ("a resource block" in problem), "%s %s: tofu: the state: %r" % (template, where, txt))
             check("applies more than" not in txt, "%s %s: tofu: blames more resources: %r" % (template, where, txt))
+        # The details keep the whole list.
+        check(problem in json.loads(page.locator(".mx-tech pre").text_content())["reason"], "%s: tofu: the cell's detail" % template)
+        for pre in group.locator(".tech pre").all():
+            check(pre.text_content() == TOFU_WHY + problem, "%s: tofu: a row's detail" % template)
         cell.click()
 
 

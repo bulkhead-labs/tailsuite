@@ -241,6 +241,9 @@ func baseVersion(b *gitbase.Base, dir string, e engine.Engine, o suite.Options) 
 	}
 	for i := range v.refused {
 		v.refused[i] = gitNames(b, v.refused[i])
+		if strings.Contains(v.refused[i], tofu.UpgradeCommand) {
+			v.refused[i] += ". This is the base's tofu/, so don't run that for it here: it would change this version's"
+		}
 	}
 	return v, nil
 }
@@ -264,8 +267,9 @@ type renamed struct {
 func (r *renamed) Error() string { return r.text }
 func (r *renamed) Unwrap() error { return r.err }
 
-// onVersion checks one version's paths and SSH logins. When its tofu/ applies more
-// than tailsuite's module, no lab can stand in for it, and all of them are REFUSED.
+// onVersion checks one version's paths and SSH logins. When its tofu/ isn't
+// tailsuite's module alone, as a release shipped it, no lab can stand in for it, and
+// all of them are REFUSED.
 func onVersion(ctx context.Context, v diffVersion, stderr io.Writer, on diffLab) (*runner.Run, error) {
 	if len(v.refused) > 0 {
 		return runner.RefuseAll(v.engine.Name(), v.engine.Version(), v.options, nil, v.matrix, v.logins, nil, refusedTofu(v.refused)), nil

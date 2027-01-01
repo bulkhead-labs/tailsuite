@@ -79,7 +79,7 @@ import {
 		"the shipped module and values":    {nil, ""},
 		"production's backend and secrets": {map[string]string{"main.tf": backend, "README.md": "# not loaded", ".terraform.lock.hcl": "x", "notes.txt~": "x"}, ""},
 		"no module":                        {map[string]string{ModuleFile: "-"}, "is missing"},
-		"an edited module":                 {map[string]string{ModuleFile: string(Current().Module) + "\n# mine\n"}, "isn't one a tailsuite release shipped"},
+		"an edited module":                 {map[string]string{ModuleFile: string(Current().Module) + "\n# mine\n"}, "tailsuite upgrade tofu --force replaces it and .terraform.lock.hcl with this release's: the edits are lost"},
 		"a .tofu twin":                     {map[string]string{"tailsuite.tofu": "# replaces tailsuite.tf"}, "instead of tailsuite.tf"},
 		"a resource":                       {map[string]string{"extra.tf": `resource "tailscale_dns_nameservers" "x" { nameservers = ["192.0.2.1"] }`}, "a resource block"},
 		"a resource, in JSON":              {map[string]string{"extra.tf.json": `{"resource": {"tailscale_dns_nameservers": {"x": {"nameservers": ["192.0.2.1"]}}}}`}, "a resource block"},
@@ -87,7 +87,9 @@ import {
 		"an override":                      {map[string]string{"main_override.tf": `locals {}`}, "an override file"},
 		"an external data source":          {map[string]string{"x.tf": `data "external" "x" { program = ["sh"] }`}, `"external" data`},
 		"an http data source":              {map[string]string{"x.tf": `data "http" "x" { url = "https://example.com" }`}, `"http" data`},
-		"a moved block":                    {map[string]string{"x.tf": "moved {\n  from = a.b\n  to = c.d\n}\n"}, "a moved block"},
+		"a moved block":                    {map[string]string{"x.tf": "moved {\n  from = a.b\n  to = c.d\n}\n"}, "a moved block isn't one that a file beside tailsuite.tf may have"},
+		"a check block":                    {map[string]string{"x.tf": "check \"c\" {\n}\n"}, "a check block isn't one that a file beside tailsuite.tf may have"},
+		"a value at the top level":         {map[string]string{"x.tf": "a = 1\n"}, `has "a" at its top level`},
 		"an import elsewhere":              {map[string]string{"x.tf": "import {\n  to = tailscale_dns_nameservers.x\n  id = \"x\"\n}\n"}, "may import only into"},
 		"values for something else":        {map[string]string{ValuesFile: "devices = {}\nregion = \"x\"\n"}, `sets "region"`},
 		"another file overriding values":   {map[string]string{"zz.auto.tfvars": "devices = {}\n"}, "lives only in"},
@@ -113,6 +115,15 @@ import {
 				t.Errorf("problems %q, want one with %q", problems, tc.want)
 			}
 		})
+	}
+}
+
+// With no routes listed, nothing is said of production's.
+func TestNoTofuFolder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tofu")
+	want := []string{"tofu/ is missing (there's no " + dir + "): tailsuite upgrade tofu makes it, with this release's tailsuite.tf and .terraform.lock.hcl"}
+	if got := CheckProject(dir); !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
 	}
 }
 
@@ -169,7 +180,7 @@ func TestPrepareRunRefusesAProjectThatFailsTheCheck(t *testing.T) {
 	for want, files := range map[string]map[string]string{
 		"tofu/x.tf:1: a resource block applies something beside tailsuite.tf": {"x.tf": `resource "a" "b" {}`},
 		"tofu/tailsuite.tf is missing":                                        {ModuleFile: "-"},
-		"tofu/tailsuite.tf isn't one a tailsuite release shipped (edited?)":   {ModuleFile: string(Current().Module) + "# mine\n"},
+		"tofu/tailsuite.tf isn't one this tailsuite knows":                    {ModuleFile: string(Current().Module) + "# mine\n"},
 		"tofu/tailsuite.tf is v0.2.1's, and it would ignore the routes":       {ModuleFile: string(old), ValuesFile: `devices = { router = { routes = ["10.20.0.0/24"] } }`},
 	} {
 		dir := project(t, files)

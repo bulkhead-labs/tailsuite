@@ -115,7 +115,9 @@ func (r *Resolver) unlistedExit(d model.Device) []string {
 	if len(u.routes) == 0 {
 		return nil
 	}
-	u.half = len(u.routes) < len(exitRoutes)
+	if len(u.routes) < len(exitRoutes) { // it's an exit node already, for the other one
+		u.half, u.turnOn = true, fmt.Sprintf("%s's %s", d.Name, u.routes[0])
+	}
 	switch who, why := r.ApprovesExit(d); who {
 	case Names:
 		for i, id := range r.t.Policy.Policy.AutoApprovers.ExitNode {

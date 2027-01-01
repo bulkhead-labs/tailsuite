@@ -202,7 +202,7 @@ func TestApprovedButNotListed(t *testing.T) {
 			list + "0.0.0.0/0 or ::/0 for tagged. " + fix + `"0.0.0.0/0" and "::/0" to tagged` + keep + no + "tagged" + off
 	}
 	half := func(route string) string {
-		return "policy.hujson, line 5: autoApprovers.exitNode has tag:router, so Tailscale may turn on tagged as an exit node without anyone approving it, and " +
+		return "policy.hujson, line 5: autoApprovers.exitNode has tag:router, so Tailscale may turn on tagged's " + route + " without anyone approving it, and " +
 			list + route + " for tagged. " + fix + `"` + route + `" to tagged` + keep
 	}
 	exitUnclear := func(why string) string {

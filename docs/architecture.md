@@ -899,7 +899,8 @@ Paths that couldn't be compared (never counted as unchanged):
   its `tailnet.auto.tfvars` isn't committed, `tests/` couldn't be read, a lab couldn't
   make an account or say whether it has it, a lab wasn't fully removed, or either
   version has a LAN, whose machines aren't compared, or an exit node, whose paths to
-  the internet aren't.
+  the internet aren't. So does what either version's files have that doesn't fit
+  together, such as a route that an approver may turn on and `tofu/` doesn't list.
 
 <a id="the-diffs-logins"></a>
 **SSH logins are compared apart from paths**
@@ -1515,7 +1516,7 @@ tailsuite upgrade tofu [--force]
 ```
 
 Writes this release's `tofu/tailsuite.tf` and shipped `.terraform.lock.hcl`,
-leaving the values alone; an edited module only with `--force`
+leaving the values alone; an edited module only with `--force`, which loses the edits
 ([0032](decisions/0032-the-opentofu-module.md),
 [0045](decisions/0045-release-pipeline.md)).
 

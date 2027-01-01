@@ -20,8 +20,8 @@ import (
 )
 
 // A route that an approver may turn on in production and tofu/ doesn't list is said
-// by every command that reads the project, before it starts a lab (#44). It changes
-// no result.
+// by every command that reads the project (#44): up and test before their lab starts,
+// diff before that version's. It changes no result.
 func TestCommandsWarnOfApprovedRoutes(t *testing.T) {
 	const approved = "policy.hujson, line 6: autoApprovers.routes has tag:router for 10.0.0.0/8, so Tailscale may turn on office-router's 10.20.0.0/24 without anyone approving it, and tofu/tailnet.auto.tfvars doesn't list 10.20.0.0/24 for office-router."
 	unlist := func(dir string) {

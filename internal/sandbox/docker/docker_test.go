@@ -65,6 +65,13 @@ func TestCreateOptionsTailnetNode(t *testing.T) {
 	if host.Init == nil || !*host.Init {
 		t.Error("a node has no init process to reap orphans")
 	}
+	if host.DNS != nil {
+		t.Errorf("DNS = %v, want the computer's own", host.DNS)
+	}
+	spec.Resolver = netip.MustParseAddr("172.18.0.2")
+	if got := createOptions("0a1b2c3d", spec, proxyARPAsItIs).HostConfig; !slices.Equal(got.DNS, []netip.Addr{spec.Resolver}) || !slices.Equal(got.CapAdd, host.CapAdd) {
+		t.Errorf("with a resolver: DNS = %v, CapAdd = %q", got.DNS, got.CapAdd)
+	}
 	if len(host.Devices) != 1 || host.Devices[0].PathOnHost != "/dev/net/tun" || host.Devices[0].PathInContainer != "/dev/net/tun" {
 		t.Errorf("Devices = %+v, want /dev/net/tun", host.Devices)
 	}

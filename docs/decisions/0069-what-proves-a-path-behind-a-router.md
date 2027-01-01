@@ -154,9 +154,9 @@ tests named here also run in CI, on every pull request that's ready.
 ## Consequences
 
 - **On headscale, a suite's first run proves allowed and denied paths to machines behind
-  a router.** On the Tailscale engine they stay REFUSED until
-  [#234](https://github.com/bulkhead-labs/tailsuite/issues/234), and its lab leaves the
-  LANs and the routes out.
+  a router.** On the Tailscale engine too, since
+  [0070](0070-subnet-routers-on-tailscale.md), where a router has to show a second sign
+  that the route is on.
 - **Still about devices alone:** the matrix, the headline, the baseline checks and the
   diff ([#173](https://github.com/bulkhead-labs/tailsuite/issues/173),
   [#174](https://github.com/bulkhead-labs/tailsuite/issues/174),
@@ -174,10 +174,9 @@ tests named here also run in CI, on every pull request that's ready.
     `lab.yaml` says nothing of, nor look into a group's members.
   - It does warn of the last row in the evidence above: the docs don't say what
     those mean.
-- **Not covered: a router with a route and no LAN has no guard**, since the guard comes
-  with a LAN (0068). headscale's nodes have no way out of the lab. On the Tailscale
-  engine they do, so [#234](https://github.com/bulkhead-labs/tailsuite/issues/234) has
-  to guard every device whose route is on.
+- **In a lab without a LAN, a router with a route has no guard on headscale**, since it
+  comes with a LAN there (0068). Those nodes have no way out of the lab. The Tailscale
+  engine's do, and each has the guard (0070).
 - **Each blocked probe costs two more questions** to the router, one for its filter and
   one for its kernel.
 - **A change to a LAN in `lab.yaml` needs a new lab**, as any change to a device does. A
@@ -191,3 +190,9 @@ tests named here also run in CI, on every pull request that's ready.
   machine on a LAN whose router is an exit node too:** with the exit node on and the LAN's
   route off, the machine's marker is there, and so is `0.0.0.0/0`. The engine part of #172
   has to settle that before a lab turns on an exit node that's also a router.
+
+  **Amended by [0071](0071-exit-nodes-and-a-stand-in-internet.md):** settled in
+  [#255](https://github.com/bulkhead-labs/tailsuite/issues/255). A second marker, from the
+  machine's address to the router's, puts the LAN's route in the router's own map, exactly
+  while it's on. While the lab's devices use an exit node, each has a route to everywhere, so
+  a path to a LAN that's closed is dropped there and never ends as "no route".

@@ -71,7 +71,7 @@ func (e labEngine) refused(c engine.Capability) bool {
 	return c != "" && e.caps.Support(c) == engine.Refused
 }
 
-// asked is the engine as it's asked about a path. No engine has exit nodes yet
+// asked is the engine as it's asked about a path. No engine offers exit nodes yet
 // (#172, #249), and refuses every path to the internet for that, however odd the
 // policy. So those are asked of what it will be, where only a spelling can stop one.
 func (e labEngine) asked(to string) labEngine {

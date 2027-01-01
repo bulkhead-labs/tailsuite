@@ -23,7 +23,8 @@ cd "$(dirname "$0")/.."
 # two are exact opposites. Whole names only, and no "/", which would split
 # subtests between the two.
 cli='^(TestDiff|TestInitUpTestDown)$'
-runner='^(TestBaselineClean|TestANameTheLabCantReadIsNeverClosed|TestAStoppedAgentIsUnknown|TestAClosedUDPPortIsNeverADeny|TestALiveTCPServiceNeverVouchesForUDP|TestBaselineOverUDP|TestTheStartupMatrix)$'
+runner='^(TestBaselineClean|TestANameTheLabCantReadIsNeverClosed|TestAStoppedAgentIsUnknown|TestAClosedUDPPortIsNeverADeny|TestALiveTCPServiceNeverVouchesForUDP|TestBaselineOverUDP|TestTheStartupMatrix|TestLANsWithAnExitNode)$'
+headscale='^(TestNothingGoesPastTheLAN|TestNothingGoesPastTheStandIn|TestPortForms)$'
 
 module=github.com/bulkhead-labs/tailsuite
 
@@ -42,7 +43,8 @@ case $part in
   cli-2) set -- "$@" -skip "$cli" "$module/cmd/tailsuite" ;;
   runner-1) set -- "$@" -run "$runner" "$module/internal/runner" ;;
   runner-2) set -- "$@" -skip "$runner" "$module/internal/runner" ;;
-  headscale) set -- "$@" "$module/internal/engine/headscale" ;;
+  headscale-1) set -- "$@" -run "$headscale" "$module/internal/engine/headscale" ;;
+  headscale-2) set -- "$@" -skip "$headscale" "$module/internal/engine/headscale" ;;
   rest)
     # Every package without a part of its own. In a variable first, so that a
     # `go list` that fails stops the script.

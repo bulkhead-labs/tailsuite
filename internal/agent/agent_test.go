@@ -569,7 +569,7 @@ func TestConnectGivesUp(t *testing.T) {
 }
 
 func TestMainCommand(t *testing.T) {
-	for _, args := range [][]string{nil, {"serve"}, {"run"}, {"run", "--bogus"}, {"connect", "--bogus"}} {
+	for _, args := range [][]string{nil, {"serve"}, {"run"}, {"run", "--bogus"}, {"connect", "--bogus"}, {"resolve", "--bogus"}} {
 		if code := Main(args, strings.NewReader(""), io.Discard, io.Discard); code != 2 {
 			t.Errorf("Main(%q) = %d, want 2", args, code)
 		}

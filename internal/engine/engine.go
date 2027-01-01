@@ -61,8 +61,9 @@ type Lab interface {
 	// router carries traffic to that very address under the last applied policy.
 	Serves(f Filter, m LANNode) bool
 	// Forwards asks the kernel of a machine's router whether it would pass
-	// traffic on to its LANs, and nowhere else. An error says why not, or that it
-	// couldn't be asked.
+	// traffic on to its LANs, and nowhere else. Where the engine needs more than
+	// Serves to know that the route is on, it asks for that too. An error says why
+	// not, or that it couldn't be asked.
 	Forwards(ctx context.Context, m LANNode) error
 	// Teardown removes the lab. It's idempotent.
 	Teardown(ctx context.Context) error
@@ -97,26 +98,16 @@ type LANNode struct {
 	Sandbox sandbox.Node
 }
 
-// NoLANs is the part of a Lab that's about LANs, for an engine that builds none.
-type NoLANs struct{}
-
-// Machines returns none.
-func (NoLANs) Machines() []LANNode { return nil }
-
-// Serves is false: there's no such machine.
-func (NoLANs) Serves(Filter, LANNode) bool { return false }
-
-// Forwards is an error: there's no such router.
-func (NoLANs) Forwards(context.Context, LANNode) error {
-	return errors.New("this lab has no machines behind routers")
-}
-
 // LabPlan says which of the model's devices the lab rebuilds, and the LANs
 // behind them. The planner (#8, and #22's equivalence classes in M4) chooses
 // them; PlanEveryDevice takes them all.
 type LabPlan struct {
 	Devices []PlanDevice
 	LANs    []model.LAN
+	// Internet is the lab's stand-in for the internet, from PlanStandIn or
+	// StandInAt. The device that's its router is the lab's exit node, and it's on
+	// when tofu/ lists 0.0.0.0/0 for it (0071). Without one the lab has no exit node.
+	Internet *LAN
 }
 
 // PlanDevice is one device the lab rebuilds.

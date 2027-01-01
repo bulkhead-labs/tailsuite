@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [cli-1, cli-2, runner-1, runner-2, headscale, rest]
+        part: [cli-1, cli-2, runner-1, runner-2, headscale-1, headscale-2, rest]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

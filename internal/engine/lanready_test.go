@@ -205,3 +205,21 @@ func TestLANNodes(t *testing.T) {
 		}
 	}
 }
+
+// A node's own routes are read apart from its addresses, as a peer's are.
+func TestParseNetmapRoutes(t *testing.T) {
+	nm, err := ParseNetmap([]byte(`{"SelfNode": {"Addresses": ["100.64.0.3/32", "fd7a:115c:a1e0::3/128"], "AllowedIPs": ["100.64.0.3/32", "fd7a:115c:a1e0::3/128", "10.20.0.0/24", "10.30.0.7/32"]},
+		"Peers": [{"Addresses": ["100.64.0.1/32"], "AllowedIPs": ["100.64.0.1/32", "10.40.0.0/24"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []netip.Prefix{netip.MustParsePrefix("10.20.0.0/24"), netip.MustParsePrefix("10.30.0.7/32")}; !slices.Equal(nm.Routes, want) {
+		t.Errorf("own routes %v, want %v", nm.Routes, want)
+	}
+	if want := []netip.Prefix{netip.MustParsePrefix("10.40.0.0/24")}; len(nm.Peers) != 1 || !slices.Equal(nm.Peers[0].Routes, want) {
+		t.Errorf("a peer's routes %+v, want %v", nm.Peers, want)
+	}
+	if _, err := ParseNetmap([]byte(`{"SelfNode": {"AllowedIPs": ["10.20.0"]}}`)); err == nil {
+		t.Error("an own route that can't be read is taken for none")
+	}
+}

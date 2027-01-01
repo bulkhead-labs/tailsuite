@@ -28,10 +28,21 @@ took 2:18 to 4:40
 |---|---|
 | `Integration (cli-1)` | The two slowest tests of `cmd/tailsuite`, by name |
 | `Integration (cli-2)` | Every other test of `cmd/tailsuite` |
-| `Integration (runner-1)` | The seven slowest tests of `internal/runner`, by name |
+| `Integration (runner-1)` | The seven slowest tests of `internal/runner`, by name, and since 2026-12-31 (#255) `TestLANsWithAnExitNode` |
 | `Integration (runner-2)` | Every other test of `internal/runner` |
 | `Integration (headscale)` | `internal/engine/headscale` |
 | `Integration (rest)` | Every other package |
+
+**Seven jobs since 2026-12-31**, by the rule under the limits below. The tests
+of `internal/engine/headscale` took 389 s in
+[53028860633](https://github.com/bulkhead-labs/tailsuite/actions/runs/53028860633),
+so that package has two parts now, and a push to a ready pull request starts ten
+`journey` jobs:
+
+- `Integration (headscale-1)` runs its three slowest tests, by name: 226 s in
+  that run.
+- `Integration (headscale-2)` runs every other test of it: 163 s. It's the
+  shorter one because new tests run there.
 
 **[`scripts/integration.sh`](../../scripts/integration.sh) says what each one
 runs.** The workflow has only the parts' names and the time limit.
@@ -132,9 +143,9 @@ on `cc76baf`, passed in **4:45 from start to finish**:
 
 ## What we give up
 
-- **More runners.** A push to a ready pull request starts nine `journey` jobs, not
-  four. If too many are busy, jobs wait.
-- **Setup five more times.** In that run, 57 to 73 s passed in each job before its
+- **More runners.** A push to a ready pull request starts ten `journey` jobs, not
+  four (nine until 2026-12-31). If too many are busy, jobs wait.
+- **Setup six more times**, five until 2026-12-31. In the run above, 57 to 73 s passed in each job before its
   first test started.
 - **Longer logs**, from `-v`: 8,857 lines in the six, 4,247 of them in `rest`.
-- **One name to look for.** The run is green only when all six are.
+- **One name to look for.** The run is green only when all seven are.

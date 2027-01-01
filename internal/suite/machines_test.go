@@ -309,10 +309,9 @@ func TestARouterIsNeverPairedWithItsLAN(t *testing.T) {
 	}
 }
 
-// Tailscale's engine doesn't build a LAN yet (#234). So every path to a machine is
-// REFUSED there, whether a rule names it or not, and says what's missing. On
-// headscale none is. What's between devices is as it would be with no LAN at all.
-func TestWhichEngineRefusesMachines(t *testing.T) {
+// Both engines build a LAN, so neither refuses a path to a machine on one, whether a
+// rule names it or not. What's between devices is as it would be with no LAN at all.
+func TestNoEngineRefusesMachines(t *testing.T) {
 	p := office(t)
 	bare := office(t)
 	bare.Lab.LANs, bare.Tailnet.LANs = nil, nil
@@ -326,14 +325,7 @@ func TestWhichEngineRefusesMachines(t *testing.T) {
 			for _, l := range p.Tailnet.LANs {
 				for _, m := range l.Machines {
 					n := pl.Needs(Test{Port: 9100}, Pair{From: from.Name, To: m.Name})
-					if name == headscale.Name {
-						if !n.OpenProvable || len(n.Refused) != 0 {
-							t.Errorf("%s: %s → %s: %+v", name, from.Name, m.Name, n)
-						}
-						continue
-					}
-					if n.OpenProvable || n.Cause() != CauseEngine || !slices.Equal(refusedFor(n), []engine.Capability{engine.SubnetRoutes}) ||
-						n.Refused[0] != fmt.Sprintf("%s refuses subnet-routes: %s is behind the subnet router %s", name, m.Name, l.Router) {
+					if !n.OpenProvable || len(n.Refused) != 0 {
 						t.Errorf("%s: %s → %s: %+v", name, from.Name, m.Name, n)
 					}
 				}

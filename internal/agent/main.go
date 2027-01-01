@@ -15,6 +15,7 @@ import (
 const usage = `usage:
   tailsuite-agent run --node <name> [--socket <path>] [-- <command> [<arg>...]]
   tailsuite-agent connect [--socket <path>] [--wait <duration>]
+  tailsuite-agent resolve
 `
 
 // Main runs the agent's command line and returns its exit code.
@@ -24,6 +25,8 @@ const usage = `usage:
 //
 // connect is one session: the host runs it through the sandbox's exec
 // channel, and talks to the agent on its stdin and stdout.
+//
+// resolve is no node's agent: it answers a lab's name lookups, see Resolve.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		_, _ = fmt.Fprint(stderr, usage)
@@ -62,6 +65,15 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		if err := Connect(ctx, *socket, *wait, stdin, stdout); err != nil {
+			_, _ = fmt.Fprintln(stderr, "tailsuite-agent:", err)
+			return 1
+		}
+		return 0
+	case "resolve":
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if err := resolveHere(ctx); err != nil {
 			_, _ = fmt.Fprintln(stderr, "tailsuite-agent:", err)
 			return 1
 		}

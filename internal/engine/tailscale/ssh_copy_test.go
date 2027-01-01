@@ -58,7 +58,7 @@ func sshCopies(t *testing.T) []namedCopy {
 			t.Fatalf("%s: %v", name, err)
 		}
 		c := namedCopy{name: name, rules: sshRules(t, low.Policy)}
-		c.policy, err = withMarkers(low.Policy, copyPort, sshlogins.Plan().Devices)
+		c.policy, err = withMarkers(low.Policy, copyPort, sshlogins.Plan().Devices, 0, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

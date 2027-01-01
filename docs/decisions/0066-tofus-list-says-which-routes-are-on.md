@@ -274,4 +274,5 @@ with a LAN, and only for one:
   `tofu/` doesn't list. That's
   [#44](https://github.com/bulkhead-labs/tailsuite/issues/44).
 - The Tailscale engine still refuses a run for an approver its copy can't carry,
-  such as `autogroup:admin`. The third part of #171 changes that.
+  such as `autogroup:admin`. **Amended by
+  [0070](0070-subnet-routers-on-tailscale.md):** its copy leaves that approver out.

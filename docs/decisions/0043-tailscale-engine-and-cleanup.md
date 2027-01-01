@@ -77,6 +77,10 @@ becomes one user's tag exactly. Builds on
   --accept-dns=false --accept-routes=false`. Joins run in parallel, are
   bounded at 90 s, then call `sandbox.CheckKernelTUN` on every tailnet
   node (fail the run if it fails, 0019) and verify the agent's hello.
+  - **Amended by [0070](0070-subnet-routers-on-tailscale.md):** a router's join
+    has `--advertise-routes`, and where any device advertises a route, all have
+    `--accept-routes=true`. Each device has the lab's own name server, and a
+    guard that keeps what comes from the tailnet inside the lab.
 - **Pinned IPv4.** The engine finds each node's device in the API by its
   tailnet IPv4 address, records its ID, and pins a planned address with
   `POST /api/v2/device/{id}/ip`; it waits, bounded, for the node's netmap
@@ -119,7 +123,8 @@ becomes one user's tag exactly. Builds on
   attaches read-only through the sandbox, needs no credentials, compares
   the lowered policy hash recorded in `.tailsuite/lab.json`, and uses the
   recorded marker port for `StillHolds`. A changed policy is exit 3 with
-  down/up instructions. Page runs on a Tailscale lab use the same path.
+  down/up instructions, and so are changed routes (**amended by 0070**). Page
+  runs on a Tailscale lab use the same path.
 - **SSH servers. Amended by [0067](0067-ssh-logins.md):** a device with
   `ssh: true` runs Tailscale's SSH server here as on headscale (0025).
   - Its first `tailscale up` has `--ssh`, and its tailscaled `--statedir`
@@ -170,7 +175,8 @@ pointers, applying an RFC 6902 patch which keeps comments:
   **Amended by [0059](0059-what-m3-covers.md):** `via` is refused until M4 (#178).
 - **Hard cases are `REFUSED` for #21 (M3):** `autogroup:member`,
   `autogroup:self`, `autogroup:tagged`, role autogroups in rules or
-  approvers, nested/unresolvable groups, and users inside application
+  approvers (**amended by 0070:** such an approver is left out, and refuses
+  nothing), nested/unresolvable groups, and users inside application
   payloads the rewrite can't reach. `autogroup:shared` rules are removed
   as a `Change` (AutogroupShared). **Amended by [0065](0065-ssh-rules-change-only-logins.md):**
   in an `ssh` rule, an autogroup or a group nothing defines removes the rule
@@ -333,7 +339,10 @@ capabilities now, each refused: `subnet-routes`, `exit-nodes`, `via`,
 - **The tailnet network has Internet egress** for Tailscale's control
   plane and DERP; probes only target tailnet IPs, and nodes run with
   `--no-logs-no-support`, but there is no egress firewall on the lab
-  network in M1.
+  network in M1. **Amended by [0070](0070-subnet-routers-on-tailscale.md):**
+  probes also go to machines on the lab's own LANs. Each device's routing
+  rules reject what would leave for a LAN's or the tailnet's addresses, and
+  what it would pass on from the tailnet to anywhere but its LANs.
 - **Version is client-only.** Tailscale exposes no control-plane
   version; results carry `tailscale API-only` and the pinned client
   image digest.

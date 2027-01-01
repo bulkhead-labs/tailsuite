@@ -5,6 +5,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,11 +85,29 @@ func lanTest(from, to, proto string, port int, expect string) suite.Test {
 	return suite.Test{Name: name, From: from, To: to, Port: port, Probe: proto, Expect: expect, Source: suite.SourceTests, Where: "test", Protocols: []string{proto}}
 }
 
+func TestLANs(t *testing.T) { lansWith(t, lansProject) }
+
+// The same with an exit node in the lab, which every device uses, office-router too.
+// Each path has the same result. But every device has a route to everywhere then, so
+// what the policy doesn't let through is dropped on its way and never lacks a route.
+func TestLANsWithAnExitNode(t *testing.T) {
+	files := maps.Clone(lansProject)
+	for file, add := range map[string][2]string{
+		project.LabFile:    {"devices:\n", "  exit-1: { os: linux, exit_node: true }\n"},
+		project.TFVarsFile: {"devices = {\n", `  exit-1        = { tags = ["tag:exit"], routes = ["0.0.0.0/0", "::/0"] }` + "\n"},
+		project.PolicyFile: {"\"grants\": [\n", `		{"src": ["group:office", "tag:router"], "dst": ["autogroup:internet"], "ip": ["*"]},` + "\n"},
+	} {
+		files[file] = strings.Replace(files[file], add[0], add[0]+add[1], 1)
+	}
+	files[project.PolicyFile] = strings.Replace(files[project.PolicyFile], `"tagOwners": {`, `"tagOwners": {"tag:exit": ["autogroup:admin"], `, 1)
+	lansWith(t, files)
+}
+
 // The steps share one lab, and run in order: each puts back what it broke, but for
 // the last.
-func TestLANs(t *testing.T) {
+func lansWith(t *testing.T, files map[string]string) {
 	dir := t.TempDir()
-	for file, text := range lansProject {
+	for file, text := range files {
 		path := filepath.Join(dir, file)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
@@ -128,6 +147,15 @@ func (f *fixture) theLANSuite(t *testing.T) {
 	cfg.Holds = f.lab.(*headscale.Lab).StillHolds
 	run := f.run(t, cfg, f.planned())
 	const onLAN = "office-router on the LAN"
+	noRoute := noRoute
+	if in, ok := f.lab.(*headscale.Lab).Internet(); ok {
+		noRoute = dropped
+		for _, n := range f.lab.Nodes() {
+			if err := f.lab.(*headscale.Lab).UsesExit(context.Background(), n); (err == nil) != (n.Name != in.Router) {
+				t.Errorf("%s uses the exit node: %v", n.Name, err)
+			}
+		}
+	}
 	for name, want := range map[string]struct {
 		result              Result
 		saw, ended, control string // the control is a device, or the router from its own side
@@ -160,7 +188,7 @@ func (f *fixture) theLANSuite(t *testing.T) {
 		if want.ended == answered && h.Protocol != "icmp" && h.Outcome.Peer != p.To {
 			t.Errorf("%s: %q answered", name, h.Outcome.Peer)
 		}
-		if want.ended == noRoute && !strings.Contains(h.Reason, "holds no route to the LAN "+p.Through.LAN) {
+		if want.ended == noRoute && noRoute != dropped && !strings.Contains(h.Reason, "holds no route to the LAN "+p.Through.LAN) {
 			t.Errorf("%s says %q", name, h.Reason)
 		}
 		got := ""
@@ -316,7 +344,7 @@ func (f *fixture) reattached() error {
 		return err
 	}
 	defer func() { _ = sb.Close() }()
-	_, err = headscale.New(headscale.Config{Sandbox: sb}).Attach(context.Background(), sb.Nodes(), engine.PlanEveryDevice(f.project.Tailnet))
+	_, err = headscale.New(headscale.Config{Sandbox: sb}).Attach(context.Background(), sb.Nodes(), f.plan)
 	return err
 }
 

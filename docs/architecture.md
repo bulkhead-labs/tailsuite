@@ -1516,7 +1516,8 @@ tailsuite upgrade tofu [--force]
 ```
 
 Writes this release's `tofu/tailsuite.tf` and shipped `.terraform.lock.hcl`,
-leaving the values alone; an edited module only with `--force`, which loses the edits
+leaving the values alone; a module that this build doesn't know, an edited one or a
+newer release's, only with `--force`, which loses the edits
 ([0032](decisions/0032-the-opentofu-module.md),
 [0045](decisions/0045-release-pipeline.md)).
 

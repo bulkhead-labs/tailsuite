@@ -28,15 +28,15 @@ func refusedTofu(problems []string) string {
 
 // cmdUpgrade is `tailsuite upgrade tofu` (0014, 0032, 0045): it puts this
 // release's tailsuite.tf and shipped .terraform.lock.hcl in tofu/, and
-// leaves the values alone. A module no release shipped, an edited one, is
-// replaced only with --force.
+// leaves the values alone. A module that this build doesn't know, an
+// edited one or a newer release's, is replaced only with --force.
 func cmdUpgrade(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "tofu" {
 		return fail(stderr, errors.New("upgrade: say what to upgrade: tailsuite upgrade tofu"))
 	}
 	set := flags("upgrade tofu", stderr)
 	dir := set.String("dir", ".", "the project")
-	force := set.Bool("force", false, "replace a tailsuite.tf no release shipped, such as an edited one")
+	force := set.Bool("force", false, "replace a tailsuite.tf that this tailsuite doesn't know: an edited one, or a newer release's")
 	if ok, code := parse(set, args[1:], 0); !ok {
 		return code
 	}
@@ -60,7 +60,7 @@ func cmdUpgrade(args []string, stdout, stderr io.Writer) int {
 		needModule = false
 	default:
 		if r, ok := tofu.Shipped(old); !ok && !*force {
-			return fail(stderr, fmt.Errorf("%s isn't one this tailsuite knows. If a newer release wrote it, use that release. If it was edited, --force replaces it and %s with this release's: the edits are lost, and OpenTofu's next apply destroys any resource they added", path, tofu.LockFile))
+			return fail(stderr, fmt.Errorf("%s isn't one this tailsuite knows. If a newer release wrote it, use that release. If it was edited, --force replaces it and %s with this release's: the edits are lost, and OpenTofu's next apply destroys any resource they added. %s stays%s", path, tofu.LockFile, tofu.ValuesFile, tofu.NextApply(filepath.Dir(path))))
 		} else if ok {
 			_, _ = fmt.Fprintf(stdout, "Replacing the module from release %s.\n", r.Name)
 		}

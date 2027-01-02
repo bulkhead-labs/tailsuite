@@ -71,15 +71,15 @@ func CheckProject(dir string) []string {
 	add := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
 
 	if !names[ModuleFile] {
-		add("tofu/%s is missing: %s writes this release's, and its %s over any that's there%s", ModuleFile, UpgradeCommand, LockFile, nextApply(dir))
+		add("tofu/%s is missing: %s writes this release's, and its %s over any that's there%s", ModuleFile, UpgradeCommand, LockFile, NextApply(dir))
 	} else if b, err := os.ReadFile(filepath.Join(dir, ModuleFile)); err != nil { //nolint:gosec // G304: the user's own project
 		add("tofu/%s: %v", ModuleFile, err)
 	} else if r, ok := Shipped(b); !ok {
-		add("tofu/%s isn't one this tailsuite knows. If a newer release wrote it, use that release. If it was edited, %s --force replaces it and %s with this release's: the edits are lost, and OpenTofu's next apply destroys any resource they added. %s stays%s", ModuleFile, UpgradeCommand, LockFile, ValuesFile, nextApply(dir))
+		add("tofu/%s isn't one this tailsuite knows. If a newer release wrote it, use that release. If it was edited, %s --force replaces it and %s with this release's: the edits are lost, and OpenTofu's next apply destroys any resource they added. %s stays%s", ModuleFile, UpgradeCommand, LockFile, ValuesFile, NextApply(dir))
 	} else if !takesRoutes(r) && listsRoutes(dir) {
 		// OpenTofu drops a value the module's type doesn't have, and says
 		// nothing: production would have no routes, and the lab would.
-		add("tofu/%s is %s's, and it would ignore the routes in %s: %s replaces it and %s with this release's%s", ModuleFile, r.Name, ValuesFile, UpgradeCommand, LockFile, nextApply(dir))
+		add("tofu/%s is %s's, and it would ignore the routes in %s: %s replaces it and %s with this release's%s", ModuleFile, r.Name, ValuesFile, UpgradeCommand, LockFile, NextApply(dir))
 	}
 	sorted := make([]string, 0, len(names))
 	for n := range names {
@@ -113,9 +113,9 @@ func CheckProject(dir string) []string {
 // release shipped, unless it's given --force.
 const UpgradeCommand = "tailsuite upgrade tofu"
 
-// nextApply is what this release's module does in production once it's there, when
+// NextApply is what this release's module does in production once it's there, when
 // the project lists routes: a device's list is all of its routes (0066).
-func nextApply(dir string) string {
+func NextApply(dir string) string {
 	if !listsRoutes(dir) {
 		return ""
 	}
@@ -219,7 +219,7 @@ func checkConfig(dir, name string) []string {
 	for _, b := range content.Blocks {
 		at := fmt.Sprintf("tofu/%s:%d", name, b.DefRange.Start.Line)
 		switch {
-		case b.Type == "moved" || b.Type == "removed" || b.Type == "check": // they apply nothing new
+		case b.Type == "moved" || b.Type == "removed" || b.Type == "check": // they add no resource
 			problems = append(problems, fmt.Sprintf("%s: a %s block isn't one that a file beside tailsuite.tf may have: only %s", at, b.Type, strings.Join(allowedBlocks, ", ")))
 		case !slices.Contains(allowedBlocks, b.Type):
 			problems = append(problems, fmt.Sprintf("%s: a %s block applies something beside tailsuite.tf, so the lab would differ from production", at, b.Type))

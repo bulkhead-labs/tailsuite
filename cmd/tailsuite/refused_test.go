@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -38,6 +39,11 @@ func TestWhyTofuIsRefused(t *testing.T) {
 		edited  = "tofu/tailsuite.tf isn't one this tailsuite knows. If a newer release wrote it, use that release. If it was edited, tailsuite upgrade tofu --force replaces it and .terraform.lock.hcl with this release's: the edits are lost, and OpenTofu's next apply destroys any resource they added. tailnet.auto.tfvars stays"
 		older   = "tofu/tailsuite.tf is v0.2.1's, and it would ignore the routes in tailnet.auto.tfvars: tailsuite upgrade tofu replaces it and .terraform.lock.hcl with this release's"
 		next    = ". OpenTofu's next apply in production then turns on the routes that tailnet.auto.tfvars lists, and turns off every other route of those devices"
+		removed = "tofu/old.tf:1: a removed block isn't one that a file beside tailsuite.tf may have: only terraform, provider, variable, locals, output, import, data, ephemeral"
+		moved   = "tofu/old.tf:1: a moved block isn't one that a file beside tailsuite.tf may have: only terraform, provider, variable, locals, output, import, data, ephemeral"
+		twin    = "tofu/tailsuite.tofu: OpenTofu would load it beside or instead of tailsuite.tf"
+		patch   = "tofu/team_override.tf is an override file, which can change what tailsuite.tf applies"
+		vars    = "tofu/zz.auto.tfvars sets \"devices\", tailsuite.tf's value, which lives only in tailnet.auto.tfvars"
 	)
 	command := regexp.MustCompile(`tailsuite (upgrade tofu(?: --force)?)`)
 	for problem, spoil := range map[string]func(tofuDir string) error{
@@ -45,8 +51,13 @@ func TestWhyTofuIsRefused(t *testing.T) {
 		missing + next: func(tofuDir string) error { return os.Remove(filepath.Join(tofuDir, tofu.ModuleFile)) },
 		edited + next:  write(tofu.ModuleFile, string(tofu.Current().Module)+"# mine\n"),
 		older + next:   write(tofu.ModuleFile, string(old)),
+		removed:        write("old.tf", "removed {\n  from = tailscale_dns_nameservers.x\n  lifecycle {\n    destroy = false\n  }\n}\n"),
+		moved:          write("old.tf", "moved {\n  from = tailscale_dns_nameservers.x\n  to   = tailscale_dns_nameservers.y\n}\n"),
+		twin:           write("tailsuite.tofu", "locals {}\n"),
+		patch:          write("team_override.tf", "locals {}\n"),
+		vars:           write("zz.auto.tfvars", "devices = {}\n"),
 	} {
-		if !strings.Contains(string(page), `"`+problem+`"`) {
+		if !strings.Contains(string(page), strconv.Quote(problem)) {
 			t.Errorf("the page's test doesn't have %q", problem)
 		}
 		dir := officeProject(t, nil)
@@ -81,6 +92,12 @@ func TestWhyTofuIsRefused(t *testing.T) {
 		if err := os.WriteFile(lock, []byte("# the project's own\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if strings.HasSuffix(named[1], "--force") {
+			// Without it, the refusal says the same of what the command does.
+			if code, _, errOut := runCmd(t, "upgrade", "tofu", "--dir", dir); code != exitCouldNotRun || !strings.Contains(errOut, problem[strings.Index(problem, "replaces it"):]) {
+				t.Errorf("%s: upgrade tofu: exit %d, %s", problem, code, errOut)
+			}
+		}
 		if code, _, errOut := runCmd(t, append(strings.Fields(named[1]), "--dir", dir)...); code != 0 {
 			t.Errorf("%s: %s: exit %d, %s", problem, named[0], code, errOut)
 		}
@@ -93,5 +110,26 @@ func TestWhyTofuIsRefused(t *testing.T) {
 		if got, err := os.ReadFile(lock); err != nil || !slices.Equal(got, tofu.Current().Lock) {
 			t.Errorf("%s: %s didn't replace %s: %v", problem, named[0], tofu.LockFile, err)
 		}
+	}
+}
+
+// With no tofu/ folder at all, the command that the reason names makes it.
+func TestUpgradeMakesTofu(t *testing.T) {
+	dir := officeProject(t, nil)
+	folder := filepath.Join(dir, "tofu")
+	if err := os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	if got := tofu.CheckProject(folder); len(got) != 1 || !strings.Contains(got[0], tofu.UpgradeCommand+" makes it") {
+		t.Fatalf("no tofu/: %q", got)
+	}
+	if code, _, errOut := runCmd(t, "upgrade", "tofu", "--dir", dir); code != 0 {
+		t.Fatalf("upgrade tofu: exit %d, %s", code, errOut)
+	}
+	if left := tofu.CheckProject(folder); len(left) != 0 {
+		t.Errorf("after upgrade tofu: %q", left)
+	}
+	if got, err := os.ReadFile(filepath.Join(folder, tofu.LockFile)); err != nil || !slices.Equal(got, tofu.Current().Lock) {
+		t.Errorf("upgrade tofu didn't write %s: %v", tofu.LockFile, err)
 	}
 }

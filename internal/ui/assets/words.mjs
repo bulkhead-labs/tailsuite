@@ -305,6 +305,21 @@ const INTERNET = "autogroup:internet";
 // each from "tofu/" on, and a team's own folder can have dozens: the first few are
 // enough to read here, and the technical detail has the rest.
 const TOFU_SHOWN = 3;
+
+// What taking a refused thing out of tofu/ can do in production, by the words of
+// the reason (internal/tofu/check.go). OpenTofu destroys what its state has and its
+// files don't. Its docs, for 1.13.1, have the removed and moved blocks.
+const TOFU_RISKS = [
+  [/: a (resource|module) block /,
+    "Move a resource's state out of there before you take its block out: otherwise OpenTofu's next apply destroys it in production."],
+  [/: a (removed|moved) block /,
+    "Before you take a removed or a moved block out, make sure that it has been applied in production: until then, taking it out can make OpenTofu's next apply destroy the resource it names. Read the plan before you apply one: a removed block with destroy = true destroys its resource."],
+  [/: OpenTofu would load it beside or instead of tailsuite\.tf/,
+    "If a tailsuite file beside tailsuite.tf has a resource that tailsuite.tf doesn't, move that resource's state out before you take the file out: otherwise OpenTofu's next apply destroys it in production."],
+  [/ is an override file, |, which lives only in tailnet\.auto\.tfvars/,
+    "Taking out an override file, or values that tailsuite.tf reads, can make OpenTofu's next apply destroy a resource in production: read its plan first."],
+];
+
 function tofuSays(detail) {
   const all = stop(detail).split("; tofu/"), more = all.length - TOFU_SHOWN;
   const shown = capFirst(all.slice(0, TOFU_SHOWN).join("; tofu/"));
@@ -470,10 +485,9 @@ export const CAUSE = {
   tofu: {
     title: () => "This project can't be stood in for",
     text: (row) => (row.detail ? tofuSays(row.detail) : "A lab can't use the project's tofu/ as it is, so nothing here was proven."),
-    // Deleting a block is the obvious fix, and OpenTofu then deletes what it made.
-    prove: (row) => "Fix that in tofu/, then run the tests again."
-      + (/: a (resource|module) block /.test(row.detail || "")
-        ? " Move a resource's state out of there before you take its block out: otherwise OpenTofu's next apply destroys it in production." : ""),
+    // Taking out what's refused is the obvious fix, and it can destroy things.
+    prove: (row) => ["Fix that in tofu/, then run the tests again.",
+      ...TOFU_RISKS.filter(([why]) => why.test(row.detail || "")).map(([, risk]) => risk)].join(" "),
   },
   unproved: {
     title: () => "The results were withdrawn",

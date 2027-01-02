@@ -2,7 +2,9 @@ package tofu
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,11 +41,16 @@ var importable = []string{"tailscale_acl.policy"}
 
 // CheckProject checks that a project's tofu/ folder applies only
 // tailsuite's module, by the file rules of the OpenTofu tailsuite pins
-// (0014). Each problem is a reason the lab run is REFUSED. Files OpenTofu
+// (0014). Each problem is a reason the lab run is REFUSED, and the page's main
+// text (#157): one that names a command says what it replaces and what's lost.
+// Each begins with tofu/, which the page counts them by. Files OpenTofu
 // doesn't load (a README, the lock file, .terraform/, state) are
 // ignored.
 func CheckProject(dir string) []string {
 	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return []string{fmt.Sprintf("tofu/ is missing (there's no %s): %s makes it, with this release's %s and %s", dir, UpgradeCommand, ModuleFile, LockFile)}
+	}
 	if err != nil {
 		return []string{fmt.Sprintf("tofu/: %v", err)}
 	}
@@ -64,15 +71,15 @@ func CheckProject(dir string) []string {
 	add := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
 
 	if !names[ModuleFile] {
-		add("tofu/%s is missing: tailsuite upgrade tofu writes it", ModuleFile)
+		add("tofu/%s is missing: %s writes this release's, and its %s over any that's there%s", ModuleFile, UpgradeCommand, LockFile, NextApply(dir))
 	} else if b, err := os.ReadFile(filepath.Join(dir, ModuleFile)); err != nil { //nolint:gosec // G304: the user's own project
 		add("tofu/%s: %v", ModuleFile, err)
 	} else if r, ok := Shipped(b); !ok {
-		add("tofu/%s isn't one a tailsuite release shipped (edited?): tailsuite upgrade tofu replaces it, and keeps tailnet.auto.tfvars", ModuleFile)
+		add("tofu/%s isn't one this tailsuite knows. If a newer release wrote it, use that release. If it was edited, %s --force replaces it and %s with this release's: the edits are lost, and OpenTofu's next apply destroys any resource they added. %s stays%s", ModuleFile, UpgradeCommand, LockFile, ValuesFile, NextApply(dir))
 	} else if !takesRoutes(r) && listsRoutes(dir) {
 		// OpenTofu drops a value the module's type doesn't have, and says
 		// nothing: production would have no routes, and the lab would.
-		add("tofu/%s is %s's, and it would ignore the routes in %s: tailsuite upgrade tofu replaces it", ModuleFile, r.Name, ValuesFile)
+		add("tofu/%s is %s's, and it would ignore the routes in %s: %s replaces it and %s with this release's%s", ModuleFile, r.Name, ValuesFile, UpgradeCommand, LockFile, NextApply(dir))
 	}
 	sorted := make([]string, 0, len(names))
 	for n := range names {
@@ -100,6 +107,19 @@ func CheckProject(dir string) []string {
 		}
 	}
 	return problems
+}
+
+// UpgradeCommand puts this release's module in a project. It leaves one that no
+// release shipped, unless it's given --force.
+const UpgradeCommand = "tailsuite upgrade tofu"
+
+// NextApply is what this release's module does in production once it's there, when
+// the project lists routes: a device's list is all of its routes (0066).
+func NextApply(dir string) string {
+	if !listsRoutes(dir) {
+		return ""
+	}
+	return fmt.Sprintf(". OpenTofu's next apply in production then turns on the routes that %s lists, and turns off every other route of those devices", ValuesFile)
 }
 
 // takesRoutes says whether a shipped module turns a device's routes on. The
@@ -186,7 +206,7 @@ func checkConfig(dir, name string) []string {
 	var problems []string
 	if attrs, _ := remain.JustAttributes(); len(attrs) > 0 {
 		for _, a := range attrs {
-			problems = append(problems, fmt.Sprintf("tofu/%s: %q isn't a block OpenTofu applies nothing with", name, a.Name))
+			problems = append(problems, fmt.Sprintf("tofu/%s has %q at its top level, which tailsuite doesn't know", name, a.Name))
 		}
 	}
 	if sb, ok := remain.(*hclsyntax.Body); ok {
@@ -199,6 +219,8 @@ func checkConfig(dir, name string) []string {
 	for _, b := range content.Blocks {
 		at := fmt.Sprintf("tofu/%s:%d", name, b.DefRange.Start.Line)
 		switch {
+		case b.Type == "moved" || b.Type == "removed" || b.Type == "check": // they add no resource
+			problems = append(problems, fmt.Sprintf("%s: a %s block isn't one that a file beside tailsuite.tf may have: only %s", at, b.Type, strings.Join(allowedBlocks, ", ")))
 		case !slices.Contains(allowedBlocks, b.Type):
 			problems = append(problems, fmt.Sprintf("%s: a %s block applies something beside tailsuite.tf, so the lab would differ from production", at, b.Type))
 		case (b.Type == "data" || b.Type == "ephemeral") && slices.Contains(refusedSources, b.Labels[0]):

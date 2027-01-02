@@ -676,8 +676,8 @@ What a reader of it can rely on:
 - **`state` is the only verdict.** On an UNKNOWN or REFUSED cell,
   `outcome` is what the probe saw and decides nothing.
 - **`cause`** is on UNKNOWN and REFUSED cells only: `engine` (the copy of
-  the policy), `unclear-name` (only a name that can't be told), `tofu` (the project's `tofu/` applies more than
-  tailsuite's module), `moved` (the destination's listeners changed during the
+  the policy), `unclear-name` (only a name that can't be told), `tofu` (the lab can't stand in for
+  the project's `tofu/`, and `reason` says what's wrong there), `moved` (the destination's listeners changed during the
   run, or nobody could say whether they did), `unproved` (the policy was replaced
   during the run, or nobody could say after the tests that it wasn't),
   `out-of-time`, or a probe's own cause, as on a test's half. `reason` is the
@@ -899,7 +899,8 @@ Paths that couldn't be compared (never counted as unchanged):
   its `tailnet.auto.tfvars` isn't committed, `tests/` couldn't be read, a lab couldn't
   make an account or say whether it has it, a lab wasn't fully removed, or either
   version has a LAN, whose machines aren't compared, or an exit node, whose paths to
-  the internet aren't.
+  the internet aren't. So does what either version's files have that doesn't fit
+  together, such as a route that an approver may turn on and `tofu/` doesn't list.
 
 <a id="the-diffs-logins"></a>
 **SSH logins are compared apart from paths**
@@ -1351,7 +1352,11 @@ file for whatever makes it true in production**, so each fact has one home.
 The one exception, auto-approved routes, is in
 [0014](decisions/0014-tailnet-model-and-project-layout.md). A route is on in the
 lab only when `lab.yaml` advertises it and `tofu/` lists exactly that range
-([0066](decisions/0066-tofus-list-says-which-routes-are-on.md)):
+([0066](decisions/0066-tofus-list-says-which-routes-are-on.md)). When
+`autoApprovers` may turn on one in production that `tofu/` doesn't list, an exit
+node's two included, or tailsuite can't tell whether they may, `up`, `test`, `diff`
+and `export tofu` warn of it, `up` and `test` before their lab starts. The warning
+changes no result:
 
 ```
 my-tailnet/
@@ -1511,7 +1516,8 @@ tailsuite upgrade tofu [--force]
 ```
 
 Writes this release's `tofu/tailsuite.tf` and shipped `.terraform.lock.hcl`,
-leaving the values alone; an edited module only with `--force`
+leaving the values alone; a module that this build doesn't know, an edited one or a
+newer release's, only with `--force`, which loses the edits
 ([0032](decisions/0032-the-opentofu-module.md),
 [0045](decisions/0045-release-pipeline.md)).
 

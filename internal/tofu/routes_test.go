@@ -44,7 +44,7 @@ func TestAnOldModuleCantHoldRoutes(t *testing.T) {
 		t.Fatal("no shipped/v0.2.1")
 	}
 	routes := "devices = {\n  office-router = { tags = [\"tag:router\"], routes = [\"10.20.0.0/24\"] }\n}\n"
-	const want = "tofu/tailsuite.tf is v0.2.1's, and it would ignore the routes in tailnet.auto.tfvars: tailsuite upgrade tofu replaces it"
+	const want = "tofu/tailsuite.tf is v0.2.1's, and it would ignore the routes in tailnet.auto.tfvars: tailsuite upgrade tofu replaces it and .terraform.lock.hcl with this release's. OpenTofu's next apply in production then turns on the routes that tailnet.auto.tfvars lists, and turns off every other route of those devices"
 	for name, c := range map[string]struct {
 		module []byte
 		values string

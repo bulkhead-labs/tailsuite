@@ -303,6 +303,67 @@ def picking_checks(page, template, base):
     return txt
 
 
+# Why tofu/ can't be used, as the command writes it: cmd/tailsuite/refused_test.go's
+# TestWhyTofuIsRefused has the same words from real folders, and runs the commands.
+TOFU_WHY = "a lab can't stand in for production: tofu/ must apply only tailsuite's module (decision 0032), and "
+TOFU_REASONS = [
+    "tofu/extra.tf:1: a resource block applies something beside tailsuite.tf, so the lab would differ from production",
+    "tofu/tailsuite.tf is missing: tailsuite upgrade tofu writes this release's, and its .terraform.lock.hcl over any that's there. OpenTofu's next apply in production then turns on the routes that tailnet.auto.tfvars lists, and turns off every other route of those devices",
+    "tofu/tailsuite.tf isn't one this tailsuite knows. If a newer release wrote it, use that release. If it was edited, tailsuite upgrade tofu --force replaces it and .terraform.lock.hcl with this release's: the edits are lost, and OpenTofu's next apply destroys any resource they added. tailnet.auto.tfvars stays. OpenTofu's next apply in production then turns on the routes that tailnet.auto.tfvars lists, and turns off every other route of those devices",
+    "tofu/tailsuite.tf is v0.2.1's, and it would ignore the routes in tailnet.auto.tfvars: tailsuite upgrade tofu replaces it and .terraform.lock.hcl with this release's. OpenTofu's next apply in production then turns on the routes that tailnet.auto.tfvars lists, and turns off every other route of those devices",
+    "tofu/old.tf:1: a removed block isn't one that a file beside tailsuite.tf may have: only terraform, provider, variable, locals, output, import, data, ephemeral",
+    "tofu/old.tf:1: a moved block isn't one that a file beside tailsuite.tf may have: only terraform, provider, variable, locals, output, import, data, ephemeral",
+    "tofu/tailsuite.tofu: OpenTofu would load it beside or instead of tailsuite.tf",
+    "tofu/team_override.tf is an override file, which can change what tailsuite.tf applies",
+    "tofu/zz.auto.tfvars sets \"devices\", tailsuite.tf's value, which lives only in tailnet.auto.tfvars",
+]
+TOFU_FIX = "Fix that in tofu/, then run the tests again."
+# What taking it out can do in production, and the reasons that get each.
+TOFU_RISKS = [
+    (("a resource block",),
+     "Move a resource's state out of there before you take its block out: otherwise OpenTofu's next apply destroys it in production."),
+    (("a removed block", "a moved block"),
+     "Before you take a removed or a moved block out, make sure that it has been applied in production: until then, taking it out can make OpenTofu's next apply destroy the resource it names. Read the plan before you apply one: a removed block with destroy = true destroys its resource."),
+    (("tailsuite.tofu",),
+     "If a tailsuite file beside tailsuite.tf has a resource that tailsuite.tf doesn't, move that resource's state out before you take the file out: otherwise OpenTofu's next apply destroys it in production."),
+    (("an override file", "which lives only in"),
+     "Taking out an override file, or values that tailsuite.tf reads, can make OpenTofu's next apply destroy a resource in production: read its plan first."),
+]
+
+
+def tofu_checks(page, template, refused):
+    """The page gives the run's own reason, for a cell and for the tests, and no
+    other one: a missing or an edited tailsuite.tf applies nothing more (#157)."""
+    many = ["tofu/team.tf:%d: a resource block applies something beside tailsuite.tf" % n for n in range(1, 41)]
+    cases = [(p, p + ".") for p in TOFU_REASONS] + [
+        ("; ".join(many[:3]), "; ".join(many[:3]) + "."),
+        ("; ".join(many), "; ".join(many[:3]) + "; and 37 more. The technical detail lists them all."),
+    ]
+    for problem, shown in cases:
+        run = copy.deepcopy(refused)
+        for one in run["tests"] + run["matrix"]["cells"]:
+            if one.get("cause") == "tofu":
+                one["reason"] = TOFU_WHY + problem
+        show(page, template, run)
+        want = "A" + TOFU_WHY[1:] + shown
+        cell = page.locator('button[data-cell="laptop>server:80/tcp"]')
+        cell.click()
+        expect(page.locator(".mx-panel-in")).to_be_visible()
+        group = page.locator(".A-group").filter(has_text="This project can't be stood in for")
+        expect(group).to_have_count(1)
+        for where, txt in (("cell", page.locator(".mx-panel").inner_text()), ("tests", group.inner_text())):
+            for t in (want, TOFU_FIX):
+                check(t in txt, "%s %s: tofu: missing %r: %r" % (template, where, t, txt))
+            for reasons, risk in TOFU_RISKS:
+                check((risk in txt) == any(r in problem for r in reasons), "%s %s: tofu: the risk %r: %r" % (template, where, risk, txt))
+            check("applies more than" not in txt, "%s %s: tofu: blames more resources: %r" % (template, where, txt))
+        # The details keep the whole list.
+        check(problem in json.loads(page.locator(".mx-tech pre").text_content())["reason"], "%s: tofu: the cell's detail" % template)
+        for pre in group.locator(".tech pre").all():
+            check(pre.text_content() == TOFU_WHY + problem, "%s: tofu: a row's detail" % template)
+        cell.click()
+
+
 def cause_checks(page, template, base):
     # Both REFUSED cells on startup say why, and never say "No rule".
     for key in ("bobs-laptop>db:5432/tcp", "bobs-laptop>server:9000/tcp"):
@@ -787,6 +848,7 @@ with sync_playwright() as p:
             txt = page.locator(".mx-panel").inner_text()
             check("This project can't be stood in for" in txt, "%s: tofu cause: %r" % (template, txt))
             page.locator('button[data-cell="laptop>server:80/tcp"]').click()
+            tofu_checks(page, template, run)
         show(page, template, base)
 
         if template == "startup":
@@ -885,6 +947,9 @@ with sync_playwright() as p:
         if template == "startup":
             show(page, template, read_run(template, "one"))
             page.locator(".A-run .run-btn").click()
+            # The failed run before this one shows the same note, so wait for Stop too: a
+            # click before that starts a run a second time.
+            expect(page.locator(".A-run .run-btn")).to_have_text("Stop", timeout=5000)
             expect(page.locator(".mx-sec")).to_contain_text("Not checked in that run", timeout=5000)
             page.locator(".A-run .run-btn").click()
             expect(page.locator(".A-run .run-btn")).to_have_text("Run the tests", timeout=10000)

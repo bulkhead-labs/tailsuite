@@ -73,7 +73,7 @@ type Run struct {
 func PrepareRun(projectDir, runID string, policy []byte, l Lab) (*Run, error) {
 	tofuDir := filepath.Join(projectDir, "tofu")
 	if problems := CheckProject(tofuDir); len(problems) > 0 {
-		return nil, fmt.Errorf("tofu/ applies more than tailsuite.tf: %s", strings.Join(problems, "; "))
+		return nil, fmt.Errorf("tofu/ can't be used for a lab: %s", strings.Join(problems, "; "))
 	}
 	module, err := os.ReadFile(filepath.Join(tofuDir, ModuleFile)) //nolint:gosec // G304: the user's own project
 	if err != nil {

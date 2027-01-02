@@ -301,6 +301,31 @@ export const refusedCause = (code) => code === "engine" || code === UNCLEAR;
 // INTERNET is what the policy calls whatever is behind an exit node.
 const INTERNET = "autogroup:internet";
 
+// tofuSays is the run's reason for a tofu/ that no lab can use. It has every problem,
+// each from "tofu/" on, and a team's own folder can have dozens: the first few are
+// enough to read here, and the technical detail has the rest.
+const TOFU_SHOWN = 3;
+
+// What taking a refused thing out of tofu/ can do in production, by the words of
+// the reason (internal/tofu/check.go). OpenTofu destroys what its state has and its
+// files don't. Its docs, for 1.13.1, have the removed and moved blocks.
+const TOFU_RISKS = [
+  [/: a (resource|module) block /,
+    "Move a resource's state out of there before you take its block out: otherwise OpenTofu's next apply destroys it in production."],
+  [/: a (removed|moved) block /,
+    "Before you take a removed or a moved block out, make sure that it has been applied in production: until then, taking it out can make OpenTofu's next apply destroy the resource it names. Read the plan before you apply one: a removed block with destroy = true destroys its resource."],
+  [/: OpenTofu would load it beside or instead of tailsuite\.tf/,
+    "If a tailsuite file beside tailsuite.tf has a resource that tailsuite.tf doesn't, move that resource's state out before you take the file out: otherwise OpenTofu's next apply destroys it in production."],
+  [/ is an override file, |, which lives only in tailnet\.auto\.tfvars/,
+    "Taking out an override file, or values that tailsuite.tf reads, can make OpenTofu's next apply destroy a resource in production: read its plan first."],
+];
+
+function tofuSays(detail) {
+  const all = stop(detail).split("; tofu/"), more = all.length - TOFU_SHOWN;
+  const shown = capFirst(all.slice(0, TOFU_SHOWN).join("; tofu/"));
+  return more > 0 ? `${shown}; and ${more} more. The technical detail lists them all.` : `${shown}.`;
+}
+
 // CAUSE says, for each cause code, the group's headline, why it stopped
 // the row, and what would prove it. A code with no entry falls back to the
 // runner's free text in the model. A row with `cell` set is a path of the
@@ -455,10 +480,14 @@ export const CAUSE = {
         + (other ? `, or give ${say} if only ${up(other)} matters.` : ".");
     },
   },
+  // Something more in tofu/, or a tailsuite.tf that's missing, edited or too old:
+  // only the run's reason knows which, and what to do about it.
   tofu: {
     title: () => "This project can't be stood in for",
-    text: () => "The project's tofu/ applies more than tailsuite's module, so the lab couldn't prove anything here.",
-    prove: () => "Use tailsuite's module in tofu/, or test a project that does.",
+    text: (row) => (row.detail ? tofuSays(row.detail) : "A lab can't use the project's tofu/ as it is, so nothing here was proven."),
+    // Taking out what's refused is the obvious fix, and it can destroy things.
+    prove: (row) => ["Fix that in tofu/, then run the tests again.",
+      ...TOFU_RISKS.filter(([why]) => why.test(row.detail || "")).map(([, risk]) => risk)].join(" "),
   },
   unproved: {
     title: () => "The results were withdrawn",

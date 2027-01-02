@@ -1024,6 +1024,7 @@ with sync_playwright() as p:
     expect(page.locator(".A-run .run-btn")).to_have_text("Run the tests", timeout=10000)
     expect(page.locator(".A-older")).to_contain_text("From the run before this one")
     expect(page.locator(".A-head h1")).to_have_text("No intent failed.", timeout=5000)
+    expect(page.locator(".A-warnings")).to_have_count(0)  # those were of the run before
     expect(page.locator(".A-sec-baseline")).to_have_count(0)  # an older run has none
     expect(page.locator('.row[data-test="%s"]' % B)).to_contain_text("The block held.")
     check(len(run_posts) == 2 and json.loads(run_posts[1]["body"]).get("after") == 1,
@@ -1038,6 +1039,7 @@ with sync_playwright() as p:
         "Stopped. A stopped run proves nothing, so its results were dropped", timeout=10000)
     expect(page.locator(".A-run .run-btn")).to_have_text("Run the tests", timeout=10000)
     expect(page.locator(".A-older")).to_contain_text("From the run before this one")
+    expect(page.locator(".A-warnings")).to_have_count(0)  # those were of the run before
     check(len(run_dels) == 1 and json.loads(run_dels[0]["body"]).get("id") == 3,
           "the Stop DELETE: %s" % run_dels)
 

@@ -273,5 +273,12 @@ with a LAN, and only for one:
 - Nothing says when a project loads that `autoApprovers` may turn on a route that
   `tofu/` doesn't list. That's
   [#44](https://github.com/bulkhead-labs/tailsuite/issues/44).
+
+  **Since #44 (2026-12-31)** a warning does. It names each route that `lab.yaml`
+  advertises, `tofu/` doesn't list and `autoApprovers` may turn on in production, or
+  says that tailsuite can't tell. It never says that the route is on there: by
+  Tailscale's docs an approver acts when a route is first advertised. It's a warning
+  and no error, for the reason under [Rejected](#rejected).
+
 - The Tailscale engine still refuses a run for an approver its copy can't carry,
   such as `autogroup:admin`. The third part of #171 changes that.
